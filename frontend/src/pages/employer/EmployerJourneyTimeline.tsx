@@ -138,7 +138,7 @@ function LearnerPin({ pin, learner, left, top, fieldWidth }: {
   </>;
 }
 
-function HolidayMarker({ holidays, year, left, top }: { holidays: JourneyHoliday[]; year: number; left: number; top: number }) {
+function HolidayMarker({ holidays, left, top }: { holidays: JourneyHoliday[]; left: number; top: number }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const tooltip = useRef<HTMLDivElement>(null);
@@ -188,18 +188,17 @@ function HolidayMarker({ holidays, year, left, top }: { holidays: JourneyHoliday
     {position && createPortal(<div ref={tooltip} id={id} role="tooltip" className={`${styles.tooltip} ${styles.holidayTooltip}`}
       style={{ left: position.left, top: position.top, maxHeight: position.maxHeight, transform: position.above ? 'translateY(-100%)' : undefined }}
       onPointerEnter={event => { if (event.pointerType !== 'touch') clearHide(); }} onPointerLeave={event => { if (event.pointerType !== 'touch') hide(); }}>
-      <strong className={styles.holidayTooltipTitle}><CalendarDays size={16} aria-hidden="true" />{holidays.length === 1 ? holidays[0].label : `${holidays.length} holidays`}</strong>
-      <p>Jan–Dec {year} holiday calendar</p>
       {holidays.map(holiday => <div key={holiday.key} className={styles.holidayDetails}>
-        {holidays.length > 1 && <strong>{holiday.label}</strong>}<p>{dateRange(holiday.start, holiday.end)}</p><p>{holiday.learners.join(' · ')}</p>
+        <strong className={styles.holidayTooltipTitle}><CalendarDays size={16} aria-hidden="true" />{holiday.label}</strong>
+        <p>{dateRange(holiday.start, holiday.end)}</p><p>{holiday.learners.join(' · ')}</p>
       </div>)}
     </div>, document.body)}
   </>;
 }
 
-function JourneyPinField({ title, pins, width, heights, laneOffset, layoutKey, parallel = false, curved = false, holidays = [], year }: {
+function JourneyPinField({ title, pins, width, heights, laneOffset, layoutKey, parallel = false, curved = false, holidays = [] }: {
   title: string; pins: LearnerPosition[]; width: number; heights: number[]; laneOffset: number; layoutKey: string; parallel?: boolean; curved?: boolean;
-  holidays?: JourneyHoliday[]; year: number;
+  holidays?: JourneyHoliday[];
 }) {
   const field = useRef<HTMLDivElement>(null);
   const [geometry, setGeometry] = useState({ width, offset: 0, canvasWidth: width, canvasInset: 0 });
@@ -248,7 +247,7 @@ function JourneyPinField({ title, pins, width, heights, laneOffset, layoutKey, p
       </Fragment>;
     })}
     {journeyHolidayMarks(holidays, geometry).map(mark => <HolidayMarker key={JSON.stringify(mark.holidays.map(holiday => holiday.key))}
-      holidays={mark.holidays} year={year} left={mark.left}
+      holidays={mark.holidays} left={mark.left}
       top={(curved ? curveY(geometry.offset + mark.left) + laneOffset : 75 + laneOffset) - 18} />)}
     {parallel && !pins.length && <p className={styles.noPins}>No parallel learners here</p>}
   </div>;
@@ -356,7 +355,7 @@ export function EmployerJourneyTimeline({ employerId, learners, filtered, record
               <p className={styles.dates}>{dateRange(module.start, module.end)}</p>
               <div className={styles.moduleStats}><span><strong>{percent(average)}</strong> Hours average{known.length !== module.entries.length && ` (${known.length}/${module.entries.length})`}</span><span>{complete || started ? <Check size={14} /> : <Circle size={13} />}{complete ? 'Complete' : started ? 'In progress' : known.length !== module.entries.length ? 'Progress unavailable' : 'Not started'}</span></div>
               </div>
-              <JourneyPinField title={module.title} pins={pins} width={width} heights={heights} laneOffset={laneOffset} layoutKey={moduleIds} curved={curved} holidays={holidays} year={year} />
+              <JourneyPinField title={module.title} pins={pins} width={width} heights={heights} laneOffset={laneOffset} layoutKey={moduleIds} curved={curved} holidays={holidays} />
             </article>;
           })}
           {hasParallel && <>
@@ -364,7 +363,7 @@ export function EmployerJourneyTimeline({ employerId, learners, filtered, record
             {segments.map(({ module, parallelPins, width, parallelHeights }) => <article key={`parallel:${module.id}`} className={styles.moduleSegment}
               style={{ '--module-hue': module.hue } as CSSProperties} aria-label={`${module.title} parallel journey segment`}>
               <div className={styles.parallelModuleHeader}><h4 title={module.title}>{module.title}</h4><span>{parallelPins.length} learner{parallelPins.length === 1 ? '' : 's'}</span></div>
-              <JourneyPinField title={module.title} pins={parallelPins} width={width} heights={parallelHeights} laneOffset={laneOffset} layoutKey={moduleIds} parallel curved={curved} year={year} />
+              <JourneyPinField title={module.title} pins={parallelPins} width={width} heights={parallelHeights} laneOffset={laneOffset} layoutKey={moduleIds} parallel curved={curved} />
             </article>)}
           </>}
       </div>
