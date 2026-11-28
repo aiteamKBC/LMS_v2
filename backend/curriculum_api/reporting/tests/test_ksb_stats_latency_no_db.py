@@ -149,9 +149,25 @@ class LearnerProgressStatsTests(SimpleTestCase):
             result = ksb_stats_reads.progress_totals([1, 2], ['K1'])
         self.assertEqual(result, {1: {'K1': .26}, 2: {'K1': 0.0}})
         params = fetch.call_args.args[1]
-        self.assertEqual(params[1:-2], [value for row in outcomes if views.progress_counts_as_achieved(**row)
-                                       for value in (row['kind'], row['passed'])])
-        self.assertEqual(params[-2:], [[1, 2], ['K1']])
+        # The frozen-source parity runner replays this same behavior test with
+        # the original query, whose VALUES parameters have a different order.
+        sql = fetch.call_args.args[0]
+        if 'with canonical as materialized' not in sql:
+            self.assertEqual(params[1:-2], [value for row in outcomes if views.progress_counts_as_achieved(**row)
+                                           for value in (row['kind'], row['passed'])])
+            self.assertEqual(params[-2:], [[1, 2], ['K1']])
+            return
+        self.assertEqual(params[:-3], [row['kind'] for row in outcomes
+                                      if views.progress_counts_as_achieved(**row) and row['kind'] is not None])
+        self.assertEqual(params[-3], [1, 2])
+        self.assertEqual(params[-2], ksb_stats_reads._STRIP_CHARS)
+        self.assertEqual(params[-1], ['K1'])
+        self.assertIn('with canonical as materialized', sql)
+        self.assertIn('p.deleted_at is null', sql)
+        self.assertIn('FROM canonical entry', sql)
+        self.assertIn("k.is_excluded=false AND k.mapping_status='verified'", sql)
+        self.assertNotIn('EXISTS (SELECT 1 FROM', sql)
+        self.assertIn('row_number() over', sql)
 
     def test_no_eligible_attempts_need_no_weight_query(self):
         with database_read_fixture('fetch_all', return_value=[{'kind': 'quiz', 'passed': None}]) as fetch:

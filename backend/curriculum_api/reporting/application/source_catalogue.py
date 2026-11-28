@@ -1,4 +1,5 @@
 """Resolve programme and mapping KSB sources and assemble standard definitions."""
+from curriculum_api.reporting.domain.source_values import programme_config_ksb_source as _programme_config_ksb_source
 
 
 def build_skills_england_standards(
@@ -389,18 +390,13 @@ def applied_standard_required_codes(
 ):
     """Required codes of the standard a programme applies, or None.
 
-    A programme whose ksb_profile_source_id names a standard
-    ('standard:st0596-v1-0') is counted against that standard, never against a
-    manual profile matched by its name: the name match kept Marketing Executive
-    and Marketing Manager on their profiles' counts after both moved to
-    standards, and gave 0 to programmes no profile names. None means the
-    programme applies no standard (or it is not in ksb_standard_definitions), so the
-    caller keeps the profile match. ``cache`` is per build, keyed by standard.
+    The official standard_ref/standard_version pair is authoritative, as it is
+    for the programme source and label. None means no resolved definitions.
+    ``cache`` is per build, keyed by standard.
     """
-    source = clean_str((config or {}).get('ksb_profile_source_id'))
-    if not source.lower().startswith('standard:'):
+    source_type, standard_id = _programme_config_ksb_source(config)
+    if source_type != 'standard' or not standard_id:
         return None
-    standard_id = clean_str(source.split(':', 1)[1]).lower()
     if standard_id not in cache:
         cache[standard_id] = unique([
             coverage_normalise_code(definition.get('code'))

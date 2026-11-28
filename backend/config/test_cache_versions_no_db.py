@@ -19,6 +19,12 @@ LOCAL = {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION':
 
 
 class ResilientFallbackUnchangedTests(SimpleTestCase):
+    def setUp(self):
+        # Reachability is now process-wide; each test starts a separate outage.
+        previous = ResilientRedisCache._circuits
+        ResilientRedisCache._circuits = {}
+        self.addCleanup(setattr, ResilientRedisCache, '_circuits', previous)
+
     def cache(self):
         return ResilientRedisCache(DOWN['LOCATION'], {'OPTIONS': DOWN['OPTIONS']})
 

@@ -3,7 +3,8 @@
 
 def read_inputs(*, schedule=False, module_ids=None, programme_id=None,
                 authoring_fetch_all, modules_table, groups_table, cohorts_table,
-                group_order, cohort_order, module_fields, excluded_module_columns):
+                group_order, cohort_order, module_fields, excluded_module_columns,
+                prefetch_authoring_reads=None):
     """Read normalized rows only; optional scopes use stored IDs, never titles."""
     if module_ids == [] or programme_id == '':
         return [], [], []
@@ -15,10 +16,20 @@ def read_inputs(*, schedule=False, module_ids=None, programme_id=None,
         clauses.append('programme_id = %s')
         params.append(programme_id)
     args = (' and '.join(clauses), params) if clauses else ()
-    modules = authoring_fetch_all(modules_table, *args, ensure_tables=False,
+    module_options = {'ensure_tables': False,
         **({'order_sql': 'programme_id, title',
             'exclude_columns': [*excluded_module_columns, 'description', 'cover_image', 'cover_image_url']}
-           if schedule else {'columns': module_fields}))
+           if schedule else {'columns': module_fields})}
+    # These unscoped inputs are independent. Reuse the existing multi-result
+    # reader/memo so remote DB latency is paid once, with identical projections.
+    # Scoped parent IDs still depend on the selected modules and stay targeted.
+    if not clauses and prefetch_authoring_reads is not None:
+        prefetch_authoring_reads([
+            ((modules_table,), module_options),
+            ((groups_table,), {'order_sql': group_order, 'ensure_tables': False}),
+            ((cohorts_table,), {'order_sql': cohort_order, 'ensure_tables': False}),
+        ])
+    modules = authoring_fetch_all(modules_table, *args, **module_options)
 
     def parents(table, key, order):
         if not clauses:

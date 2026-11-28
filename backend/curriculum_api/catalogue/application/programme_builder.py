@@ -5,6 +5,7 @@ KSB and count readers remain at the composition boundary; no Django or views
 imports, database startup or writer capabilities are introduced here.
 """
 from collections import Counter, defaultdict
+from curriculum_api.reporting.domain.source_values import programme_config_ksb_source
 from ..domain.programme_identity import (
     programme_config_identity, programme_identity, unique_program_configs_for_display,
 )
@@ -212,6 +213,7 @@ def build_programmes(
         programme_status = 'archived' if archived or config_archived else programme_config_status(config)
         if programme_status == 'draft' and not include_config_only:
             continue
+        source_type, standard_id = programme_config_ksb_source(config)
 
         programmes.append({
             'id': source_id,
@@ -240,7 +242,7 @@ def build_programmes(
             'color': (config or {}).get('color') or (rows[0].get('_meta', {}).get('cohort_color') if rows else '#6941c6'),
             'description': (config or {}).get('description') or (profile or {}).get('description') or '',
             'structureType': structure_type,
-            'ksbProfileSourceId': normalise_ksb_profile_source_value((config or {}).get('ksb_profile_source_id') or ''),
+            'ksbProfileSourceId': f'{source_type}:{standard_id}' if standard_id else '',
             'requiredOtjh': parse_required_otjh((config or {}).get('required_otjh')),
             # Always 0, exactly as before: the tally this reported was keyed on
             # a free_course_weeks.programme_id column that does not exist, so no

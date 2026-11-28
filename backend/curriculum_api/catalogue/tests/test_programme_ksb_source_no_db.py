@@ -117,6 +117,29 @@ class AppliedProfileTests(SimpleTestCase):
 
 
 class ProgrammeCardLabelTests(SimpleTestCase):
+    def test_canonical_pair_without_legacy_column_supplies_source_and_total(self):
+        row = config('PROG-PCP-L6', 'Project Controls Professional Level 6', 'standard:st0845-v1-1')
+        row.pop('ksb_profile_source_id')
+        card = build([row])['PROG-PCP-L6']
+        self.assertEqual(card['ksbProfileSourceId'], 'standard:st0845-v1-1')
+        self.assertEqual(card['ksbTotal'], 2)
+        self.assertEqual(card['standard'], 'Project controls professional')
+
+    def test_canonical_pair_overrides_stale_legacy_source(self):
+        row = config('PROG-PCP-L6', 'Project Controls Professional Level 6', 'standard:st0845-v1-1')
+        row['ksb_profile_source_id'] = 'standard:st0310-v1-5'
+        card = build([row])['PROG-PCP-L6']
+        self.assertEqual(card['ksbProfileSourceId'], 'standard:st0845-v1-1')
+        self.assertEqual(card['ksbTotal'], 2)
+
+    def test_missing_or_incomplete_pair_does_not_assign_a_source(self):
+        for pair in ({}, {'standard_ref': 'ST0845'}, {'standard_version': '1.1'}):
+            with self.subTest(pair=pair):
+                row = {'programme_id': 'PROG-BARE', 'name': 'Bare Programme', **pair}
+                card = build([row])['PROG-BARE']
+                self.assertEqual(card['ksbProfileSourceId'], '')
+                self.assertEqual(card['ksbTotal'], 0)
+
     def test_the_card_names_the_applied_standard_not_an_archived_profile(self):
         programmes = build([config('PROG-PCP-L6', 'Project Controls Professional Level 6', 'standard:st0845-v1-1')])
         card = programmes['PROG-PCP-L6']

@@ -40,7 +40,7 @@ class ProgrammeListTests(SimpleTestCase):
         self.configs = [
             {'programme_id': 'PROG-1', 'name': 'Alpha', 'status': 'published',
              'description': 'Description', 'level': '4', 'color': '#123456',
-             'ksb_profile_source_id': 'standard:std-one', 'required_otjh': 300, 'display_order': 2},
+             'standard_ref': 'ST0596', 'standard_version': '1.0', 'required_otjh': 300, 'display_order': 2},
             {'programme_id': 'PROG-2', 'name': 'Empty', 'status': 'published'},
         ]
         # Normalized schema: authored week rows, not the legacy weeks_number
@@ -102,6 +102,11 @@ class ProgrammeListTests(SimpleTestCase):
                 self.reads.clear()
                 with composition_fixture(views, 'build_programmes', namespace['build_programmes']):
                     expected = views.build_programme_list(visibility)
+                # Intentional contract repair: the frozen builder reads the
+                # removed legacy column. All other fields/read order stay equal.
+                for card in expected:
+                    if card['sourceId'] == 'PROG-1':
+                        card['ksbProfileSourceId'] = 'standard:st0596-v1-0'
                 old_reads = list(self.reads)
                 self.reads.clear()
                 with patch.object(programme_builder, 'build_programmes',
@@ -169,7 +174,7 @@ class ProgrammeListTests(SimpleTestCase):
         card = result[0]
         self.assertEqual((card['modules'], card['cohorts'], card['groups'], card['weeks']), (2, 1, 1, 11))
         self.assertEqual((card['learners'], card['ksbTotal']), (6, 2))
-        self.assertEqual(card['ksbProfileSourceId'], 'standard:std-one')
+        self.assertEqual(card['ksbProfileSourceId'], 'standard:st0596-v1-0')
         self.assertEqual(result[1]['modules'], 0)
 
     def test_week_fallback_excludes_archived_rows(self):

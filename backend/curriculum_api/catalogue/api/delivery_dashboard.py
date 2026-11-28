@@ -8,6 +8,7 @@ from curriculum_api.catalogue.infrastructure.runtime_config import GROUP_ROWS_OR
 from curriculum_api.catalogue.domain.read_contracts import MODULE_INDEX_EXCLUDED_COLUMNS
 from curriculum_api.catalogue.infrastructure.session_calendar_composition import authored_calendar_snapshot
 from curriculum_api.catalogue.infrastructure.authoring_runtime import authoring_fetch_all
+from curriculum_api.catalogue.infrastructure.authoring_runtime import prefetch_authoring_reads
 from curriculum_api.catalogue.infrastructure.structure_runtime import authoring_modules_as_training_rows
 from curriculum_api.catalogue.infrastructure.cohort_calendar_composition import build_cohorts_and_groups
 from curriculum_api.catalogue.infrastructure.cache_access import cached_curriculum_value
@@ -42,7 +43,8 @@ def read_inputs(*, schedule=False, module_ids=None, programme_id=None):
         authoring_fetch_all=authoring_fetch_all, modules_table=AUTHORING_MODULES_TABLE,
         groups_table=GROUPS_TABLE, cohorts_table=COHORT_AUTHORING_DETAILS_TABLE,
         group_order=GROUP_ROWS_ORDER, cohort_order=COHORT_ROWS_ORDER,
-        module_fields=MODULE_FIELDS, excluded_module_columns=MODULE_INDEX_EXCLUDED_COLUMNS)
+        module_fields=MODULE_FIELDS, excluded_module_columns=MODULE_INDEX_EXCLUDED_COLUMNS,
+        prefetch_authoring_reads=prefetch_authoring_reads)
 
 
 def relationships(modules, groups, cohorts, holidays=(), *, include_archived=False):

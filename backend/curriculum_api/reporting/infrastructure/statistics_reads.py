@@ -52,10 +52,23 @@ def latest_progress_weights(
     connection,
     fetch_all,
 ):
-    values = ', '.join(['(%s::text, %s::boolean)'] * len(eligible))
-    params = [value for row in eligible for value in (row['kind'], row['passed'])]
-    exclusion = and_not_excluded('k', connection)
+    predicates, params = [], []
+    for row in eligible:
+        kind = 'p.kind is null' if row['kind'] is None else 'p.kind = %s'
+        if row['kind'] is not None:
+            params.append(row['kind'])
+        passed = 'null' if row['passed'] is None else ('true' if row['passed'] else 'false')
+        predicates.append(f'({kind} and p.passed is {passed})')
+    outcome = ' or '.join(predicates) or 'false'
+    # Scope before resolving official KSB links. That relation already enforces
+    # exclusions and exact standard ownership; repeating its EXISTS join scans
+    # the same ledger twice. Keep outcome and latest-attempt rules unchanged.
     sql = f'''
+        with canonical as materialized (
+            select p.id, p.learner_id, p.submitted_at, p.component_ref
+            from "Learner"."learner_progress_entries" p
+            where ({outcome}) and p.learner_id = any(%s) and p.deleted_at is null
+        )
         select learner_id, ksb_code,
                array_agg(weight order by submitted_at desc nulls last, progress_id desc) as weights
         from (
@@ -68,18 +81,15 @@ def latest_progress_weights(
                 select p.learner_id, p.id as progress_id, p.submitted_at, k.ksb_code,
                        nullif(btrim(p.component_ref, %s), '') as component_key,
                        coalesce(max(k.weight), 0) as weight
-                from "Learner"."learner_progress_entries" p
-                join (values {values}) eligible(kind, passed)
-                  on p.kind is not distinct from eligible.kind
-                 and p.passed is not distinct from eligible.passed
-                join {official_progress_relation()} k on k.progress_id = p.id {exclusion}
-                where p.learner_id = any(%s) and k.ksb_code = any(%s)
+                from canonical p
+                join {official_progress_relation(progress_relation='canonical')} k on k.progress_id = p.id
+                where k.ksb_code = any(%s)
                 group by p.learner_id, p.id, p.submitted_at, p.component_ref, k.ksb_code
             ) facts
         ) attempts
         where attempt_rank = 1
         group by learner_id, ksb_code
     '''
-    return fetch_all(sql, [_STRIP_CHARS, *params, learner_ids, codes])
+    return fetch_all(sql, [*params, learner_ids, _STRIP_CHARS, codes])
 
 from learner_api.ksb_domain import official_progress_relation

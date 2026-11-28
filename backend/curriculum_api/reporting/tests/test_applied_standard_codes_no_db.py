@@ -16,13 +16,13 @@ class AppliedStandardRequiredCodesTests(SimpleTestCase):
     def test_a_programme_on_a_standard_counts_the_standard(self):
         with composition_fixture(views, 'standard_required_ksbs', return_value=ST0596) as lookup:
             codes = views.applied_standard_required_codes(
-                {'ksb_profile_source_id': 'standard:ST0596-v1-0'}, {})
+                {'standard_ref': 'ST0596', 'standard_version': '1.0'}, {})
         lookup.assert_called_once_with('st0596-v1-0')
         self.assertEqual(codes, ['K1', 'K2', 'S1'])
 
     def test_one_lookup_per_standard_per_build(self):
         cache = {}
-        config = {'ksb_profile_source_id': 'standard:st0596-v1-0'}
+        config = {'standard_ref': 'ST0596', 'standard_version': '1.0'}
         with composition_fixture(views, 'standard_required_ksbs', return_value=ST0596) as lookup:
             views.applied_standard_required_codes(config, cache)
             views.applied_standard_required_codes(config, cache)
@@ -38,4 +38,4 @@ class AppliedStandardRequiredCodesTests(SimpleTestCase):
     def test_an_unknown_standard_keeps_the_profile_match(self):
         with composition_fixture(views, 'standard_required_ksbs', return_value=[]):
             self.assertIsNone(views.applied_standard_required_codes(
-                {'ksb_profile_source_id': 'standard:st9999-v1-0'}, {}))
+                {'standard_ref': 'ST9999', 'standard_version': '1.0'}, {}))

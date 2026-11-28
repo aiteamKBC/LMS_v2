@@ -3,6 +3,7 @@
 Named capabilities are supplied by the existing composition seam during migration.
 No legacy module, provider or settings object is imported here.
 """
+from curriculum_api.reporting.domain.source_values import programme_config_ksb_source
 
 
 def upsert_programme_for_tree(
@@ -47,11 +48,16 @@ def upsert_programme_for_tree(
         'level': payload.get('level') or '',
         'color': payload.get('color') or '#6941c6',
         'description': payload.get('description') or '',
-        'ksb_profile_source_id': normalise_ksb_profile_source_value(payload.get('ksbProfileSourceId') or payload.get('ksb_profile_source_id') or (config or {}).get('ksb_profile_source_id') or ''),
         'required_otjh': payload_required_otjh(payload, config),
         'status': programme_status,
         'updated_at': datetime.utcnow(),
     }
+    source_type, standard_id = programme_config_ksb_source(config)
+    source_value = f'{source_type}:{standard_id}' if standard_id else ''
+    if 'ksbProfileSourceId' in payload or 'ksb_profile_source_id' in payload:
+        source_value = normalise_ksb_profile_source_value(
+            payload.get('ksbProfileSourceId') if 'ksbProfileSourceId' in payload else payload.get('ksb_profile_source_id'))
+        updates['ksb_profile_source_id'] = source_value
     if config:
         key_column = programme_config_key_column()
         key_value = config.get(key_column)
@@ -68,7 +74,7 @@ def upsert_programme_for_tree(
             'color': updates['color'],
             'description': updates['description'],
             'structureType': structure_type,
-            'ksbProfileSourceId': normalise_ksb_profile_source_value(updates.get('ksb_profile_source_id') or ''),
+            'ksbProfileSourceId': source_value,
             'requiredOtjh': updates.get('required_otjh'),
         }
 
@@ -91,7 +97,7 @@ def upsert_programme_for_tree(
         'color': row.get('color') or updates['color'],
         'description': row.get('description') or updates['description'],
         'structureType': structure_type,
-        'ksbProfileSourceId': normalise_ksb_profile_source_value(row.get('ksb_profile_source_id') or updates.get('ksb_profile_source_id') or ''),
+        'ksbProfileSourceId': source_value,
         'requiredOtjh': parse_required_otjh(row.get('required_otjh')) if row.get('required_otjh') is not None else updates.get('required_otjh'),
     }
 

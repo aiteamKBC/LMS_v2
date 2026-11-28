@@ -336,6 +336,10 @@ def curriculum_programme_detail(
                 'status': programme_status,
                 'updated_at': datetime.utcnow(),
             }
+            # Omitted source means preserve the canonical standard/version pair.
+            # The raw programme row no longer contains the legacy selector.
+            if 'ksbProfileSourceId' not in payload and 'ksb_profile_source_id' not in payload:
+                updates.pop('ksb_profile_source_id')
             if curriculum_name_only_patch(payload):
                 updates = {'name': name, 'updated_at': updates['updated_at']}
             try:
@@ -453,6 +457,8 @@ def curriculum_programme_collection(
             key_column = programme_config_key_column()
         except Exception:
             key_column = programme_config_key_column()
+        if 'ksbProfileSourceId' not in payload and 'ksb_profile_source_id' not in payload:
+            updates.pop('ksb_profile_source_id')
         key_value = existing_config.get(key_column)
         update_rows('programmes', f'{quote_ident(key_column)} = %s', [key_value], updates, allow_null_columns=['required_otjh'])
         invalidate_curriculum_cache()
