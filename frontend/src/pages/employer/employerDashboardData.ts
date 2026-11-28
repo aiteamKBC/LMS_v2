@@ -6,7 +6,7 @@ import { reviewAttendanceResult } from '@/lib/reviewAttendance';
 export type Loadable<T> = { status: 'loading' | 'ready' | 'error'; data?: T; error?: string };
 export type DashboardReviews = Record<string, Loadable<LearnerCalendarEvent[]>>;
 export type DashboardReviewSummaries = Record<string, Loadable<LearnerCalendarEvent[]>>;
-export type DashboardAttendance = Record<string, Loadable<EmployerLearnerAttendance | null>>;
+export type DashboardAttendance = Record<string, Loadable<EmployerLearnerAttendance | null> & { unavailable?: 'delivery-history' }>;
 export const learnerKey = (learner: EmployerLearnerCard) => `${learner.kind}:${learner.id}`;
 export const learnerHref = (employerId: string, learner: Pick<EmployerLearnerCard, 'kind' | 'id'>, tab?: string) =>
   `/employers/${employerId}/learner/${learner.kind}/${learner.id}${tab ? `?tab=${tab}` : ''}`;

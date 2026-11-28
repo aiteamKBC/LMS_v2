@@ -159,6 +159,7 @@ export function EmployerDashboard({ data, metrics, attendance: attendanceByLearn
   const active = learners.filter(learner => learner.isActive).length;
   const reviewsFailed = learners.some(learner => reviews[learnerKey(learner)]?.status === 'error');
   const attendanceFailed = learners.some(learner => attendanceByLearner[learnerKey(learner)]?.status === 'error');
+  const attendanceNeedsReview = learners.some(learner => attendanceByLearner[learnerKey(learner)]?.unavailable === 'delivery-history');
   const knownRisks = learners.filter(learner => learner.isActive && riskOf(metrics.data, learner) !== 'unavailable');
   const onTrack = knownRisks.filter(learner => riskOf(metrics.data, learner) === 'on-track');
   const atRisk = knownRisks.filter(learner => riskOf(metrics.data, learner) === 'at-risk');
@@ -296,14 +297,14 @@ export function EmployerDashboard({ data, metrics, attendance: attendanceByLearn
             <strong>{percentLabel(moduleAttendancePercent)}</strong>
             <ProgressBar value={moduleAttendancePercent} label={`${learner.name} · ${selectedModule.title} attendance`} />
             <small>{progressNumber.format(moduleAttendance!.attended)} / {progressNumber.format(moduleAttendance!.total)} sessions</small>
-          </div> : <span className={styles.unavailable}>{moduleFacts && (moduleAttendance === null || (moduleAttendance && finite(moduleAttendance.total) && moduleAttendance.total === 0))
+          </div> : <span className={styles.unavailable}>{learningResource?.data?.attendanceUnavailable ? 'Attendance awaiting review' : moduleFacts && (moduleAttendance === null || (moduleAttendance && finite(moduleAttendance.total) && moduleAttendance.total === 0))
             ? 'No attendance records yet' : 'Not available'}</span>
           : attendancePercent != null ? <div className={styles.progressCell} title={attendanceHelp}>
             <div className={styles.attendanceHeading}><strong>{percentLabel(attendancePercent)}</strong>
               <span className={styles.attendanceMode}>{attendanceMode}</span></div>
             <ProgressBar value={attendancePercent} label={`${learner.name} attendance`} />
             <small>{progressNumber.format(attendance!.present)} / {progressNumber.format(attendance!.sessions)} sessions</small>
-          </div> : <span className={styles.unavailable}>{!attendanceResource || attendanceResource.status === 'loading' ? <LoadingSkeleton label="Loading…" variant="text" /> : attendanceResource.status === 'ready' && attendance === null ? 'No attendance records yet' : 'Not available'}</span>}</td>
+          </div> : <span className={styles.unavailable}>{!attendanceResource || attendanceResource.status === 'loading' ? <LoadingSkeleton label="Loading…" variant="text" /> : attendanceResource.unavailable ? 'Attendance awaiting review' : attendanceResource.status === 'ready' && attendance === null ? 'No attendance records yet' : 'Not available'}</span>}</td>
           <td><div className={styles.reviewCell}>{resource?.status === 'ready' ? event ? <><Link to={learnerHref(employerId, learner, 'reviews')} state={location.state}><CalendarDays size={14} />{formatReviewDate(date)}</Link><small>{relativeReviewDate(date, today)}</small></> : <span className={styles.unavailable}>No upcoming review</span> : <span className={styles.unavailable}>{resource?.status === 'error' ? 'Not available' : <LoadingSkeleton label="Loading…" variant="text" />}</span>}</div></td>
           <td><span className={styles.statusBadge} data-status={risk}><span />{risk !== 'unavailable' ? riskLabels[risk] : learner.programmeStatus || 'Not set'}</span>{risk === 'unavailable' && <small className={styles.statusHelp}>OTJ status unavailable</small>}</td>
           <td><Link className={styles.viewButton} aria-label={`View ${learner.name}`} to={learnerHref(employerId, learner)} state={location.state}><Eye size={14} />View learner</Link></td>
@@ -369,6 +370,7 @@ export function EmployerDashboard({ data, metrics, attendance: attendanceByLearn
     {isHome && <>{learnerFilters}<EmployerPerformanceCards employerId={employerId} learners={filtered} records={learning.records} attendance={attendanceByLearner} reviews={reviews} /></>}
 
     {(metrics.status === 'error' || reviewsFailed || attendanceFailed) && <div className={styles.dataNotice} role="alert"><CircleAlert size={18} /><p>{metrics.status === 'error' && 'Learner status could not be loaded. '}{attendanceFailed && 'Some attendance records could not be loaded. '}{reviewsFailed && 'Some progress reviews could not be loaded. '}Available records are still shown.</p><button type="button" onClick={onRetry}>Try again</button></div>}
+    {attendanceNeedsReview && <div className={styles.dataNotice} role="status"><CircleAlert size={18} /><p>Attendance summaries are awaiting review. Learning progress is still available.</p></div>}
     {(isHome || view === 'reviews') && <div className={styles.employerActionsGrid}>
       <EmployerMeetings employerId={employerId} learners={learners} reviews={reviews} today={today} returnState={location.state} />
       <EmployerSignatures key={employerId} employerId={employerId} returnState={location.state} onSigned={onRetry} />

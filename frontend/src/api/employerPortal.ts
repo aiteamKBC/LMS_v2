@@ -409,7 +409,7 @@ export interface EmployerLearnerAttendance {
 }
 
 export function fetchEmployerLearnerAttendance(employerId: string, kind: LearnerKind, learnerId: string, signal?: AbortSignal) {
-  return overviewPart<{ attendance: EmployerLearnerAttendance | null }>(employerId, kind, learnerId, 'attendance', signal);
+  return overviewPart<{ attendance: EmployerLearnerAttendance | null; attendanceUnavailable?: 'delivery-history' }>(employerId, kind, learnerId, 'attendance', signal);
 }
 
 export type EmployerLearnerSchedule = TrainingPlanDashboard & {

@@ -11,6 +11,10 @@ PREFERENCES = '"Learner".attendance_preferences'
 CHANGES = '"Learner".attendance_mode_changes'
 
 
+class AttendanceHistoryUnavailable(DatabaseError):
+    """Attendance cannot be calculated until delivery history is verified."""
+
+
 def delivery_timeline(learner_id):
     """Only effective mode changes matter; pending requests do not change targets."""
     with connections['enrolment'].cursor() as cursor:
@@ -19,14 +23,14 @@ def delivery_timeline(learner_id):
         if not preferences:
             return 'live', []
         if not changes:
-            raise DatabaseError('Attendance mode history migration has not been applied.')
+            raise AttendanceHistoryUnavailable('Attendance mode history migration has not been applied.')
         cursor.execute(f'SELECT mode FROM {PREFERENCES} WHERE learner_id=%s', [learner_id])
         state = cursor.fetchone()
         cursor.execute(f'''SELECT previous_mode, mode, effective_at FROM {CHANGES}
             WHERE learner_id=%s ORDER BY effective_at, id''', [learner_id])
         events = cursor.fetchall()
     if state and state[0] == 'lazy' and not events:
-        raise DatabaseError('Historical Recorded delivery needs a verified effective date before reporting attendance.')
+        raise AttendanceHistoryUnavailable('Historical Recorded delivery needs a verified effective date before reporting attendance.')
     initial = events[0][0] if events else state[0] if state else 'live'
     return initial, [(at, mode) for _, mode, at in events]
 

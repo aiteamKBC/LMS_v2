@@ -8,7 +8,7 @@ from django.utils import timezone as django_timezone
 
 from curriculum_api.bulk_attendance_live_policy import merge_live_over_kbc
 from learner_api.attendance_rules import attendance_outcome
-from learner_api.live_attendance_reporting import delivery_timeline, project_live_attendance
+from learner_api.live_attendance_reporting import AttendanceHistoryUnavailable, delivery_timeline, project_live_attendance
 
 
 class LiveAttendanceReportingTests(TestCase):
@@ -137,12 +137,12 @@ class DeliveryTimelineStorageTests(TestCase):
 
     def test_missing_history_fails_visibly_instead_of_fabricating_a_target(self):
         self.cursor([('preferences', None)])
-        with self.assertRaises(DatabaseError):
+        with self.assertRaises(AttendanceHistoryUnavailable):
             delivery_timeline(123)
 
     def test_legacy_recorded_preference_needs_a_verified_date(self):
         self.cursor([('preferences', 'history'), ('lazy',)])
-        with self.assertRaises(DatabaseError):
+        with self.assertRaises(AttendanceHistoryUnavailable):
             delivery_timeline(123)
 
     def test_recorded_from_start_has_an_initial_recorded_event(self):
