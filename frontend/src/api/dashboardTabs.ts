@@ -19,6 +19,7 @@ export type OverviewModule = {
 export type DashboardOverviewPayload = {
   metrics: { ksb: Count; otjh: { actual: number | null; targetToDate: number | null } };
   attendance: { present: number; sessions: number; attendanceRate?: number } | null;
+  attendanceUnavailable?: 'delivery-history';
   reviews: Count;
   modules: OverviewModule[];
   programme: Array<{ id: string; title: string; percent: number | null }>;
