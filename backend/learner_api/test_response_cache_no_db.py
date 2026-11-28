@@ -101,13 +101,20 @@ class ResponseCacheTests(unittest.TestCase):
              mock.patch.object(response_cache.sys, 'argv', ['manage.py', 'runserver']):
             self.assertEqual(response_cache.ttl_seconds(), 0)
             self.assertEqual(response_cache.ttl_seconds(default=30), 30)
+
+    def test_django_test_process_disables_unconfigured_reader_defaults(self):
+        with mock.patch.dict(os.environ, {}, clear=True), \
+             mock.patch.object(response_cache.sys, 'argv', ['manage.py', 'test']):
+            self.assertEqual(response_cache.ttl_seconds(default=30), 0)
+
     def test_opt_in_default_is_limited_to_the_selected_reader(self):
         @response_cache.cached_learner_read('weekly', default_ttl=30)
         def weekly(req, kind, pk):
             self.calls += 1
             return JsonResponse({'n': self.calls})
 
-        with mock.patch.dict(os.environ):
+        with mock.patch.dict(os.environ), \
+             mock.patch.object(response_cache.sys, 'argv', ['manage.py', 'runserver']):
             os.environ.pop('LEARNER_RESPONSE_CACHE_SECONDS', None)
             first = weekly(request(), kind='commercial', pk=7)
             second = weekly(request(), kind='commercial', pk=7)

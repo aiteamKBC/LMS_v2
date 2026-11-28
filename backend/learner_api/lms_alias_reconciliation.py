@@ -595,6 +595,11 @@ def _identity_payload(alias):
 def _source_payload(candidate):
     return {
         'identity_alias_reconciliation': RUN_KIND,
+        'identity_lineage': {
+            'canonical_learner_id': candidate.get('learner_id'),
+            'account_enrolment_id': candidate.get('enrolment_id'),
+            'aptem_id': candidate.get('aptem_id'),
+        },
         'source_course_ref': str(candidate['source_course_ref']),
         'source_learner_ids': list(candidate['source_learner_ids']),
         'completion_signals': candidate['completion_signals'],
@@ -607,17 +612,17 @@ def _insert_activity_source(cursor, candidate, progress_id, canonical_key, run_i
         f"{candidate['learner_id']}|{candidate['source_activity_id']}|{progress_id}".encode()
     ).hexdigest()
     cursor.execute('''INSERT INTO "Learner".learner_activity_sources (
-        learner_id,enrolment_id,programme_id,aptem_id,source_system,source_activity_id,
+        learner_id,programme_id,source_system,source_activity_id,
         canonical_activity_key,activity_type,title,activity_status,completed,accepted,
         actual_seconds,actual_basis,source_payload,source_updated_at,sync_run_id,
         canonical_progress_id,source_fingerprint,curriculum_component_ref,
         source_course_ref,source_catalog_activity_id
-    ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true,false,NULL,%s,%s::jsonb,%s,%s,
+    ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,true,false,NULL,%s,%s::jsonb,%s,%s,
         %s,%s,%s,%s,%s)
     ON CONFLICT (learner_id,source_system,source_activity_id) WHERE deleted_at IS NULL
     DO NOTHING RETURNING id''', [
-        candidate['learner_id'], candidate.get('enrolment_id'), candidate.get('programme_id'),
-        candidate.get('aptem_id'), SOURCE_SYSTEM, candidate['source_activity_id'], canonical_key,
+        candidate['learner_id'], candidate.get('programme_id'), SOURCE_SYSTEM,
+        candidate['source_activity_id'], canonical_key,
         candidate['activity_type'], candidate.get('source_activity_title') or 'LMS activity',
         candidate['activity_status'], 'lms:completion-only-no-verified-duration',
         _json(payload), candidate.get('source_updated_at'), run_id, progress_id, fingerprint,
@@ -625,6 +630,106 @@ def _insert_activity_source(cursor, candidate, progress_id, canonical_key, run_i
         candidate['source_catalog_activity_id'],
     ])
     return cursor.fetchone() is not None
+
+
+def _insert_progress_entry(cursor, action, entry_order, run_id):
+    """Create one canonical progress row while retaining source lineage in JSON."""
+    payload = _source_payload(action)
+    cursor.execute('''INSERT INTO "Learner".learner_progress_entries (
+        id,learner_id,entry_order,kind,module_ref,module_title,component_ref,
+        component_title,component_type,quiz_ref,attempt,achieved_score,total_score,
+        passed,programme_id,source_system,source_activity_id,
+        canonical_activity_key,activity_status,accepted,actual_seconds,actual_basis,
+        reporting_month,source_payload,sync_run_id,curriculum_component_ref,
+                curriculum_component_fk
+    ) VALUES (nextval('"Learner".learner_progress_entries_id_seq'),
+        %s,%s,%s,%s,%s,%s,%s,%s,%s,
+        %s,%s,%s,%s,%s,%s,%s,%s,%s,
+        false,NULL,%s,'',%s::jsonb,%s,%s,
+        (SELECT id FROM curriculum.components WHERE id=nullif(%s::text,''))
+    ) RETURNING id''', [
+        action['learner_id'], entry_order, action['activity_type'],
+        action.get('curriculum_module_ref'), action.get('source_course_title') or '',
+        action['source_activity_id'], action.get('source_activity_title') or 'LMS activity',
+        action['activity_type'],
+        action['source_activity_id'].partition(':')[2] if action['candidate_kind'] == 'quiz' else None,
+        action.get('quiz_attempt_number'), action.get('quiz_score'),
+        action.get('quiz_maximum_score'), True if action['candidate_kind'] == 'quiz' else None,
+        action.get('programme_id'), SOURCE_SYSTEM, action['source_activity_id'],
+        action['canonical_activity_key'], action['activity_status'],
+        'lms:completion-only-no-verified-duration', _json(payload), run_id,
+        action.get('curriculum_component_ref'),
+        # The key only when the mapped lineage is a current component; an
+        # unmatched historical ref keeps its text and a NULL key.
+        action.get('curriculum_component_ref'),
+    ])
+    return int(cursor.fetchone()[0])
+
+
+def _lock_and_verify_identity_owners(cursor, identities):
+    """Lock and re-verify every canonical owner and alias before any apply write."""
+    expected = {
+        int(bundle['owner']['learner_id']): bundle
+        for bundle in identities['eligible'].values()
+    }
+    learner_ids = sorted(expected)
+    if not learner_ids:
+        return
+    owners = _rows(cursor, '''SELECT id AS learner_id,enrolment_id,programme_id,
+        aptem_id,email AS owner_email
+        FROM "Learner".learners WHERE id=ANY(%s)
+        ORDER BY id FOR KEY SHARE''', [learner_ids])
+    if {int(row['learner_id']) for row in owners} != set(learner_ids):
+        raise ValueError('Canonical learner ownership changed during apply; transaction rolled back.')
+    for row in owners:
+        original = expected[int(row['learner_id'])]['owner']
+        if (row.get('enrolment_id') != original.get('enrolment_id')
+                or row.get('programme_id') != original.get('programme_id')
+                or normalize_aptem(row.get('aptem_id')) != normalize_aptem(original.get('aptem_id'))
+                or normalize_email(row.get('owner_email')) != normalize_email(original.get('owner_email'))):
+            raise ValueError('Canonical learner ownership changed during apply; transaction rolled back.')
+
+    account_ids = sorted({
+        int(bundle['owner']['account_id']) for bundle in expected.values()
+        if bundle['owner'].get('account_id') is not None
+    })
+    accounts = _rows(cursor, '''SELECT id,"Email" AS account_email,aptem_id AS account_aptem_id
+        FROM enrolment."Created_users" WHERE id=ANY(%s)
+        ORDER BY id FOR KEY SHARE''', [account_ids]) if account_ids else []
+    accounts_by_id = {int(row['id']): row for row in accounts}
+    if set(accounts_by_id) != set(account_ids):
+        raise ValueError('Canonical enrolment ownership changed during apply; transaction rolled back.')
+    for bundle in expected.values():
+        original = bundle['owner']
+        if original.get('account_id') is None:
+            continue
+        account = accounts_by_id[int(original['account_id'])]
+        if (normalize_email(account.get('account_email')) != normalize_email(original.get('account_email'))
+                or normalize_aptem(account.get('account_aptem_id'))
+                != normalize_aptem(original.get('account_aptem_id'))):
+            raise ValueError('Canonical enrolment ownership changed during apply; transaction rolled back.')
+
+    aptem_ids = sorted(int(value) for value in identities['eligible'])
+    aliases = _rows(cursor, '''SELECT aptem_id,canonical_lms_id,lms_learner_id,
+        lms_email,learner_profile_id
+        FROM "Last_audit".learner_lms_aliases
+        WHERE learner_profile_id=ANY(%s) AND aptem_id=ANY(%s)
+        ORDER BY learner_profile_id,aptem_id,lms_learner_id FOR SHARE''',
+        [learner_ids, aptem_ids])
+
+    def key(row):
+        return (
+            int(row['aptem_id']), str(row['canonical_lms_id']), str(row['lms_learner_id']),
+            normalize_email(row.get('lms_email')), int(row['learner_profile_id']),
+        )
+
+    expected_aliases = {
+        key(alias)
+        for bundle in identities['eligible'].values()
+        for alias in bundle['aliases']
+    }
+    if {key(alias) for alias in aliases} != expected_aliases:
+        raise ValueError('Source alias ownership changed during apply; transaction rolled back.')
 
 
 def apply(cursor, expected_branch_id):
@@ -645,6 +750,7 @@ def apply(cursor, expected_branch_id):
     for bundle in identities['eligible'].values():
         cursor.execute('SELECT pg_advisory_xact_lock(%s,%s)',
                        [LOCK_NAMESPACE, int(bundle['owner']['learner_id'])])
+    _lock_and_verify_identity_owners(cursor, identities)
 
     # Memberships are supplied by the canonical import. Reconciliation must
     # never reconstruct deleted memberships or grant access from activity history.
@@ -665,38 +771,12 @@ def apply(cursor, expected_branch_id):
                     WHERE learner_id=%s''', [learner_id])
                 next_orders[learner_id] = int(cursor.fetchone()[0])
             next_orders[learner_id] += 1
-            payload = _source_payload(action)
             # Raw INSERT below: retire this learner's cached KSB progress.
             from .progress_cache import bump_learners
             bump_learners([learner_id])
-            cursor.execute('''INSERT INTO "Learner".learner_progress_entries (
-                id,learner_id,entry_order,kind,module_ref,module_title,component_ref,
-                component_title,component_type,quiz_ref,attempt,achieved_score,total_score,
-                passed,enrolment_id,programme_id,aptem_id,source_system,source_activity_id,
-                canonical_activity_key,activity_status,accepted,actual_seconds,actual_basis,
-                reporting_month,source_payload,sync_run_id,curriculum_component_ref,
-                curriculum_component_fk
-            ) VALUES (nextval('"Learner".learner_progress_entries_id_seq'),
-                %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
-                false,NULL,%s,'',%s::jsonb,%s,%s,
-                (SELECT id FROM curriculum.components WHERE id=nullif(%s::text,''))
-            ) RETURNING id''', [
-                learner_id, next_orders[learner_id], action['activity_type'],
-                action.get('curriculum_module_ref'), action.get('source_course_title') or '',
-                action['source_activity_id'], action.get('source_activity_title') or 'LMS activity',
-                action['activity_type'],
-                action['source_activity_id'].partition(':')[2] if action['candidate_kind'] == 'quiz' else None,
-                action.get('quiz_attempt_number'), action.get('quiz_score'),
-                action.get('quiz_maximum_score'), True if action['candidate_kind'] == 'quiz' else None,
-                action.get('enrolment_id'), action.get('programme_id'), action.get('aptem_id'),
-                SOURCE_SYSTEM, action['source_activity_id'], canonical_key,
-                action['activity_status'], 'lms:completion-only-no-verified-duration',
-                _json(payload), run_id, action.get('curriculum_component_ref'),
-                # The key only when the mapped lineage is a current component;
-                # an unmatched historical ref keeps its text and a NULL key.
-                action.get('curriculum_component_ref'),
-            ])
-            progress_id = int(cursor.fetchone()[0])
+            progress_id = _insert_progress_entry(
+                cursor, action, next_orders[learner_id], run_id,
+            )
             progress_created += 1
         elif action.get('progress') and action['progress'].get('canonical_activity_key'):
             canonical_key = str(action['progress']['canonical_activity_key'])

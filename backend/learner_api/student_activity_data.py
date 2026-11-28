@@ -103,9 +103,7 @@ CURRICULUM_SCHEDULE_SQL = '''
     LEFT JOIN curriculum.modules m ON m.source_type='mba-legacy' AND m.source_id=e.course_id::text
     LEFT JOIN curriculum.components c ON c.id=material->>'component_id'
         AND c.module_catalogue_id=m.module_catalogue_id
-        AND c.deleted_at IS NULL AND NOT coalesce(c.is_programme_deleted,false)
     LEFT JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=m.module_catalogue_id
-        AND w.deleted_at IS NULL AND NOT coalesce(w.is_programme_deleted,false)
 '''
 
 

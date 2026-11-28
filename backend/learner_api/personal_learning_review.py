@@ -5,6 +5,7 @@ from datetime import datetime
 from django.db import connections
 from django.utils import timezone
 
+from curriculum_api.archive_state import live_sql
 from . import personal_learning_store as store
 from coach_api.feedback_format import feedback_plain_text, sanitize_feedback
 
@@ -21,11 +22,10 @@ def coach_candidates():
             if normal(row.status) not in {'archived', 'inactive', 'disabled'} and 'coach' in accesses_for_staff(row)]
 
 
-def resolve_coach(group, candidates):
-    # Curriculum assigns a coach to the module's group. Ambiguous names must
-    # never give two staff accounts access to the same personal coursework.
-    email = normal(group.get('coach_email'))
-    name = normal(group.get('coach_name'))
+def resolve_coach(assignment, candidates):
+    """Resolve one normalized curriculum coach to exactly one active staff row."""
+    email = normal(assignment.get('coach_email'))
+    name = normal(assignment.get('coach_name'))
     if not email and name in {'', 'unassigned', 'emptystring'}:
         return None
     matches = [row for row in candidates if (normal(row['email']) == email if email else
@@ -33,13 +33,52 @@ def resolve_coach(group, candidates):
     return matches[0] if len(matches) == 1 else None
 
 
+def resolve_coaches(assignments, candidates):
+    """Resolve all assignments without granting access through a first-row rule."""
+    resolved = []
+    seen = set()
+    for assignment in assignments:
+        coach = resolve_coach(assignment, candidates)
+        if coach and coach['id'] not in seen:
+            seen.add(coach['id'])
+            resolved.append(coach)
+    return resolved
+
+
+def _coach_assignments(cur, group_ids):
+    if not group_ids:
+        return {}
+    cur.execute(f'''SELECT link.group_id,coach.name AS coach_name,coach.email AS coach_email
+        FROM curriculum.group_coaches link
+        JOIN curriculum.coaches coach ON coach.id=link.coach_id AND {live_sql('coach')}
+        WHERE link.group_id=ANY(%s)
+        ORDER BY link.group_id,lower(coach.name),lower(coach.email),coach.id''',
+        [sorted(set(group_ids))])
+    assignments = {}
+    for group_id, name, email in cur.fetchall():
+        assignments.setdefault(str(group_id), []).append({
+            'coach_name': name or '', 'coach_email': email or '',
+        })
+    return assignments
+
+
 def module_coach(module_id):
     with connections['enrolment'].cursor() as cur:
-        cur.execute('''SELECT row_to_json(g) FROM curriculum.modules m
-            JOIN curriculum.groups g ON g.group_id=m.group_id AND g.deleted_at IS NULL
-            WHERE m.module_catalogue_id=%s AND m.deleted_at IS NULL''', [module_id])
+        cur.execute(f'''SELECT m.group_id FROM curriculum.modules m
+            JOIN curriculum.groups g ON g.group_id=m.group_id AND {live_sql('g')}
+            WHERE m.module_catalogue_id=%s AND {live_sql('m')}''', [module_id])
         row = cur.fetchone()
-    return resolve_coach(store.json_value(row[0], dict), coach_candidates()) if row else None
+        assignments = _coach_assignments(cur, [row[0]]) if row and row[0] else {}
+    coaches = resolve_coaches(assignments.get(str(row[0]), []) if row else [], coach_candidates())
+    if not coaches:
+        return None
+    if len(coaches) == 1:
+        return coaches[0]
+    return {
+        'id': None, 'uuid': '',
+        'name': ', '.join(coach['name'] for coach in coaches),
+        'email': '', 'assigned': coaches,
+    }
 
 
 def review_courses(request, submission_id=None):
@@ -49,17 +88,19 @@ def review_courses(request, submission_id=None):
         clause = " AND EXISTS (SELECT 1 FROM jsonb_each(e.submissions) s WHERE s.value->>'id'=%s)"
         params.append(str(submission_id))
     with connections['enrolment'].cursor() as cur:
-        cur.execute('''SELECT e.account_id,e.module_id,e.submissions,a."Display_name",a."Email",row_to_json(g)
+        cur.execute(f'''SELECT e.account_id,e.module_id,e.submissions,a."Display_name",a."Email",m.group_id
             FROM "Learner".personal_course_enrolments e
             JOIN login."Login_accounts" a ON a.id=e.account_id
-            JOIN curriculum.modules m ON m.module_catalogue_id=e.module_id AND m.deleted_at IS NULL
-            JOIN curriculum.groups g ON g.group_id=m.group_id AND g.deleted_at IS NULL
-            WHERE e.submissions<>'{}'::jsonb''' + clause, params)
+            JOIN curriculum.modules m ON m.module_catalogue_id=e.module_id AND {live_sql('m')}
+            JOIN curriculum.groups g ON g.group_id=m.group_id AND {live_sql('g')}
+            WHERE e.submissions<>'{{}}'::jsonb''' + clause, params)
         rows = cur.fetchall()
+        assignments = _coach_assignments(cur, [row[5] for row in rows if row[5]])
     candidates = coach_candidates()
-    for owner, module_id, submissions, name, email, group in rows:
-        coach = resolve_coach(store.json_value(group, dict), candidates)
-        if not coach or coach['id'] != request.coach_staff.id:
+    for owner, module_id, submissions, name, email, group_id in rows:
+        coaches = resolve_coaches(assignments.get(str(group_id), []), candidates)
+        coach = next((item for item in coaches if item['id'] == request.coach_staff.id), None)
+        if not coach:
             continue
         # Covers both an administrator viewing their own coach and accounts
         # linked to the same person under another login.

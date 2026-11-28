@@ -2,7 +2,7 @@ import { traceWeeklyLearning } from '@/api/weeklyLearningDiagnostics';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LearnerKind } from '@/api/learnerDetail';
 import { subscribeLearnerReadInvalidation } from '@/api/learnerRead';
-import { fetchWeeklyLearning, peekWeeklyLearning, primeWeeklyLearningWeek, fetchWeeklyLearningWeek, peekWeeklyLearningWeek, prefetchWeeklyLearningWeek, type WeeklyLearningDetail, type WeeklyLearningWeek } from '@/api/weeklyLearning';
+import { fetchWeeklyLearning, peekWeeklyLearning, primeWeeklyLearningWeek, fetchWeeklyLearningWeek, peekWeeklyLearningWeek, type WeeklyLearningDetail, type WeeklyLearningWeek } from '@/api/weeklyLearning';
 
 /** How long a revisit may show the previous plan while it revalidates. */
 const SHOW_WHILE_REFRESHING_MS = 5 * 60_000;
@@ -97,7 +97,7 @@ export function useWeeklyLearning(kind: LearnerKind | null, learnerId: string | 
 }
 
 /** Identity-keyed state prevents a slow response replacing a newer selection. */
-export function useWeeklyLearningWeek(kind: LearnerKind, learnerId: string, moduleId: string | null, weekId: string | null, enabled: boolean, revision: unknown, adjacentWeekId?: string | null, active = true) {
+export function useWeeklyLearningWeek(kind: LearnerKind, learnerId: string, moduleId: string | null, weekId: string | null, enabled: boolean, revision: unknown, active = true) {
   const identity = enabled && moduleId && weekId ? JSON.stringify([kind, learnerId, moduleId, weekId]) : null;
   const [state, setState] = useState<{ identity: string; data: WeeklyLearningWeek | null; error: string | null } | null>(null);
   const [retry, setRetry] = useState(0);
@@ -124,15 +124,5 @@ export function useWeeklyLearningWeek(kind: LearnerKind, learnerId: string, modu
   const retained = enabled && moduleId && weekId ? peekWeeklyLearningWeek(kind, learnerId, moduleId, weekId, Number.POSITIVE_INFINITY) : undefined;
   const current = state?.identity === identity ? state : null;
   const visible = cached ?? (current?.data === retained ? current?.data : null) ?? null;
-  useEffect(() => {
-    // Only one neighbour, after the selected request has settled. Navigation
-    // changes cancel the delay; prefetch uses the existing deduplicated cache.
-    if (!active || !enabled || !visible || !moduleId || !adjacentWeekId || adjacentWeekId === weekId
-      || peekWeeklyLearningWeek(kind, learnerId, moduleId, adjacentWeekId)) return;
-    const timer = window.setTimeout(() => {
-      void prefetchWeeklyLearningWeek(kind, learnerId, moduleId, adjacentWeekId);
-    }, 750);
-    return () => window.clearTimeout(timer);
-  }, [enabled, visible, kind, learnerId, moduleId, weekId, adjacentWeekId, active]);
   return { data: visible, loading: !!identity && !visible && !current?.error, error: current?.error ?? null, refresh };
 }

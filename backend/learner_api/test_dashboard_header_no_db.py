@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from django.db import DatabaseError
-from django.test import SimpleTestCase, RequestFactory
+from django.test import SimpleTestCase, RequestFactory, override_settings
 
 from . import dashboard_header as header
 
@@ -132,22 +132,26 @@ class DashboardHeaderTests(SimpleTestCase):
         source = SimpleNamespace(pk=7, email=' Learner@Example.test ', aptem_id='0009')
         profile = SimpleNamespace(id=17, email='learner@example.test', aptem_id=9, enrolment_id=7)
         with patch.object(header, 'LearnerProfile') as model, \
-             patch.object(header, 'install_canonical_training_plan') as install:
-            queryset = model.objects.filter.return_value.only.return_value.prefetch_related.return_value
+             patch.object(header, 'install_canonical_training_plan_module_ids') as install:
+            queryset = model.objects.filter.return_value.only.return_value
             queryset.__getitem__.return_value = [profile]
             actual, owner = header.header_profile(source, 7)
         self.assertIs(actual, profile)
         self.assertEqual(owner['id'], 17)
-        install.assert_called_once_with(source, profile)
+        self.assertEqual(owner['enrolment_id'], 7)
+        install.assert_called_once_with(source, owner)
         model.objects.filter.assert_called_once_with(enrolment_id=7)
 
     def test_missing_duplicate_or_conflicting_profiles_fail_closed(self):
         source = SimpleNamespace(pk=7, email='learner@example.test', aptem_id='9')
-        profile = SimpleNamespace(id=17, email='learner@example.test', aptem_id=9)
+        profile = SimpleNamespace(id=17, email='learner@example.test', aptem_id=9, enrolment_id=7)
         for profiles in ([], [profile, profile], [SimpleNamespace(id=18, email='other@example.test', aptem_id=9)],
                          [SimpleNamespace(id=18, email=source.email, aptem_id=10)]):
+            for candidate in profiles:
+                if not hasattr(candidate, 'enrolment_id'):
+                    candidate.enrolment_id = 7
             with self.subTest(profiles=profiles), patch.object(header, 'LearnerProfile') as model:
-                queryset = model.objects.filter.return_value.only.return_value.prefetch_related.return_value
+                queryset = model.objects.filter.return_value.only.return_value
                 queryset.__getitem__.return_value = profiles
                 with self.assertRaises(header.ServiceError):
                     header.header_profile(source, 7)
@@ -298,6 +302,54 @@ class DashboardHeaderTests(SimpleTestCase):
 
 
 class MinimalHeaderTests(SimpleTestCase):
+    @override_settings(LEARNER_RESPONSE_CACHE_SECONDS=0)
+    def test_minimal_entrypoint_passes_the_verified_enrolment_to_the_compact_reader(self):
+        identities = [('commercial', 285, 407), ('apprenticeship', 676, 975)]
+        for kind, enrolment_id, profile_id in identities:
+            with self.subTest(kind=kind):
+                source = SimpleNamespace(pk=enrolment_id, email='learner@example.test', aptem_id='0009',
+                                         programme='', cohort='', group='')
+                profile = SimpleNamespace(id=profile_id, pk=profile_id, enrolment_id=enrolment_id,
+                                          email='learner@example.test', aptem_id=9)
+                model = MagicMock()
+                model.DoesNotExist = type('Missing', (Exception,), {})
+                cursor = MagicMock()
+                cursor.fetchall.return_value = [('MOD-1',)]
+                connection = MagicMock()
+                connection.cursor.return_value.__enter__.return_value = cursor
+
+                def modules(actual_source, owner):
+                    self.assertIs(actual_source, source)
+                    self.assertEqual(owner['id'], profile_id)
+                    self.assertEqual(owner['enrolment_id'], enrolment_id)
+                    return [], []
+
+                account = SimpleNamespace(role='learner', subject_id=enrolment_id)
+                request = RequestFactory().get(
+                    f'/learner_api/dashboard/{kind}/{enrolment_id}/header/minimal/'
+                )
+                request.login_account = account
+                with patch('login.permissions.authenticate_request', return_value=account), \
+                     patch.dict(header.SOURCE_MODELS, {kind: model}), \
+                     patch.object(header, 'read_header_source', return_value=source), \
+                     patch.object(header, 'header_identity', return_value={'programmeStatus': 'Active'}), \
+                     patch.object(header, 'LearnerProfile') as profiles, \
+                     patch.object(header, 'connections', {'enrolment': connection}), \
+                     patch('learner_api.learning_plan.connections', {'enrolment': connection}), \
+                     patch.object(header, 'dashboard_modules', side_effect=modules), \
+                     patch.object(header, 'current_coach', return_value={
+                         'coach_name': '', 'coach_email': ''}), \
+                     patch.object(header, 'plan_reviews', return_value=[]), \
+                     patch.object(header, 'upcoming_assignment_deadlines', return_value=[]):
+                    profiles.objects.filter.return_value.only.return_value.__getitem__.return_value = [profile]
+                    response = header.dashboard_header(
+                        request, kind=kind, pk=enrolment_id, minimal=True
+                    )
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(source._canonical_training_plan, [{'moduleId': 'MOD-1'}])
+                self.assertEqual(cursor.execute.call_args.args[1], [profile_id])
+
     def test_single_projection_preserves_actions_and_coach_without_candidates_dates(self):
         now = datetime(2026, 10, 15, 9, tzinfo=timezone.utc)
         source = SimpleNamespace(programme='P', cohort='C', group='G')

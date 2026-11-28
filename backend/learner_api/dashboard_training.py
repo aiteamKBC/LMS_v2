@@ -5,6 +5,7 @@ lineage and retained quiz credit cannot be replaced by a raw COUNT(progress).
 Only the selected module receives description, outcomes, staff and sessions.
 """
 from collections import Counter, defaultdict
+from copy import deepcopy
 from datetime import date, timedelta
 from math import floor
 
@@ -50,19 +51,25 @@ def learning_facts(source, owner, profile, records, ids, *, selected=False, subj
 
     assigned = [{'moduleId': mid} for mid in ids]
     context = getattr(source, '_training_identity_native', None)
-    if selected and context is None:
-        all_ids = getattr(source, '_training_module_ids', ids)
-        context = build_learning_content_summary(source, source.pk, learning_summary=True,
-            assigned_modules=[{'moduleId': mid} for mid in all_ids], strict=True, identities_only=True)
-        source._training_identity_native = context
-    progress = {'progress': (context.get('quizAttempts', []), context.get('videoProgress', []), context.get('componentProgress', []))} if selected else {}
-    native = build_learning_content_summary(source, source.pk, learning_summary=True,
-                                  assigned_modules=assigned, strict=True,
-                                  identities_only=not selected, **progress,
-                                  **({'compact_content': True} if selected else {}))
-    if not selected:
-        source._training_identity_native = native
+    if selected and context is not None:
+        # The timeline's compact read is already learner-scoped and includes
+        # the KSB/progress facts used by its selected card.  Rebuilding it here
+        # repeated the component, quiz, progress and retained-quiz graph.
+        native = deepcopy(context)
     else:
+        if selected:
+            all_ids = getattr(source, '_training_module_ids', ids)
+            context = build_learning_content_summary(source, source.pk, learning_summary=True,
+                assigned_modules=[{'moduleId': mid} for mid in all_ids], strict=True, identities_only=True)
+            source._training_identity_native = context
+        progress = {'progress': (context.get('quizAttempts', []), context.get('videoProgress', []), context.get('componentProgress', []))} if selected else {}
+        native = build_learning_content_summary(source, source.pk, learning_summary=True,
+                                      assigned_modules=assigned, strict=True,
+                                      identities_only=False, compact_content=True,
+                                      **progress)
+    if not selected:
+        source._training_identity_native = deepcopy(native)
+    elif context is not native and context is not None:
         # Reconcile retained quizzes against the WHOLE assignment identity set.
         # Local uniqueness could otherwise credit an ambiguous historical quiz.
         rich = {c.get('componentId'): c for c in native.get('components', []) if c.get('componentId')}
@@ -71,10 +78,22 @@ def learning_facts(source, owner, profile, records, ids, *, selected=False, subj
         native['modules'] = context.get('modules', [])
     scope = ({'course_ids': [subject_id[7:]], 'module_ids': []} if subject_id and subject_id.startswith('legacy:')
              else {'module_ids': ids}) if selected else {}
-    activity = canonical.source_subjects(source.pk, summarize_activities,
-        owner=owner, records=records, include_totals=False, **scope) \
-        if student_activity_available(source.aptem_id) else None
-    if selected and activity is not None:
+    activity = getattr(source, '_training_activity_facts', None)
+    reused_activity = activity is not None
+    if activity is None and student_activity_available(source.aptem_id):
+        activity = canonical.source_subjects(
+            source.pk, summarize_activities,
+            owner=owner, records=records, include_totals=False, **scope,
+        )
+        # The timeline's complete learner-scoped catalogue is also the
+        # deduplication context required by a selected module. Reusing it keeps
+        # historical/source subjects visible without repeating every source
+        # membership and attempt query for the detail card.
+        if not selected:
+            source._training_activity_facts = deepcopy(activity)
+    elif activity is not None:
+        activity = deepcopy(activity)
+    if selected and activity is not None and not reused_activity:
         # Suppress native duplicates for other imported courses using membership
         # identities only. Their catalogue/activity rows remain unqueried.
         memberships = canonical.query('''SELECT DISTINCT c.source_course_ref,c.source_course_title,c.curriculum_module_ref
@@ -95,7 +114,9 @@ def learning_facts(source, owner, profile, records, ids, *, selected=False, subj
         # These facts are reused when the initial timeline also selects a module.
         # Keep scope exact: a different module population must be read independently.
         cached_dates = getattr(source, '_training_activity_dates', None)
-        if cached_dates is not None and cached_dates[0] == frozenset(ids):
+        if cached_dates is not None and (
+                cached_dates[0] == frozenset(ids)
+                or selected and frozenset(ids).issubset(cached_dates[0])):
             dates = cached_dates[1]
         else:
             dates = read_builder_activity_dates(cur, ids)
@@ -185,6 +206,36 @@ def module_rows(cur, ids, *, rich_id=None, identity_metadata=None):
     return modules
 
 
+def selected_module_metadata(cur, module, module_id):
+    """Enrich an already scheduled module without planning it a second time.
+
+    The timeline has already resolved placement, holidays and every delivery
+    slot.  A focused detail needs only the body and authored learning outcomes;
+    rebuilding the same calendar here used to repeat the cohort/holiday reads
+    and the full scheduling calculation.
+    """
+    detail = deepcopy(module or {})
+    cur.execute('''SELECT description FROM curriculum.modules
+        WHERE module_catalogue_id=%s''', [module_id])
+    row = cur.fetchone()
+    detail['description'] = row[0] if row and row[0] else ''
+    cur.execute(f'''SELECT id,learning_outcomes FROM curriculum.weeks
+        WHERE module_catalogue_id=%s AND {visible_week_sql('weeks')}
+        ORDER BY display_order,week_number,id''', [module_id])
+    outcomes_by_week = {}
+    outcomes = []
+    for week_id, values in cur.fetchall():
+        cleaned = [schedule.clean_text(value) for value in schedule.as_list(values)
+                   if isinstance(value, str) and schedule.clean_text(value)]
+        outcomes_by_week[str(week_id)] = cleaned
+        outcomes.extend(cleaned)
+    detail['learning_outcomes'] = list(dict.fromkeys(outcomes))
+    for slot in detail.get('curriculumSlots') or []:
+        if slot.get('weekId') is not None:
+            slot['learningOutcomes'] = outcomes_by_week.get(str(slot['weekId']), [])
+    return detail
+
+
 def display_modules(subjects, modules, links, bounds):
     """The Training timeline's buildPlanModules identity/date/count rules."""
     result = []
@@ -227,6 +278,10 @@ def timeline_module(module):
 
 
 def selected_detail(source, owner, profile, records, selected, modules, links, *, facts=None, metadata=None):
+    if metadata is None:
+        cached_metadata = getattr(source, '_training_selected_metadata', None)
+        if cached_metadata and cached_metadata[0] == selected.get('moduleId'):
+            metadata = cached_metadata[1]
     mid = selected['moduleId']
     ids = [mid] if mid else []
     subjects, native = facts if facts is not None else learning_facts(source, owner, profile, records, ids, selected=True, subject_id=selected['id'])
@@ -291,11 +346,15 @@ def read_module_request(request, kind, pk, module_id):
                 source = model.all_learners.only(*schedule.TRAINING_PLAN_SOURCE_FIELDS).get(pk=pk)
             owner = canonical.require_profile(source.pk)
             source._canonical_profile = owner
-            profile = learner_profile_for_source(source, source.pk, heal=False,
-                                                 fields=schedule.TRAINING_PLAN_PROFILE_FIELDS)
+            profile = learner_profile_for_source(
+                source, source.pk, heal=False,
+                fields=schedule.TRAINING_PLAN_PROFILE_FIELDS,
+                related=('programme_record', 'cohort_record', 'group_record'),
+            )
             if profile is None or profile.pk != owner['id'] or profile.enrolment_id != source.pk:
                 raise ServiceError('The consolidated learner identity needs review.', 'identity_review_required', 409)
             source._case_file_profile = profile
+            source.__dict__['_educational_placement'] = profile
             from .learning_plan import install_canonical_training_plan_modules
             install_canonical_training_plan_modules(source, profile)
             from .dashboard_tabs import install_request_caches
@@ -350,11 +409,20 @@ def read_training(source, kind, owner, profile, request, module_id=None):
     selected = next((m for m in displayed if m['id'] == requested), None) or next((m for m in displayed if m['start'] and m['start'][:7] <= month <= m['end'][:7]), None)
     coach = schedule.current_coach(source, profile, None)
     coach_name = coach['coach_name']
+    selected_metadata = None
+    if selected and selected.get('moduleId') in modules:
+        with connections['enrolment'].cursor() as cur:
+            selected_metadata = selected_module_metadata(
+                cur, modules[selected['moduleId']], selected['moduleId'],
+            )
+        source._training_selected_metadata = (selected['moduleId'], selected_metadata)
     return {'timeline': {'start': minimum[:7], 'end': maximum[:7], 'programmeStartDate': minimum,
         'monthKeys': list(targets), 'modules': [timeline_module(m) for m in displayed],
         'reviews': reviews, 'coachName': coach_name},
         'selectedModuleId': selected['id'] if selected else None,
-        'selectedModule': selected_detail(source, owner, profile, records, selected, modules, links) if selected else None}
+        'selectedModule': selected_detail(
+            source, owner, profile, records, selected, modules, links,
+        ) if selected else None}
 
 
 def read_selected(source, owner, profile, records, ids, links, subject_id, cur):

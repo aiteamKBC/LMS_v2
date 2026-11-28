@@ -1,4 +1,4 @@
-"""Programme-wide shift options and writes, with legacy curriculum links.
+"""Programme-wide shift options and writes with normalized curriculum links.
 
 All database and delivery side effects are mocked. Cross-cohort shifts are
 allowed within a programme; explicit programme boundaries remain enforced.
@@ -20,22 +20,24 @@ GROUPS = [
         "group_name": "G1 T",
         "cohort_id": "COH-1",
         "cohort_name": "25/8/26",
-        "module_ids": ["MOD-LISTED"],
+        "programme_id": "PROG-1",
+        "programme_name": "Test 25/8",
     },
     {
         "group_id": "G-2",
         "group_name": "G2 T",
         "cohort_id": "COH-1",
         "cohort_name": "25/8/26",
-        # Text rather than jsonb: older rows are written that way.
-        "module_ids": json.dumps(["MOD-TEXT-LISTED"]),
+        "programme_id": "PROG-1",
+        "programme_name": "Test 25/8",
     },
     {
         "group_id": "G-9",
         "group_name": "Other",
         "cohort_id": "COH-OTHER",
         "cohort_name": "Feb 2026",
-        "module_ids": [],
+        "programme_id": "PROG-1",
+        "programme_name": "Test 25/8",
     },
 ]
 
@@ -47,6 +49,7 @@ MODULES = {
         "group_name": "G1 T",
         "programme_name": "Test 25/8",
         "programme_id": "PROG-1",
+        "status": "active",
         "total_otjh": 7,
         "start_date": date(2025, 10, 1),
         "end_date": date(2026, 2, 4),
@@ -60,6 +63,8 @@ MODULES = {
         "title": "Group only",
         "group_name": "G2 T",
         "programme_name": "",
+        "programme_id": "",
+        "status": "active",
         "total_otjh": 3,
         "start_date": None,
         "end_date": None,
@@ -67,18 +72,20 @@ MODULES = {
         "cohort_name": None,
         "group_id": "G-2",
     },
-    # Names neither; only a group's module_ids ties it to anything.
+    # Names its normalized group; programme/cohort are resolved through it.
     "MOD-LISTED": {
         "module_catalogue_id": "MOD-LISTED",
         "title": "Listed by a group",
-        "group_name": None,
+        "group_name": "G1 T",
         "programme_name": "",
+        "programme_id": "",
+        "status": "active",
         "total_otjh": 5,
         "start_date": None,
         "end_date": None,
         "cohort_id": None,
         "cohort_name": None,
-        "group_id": None,
+        "group_id": "G-1",
     },
     # Unlinked entirely — the bulk-imported case.
     "MOD-LOOSE": {
@@ -86,6 +93,8 @@ MODULES = {
         "title": "Nathan - Customer Journey Optimisation",
         "group_name": None,
         "programme_name": "",
+        "programme_id": "",
+        "status": "active",
         "total_otjh": 7,
         "start_date": None,
         "end_date": None,
@@ -113,15 +122,15 @@ MODULES.update({
     },
     "MOD-PROGRAMME-ONLY": {
         **MODULES["MOD-LOOSE"], "module_catalogue_id": "MOD-PROGRAMME-ONLY",
-        "title": "Programme only", "programme_name": "Test 25/8",
+        "title": "Programme only", "programme_id": "PROG-1", "programme_name": "Test 25/8",
     },
     "MOD-DELETED-PROGRAMME": {
         **MODULES["MOD-1"], "module_catalogue_id": "MOD-DELETED-PROGRAMME",
-        "title": "Deleted programme copy", "is_programme_deleted": True,
+        "title": "Archived programme copy", "status": "archived",
     },
     "MOD-SOFT-DELETED": {
         **MODULES["MOD-1"], "module_catalogue_id": "MOD-SOFT-DELETED",
-        "title": "Soft-deleted copy", "deleted_at": "2026-10-01T00:00:00Z",
+        "title": "Inactive copy", "status": "inactive",
     },
 })
 
@@ -131,31 +140,29 @@ def _fake_rows(sql, params):
     if "FROM curriculum.weeks w" in sql:
         # These fixtures carry no weeks: nothing here maps progress.
         return []
-    if "FROM curriculum.cohorts" in sql:
-        return [dict(c) for c in COHORTS]
-    if "FROM curriculum.groups" in sql:
-        return [dict(g) for g in GROUPS]
     if "WHERE m.module_catalogue_id = %s" in sql:
         row = MODULES.get(params[0])
         return [dict(row)] if row else []
-    # Match the candidate SQL; production code then verifies programme identity.
-    programme_id, programme_name, cohort_ids, group_ids, listed_ids = params
-    rows = [
-        dict(m)
-        for m in MODULES.values()
-        if (programme_id and m.get("programme_id") == programme_id)
-        or (programme_name and m.get("programme_name") == programme_name)
-        or m["cohort_id"] in cohort_ids
-        or (m["group_id"] and m["group_id"] in group_ids)
-        or m["module_catalogue_id"] in listed_ids
-    ]
-    # Mirror the visibility predicates present in the candidate SQL. Keeping
-    # this conditional makes the regression fail if either clause is removed.
-    if "deleted_at IS NULL" in sql:
-        rows = [row for row in rows if not row.get("deleted_at")]
-    if "COALESCE(is_programme_deleted, FALSE) = FALSE" in sql:
-        rows = [row for row in rows if not row.get("is_programme_deleted")]
-    return rows
+    if "FROM curriculum.modules m" in sql:
+        # Match the canonical candidate SQL; production code then verifies the
+        # normalized programme identity a second time.
+        programme_id, cohort_ids, group_ids = params
+        rows = [
+            dict(m)
+            for m in MODULES.values()
+            if m.get("programme_id") == programme_id
+            or (not m.get("programme_id") and (
+                m.get("cohort_id") in cohort_ids or m.get("group_id") in group_ids
+            ))
+        ]
+        if 'm."status" not in' in sql:
+            rows = [row for row in rows if row.get("status") not in {"inactive", "archived"}]
+        return rows
+    if "FROM curriculum.cohorts c" in sql:
+        return [dict(c) for c in COHORTS]
+    if "FROM curriculum.groups g" in sql:
+        return [dict(g) for g in GROUPS]
+    raise AssertionError(f"Unexpected current-schema query: {sql}")
 
 
 class ModuleShiftOptionTests(SimpleTestCase):
@@ -192,7 +199,7 @@ class ModuleShiftOptionTests(SimpleTestCase):
         self.assertEqual(body["cohort"]["id"], "COH-1")
         self.assertIn("MOD-1", [m["moduleId"] for m in body["modules"]])
 
-    def test_a_module_named_only_by_a_groups_module_ids_still_resolves(self):
+    def test_a_module_linked_only_by_its_normalized_group_still_resolves(self):
         _response, body = self._call("MOD-LISTED")
 
         self.assertEqual(body["cohort"]["id"], "COH-1")
@@ -218,8 +225,8 @@ class ModuleShiftOptionTests(SimpleTestCase):
         self.assertEqual(body["programme"]["id"], "PROG-1")
         self.assertIn("MOD-OTHER-COHORT", [m["moduleId"] for m in body["modules"]])
 
-    def test_legacy_text_module_lists_work_across_cohorts(self):
-        with patch.dict(GROUPS[2], {"module_ids": json.dumps(["MOD-LOOSE"])}):
+    def test_normalized_group_link_resolves_across_cohorts(self):
+        with patch.dict(MODULES["MOD-LOOSE"], {"group_id": "G-9", "group_name": "Other"}):
             response, body = self._call("MOD-LOOSE")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(body["programme"]["id"], "PROG-1")

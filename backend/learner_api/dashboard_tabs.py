@@ -15,6 +15,8 @@ from .journal_sources import learner_journal_view
 from .projection_performance import measure_projection
 from .monthly_log_sources import number
 from .hour_review_status import review_hour_totals
+from .weekly_read_cache import weekly_read_scope
+from old_otjh.repository import request_read_scope
 
 log = logging.getLogger(__name__)
 
@@ -193,6 +195,8 @@ def install_request_caches(source):
     source._training_activity_dates = None
 
 
+@weekly_read_scope()
+@request_read_scope()
 def read_tab(source, kind, tab, request, *, canonical_contract=False):
     from .identity import learner_profile_for_source
 
@@ -202,10 +206,18 @@ def read_tab(source, kind, tab, request, *, canonical_contract=False):
     if tab in ('monthly', 'training', 'overview'):
         from .training_plan_dashboard import TRAINING_PLAN_PROFILE_FIELDS
         profile_options['fields'] = TRAINING_PLAN_PROFILE_FIELDS
-    profile = learner_profile_for_source(source, source.pk, heal=False, **profile_options)
+    profile = learner_profile_for_source(
+        source, source.pk, heal=False,
+        related=('programme_record', 'cohort_record', 'group_record'),
+        **profile_options,
+    )
     if profile is None or profile.pk != owner['id'] or profile.enrolment_id != source.pk:
         raise ServiceError('The consolidated learner identity needs review.', 'identity_review_required', 409)
     source._case_file_profile = profile
+    # Enrolment display properties must reuse the canonical profile resolved
+    # above.  Letting them resolve placement independently costs another
+    # profile lookup plus one query for each normalized relationship.
+    source.__dict__['_educational_placement'] = profile
     # Dashboard projections resolve authored content, schedule and progress in
     # their own learner-scoped readers.  All three need the normalized ownership
     # tree, not the component descriptions/settings pulled by the ORM managers.
@@ -228,12 +240,13 @@ def read_tab(source, kind, tab, request, *, canonical_contract=False):
 @require_GET
 @learner_self_or_staff(kwarg='pk')
 @learner_journal_view
-@cached_learner_read('dashboard-tab')
+@cached_learner_read('dashboard-tab', default_ttl=30)
 def dashboard_tab(request, kind, pk, tab, canonical_contract=False):
     from .learner_detail import SOURCE_MODELS
     model = SOURCE_MODELS.get(kind)
     if model is None or tab not in ('monthly', 'training', 'overview'):
         return JsonResponse({'error': 'Dashboard not found.'}, status=404)
+    measurement = None
     try:
         from .case_file_sources import source_for_case_file
         with measure_projection('dashboard-' + tab, kind=kind, learner_id=pk) as measurement:
@@ -252,8 +265,26 @@ def dashboard_tab(request, kind, pk, tab, canonical_contract=False):
         return JsonResponse({'error': str(error)}, status=error.status)
     except LookupError as error:
         return JsonResponse({'error': str(error)}, status=409)
-    except DatabaseError:
-        log.warning('Dashboard tab unavailable: %s', tab, exc_info=True)
+    except DatabaseError as error:
+        cause = error
+        sqlstate = None
+        while cause is not None and sqlstate is None:
+            sqlstate = (
+                getattr(cause, 'sqlstate', None)
+                or getattr(cause, 'pgcode', None)
+                or getattr(getattr(cause, 'diag', None), 'sqlstate', None)
+            )
+            cause = getattr(cause, '__cause__', None)
+        log.warning(
+            'Dashboard tab unavailable: %s database_error=%s sqlstate=%s alias=%s stage=%s statement=%s',
+            tab,
+            type(error).__name__,
+            sqlstate or (measurement.failed_sqlstate if measurement else None),
+            measurement.failed_query_alias if measurement else None,
+            measurement.failed_stage if measurement else None,
+            measurement.failed_statement if measurement else None,
+            exc_info=True,
+        )
         return JsonResponse({'error': 'Could not load your dashboard. Please retry.'}, status=503)
     response = JsonResponse(payload)
     response['Cache-Control'] = 'private, no-store'

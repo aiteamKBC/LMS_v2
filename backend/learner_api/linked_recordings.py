@@ -24,6 +24,7 @@ session always stays listed -- it is the learner's only way to it.
 import os
 
 from .module_placement_sql import current_module_sql
+from curriculum_api.week_visibility import visible_child_sql
 
 LINK_KEY = 'linkedLiveSessionComponentId'
 LINK_MODULE_KEY = 'linkedLiveSessionModuleId'
@@ -47,7 +48,7 @@ REMOTE_SESSIONS_SQL = '''SELECT c.module_catalogue_id, c.id,
     JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id
     LEFT JOIN curriculum.live_session_occurrences o ON o.id=c.settings_json->>'teamsOccurrenceId'
     WHERE c.id=ANY(%s) AND lower(replace(coalesce(c.type,''),'-','_'))='live_session'
-      AND c.deleted_at IS NULL AND NOT coalesce(c.is_programme_deleted,false)
+      AND ''' + visible_child_sql('c') + '''
       AND ''' + current_module_sql('m')
 
 

@@ -273,11 +273,11 @@ def read_overview(source, kind, owner, profile, request):
     log_summary = monthly_hours(owner, records, targets, signed_months=signed, current_month=today[:7],
                                 attendance=attendance_hours)
     reviews = schedule.plan_reviews(source, profile, ('mcr', 'progress-review', 'student-support'), dates_only=True)
-    # This authoritative reader intentionally stays separate from the display
-    # ledger: its completion population is the established learner metrics contract.
-    metrics = canonical.metrics_bulk([source.pk], learner_workspace=True).get(source.pk)
-    if metrics is None:
-        raise LookupError('Learner identity is unavailable.')
+    # ``entries_for`` above already applied the established current-save and
+    # attendance projection for this verified owner. Re-running metrics_bulk
+    # here loaded the same progress/KSB/source/attendance graph a second time.
+    # Aggregate the authoritative programme metrics from those same facts.
+    metrics = canonical.metrics(source.pk, owner=owner, records=records, targets=targets)
     # Canonical metrics already include attendance exactly once.
     # Target-to-Date paces the official programme total only. When it is
     # unset or invalid the target is unavailable; no Training Plan total
