@@ -330,7 +330,7 @@ class FreeCourseQueryShapeTests(SimpleTestCase):
             },
             view.free_course_catalogue.FREE_COMPONENTS_TABLE: {
                 "id", "free_module_id", "type", "title", "description",
-                "display_order", "settings_json",
+                "display_order", "expected_otjh", "settings_json",
             },
         }
         rows = {
