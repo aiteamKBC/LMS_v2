@@ -76,6 +76,7 @@ jobs:
       base: ${{ steps.diff.outputs.base }}
       commit: ${{ steps.diff.outputs.commit }}
       calendar_schema: ${{ steps.diff.outputs.calendar_schema }}
+      architecture: ${{ steps.diff.outputs.architecture }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -92,6 +93,11 @@ jobs:
           COMMIT=$(git rev-parse HEAD)
           git merge-base --is-ancestor "$COMMIT" origin/main || { echo 'Only a merged main commit may be deployed'; exit 1; }
           echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+          if [ -f backend/phase1f_tests/image/architecture_acceptance_profile.json ] || [ -f backend/curriculum_api/catalogue/infrastructure/calendar_country_reads.py ]; then
+            echo 'architecture=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'architecture=false' >> "$GITHUB_OUTPUT"
+          fi
           if [ -f backend/curriculum_api/migrations/0090_delivery_calendars.py ]; then
             echo 'calendar_schema=true' >> "$GITHUB_OUTPUT"
           else
@@ -257,14 +263,12 @@ jobs:
           path: frontend/out
           retention-days: 1
 
-  # Report-only until the failing files on main are fixed, so it runs beside
-  # the deploy instead of delaying it (~10 minutes)
+  # Required regression gate: a failing frontend suite must block deployment.
   frontend-tests:
-    name: Frontend - unit tests (report)
+    name: Frontend - unit tests (required)
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
-    continue-on-error: true
     defaults:
       run:
         working-directory: frontend
@@ -288,6 +292,25 @@ jobs:
         if: always()
         run: |
           { echo '### Frontend unit tests'; echo '```'; grep -E "Test Files|Tests  " vitest.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  # Exact approved synthetic selection; image preparation is an operational
+  # prerequisite. This runner never pulls/builds images or uses live credentials.
+  architecture-acceptance:
+    name: Architecture acceptance - ${{ matrix.selection }}
+    needs: changes
+    if: needs.changes.outputs.architecture == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        selection: [backend, frontend, static]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.changes.outputs.commit }}
+      - name: Run approved isolated acceptance profile
+        run: python -B -I backend/phase1f_tests/image/run_release_acceptance.py --${{ matrix.selection }}
 
   # ------------------------------------------------------------------ Teams
   # AGENTS.md sections 5-7, compared with the same base as above (what is
@@ -347,13 +370,19 @@ jobs:
   # ------------------------------------------------------------------ deploy
   deploy:
     name: Deploy to AWS
-    needs: [changes, backend, backend-tests, frontend, security, teams, release-guards]
+    needs: [changes, backend, backend-tests, frontend, frontend-tests, security, teams, release-guards, architecture-acceptance]
     # Runs when the changed parts passed; parts that didn't change are skipped
     if: >-
       !cancelled()
       && github.ref == 'refs/heads/main'
       && needs.changes.result == 'success'
       && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true')
+      && (needs.changes.outputs.backend != 'true' || (needs.backend.result == 'success' && needs.backend-tests.result == 'success'))
+      && (needs.changes.outputs.frontend != 'true' || (needs.frontend.result == 'success' && needs.frontend-tests.result == 'success'))
+      && (needs.changes.outputs.architecture != 'true' || needs.architecture-acceptance.result == 'success')
+      && needs.security.result == 'success'
+      && needs.teams.result == 'success'
+      && needs.release-guards.result == 'success'
       && !contains(needs.*.result, 'failure')
       && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
@@ -381,6 +410,7 @@ jobs:
       ALB_METRIC_ID: ${{ vars.ALB_METRIC_ID }}
       COMMIT: ${{ needs.changes.outputs.commit }}
       CALENDAR_SCHEMA_REQUIRED: ${{ needs.changes.outputs.calendar_schema }}
+      ARCHITECTURE_RELEASE: ${{ needs.changes.outputs.architecture }}
       CALENDAR_EXPECTED_ENDPOINT: ep-wild-shape-ab005yy6
       CALENDAR_EXPECTED_DATABASE: neondb
       # Non-secret metadata from a verified Neon production snapshot. Required
@@ -394,6 +424,9 @@ jobs:
           # Use current reviewed tooling even when rolling back an older app.
           ref: ${{ github.sha }}
           sparse-checkout: .github/ci
+
+      - name: Verify release operational policy before external access
+        run: python3 .github/ci/calendar_release.py operational-preflight
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:

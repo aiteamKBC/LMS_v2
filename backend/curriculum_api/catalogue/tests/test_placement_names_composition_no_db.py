@@ -1,6 +1,7 @@
 """Actual placement readers versus frozen source, using only synthetic capabilities."""
 import ast
 import copy
+import re
 import threading
 import time
 from types import ModuleType
@@ -15,13 +16,55 @@ from curriculum_api.catalogue.tests.parity.placement_names_oracle import SNAPSHO
 from curriculum_api.catalogue.tests.parity.read_dependency_test_support import database_read_fixture, placement_read_fixture
 
 
+def current_ksb_comparison(node, *, sql_refs=0, helper_refs=()):
+    """Adapt only the approved historical table identifiers, never actual SQL."""
+    qualified = re.compile(r'(?<![\w$."])curriculum\.standard_ksbs(?![\w$."])')
+    sql_hits = 0
+    helper_hits = []
+
+    class TableIdentifier(ast.NodeTransformer):
+        def visit_Constant(self, item):
+            nonlocal sql_hits
+            if isinstance(item.value, str):
+                item.value, count = qualified.subn('curriculum.ksb_standard_definitions', item.value)
+                sql_hits += count
+            return item
+
+        def visit_Call(self, item):
+            self.generic_visit(item)
+            if (isinstance(item.func, ast.Name) and item.func.id in helper_refs
+                    and len(item.args) == 1 and isinstance(item.args[0], ast.Constant)
+                    and item.args[0].value == 'standard_ksbs'):
+                item.args[0].value = 'ksb_standard_definitions'
+                helper_hits.append(item.func.id)
+            return item
+
+    result = TableIdentifier().visit(node)
+    if sql_hits != sql_refs or sorted(helper_hits) != sorted(helper_refs):
+        raise AssertionError('Historical KSB table references changed unexpectedly')
+    return result
+
+
 def original():
     module = ModuleType('curriculum_api.frozen_placement_names')
     module.__package__ = 'curriculum_api'
     module.__dict__.update(threading=threading, time=time, connections={}, **{
         n: getattr(archive_policy, n) for n in ('ACTIVE', 'INACTIVE', 'INACTIVE_STATUSES', 'is_inactive')})
     nodes = [n for n in original_tree('curriculum_names.py').body if isinstance(n, (ast.Assign, ast.FunctionDef))]
+    for symbol in ('_STANDARDS_SQL', '_optional_tables'):
+        matches = [n for n in nodes if (isinstance(n, ast.FunctionDef) and n.name == symbol)
+                   or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == symbol for t in n.targets))]
+        if len(matches) != 1:
+            raise AssertionError('Historical KSB comparison owner changed unexpectedly')
+        current_ksb_comparison(matches[0], sql_refs=1)
     exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), '<frozen-placement>', 'exec'), module.__dict__)
+    # Approved SC-01 storage correction only. Keep the frozen decoder, ordering,
+    # cache and every other SQL fragment as the independent behavior oracle.
+    for old, new in (("h.is_selected::text", "(h.decision = 'include')::text"),
+                     ("h.is_excluded::text", "(h.decision = 'exclude')::text")):
+        if module._CHOICES_SQL.count(old) != 1:
+            raise AssertionError('Historical cohort-choice SQL changed unexpectedly')
+        module._CHOICES_SQL = module._CHOICES_SQL.replace(old, new)
     return module
 
 
@@ -73,6 +116,35 @@ class PlacementReaderParity(SimpleTestCase):
             self.assertEqual(results[0], results[1], optional)
         self.assertEqual(results[1][0]['groups']['G']['coach_ids'], ['K1', 'K2'])
         self.assertEqual(results[1][0]['cohort_holidays']['C'], {'selected': ['H2'], 'excluded': ['H1']})
+
+    def test_choice_projection_uses_only_the_verified_decision_column(self):
+        self.assertIn("(h.decision = 'include')::text", reads._CHOICES_SQL)
+        self.assertIn("(h.decision = 'exclude')::text", reads._CHOICES_SQL)
+        self.assertNotIn('is_selected', reads._CHOICES_SQL)
+        self.assertNotIn('is_excluded', reads._CHOICES_SQL)
+
+    def test_choice_results_preserve_frozen_behavior_for_every_optional_shape(self):
+        # Independently cover the changed projection even when the existing exact
+        # SQL parity check reports unrelated historical KSB table-name drift.
+        for bits in range(16):
+            optional = dict(zip(('choices', 'standards', 'group_coaches', 'group_coach_column'),
+                                (bool(bits & (1 << i)) for i in range(4))))
+            with self.subTest(optional=optional):
+                results = []
+                for owner in (original(), reads):
+                    owner.invalidate()
+                    db, cursor = fake_db(ROWS if optional['choices'] else [r for r in ROWS if r[0] != 'h'])
+                    with patch.object(owner, 'connections', {'default': db}), \
+                            patch.object(owner, '_optional_tables', return_value=optional):
+                        data = copy.deepcopy(owner.lookups())
+                    data.pop('at'); data.pop('request_token')
+                    results.append(data)
+                self.assertEqual(results[0], results[1])
+                sql = cursor.execute.call_args.args[0]
+                self.assertEqual("(h.decision = 'include')::text" in sql, optional['choices'])
+                self.assertEqual("(h.decision = 'exclude')::text" in sql, optional['choices'])
+                self.assertNotIn('h.is_selected', sql)
+                self.assertNotIn('h.is_excluded', sql)
 
     def test_optional_metadata_cached_per_alias_with_exact_queries(self):
         results = []
@@ -142,6 +214,7 @@ class PlacementReaderParity(SimpleTestCase):
     def test_ksb_reader_keeps_digest_cache_and_exact_sql(self):
         source = SNAPSHOT['original_functions']['views.py:get_skills_england_ksb_rows']
         tree = ast.parse(source); tree.body[0].decorator_list = []
+        tree = current_ksb_comparison(tree, helper_refs=('table_exists', 'table_name'))
         results = []
         for old in (True, False):
             calls = []; digests = iter(('A', 'A', 'B', '', ''))

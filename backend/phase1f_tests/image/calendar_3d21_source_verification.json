@@ -1,0 +1,217 @@
+{
+  "changed_existing_files": [
+    "backend/coach_api/views.py",
+    "backend/learner_api/response_cache.py",
+    "backend/learner_api/builder_activity_dates.py",
+    "backend/curriculum_api/catalogue/tests/tests_study_weeks.py",
+    "backend/learner_api/test_dashboard_weekly_no_db.py",
+    "backend/learner_api/personal_learning_reads.py",
+    "backend/curriculum_api/catalogue/tests/parity/test_calendar_composition_standalone.py",
+    "backend/coach_api/tests_weekly_learning.py",
+    "backend/learner_api/personal_learning.py",
+    "backend/learner_api/tests_builder_activity_dates.py",
+    "backend/curriculum_api/delivery_calendar.py",
+    "backend/coach_api/weekly_learning.py",
+    "backend/learner_api/tests_learner_reading_weeks.py",
+    "backend/learner_api/weekly_calendar.py",
+    "backend/learner_api/test_weekly_optimization_no_db.py",
+    "backend/learner_api/training_plan_dashboard.py",
+    "backend/learner_api/test_weekly_json_null_no_db.py"
+  ],
+  "closure_changed_files": [
+    "backend/coach_api/tests_weekly_learning.py",
+    "backend/curriculum_api/delivery_calendar.py",
+    "backend/learner_api/calendar_integration_3d2_postgresql.py",
+    "backend/learner_api/response_cache.py",
+    "backend/learner_api/test_dashboard_weekly_no_db.py",
+    "backend/learner_api/test_weekly_optimization_no_db.py",
+    "backend/learner_api/tests_learner_reading_weeks.py",
+    "backend/phase1f_tests/image/calendar_3d2_frontend_manifest.json",
+    "backend/phase1f_tests/image/check_calendar_3d2_source.py",
+    "backend/phase1f_tests/image/run_calendar_3d2.py",
+    "backend/curriculum_api/catalogue/api/cache_generation.py"
+  ],
+  "syntax_files": 24,
+  "graphs": {
+    "top_level": {
+      "modules": 1907,
+      "before_cycles": 1,
+      "after_cycles": 1,
+      "added_edges": [
+        [
+          "curriculum_api.delivery_calendar",
+          "curriculum_api.catalogue.domain.delivery_values"
+        ],
+        [
+          "curriculum_api.catalogue.api.cache_generation",
+          "curriculum_api.catalogue.infrastructure.database_reads"
+        ],
+        [
+          "curriculum_api.catalogue.api.cache_generation",
+          "curriculum_api.catalogue.infrastructure.runtime_state"
+        ],
+        [
+          "curriculum_api.catalogue.api.cache_generation",
+          "curriculum_api.catalogue.infrastructure.cache_epochs"
+        ]
+      ],
+      "expanded_components": [],
+      "added_cycle_edges": [],
+      "before_largest": 1,
+      "after_largest": 1,
+      "response_cache_in_cycle": false
+    },
+    "including_deferred": {
+      "modules": 1907,
+      "before_cycles": 9,
+      "after_cycles": 9,
+      "added_edges": [
+        [
+          "coach_api.views",
+          "curriculum_api.delivery_calendar"
+        ],
+        [
+          "learner_api.response_cache",
+          "curriculum_api.catalogue.api.cache_generation"
+        ],
+        [
+          "learner_api.builder_activity_dates",
+          "curriculum_api.delivery_calendar"
+        ],
+        [
+          "learner_api.personal_learning_reads",
+          "learner_api.weekly_calendar"
+        ],
+        [
+          "learner_api.personal_learning_reads",
+          "curriculum_api.delivery_calendar"
+        ],
+        [
+          "learner_api.personal_learning",
+          "curriculum_api.delivery_calendar"
+        ],
+        [
+          "curriculum_api.delivery_calendar",
+          "curriculum_api.catalogue.infrastructure.authoring_runtime"
+        ],
+        [
+          "curriculum_api.delivery_calendar",
+          "curriculum_api.catalogue.infrastructure.session_reads"
+        ],
+        [
+          "curriculum_api.delivery_calendar",
+          "curriculum_api.catalogue.infrastructure.session_plan_persistence"
+        ],
+        [
+          "curriculum_api.delivery_calendar",
+          "curriculum_api.catalogue.api.cache_generation"
+        ],
+        [
+          "curriculum_api.delivery_calendar",
+          "curriculum_api.catalogue.infrastructure.database_reads"
+        ],
+        [
+          "curriculum_api.delivery_calendar",
+          "curriculum_api.catalogue.infrastructure.session_plan_composition"
+        ],
+        [
+          "curriculum_api.delivery_calendar",
+          "curriculum_api.catalogue.domain.delivery_values"
+        ],
+        [
+          "learner_api.weekly_calendar",
+          "curriculum_api.delivery_calendar"
+        ],
+        [
+          "learner_api.training_plan_dashboard",
+          "learner_api.weekly_calendar"
+        ],
+        [
+          "learner_api.training_plan_dashboard",
+          "curriculum_api.delivery_calendar"
+        ],
+        [
+          "curriculum_api.catalogue.api.cache_generation",
+          "curriculum_api.catalogue.infrastructure.database_reads"
+        ],
+        [
+          "curriculum_api.catalogue.api.cache_generation",
+          "curriculum_api.catalogue.infrastructure.runtime_state"
+        ],
+        [
+          "curriculum_api.catalogue.api.cache_generation",
+          "curriculum_api.catalogue.infrastructure.cache_epochs"
+        ]
+      ],
+      "expanded_components": [],
+      "added_cycle_edges": [
+        [
+          "coach_api.views",
+          "curriculum_api.delivery_calendar"
+        ],
+        [
+          "learner_api.builder_activity_dates",
+          "curriculum_api.delivery_calendar"
+        ],
+        [
+          "curriculum_api.delivery_calendar",
+          "curriculum_api.catalogue.infrastructure.authoring_runtime"
+        ],
+        [
+          "curriculum_api.delivery_calendar",
+          "curriculum_api.catalogue.infrastructure.session_plan_persistence"
+        ],
+        [
+          "curriculum_api.delivery_calendar",
+          "curriculum_api.catalogue.infrastructure.session_plan_composition"
+        ],
+        [
+          "curriculum_api.delivery_calendar",
+          "curriculum_api.catalogue.domain.delivery_values"
+        ],
+        [
+          "learner_api.weekly_calendar",
+          "curriculum_api.delivery_calendar"
+        ],
+        [
+          "learner_api.training_plan_dashboard",
+          "learner_api.weekly_calendar"
+        ],
+        [
+          "learner_api.training_plan_dashboard",
+          "curriculum_api.delivery_calendar"
+        ]
+      ],
+      "before_largest": 450,
+      "after_largest": 450,
+      "response_cache_in_cycle": false
+    }
+  },
+  "closure_graphs": {
+    "top_level": {
+      "before_cycles": 1,
+      "after_cycles": 1,
+      "before_largest": 1,
+      "after_largest": 1,
+      "response_cache_before_in_cycle": false,
+      "response_cache_after_in_cycle": false,
+      "expanded_components": []
+    },
+    "including_deferred": {
+      "before_cycles": 9,
+      "after_cycles": 9,
+      "before_largest": 451,
+      "after_largest": 450,
+      "response_cache_before_in_cycle": true,
+      "response_cache_after_in_cycle": false,
+      "expanded_components": []
+    }
+  },
+  "snapshots_preserved": 69,
+  "head_unchanged": true,
+  "index_unchanged": true,
+  "env_unchanged": true,
+  "production_scope_pass": true,
+  "diff_check_exit": 0,
+  "diff_check": ""
+}

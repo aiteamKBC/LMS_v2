@@ -68,8 +68,6 @@ def module_delivery_session_plan(
     When the existing planner produces no sessions, retain its weekly-from-start
     compatibility path and any warnings. A missing country calendar remains an
     error rather than becoming an invented weekly schedule."""
-    if any(item.get('_calendarError') for item in (holidays or [])):
-        raise_calendar_unavailable(next(item['_calendarError'] for item in holidays if item.get('_calendarError')))
     calendar_weeks = module_week_boundary_mode(module) == 'calendar'
     if not week_count and (calendar_weeks or clean_str(module.get('schedule_mode') or module.get('scheduleMode')) == 'custom'):
         week_count = parse_int(module.get('weeks_number') or module.get('weeksNumber'), 0)
@@ -77,8 +75,11 @@ def module_delivery_session_plan(
     delivery_days = ', '.join(slot['day'] for slot in weekly) or module.get('session_week_day') or module.get('week_days') or module.get('delivery_days') or ''
     # A module-specific closure must not change other modules in its cohort.
     own_holidays = parse_json_value(module.get('session_holidays') or module.get('sessionHolidays'), [])
-    if module.get('calendar_policy') or module.get('calendarPolicy'):
+    if (module.get('calendar_policy') or module.get('calendarPolicy') or
+            module.get('module_catalogue_id') or module.get('catalogueId') or 'holidayCalendar' in module):
         holidays = read_module_holidays(module, holidays)
+    if any(item.get('_calendarError') for item in (holidays or [])):
+        raise_calendar_unavailable(next(item['_calendarError'] for item in holidays if item.get('_calendarError')))
     applied_holidays = [*(holidays or []), *(own_holidays if isinstance(own_holidays, list) else [])]
     from curriculum_api.live_holiday_policy import with_closed_weeks
 
@@ -207,8 +208,9 @@ def module_session_dates(
         clean_str(module.get('end_date')),
         clean_str(module.get('session_week_day')),
         clean_str(module.get('cohort_id')),
-        json.dumps(module.get('holidays') or [], sort_keys=True, default=str),
+        json.dumps(module.get('holidays'), sort_keys=True, default=str),
         json.dumps(module.get('calendar_policy') or module.get('calendarPolicy'), sort_keys=True, default=str),
+        json.dumps(module.get('holidayCalendar'), sort_keys=True, default=str),
         json.dumps(session_overrides(module), sort_keys=True),
     )
     cached = module.get('_session_dates')
@@ -246,7 +248,10 @@ def module_session_plan_for_count(
     if count <= 0 or not start:
         return {'sessions': [], 'slots': [], 'skippedHolidays': [], 'finalEndDate': '', 'originalEndDate': '', 'warnings': []}
     applied_holidays = (
-        module_cohort_selected_holidays(module_row) if holidays is None else (holidays or [])
+        None if holidays is None and ('holidayCalendar' in module_row or
+            (module_row.get('source_type') != 'free_course' and
+             (module_row.get('module_catalogue_id') or module_row.get('catalogueId')))) else
+        module_cohort_selected_holidays(module_row) if holidays is None else holidays
     )
     return module_delivery_session_plan(module_row, count, start, applied_holidays)
 
@@ -271,7 +276,10 @@ def module_session_plan_for_weeks(
     if weeks <= 0 or not start:
         return {'sessions': [], 'slots': [], 'skippedHolidays': [], 'finalEndDate': '', 'originalEndDate': '', 'warnings': []}
     applied_holidays = (
-        module_cohort_selected_holidays(module_row) if holidays is None else (holidays or [])
+        None if holidays is None and ('holidayCalendar' in module_row or
+            (module_row.get('source_type') != 'free_course' and
+             (module_row.get('module_catalogue_id') or module_row.get('catalogueId')))) else
+        module_cohort_selected_holidays(module_row) if holidays is None else holidays
     )
     return module_delivery_session_plan(module_row, 0, start, applied_holidays, week_count=weeks)
 

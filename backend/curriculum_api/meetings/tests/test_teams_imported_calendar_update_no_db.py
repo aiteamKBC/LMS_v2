@@ -45,7 +45,7 @@ def load_functions(path, namespace, names=None):
 
 
 def fixture_namespace():
-    namespace = dict(copy=copy, hashlib=hashlib, json=json, uuid=uuid, date=date,
+    namespace = dict(__package__="curriculum_api", copy=copy, hashlib=hashlib, json=json, uuid=uuid, date=date,
         datetime=datetime, timedelta=timedelta, timezone=timezone, ZoneInfo=ZoneInfo,
         local_clock_to_utc=local_clock_to_utc,
         quote=quote, urlencode=urlencode, text=lambda value: str(value or '').strip(),
@@ -73,6 +73,11 @@ class ImportedCalendarUpdateTests(unittest.TestCase):
         sockets.start()
         self.addCleanup(sockets.stop)
         self.ns = fixture_namespace()
+        self.calendar_material = {'policy': 'synthetic', 'decisions': []}
+        material = patch('curriculum_api.delivery_calendar.calendar_review_material',
+                         side_effect=lambda module: copy.deepcopy(self.calendar_material))
+        material.start()
+        self.addCleanup(material.stop)
         self.access = {'mode': 'delegated', 'actorId': 'ACTOR', 'tenantId': 'synthetic-tenant',
                        'calendarKind': 'group', 'scopes': ['Group.ReadWrite.All'], 'accessToken': 'synthetic'}
         self.master = {**event('2026-10-16', 'MASTER'), 'type': 'seriesMaster', 'isOrganizer': True,

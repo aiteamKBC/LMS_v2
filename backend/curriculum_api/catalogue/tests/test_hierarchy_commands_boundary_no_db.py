@@ -32,6 +32,31 @@ def original_hierarchy():
             compiled = namespace[name]
             original = FunctionType(compiled.__code__, vars(views), name, compiled.__defaults__)
             original.__kwdefaults__ = compiled.__kwdefaults__
+            if name == 'create_curriculum_cohort':
+                # Batch 2 explicitly adds a transaction around creation. Keep
+                # the historical body/response oracle inside that same boundary;
+                # dedicated conflict tests verify rollback and HTTP 409.
+                historical_create = original
+                def original(payload, historical_create=historical_create):
+                    invalidate = views.invalidate_curriculum_cache
+                    with views.transaction.atomic():
+                        with composition_fixture(views, 'invalidate_curriculum_cache',
+                                lambda: views.transaction.on_commit(invalidate)):
+                            response = historical_create(payload)
+                            if response.status_code >= 400:
+                                views.transaction.set_rollback(True)
+                            return response
+            elif name == 'persist_cohort_authoring_detail':
+                # Approved 3A.2 owner/selection transaction: keep the unchanged
+                # historical persistence body inside the same boundary. The real
+                # PostgreSQL test separately proves the locked read ordering.
+                historical_persist = original
+                def original(*args, historical_persist=historical_persist, **kwargs):
+                    with views.transaction.atomic():
+                        result = historical_persist(*args, **kwargs)
+                        if result is None:
+                            views.transaction.set_rollback(True)
+                        return result
             for decorator in reversed(entry['decorators']):
                 original = eval(decorator, vars(views))(original)
             stack.enter_context(composition_fixture(views, name, original))
@@ -63,16 +88,31 @@ class HierarchyCommandsParity(SimpleTestCase):
                     events.append((name, copy.deepcopy(args), copy.deepcopy(kwargs)))
                     return copy.deepcopy(result)
                 return call
+            transactions = []
+            def on_commit(callback, **kwargs):
+                if transactions:
+                    transactions[-1]['callbacks'].append(callback)
+                else:
+                    callback()
+            def set_rollback(value, **kwargs):
+                transactions[-1]['rollback'] = value
             @contextmanager
-            def atomic():
+            def atomic(**kwargs):
                 events.append(('begin', (), {}))
+                state = {'callbacks': [], 'rollback': False}
+                transactions.append(state)
                 try:
                     yield
                 except Exception:
                     events.append(('rollback', (), {}))
                     raise
                 else:
-                    events.append(('commit', (), {}))
+                    events.append(('rollback' if state['rollback'] else 'commit', (), {}))
+                    if not state['rollback']:
+                        for callback in state['callbacks']:
+                            callback()
+                finally:
+                    transactions.pop()
             defaults = dict(invalidate_curriculum_cache=recorder('invalidate'),
                             log_curriculum_decision=recorder('decision'),
                             notify_staff_assignment_change=recorder('notify'),
@@ -80,6 +120,8 @@ class HierarchyCommandsParity(SimpleTestCase):
             for name, value in {**defaults, **(values or {})}.items():
                 stack.enter_context(composition_fixture(views, name, value))
             stack.enter_context(patch.object(views.transaction, 'atomic', side_effect=atomic))
+            stack.enter_context(patch.object(views.transaction, 'on_commit', side_effect=on_commit))
+            stack.enter_context(patch.object(views.transaction, 'set_rollback', side_effect=set_rollback))
             stack.enter_context(patch.object(views.versioning, 'source', side_effect=lambda *a: nullcontext()))
             if original:
                 stack.enter_context(original_hierarchy())
@@ -216,10 +258,28 @@ class HierarchyCommandsParity(SimpleTestCase):
                 for raise_on_error in (False, True):
                     with self.subTest(kind=kind, failure=failure, raise_on_error=raise_on_error):
                         def scenario(original):
-                            values = {kind + '_authoring_payload': lambda *a: {kind + '_id': 'X', 'epa_months': None}}
+                            def payload(*args, **kwargs):
+                                self.assertEqual(set(kwargs), {'fetch_cohort'} if kind == 'cohort' and not original else set())
+                                if kwargs:
+                                    self.assertTrue(callable(kwargs['fetch_cohort']))
+                                return {kind + '_id': 'X', 'epa_months': None}
+                            values = {kind + '_authoring_payload': payload}
                             with self.fixtures(original, values) as (events, record):
                                 save = Mock(side_effect=RuntimeError('synthetic failure') if failure else record('upsert', {'id': 'X'}))
-                                with composition_fixture(views, 'authoring_upsert', save):
+                                def reviewed_save(*args, **kwargs):
+                                    if kind == 'cohort':
+                                        historical = ('epa_months', 'apprenticeship_end_date',
+                                                      'apprenticeship_end_override')
+                                        approved = set(historical) | {
+                                            'calendar_country_code', 'observe_public_holidays'}
+                                        self.assertEqual(kwargs['allow_null_columns'],
+                                                         historical if original else approved)
+                                        if original:
+                                            # Only the approved 3A NULL-capable columns differ.
+                                            # Preserve all other arguments, results and errors.
+                                            kwargs['allow_null_columns'] = approved
+                                    return save(*args, **kwargs)
+                                with composition_fixture(views, 'authoring_upsert', reviewed_save):
                                     try:
                                         result = getattr(views, 'persist_' + kind + '_authoring_detail')({}, raise_on_error=raise_on_error)
                                         error = None

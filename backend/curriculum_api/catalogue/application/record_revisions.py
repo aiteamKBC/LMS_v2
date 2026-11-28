@@ -50,13 +50,19 @@ def cohort_record_revision(
     record_revision,
     COHORT_AUTHORING_DETAILS_TABLE,
 ):
-    """Fingerprint of the single ``curriculum.cohorts`` row a cohort PATCH writes."""
+    """Opaque revision of the cohort and its canonical holiday decisions.
+
+    Existing tokens must be refreshed after this material change. The public
+    optional revision field/409 contract is unchanged; omission is unguarded.
+    """
     ident = clean_str(cohort_id)
     if not ident:
         return ''
     ensure_module_authoring_tables()
     return record_revision((
         ('cohort', COHORT_AUTHORING_DETAILS_TABLE, 'cohort_id = %s', [ident], 'cohort_id'),
+        ('holiday_choices', 'cohort_calendar_holidays', 'cohort_id = %s', [ident],
+         'calendar_holiday_id', ('calendar_holiday_id', 'decision')),
     ))
 
 

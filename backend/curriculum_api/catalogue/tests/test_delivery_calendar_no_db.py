@@ -13,7 +13,18 @@ def holiday(identity='official-a', day='2026-09-22', **extra):
     return dict(id=identity, label='Synthetic public holiday', startDate=day, endDate=day, source='calendarific', **extra)
 
 
+from curriculum_api.catalogue.domain.calendar_policy import country_reference
+REFERENCE = country_reference([
+    dict(country_code=code, country_name='Synthetic ' + code, is_supported=True, default_weekend_days=days)
+    for code, days in [('GB', ['Saturday','Sunday']), ('SA', ['Friday','Saturday']), ('EG', ['Friday','Saturday']), ('US', ['Saturday','Sunday'])]
+])
+
 class DeliveryCalendarPolicyTests(TestCase):
+    def setUp(self):
+        reference = patch.object(policy, 'country_reference', return_value=REFERENCE)
+        reference.start()
+        self.addCleanup(reference.stop)
+
     def test_omitted_keeps_saved_policy_and_null_restores_inheritance(self):
         saved = {'calendar_policy': policy.normalise_policy({'country': 'SA'})}
         self.assertEqual(policy.merge_policy({}, saved), saved['calendar_policy'])
@@ -60,7 +71,7 @@ class DeliveryCalendarPolicyTests(TestCase):
         self.assertIn('weekly rest day', policy.non_delivery_reason(date(2026, 9, 25), selected, []))
 
     def test_legacy_path_does_not_request_another_country(self):
-        rows = [holiday('existing-england')]
+        rows = [{**holiday('existing-england'), 'source':'gov.uk'}]
         with composition_fixture(delivery_calendar, 'holidays_for_period', side_effect=AssertionError('No provider read')):
             self.assertEqual(delivery_calendar.policy_holidays(None, None, None, rows), rows)
             self.assertEqual(delivery_calendar.policy_holidays(policy.normalise_policy({}), None, None, rows), rows)
@@ -74,8 +85,8 @@ class DeliveryCalendarPolicyTests(TestCase):
 class CountryProviderTests(TestCase):
     def response(self, day='2026-09-23'):
         return {'meta': {'code': 200}, 'response': {'holidays': [
-            {'name': 'Synthetic national day', 'urlid': 'sa/national', 'date': {'iso': day}, 'type': ['National holiday']},
-            {'name': 'An observance', 'date': {'iso': day}, 'type': ['Observance']},
+            {'name': 'Synthetic national day', 'urlid': 'sa/national', 'country': {'id': 'SA'}, 'date': {'iso': day}, 'type': ['National holiday']},
+            {'name': 'An observance', 'country': {'id': 'SA'}, 'date': {'iso': day}, 'type': ['Observance']},
         ]}}
 
     @patch.dict(os.environ, {'CALENDARIFIC_API_KEY': 'synthetic-test-key'})

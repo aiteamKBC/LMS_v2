@@ -5,6 +5,43 @@ No application settings, legacy views or provider runtime is imported here.
 """
 from curriculum_api.weekly_schedule import module_week_boundary_mode
 from curriculum_api.weekly_schedule import merged_week_boundary_mode
+from curriculum_api.catalogue.application.module_calendar import ModuleCalendarConflict
+from curriculum_api.catalogue.domain.holiday_identity import AmbiguousHolidayIdentity
+
+
+MODULE_DECISION_FIELDS = frozenset({'holidayDecisions', 'holidayDecisionScope', 'resetHolidayDecisions'})
+
+
+def calendar_lease_records(module_id, calendar, changes):
+    """Give the existing reservation guard full before/after values and owner."""
+    before = {'catalogueId': module_id, 'holidayDecisions': calendar['decisions']}
+    decisions = {row['calendarHolidayId']: row['decision'] for row in calendar['decisions']}
+    for identity in changes['remove']:
+        decisions.pop(identity, None)
+    decisions.update(changes['upsert'])
+    after = {'catalogueId': module_id, 'holidayDecisions': [
+        {'calendarHolidayId': identity, 'decision': decision} for identity, decision in sorted(decisions.items())]}
+    return before, after
+
+
+def required_calendar_revision(module_id, read_revision):
+    value = read_revision(module_id)
+    if not value:
+        from curriculum_api.catalogue.infrastructure.country_calendar_reads import CalendarUnavailable
+        raise CalendarUnavailable('The saved Module revision could not be verified; no changes were saved.')
+    return value
+
+
+def calendar_decision_error(error, json_error):
+    from curriculum_api.catalogue.infrastructure.country_calendar_reads import CalendarUnavailable
+    from curriculum_api.catalogue.domain.calendar_policy import CalendarReferenceUnavailable
+    if isinstance(error, (CalendarUnavailable, CalendarReferenceUnavailable)):
+        return json_error(str(error), status=503, code='calendar_unavailable')
+    if isinstance(error, ModuleCalendarConflict):
+        return json_error(str(error), status=409, code='stale_module_revision', currentRevision=error.current_revision)
+    if isinstance(error, AmbiguousHolidayIdentity):
+        return json_error(str(error), status=409, code='ambiguous_holiday_identity')
+    return json_error(str(error), status=400, fields=['holidayDecisions'])
 
 
 def curriculum_module_collection(
@@ -290,6 +327,10 @@ def curriculum_module_detail(
     tutor_schedule_conflicts_created,
     update_authoring_rows,
     parse_date,
+    prepare_module_calendar=None,
+    persist_module_calendar=None,
+    read_module_calendar=None,
+    connection_alias='default',
 ):
     if request.method not in {'PATCH', 'DELETE'}:
         return json_error('Method not allowed.', status=405)
@@ -334,6 +375,39 @@ def curriculum_module_detail(
         payload = json_body(request)
         if payload is None:
             return json_error('Invalid JSON body.')
+        calendar_mutation = bool(MODULE_DECISION_FIELDS & payload.keys())
+        if calendar_mutation:
+            if existing_authoring.get('source_type') == 'free_course':
+                return json_error('Module holiday decisions are not available for Free Courses.', status=400)
+            expected = requested_expected_revision(request, payload)
+            if not expected:
+                return json_error('expectedRevision is required for Module holiday decisions.', status=400,
+                                  fields=['expectedRevision'])
+            if prepare_module_calendar is None:
+                return json_error('Module holiday decisions are unavailable.', status=503)
+            if set(payload) <= MODULE_DECISION_FIELDS | {'expectedRevision', 'collaboration'}:
+                # Decisions alone never enter structure persistence or scheduling.
+                try:
+                    with transaction.atomic(using=connection_alias):
+                        owner, changes = prepare_module_calendar(module_catalogue_id, payload, expected)
+                        blocked = archived_programme_module_edit_error(existing_authoring,
+                            title=existing_authoring.get('title'), programme_id=existing_authoring.get('programme_id'),
+                            programme_name=existing_authoring.get('programme_name'))
+                        if blocked is not None:
+                            return blocked
+                        before = read_module_calendar(module_catalogue_id)
+                        lease_before, lease_after = calendar_lease_records(module_catalogue_id, before['holidayCalendar'], changes)
+                        lease_error = check_structure_save(request, module_catalogue_id,
+                            lease_before, lease_after, payload)
+                        if lease_error is not None:
+                            return lease_error
+                        persist_module_calendar(module_catalogue_id, changes)
+                        result = read_module_calendar(module_catalogue_id)
+                        saved_calendar_revision = required_calendar_revision(module_catalogue_id, module_structure_revision)
+                except ValueError as exc:
+                    return calendar_decision_error(exc, json_error)
+                return JsonResponse({'updated': True, 'module': result,
+                    'revision': saved_calendar_revision, 'teamsCalendarsToUpdate': []})
         rename_only = curriculum_name_only_patch(payload, allow_title=True)
         try:
             module_week_starts_on(payload)
@@ -398,7 +472,7 @@ def curriculum_module_detail(
             **current,
             **{key: payload[key] for key in COURSE_PRICING_FIELDS if key in payload},
             'catalogueId': module_catalogue_id,
-            'programmeId': payload.get('programmeId') or current.get('programmeId'),
+            'programmeId': payload.get('programmeId') or payload.get('programme_id') or current.get('programmeId'),
             'programmeName': payload.get('programmeName') or payload.get('programme') or current.get('programmeName') or current.get('programme'),
             'title': payload.get('title') or payload.get('name') or current.get('title') or current.get('name'),
             'description': payload.get('description') if 'description' in payload else payload.get('notes') if 'notes' in payload else current.get('description'),
@@ -421,15 +495,17 @@ def curriculum_module_detail(
             # intent. An absent key still keeps whatever is stored.
             'tutor': (payload.get('tutor') or 'Unassigned') if 'tutor' in payload else current.get('tutor') or '',
             'coach': payload.get('coach') if 'coach' in payload else current.get('coach') or '',
-            'cohortId': payload.get('cohortId') or current.get('cohortId') or '',
+            'cohortId': payload.get('cohortId') or payload.get('cohort_id') or current.get('cohortId') or '',
             'cohortName': payload.get('cohortName') or payload.get('cohort') or current.get('cohortName') or current.get('cohort') or '',
-            'groupId': payload.get('groupId') or current.get('groupId') or '',
+            'groupId': payload.get('groupId') or payload.get('group_id') or current.get('groupId') or '',
             'groupName': payload.get('groupName') or payload.get('group') or current.get('groupName') or current.get('group') or '',
             'weeklySchedule': merged_weekly_schedule(payload, current),
             'scheduleMode': payload.get('scheduleMode', current.get('scheduleMode') or 'group'),
             'weekStartsOn': merged_week_starts_on(payload, current),
             'weekBoundaryMode': merged_week_boundary_mode(payload, current),
-            **({'calendarPolicy': payload['calendarPolicy']} if 'calendarPolicy' in payload else {'calendarPolicy': current.get('calendarPolicy')}),
+            **({'calendarPolicy': payload['calendarPolicy']} if 'calendarPolicy' in payload else
+               {'calendarPolicy': payload['calendar_policy']} if 'calendar_policy' in payload else
+               {'calendarPolicy': current.get('calendarPolicy')}),
             'weekDays': payload.get('weekDays') or current.get('weekDays') or current_delivery_metadata.get('weekDays') or '',
             'startTime': payload.get('startTime') or current.get('startTime') or current_delivery_metadata.get('startTime') or '',
             'endTime': payload.get('endTime') or current.get('endTime') or current_delivery_metadata.get('endTime') or '',
@@ -508,7 +584,7 @@ def curriculum_module_detail(
         # moves the revision, so the save is refused rather than performed on a
         # structure it no longer matches.
         expected_revision = requested_expected_revision(request, payload)
-        with transaction.atomic():
+        with transaction.atomic(using=connection_alias):
             if expected_revision or implicit_revision:
                 lock_module_structure_row(module_catalogue_id)
                 current_revision = module_structure_revision(module_catalogue_id)
@@ -520,7 +596,21 @@ def curriculum_module_detail(
                             get_authoring_structure_payload(module_catalogue_id)
                         ),
                     )
-            lease_error = check_structure_save(request, module_catalogue_id, current, structure_payload, payload)
+            calendar_changes = None
+            lease_before, lease_after = current, structure_payload
+            if calendar_mutation:
+                try:
+                    # The guard must see the same merged context the structure
+                    # writer will persist, not the previously stored placement.
+                    calendar_payload = {**payload, **{key: structure_payload[key] for key in (
+                        'programmeId', 'cohortId', 'groupId', 'startDate', 'endDate', 'calendarPolicy')}}
+                    _, calendar_changes = prepare_module_calendar(module_catalogue_id, calendar_payload, expected_revision)
+                    before = read_module_calendar(module_catalogue_id)
+                    calendar_before, calendar_after = calendar_lease_records(module_catalogue_id, before['holidayCalendar'], calendar_changes)
+                    lease_before, lease_after = {**current, **calendar_before}, {**structure_payload, **calendar_after}
+                except ValueError as exc:
+                    return calendar_decision_error(exc, json_error)
+            lease_error = check_structure_save(request, module_catalogue_id, lease_before, lease_after, payload)
             if lease_error is not None:
                 return lease_error
             if rename_only:
@@ -535,9 +625,20 @@ def curriculum_module_detail(
                 result['qualityChecklist'] = module_authoring_quality_check(result)[0]
             else:
                 try:
-                    result = save_module_authoring_structure(module_catalogue_id, structure_payload)
+                    result = save_module_authoring_structure(module_catalogue_id, structure_payload,
+                        **({'defer_invalidation': True} if calendar_mutation else {}))
                 except ModuleAuthoringValidationError as exc:
+                    if calendar_mutation:
+                        transaction.set_rollback(True, using=connection_alias)
                     return json_error(str(exc), fields=list(dict.fromkeys(error['path'] for error in exc.errors)), validationErrors=exc.errors)
+            if calendar_changes is not None:
+                try:
+                    persist_module_calendar(module_catalogue_id, calendar_changes)
+                    result = {**result, **read_module_calendar(module_catalogue_id)}
+                    saved_calendar_revision = required_calendar_revision(module_catalogue_id, module_structure_revision)
+                except ValueError as exc:
+                    transaction.set_rollback(True, using=connection_alias)
+                    return calendar_decision_error(exc, json_error)
             announce_saved(module_catalogue_id)
         # A tutor change made straight against one module has to mirror onto the
         # raise the assignment notification, exactly as the tree save and the
@@ -558,9 +659,9 @@ def curriculum_module_detail(
         return JsonResponse({
             'updated': True,
             'module': result,
-            # Read after the commit, so the token handed back is the one a
-            # reader would fingerprint now.
-            'revision': module_structure_revision(module_catalogue_id),
+            # Calendar mutations return the token read under their owner lock.
+            # Other mutations retain their existing revision contract.
+            'revision': saved_calendar_revision if calendar_mutation else module_structure_revision(module_catalogue_id),
             'teamsCalendarsToUpdate': (
                 stale_teams_calendar_modules([module_catalogue_id]) if schedule_changed else []
             ),

@@ -10,7 +10,7 @@ from django.db import connection
 from unittest.mock import patch
 from curriculum_api.catalogue.tests.parity.composition_test_support import composition_patch
 from curriculum_api import views
-from curriculum_api.tests import CurriculumPersistenceTransactionHarness
+from curriculum_api.catalogue.tests.study_weeks_fixture import StudyWeeksFixture
 from coach_api.tests_support.persisted_fixtures import curriculum_session
 from curriculum_api.catalogue.tests.tests_module_weekly_schedule import GraphCalendar, GRAPH_SETTINGS
 
@@ -42,7 +42,7 @@ class StudyWeekGraphCalendar(GraphCalendar):
         return result
 
 
-class StudyWeekPersistenceTests(CurriculumPersistenceTransactionHarness):
+class StudyWeekPersistenceTests(StudyWeeksFixture):
     def setUp(self):
         super().setUp()
         curriculum_session(self, self.client)
@@ -57,6 +57,13 @@ class StudyWeekPersistenceTests(CurriculumPersistenceTransactionHarness):
                    'calendarPolicy': {'country': 'GB', 'observePublicHolidays': False, 'weekendDays': ['Saturday', 'Sunday'],
                                       'manualHolidays': [{'label': 'Synthetic closure', 'startDate': '2026-09-16', 'endDate': '2026-09-16'}]},
                    'tutor': 'Tutor One', **extra}
+        # Supported holiday scheduling uses current canonical definitions.
+        # This fixture does not persist private manualHolidays JSON.
+        policy = payload.get('calendarPolicy')
+        if isinstance(policy, dict):
+            policy = dict(policy)
+            self.canonical_holidays(policy.pop('manualHolidays', []))
+            payload['calendarPolicy'] = policy
         response = self.post_json('/curriculum_api/curriculum/groups/GROUP-DATA-1/modules/', payload)
         self.assertEqual(response.status_code, 200, response.content)
         return views.get_authoring_structure_payload(response.json()['created'][0]['catalogueId'])
@@ -176,6 +183,70 @@ class StudyWeekPersistenceTests(CurriculumPersistenceTransactionHarness):
         self.assertEqual(response.status_code, 400, response.content)
         self.assertEqual(views.get_authoring_structure_payload(module['catalogueId'])['weekStructure'], after['weekStructure'])
 
+    def saved_history_for_calendar_change(self):
+        module = self.create_delivery(calendarPolicy={'country': 'GB', 'observePublicHolidays': False})
+        weeks = copy.deepcopy(module['weekStructure'])
+        weeks[1]['components'][0]['settings'].update(
+            teamsOccurrenceId='HISTORY-OCCURRENCE', teamsLiveSessionId='HISTORY-SERIES',
+            teamsSessionNumber=2, recordingUrl='https://example.invalid/history-recording')
+        weeks[1]['components'].append({'id': 'HISTORY-READING', 'type': 'lesson',
+                                      'title': 'Preserved authored reading', 'settings': {}})
+        response = self.patch_json(f"/curriculum_api/curriculum/modules/{module['catalogueId']}/",
+                                   {'weekStructure': weeks})
+        self.assertEqual(response.status_code, 200, response.content)
+        return views.get_authoring_structure_payload(module['catalogueId'])
+
+    def stored_history(self, module_id):
+        result = {}
+        with connection.cursor() as cursor:
+            for table in ('modules', 'weeks', 'components', 'module_calendar_holidays'):
+                cursor.execute(f'SELECT to_jsonb(t) FROM curriculum.{table} t WHERE module_catalogue_id=%s ORDER BY to_jsonb(t)::text', [module_id])
+                result[table] = cursor.fetchall()
+        return result
+
+    def test_canonical_include_preserves_authored_and_historical_identities(self):
+        before = self.saved_history_for_calendar_change()
+        mid = before['catalogueId']
+        with connection.cursor() as cursor:
+            cursor.execute("INSERT INTO curriculum.calendar_holidays(id,source_kind,source_record_id,label,start_date,end_date,country_code) VALUES ('STUDY-INCLUDE','local','STUDY-INCLUDE','Canonical holiday','2026-09-16','2026-09-16','GB')")
+            cursor.execute("INSERT INTO curriculum.cohort_calendar_holidays(cohort_id,calendar_holiday_id,decision) SELECT cohort_id,'STUDY-INCLUDE','exclude' FROM curriculum.modules WHERE module_catalogue_id=%s", [mid])
+        with patch('coach_api.views.microsoft_graph_request', side_effect=AssertionError('Historical meetings must not change')) as graph:
+            response = self.patch_json(f'/curriculum_api/curriculum/modules/{mid}/', {
+                'expectedRevision': views.module_structure_revision(mid),
+                'holidayDecisionScope': ['STUDY-INCLUDE'],
+                'holidayDecisions': [{'calendarHolidayId': 'STUDY-INCLUDE', 'decision': 'include'}]})
+        self.assertEqual(response.status_code, 200, response.content)
+        graph.assert_not_called()
+        after = views.get_authoring_structure_payload(mid)
+        for key in ('catalogueId', 'startDate', 'endDate', 'weekBoundaryMode', 'weekStartsOn'):
+            self.assertEqual(after[key], before[key])
+        self.assertEqual([w['id'] for w in after['weekStructure']], [w['id'] for w in before['weekStructure']])
+        for old, new in zip(before['weekStructure'], after['weekStructure'], strict=True):
+            self.assertEqual(new['components'], old['components'])
+            for key in ('studyWeekStartDate', 'studyWeekEndDate'):
+                self.assertEqual(new[key], old[key])
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT calendar_holiday_id,decision FROM curriculum.module_calendar_holidays WHERE module_catalogue_id=%s', [mid])
+            self.assertEqual(cursor.fetchall(), [('STUDY-INCLUDE', 'include')])
+        self.assertIn('STUDY-INCLUDE', [h['calendarHolidayId'] for h in after['holidayCalendar']['effectiveHolidays']])
+
+    def test_private_closure_rejection_is_atomic_and_preserves_history(self):
+        before = self.saved_history_for_calendar_change()
+        mid = before['catalogueId']
+        stored = self.stored_history(mid)
+        changed = copy.deepcopy(before['weekStructure'])
+        changed[0]['components'][0]['title'] = 'Must never be saved'
+        with patch('coach_api.views.microsoft_graph_request', side_effect=AssertionError('Rejected save must not reach Teams')) as graph:
+            response = self.patch_json(f'/curriculum_api/curriculum/modules/{mid}/', {
+                'name': 'Must never be saved', 'weekStructure': changed,
+                'calendarPolicy': {'country': 'GB', 'observePublicHolidays': False,
+                    'manualHolidays': [{'label': 'Deferred private closure', 'startDate': '2026-09-16', 'endDate': '2026-09-16'}]}})
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('calendarPolicy', response.json()['fields'])
+        graph.assert_not_called()
+        self.assertEqual(self.stored_history(mid), stored)
+        self.assertEqual(views.get_authoring_structure_payload(mid), before)
+
     def test_programme_workspace_edit_retains_the_explicit_week_layout(self):
         module = self.create_delivery()
         compact = views.programme_modules_workspace_payload({'flat': {'modules': [module]}})['flat']['modules'][0]
@@ -227,7 +298,7 @@ class StudyWeekPersistenceTests(CurriculumPersistenceTransactionHarness):
         week_metadata = {(row['id'], index + 1): {'id': week['id'], 'title': week['title'], 'learningOutcomes': []}
                          for index, week in enumerate(module['weekStructure'])}
         attach_curriculum_slots([row], {row['id']: learner_module}, {row['id']: 3}, week_metadata,
-                                strict=True, holiday_loader=lambda ids: {})
+                                strict=True)
         slots = learner_module['curriculumSlots']
         self.assertTrue(slots)
         for slot in slots:

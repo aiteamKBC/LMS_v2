@@ -1,0 +1,544 @@
+{
+  "captured_at_utc": "2026-11-28T08:51:29.863546+00:00",
+  "overall": "PARTIAL: all safely implementable approved work verified; Batch4 business/metadata blockers remain",
+  "phases": {
+    "3D.2": "PASS WITHIN APPROVED SCOPE",
+    "3D.3": "PASS within reviewed managed/imported occurrence safety; recurrence-extension aging remains separate decision",
+    "3D.4": "PASS WITHIN REVIEWED INTEGRATION SCOPE",
+    "4": "BUSINESS DECISION REQUIRED; nine source-table storage tests BLOCKED by missing newer metadata",
+    "5": "PASS: static documentation Explorer only"
+  },
+  "backend": {
+    "unique_executed": 748,
+    "pass": 748,
+    "fail": 0,
+    "error": 0,
+    "skipped": 0,
+    "full_regression": {
+      "executed": 745,
+      "pass": 745,
+      "start": "2026-11-28T08:45:44.573556+00:00",
+      "finish": "2026-11-28T08:48:29.117685+00:00"
+    },
+    "final_affected_rerun": {
+      "executed": 149,
+      "pass": 149,
+      "new_cases": 3,
+      "start": "2026-11-28T08:49:19.098116+00:00",
+      "finish": "2026-11-28T08:49:39.316194+00:00"
+    },
+    "groups": {
+      "b2_cohort_source": {
+        "run": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 2.652856
+      },
+      "b2_inherited_source": {
+        "run": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 2.402649
+      },
+      "closure_holiday": {
+        "run": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 28.138997
+      },
+      "closure_composition": {
+        "run": 11,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 4.54435
+      },
+      "test_module_holiday_decisions_standalone": {
+        "run": 28,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 1.105197
+      },
+      "test_international_holidays_standalone": {
+        "run": 16,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.038969
+      },
+      "b1_holidays": {
+        "run": 13,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.022314
+      },
+      "b1_placement": {
+        "run": 10,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.719866
+      },
+      "b1_boundary": {
+        "run": 9,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.258957
+      },
+      "b2_identity": {
+        "run": 24,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.040832
+      },
+      "b2_hierarchy": {
+        "run": 11,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 1.298844
+      },
+      "b2_cohort": {
+        "run": 17,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.228882
+      },
+      "b2_inherited": {
+        "run": 16,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.106716
+      },
+      "b3a_composition": {
+        "run": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.003988
+      },
+      "b3a_reference": {
+        "run": 19,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.138709
+      },
+      "b3a_delivery": {
+        "run": 12,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.009401
+      },
+      "b3a_planning": {
+        "run": 30,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.029405
+      },
+      "test_calendar_selection_safety_no_db": {
+        "run": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.007192
+      },
+      "test_calendarific_provider_no_db": {
+        "run": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.002606
+      },
+      "test_journal_sources_no_db": {
+        "run": 8,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.072929
+      },
+      "test_planned_hours_protection_no_db": {
+        "run": 11,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.069219
+      },
+      "tests_builder_activity_dates": {
+        "run": 17,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.631717
+      },
+      "test_weekly_json_null_no_db": {
+        "run": 10,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.257768
+      },
+      "test_weekly_optimization_no_db": {
+        "run": 14,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.64713
+      },
+      "tests_learner_reading_weeks": {
+        "run": 31,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.030439
+      },
+      "test_dashboard_weekly_no_db": {
+        "run": 20,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.059061
+      },
+      "test_response_cache_no_db": {
+        "run": 11,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.363644
+      },
+      "tests_weekly_learning": {
+        "run": 33,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.655978
+      },
+      "b1_postgresql": {
+        "run": 8,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.267534
+      },
+      "b2_postgresql": {
+        "run": 19,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.317954
+      },
+      "b3a_postgresql": {
+        "run": 14,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.645692
+      },
+      "calendar_selection_safety_postgresql": {
+        "run": 12,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.443811
+      },
+      "module_calendar_postgresql": {
+        "run": 10,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.086648
+      },
+      "module_calendar_persistence_postgresql": {
+        "run": 16,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.402346
+      },
+      "module_calendar_consumers_postgresql": {
+        "run": 8,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.474992
+      },
+      "country_calendar_sync_postgresql": {
+        "run": 13,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.475094
+      },
+      "country_calendar_operational_postgresql": {
+        "run": 24,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 1.360639
+      },
+      "calendar_integration_3d1_postgresql": {
+        "run": 12,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.201125
+      },
+      "calendar_review_3d3_postgresql": {
+        "run": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.089504
+      },
+      "calendar_integration_3d2_postgresql": {
+        "run": 30,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 2.934183
+      },
+      "tests_study_weeks": {
+        "run": 24,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 30.654271
+      },
+      "curriculum_api.meetings.tests.test_calendar_actions_no_db": {
+        "run": 68,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 4.489217
+      },
+      "curriculum_api.meetings.tests.test_teams_imported_meeting_edit_no_db": {
+        "run": 35,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 2.083012
+      },
+      "curriculum_api.meetings.tests.test_teams_imported_meeting_edit_http": {
+        "run": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.174528
+      },
+      "calendar_safety_3d3_no_db": {
+        "run": 21,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 2.274298
+      },
+      "test_teams_imported_calendar_update_no_db": {
+        "run": 18,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 0.550005
+      }
+    },
+    "not_run": [
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_migration_refreshes_existing_read_views_and_preserves_legacy_rows",
+        "status": "NOT RUN",
+        "reason": "Outside approved scope: ALTER TABLE and migration execution"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_saving_a_closure_preserves_existing_component_and_recording_ids",
+        "status": "DEFERRED",
+        "reason": "Owner-approved separation: successful private closure persistence remains deferred; canonical Include and atomic rejection are tested separately"
+      }
+    ]
+  },
+  "frontend": {
+    "unique_executed": 297,
+    "pass": 297,
+    "calendar": 62,
+    "mocked_teams": 166,
+    "explorer": 19,
+    "existing_auth": 50,
+    "commands": [
+      {
+        "command": [
+          "npx",
+          "--no-install",
+          "vitest",
+          "run",
+          "src/pages/curriculum/shared/entities/__tests__/deliveryCalendar.test.tsx",
+          "src/pages/curriculum/shared/entities/__tests__/calendarIntegration3d1.test.tsx",
+          "src/pages/curriculum/shared/entities/__tests__/moduleHolidayDecisions.test.tsx",
+          "src/pages/curriculum/shared/entities/__tests__/calendarCountries.test.tsx",
+          "src/pages/curriculum/shared/entities/__tests__/calendarSaveSafety.test.tsx",
+          "src/lib/__tests__/countryCalendars.test.ts",
+          "src/pages/curriculum/shared/entities/__tests__/moduleCalendarWarnings.test.tsx",
+          "--maxWorkers=1"
+        ],
+        "exit_code": 0,
+        "duration_seconds": 18.837
+      },
+      {
+        "command": [
+          "npx",
+          "--no-install",
+          "vitest",
+          "run",
+          "src/pages/workspace/admin/database/__tests__",
+          "src/lib/__tests__/routeAccess.test.ts",
+          "src/components/feature/__tests__/RequireAuth.test.tsx",
+          "--maxWorkers=1"
+        ],
+        "exit_code": 0,
+        "duration_seconds": 8.29
+      },
+      {
+        "command": [
+          "npm",
+          "run",
+          "test:teams"
+        ],
+        "exit_code": 0,
+        "duration_seconds": 41.523
+      },
+      {
+        "command": [
+          "npm",
+          "run",
+          "type-check"
+        ],
+        "exit_code": 0,
+        "duration_seconds": 192.464
+      },
+      {
+        "command": [
+          "npm",
+          "run",
+          "build"
+        ],
+        "exit_code": 0,
+        "duration_seconds": 81.118
+      },
+      {
+        "command": [
+          "npx",
+          "--no-install",
+          "eslint",
+          "src/pages/curriculum/shared/entities/DeliveryCalendarEditor.tsx",
+          "src/lib/curriculumApi.ts",
+          "src/pages/curriculum/shared/entities/deliveryCalendar.ts",
+          "src/pages/curriculum/shared/entities/moduleForm.helpers.ts",
+          "src/pages/curriculum/module-builder/page.tsx",
+          "src/pages/curriculum/shared/entities/moduleForm.tsx",
+          "src/pages/curriculum/shared/entities/calendarSaveSafety.ts",
+          "src/pages/curriculum/shared/entities/forms.tsx",
+          "src/pages/workspace/admin/database",
+          "src/router/config.tsx",
+          "src/mocks/navigation.ts",
+          "--max-warnings",
+          "0"
+        ],
+        "exit_code": 0,
+        "duration_seconds": 11.705
+      }
+    ],
+    "bundle_sha256": "ff3af61edf24b92e714df0f79283a55580340a8416ac9ffa62b0dedcc1f084d2"
+  },
+  "query_count": {
+    "modules": [
+      1,
+      10,
+      100
+    ],
+    "calendar_load_queries": [
+      6,
+      6,
+      6
+    ],
+    "snapshot_queries": [
+      1,
+      1,
+      1
+    ],
+    "scope": "existing integrated delivery reads; fresh Teams mutation guards deliberately perform additional reads; no production performance claim"
+  },
+  "baseline_protection": {
+    "branch": "Architecture",
+    "head": "b7fc7f3b302cd9b8cafc0893b9c0c040ab29891f",
+    "snapshot_count": 69,
+    "source_report": "accelerated_completion_source_report.json"
+  },
+  "blocked_or_deferred": [
+    "Private closure persistence DEFERRED; original successful historical test preserved",
+    "Migration-specific StudyWeeks case NOT RUN",
+    "Nine SourceHoursDatabaseTests BLOCKED pending exact module-hours-alignment-20261124/schema.json; Oct18 metadata insufficient for newer constraint assertions",
+    "Source Planned Hours defaults/bulk workflow BUSINESS DECISION REQUIRED: operator permissions, source/group identity, default application/history/manual overrides, concurrency and idempotency",
+    "Imported recurrence extension may include historical added dates under existing policy; separate aging decision required, no new occurrence-move rule applied to it",
+    "Two unidentified historical SQL-adapter checks remain a verification gap",
+    "Automatic withdrawal based on Calendarific omission remains DEFERRED"
+  ],
+  "limitations": [
+    "Synthetic isolated tests do not establish live PostgreSQL, Graph or full production endpoint equivalence",
+    "Existing 450-module SCC remains debt; three new deferred boundary edges inside it, no component expansion",
+    "Local origin/dev freshness not established; no fetch/pull/merge performed",
+    "Explorer documents95tables in13groups; three checklist views and column-level/live browsing remain outside existing feature",
+    "Existing StudyWeeks fixture logs missing cache-warm enrolment.Created_users, optional Teams integrity audit storage and incomplete mocked dial-in enrichment; these paths not certified",
+    "Frontend retains existing React act and build dependency warnings; lint/typecheck/build exit0",
+    "No Database Change Request justified by this work; missing business rules and evidence are not proof of schema insufficiency",
+    "Two initial backend attempts observed a changed Docker bridge network ID; cause was not established. The none/host IDs were stable and test network-none guards passed. Final backend and frontend verification network metadata was unchanged; no network-changing command was issued by the task. This does not prove whole-task network identity stability."
+  ],
+  "safety": {
+    "real_database_connections": 0,
+    "external_provider_calls": 0,
+    "migrations": 0,
+    "real_schema_changes": 0,
+    "git_mutations": 0,
+    "env_changes": 0,
+    "disposable_synthetic_postgresql_only": true,
+    "network_none": true,
+    "host_mounts": false,
+    "published_ports": false,
+    "all_created_containers_removed": true,
+    "final_verification_network_metadata_unchanged": true,
+    "earlier_network_identity_diagnostics": [
+      {
+        "started_utc": "2026-11-28T08:21:31.545231+00:00",
+        "finished_utc": "2026-11-28T08:22:49.903513+00:00",
+        "changed_network_names": [
+          "bridge"
+        ]
+      },
+      {
+        "started_utc": "2026-11-28T08:32:30.373755+00:00",
+        "finished_utc": "2026-11-28T08:33:19.025802+00:00",
+        "changed_network_names": [
+          "bridge"
+        ]
+      }
+    ]
+  },
+  "inventory_files": [
+    "accelerated_calendar_inventory.json",
+    "accelerated_explorer_inventory.json",
+    "accelerated_completion_source_report.json"
+  ],
+  "commands": [
+    "python -B -I backend/phase1f_tests/image/run_calendar_3d2.py",
+    "python -B -I backend/phase1f_tests/image/run_calendar_3d2.py --group calendar_safety_3d3_no_db --group curriculum_api.meetings.tests.test_calendar_actions_no_db --group curriculum_api.meetings.tests.test_teams_imported_meeting_edit_no_db --group curriculum_api.meetings.tests.test_teams_imported_meeting_edit_http --group test_teams_imported_calendar_update_no_db",
+    "python -B -I backend/phase1f_tests/image/run_calendar_3d2_frontend.py",
+    "python -B -I backend/phase1f_tests/image/check_accelerated_completion.py",
+    "git diff --check"
+  ]
+}

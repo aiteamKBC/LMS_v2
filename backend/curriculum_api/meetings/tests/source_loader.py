@@ -7,6 +7,7 @@ raise when used. This is not a copy of either meeting algorithm.
 import ast
 from curriculum_api.catalogue.tests.parity.current_entry_source import current_entry_tree
 import importlib
+import inspect
 import json
 from pathlib import Path
 from .policy_composition_oracle import EXPORTS as PURE_EXPORTS, SNAPSHOT as PURE_SNAPSHOT, actual as pure_actual
@@ -52,6 +53,27 @@ def load_current_functions(names, namespace, tree=None):
             module = ('curriculum_api.' if node.level == 1 else '') + (node.module or '')
             exports.update({a.asname or a.name: (module, a.name) for a in node.names})
     for name in names:
+        if name in {'apply_module_session_plan_to_weeks', 'persist_group_module_session_dates'}:
+            # Current extraction has explicit ports. Bind the existing synthetic
+            # capabilities to the actual body, rather than importing its DB adapter.
+            def bind_session_operation(name=name):
+                operation = _import('curriculum_api.catalogue.application.session_plan_updates', name)
+                def call(*args, **kwargs):
+                    from curriculum_api.catalogue.infrastructure import session_writes
+                    from curriculum_api.catalogue.infrastructure.country_calendar_reads import CalendarUnavailable
+                    defaults = {'is_calendar_unavailable': lambda exc: isinstance(exc, CalendarUnavailable)}
+                    def bind_reader(reader):
+                        return lambda *a: reader(*a, **{key: namespace[key] for key, parameter in inspect.signature(reader).parameters.items()
+                                                     if parameter.kind == parameter.KEYWORD_ONLY})
+                    defaults['read_session_plan_rows'] = bind_reader(session_writes.read_session_plan_rows)
+                    defaults['write_session_settings'] = bind_reader(session_writes.write_session_settings)
+                    ports = {key: namespace.get(key, defaults.get(key, _missing(key)))
+                             for key, parameter in inspect.signature(operation).parameters.items()
+                             if parameter.kind == parameter.KEYWORD_ONLY and parameter.default == parameter.empty}
+                    return operation(*args, **kwargs, **ports)
+                return call
+            namespace[name] = bind_session_operation()
+            continue
         if name == 'teams_module_session_limit':
             # Extract the actual application body, keeping all reads supplied by
             # the synthetic namespace instead of importing runtime composition.

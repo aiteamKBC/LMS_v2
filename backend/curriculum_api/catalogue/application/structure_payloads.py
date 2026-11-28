@@ -5,6 +5,7 @@ existing adapters; this module does not import views, Django or providers.
 """
 from collections import defaultdict
 
+from curriculum_api.catalogue.application.calendar_reference import require_calendar_projection
 from curriculum_api.catalogue.application.authoring_metadata import advanced_response as _default_advanced_response
 from curriculum_api.catalogue.application.authoring_metadata import completion_response as _default_completion_response
 from curriculum_api.catalogue.domain.component_types import is_retired_component_type as _default_is_retired_component_type
@@ -55,6 +56,7 @@ def get_authoring_structure_payload(
     include_archived=False,
     *,
     source_rows=None,
+    prepare_calendar_rows=require_calendar_projection,
     AUTHORING_ADVANCED_TABLE,
     AUTHORING_COMPLETION_TABLE,
     AUTHORING_COMPONENTS_TABLE,
@@ -130,7 +132,7 @@ def get_authoring_structure_payload(
     # copy (the raw rows stay as read: the revision fingerprints them). Without
     # this the builder showed "Unassigned programme" and no tutor for every
     # module. A no-op where the row already carries the names.
-    module = attach_curriculum_names(AUTHORING_MODULES_TABLE, [dict(module_rows[0])])[0]
+    module = prepare_calendar_rows(attach_curriculum_names(AUTHORING_MODULES_TABLE, [dict(module_rows[0])]))[0]
     group_rows = authoring_fetch_all(GROUPS_TABLE, 'group_id = %s', [module.get('group_id')]) if module.get('group_id') else []
     group_row = group_rows[0] if group_rows else {}
     # Read through the group's pattern, so every screen shows the days and clock
@@ -271,6 +273,7 @@ def get_authoring_structure_payload(
         'weekBoundaryMode': module_week_boundary_mode(module),
         'sessionHolidays': parse_json_value(module.get('session_holidays'), []),
         'calendarPolicy': parse_json_value(module.get('calendar_policy'), None),
+        **({'holidayCalendar': module['holidayCalendar']} if 'holidayCalendar' in module else {}),
         'calendarError': module.get('_calendar_error') or '',
         'deliveryWeeks': module_delivery_week_count(module, weeks),
         # The pattern this module actually runs to: its group's, and its own
@@ -337,6 +340,7 @@ def get_authoring_structure_payloads(
     component_columns=None,
     child_rows=None,
     *,
+    prepare_calendar_rows=require_calendar_projection,
     AUTHORING_ADVANCED_TABLE,
     AUTHORING_COMPLETION_TABLE,
     AUTHORING_COMPONENTS_TABLE,
@@ -549,6 +553,7 @@ def get_authoring_structure_payloads(
         components_by_week[week_id].append(component)
         component_rows_by_module[catalogue_id].append(row)
 
+    module_rows = prepare_calendar_rows(module_rows)
     payloads = {}
     free_course_prices = lookup_free_course_prices(module_rows)
     for module in module_rows:
@@ -634,6 +639,7 @@ def get_authoring_structure_payloads(
             'weekBoundaryMode': module_week_boundary_mode(module),
             'sessionHolidays': parse_json_value(module.get('session_holidays'), []),
         'calendarPolicy': parse_json_value(module.get('calendar_policy'), None),
+        **({'holidayCalendar': module['holidayCalendar']} if 'holidayCalendar' in module else {}),
         'calendarError': module.get('_calendar_error') or '',
             'deliveryWeeks': module_delivery_week_count(module, weeks),
             # The group's pattern first; the module's own only where it states none.

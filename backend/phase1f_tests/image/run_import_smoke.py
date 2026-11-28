@@ -382,10 +382,20 @@ TARGETS += ['curriculum_api.catalogue.tests.parity.component_count_contracts',
 TARGETS += ['curriculum_api.catalogue.tests.ksb_native_preparation_postgresql']
 TARGETS += ['curriculum_api.catalogue.tests.parity.native_ksb_contracts']
 TARGETS += ['curriculum_api.migrations.0091_module_week_boundary_mode']
+# Function-local dependencies are not traversed by this static bundle.
+TARGETS += ['curriculum_api.live_holiday_policy', 'curriculum_api.week_plan_alignment']
+
+TARGETS += ['curriculum_api.attendance.' + name for name in (
+    'api.live_register', 'tests.test_live_register_reads_standalone',
+    'tests.test_live_register_parity_no_db', 'tests.live_register_postgresql',
+    'api.history', 'tests.test_kbc_read_parity_no_db', 'tests.kbc_reads_postgresql',
+    'tests.test_bulk_attendance_kbc_source_no_db', 'tests.test_bulk_attendance_learners_no_db',
+)]
+
 
 def bundle():
     readers = ['curriculum_api.' + name for name in (
-        'attendance_membership', 'authoring_row_cache', 'catalogue_activity', 'module_progress_metrics',
+        'attendance.infrastructure.membership_reads', 'authoring_row_cache', 'catalogue_activity', 'module_progress_metrics',
         'programme_audit', 'programme_ksb_stats_batch', 'quality', 'read_model', 'record_snapshots',
         'review_management.application.otjh_queries')]
     readers += ['learner_api.free_courses_view', 'old_otjh.repository']
@@ -431,6 +441,10 @@ def bundle():
         archive.add(BACKEND / native_ksb_fixture, arcname='phase1f/backend/' + native_ksb_fixture)
         free_read_fixture = 'curriculum_api/catalogue/tests/fixtures/free_course_read_boundary.json'
         archive.add(BACKEND / free_read_fixture, arcname='phase1f/backend/' + free_read_fixture)
+        register_fixture = 'curriculum_api/attendance/tests/fixtures/live_register_read_boundary.json'
+        archive.add(BACKEND / register_fixture, arcname='phase1f/backend/' + register_fixture)
+        kbc_fixture = 'curriculum_api/attendance/tests/fixtures/kbc_read_boundary.json'
+        archive.add(BACKEND / kbc_fixture, arcname='phase1f/backend/' + kbc_fixture)
         fixture = 'curriculum_api/catalogue/tests/fixtures/approved_dev_source_deltas.json'
         archive.add(BACKEND / fixture, arcname='phase1f/backend/' + fixture)
         fixture = 'curriculum_api/meetings/tests/fixtures/policy_composition_snapshot.json'

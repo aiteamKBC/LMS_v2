@@ -34,16 +34,15 @@ from .teams_calendar_state import sync_calendar_state
 from .teams_people_refresh import teams_people_refresh
 from .teams_directory import search_teams_directory
 from .bulk_attendance_learners import bulk_attendance_learners
-from .bulk_attendance_kbc_history import (
+from .attendance.api.history import (
     bulk_attendance_kbc_history,
     bulk_attendance_kbc_recent,
     bulk_attendance_day_learners,
     bulk_attendance_kbc_month_records,
-    bulk_attendance_save_attendance,
-    bulk_attendance_delete_attendance,
 )
+from .bulk_attendance_kbc_history import bulk_attendance_save_attendance, bulk_attendance_delete_attendance
 from .bulk_attendance_live_day import bulk_attendance_live_day
-from .bulk_attendance_live_day_records import bulk_attendance_live_day_records, bulk_attendance_live_month_records
+from .attendance.api.live_register import bulk_attendance_live_day_records, bulk_attendance_live_month_records
 from .teams_calendar_actions import calendar_action
 from .teams_week_meeting import (
     curriculum_live_session_meeting_scope,

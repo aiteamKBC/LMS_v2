@@ -161,6 +161,21 @@ def curriculum_preview_module_session_plan(
     payload = json_body(request)
     if payload is None:
         return json_error('Invalid JSON body.')
+    calendar = None
+    if payload.get('moduleCatalogueId'):
+        from ..infrastructure.module_calendar import preview_module_calendar
+        from .module_commands import calendar_decision_error
+        try:
+            calendar = preview_module_calendar(payload['moduleCatalogueId'], payload)
+        except ValueError as exc:
+            return calendar_decision_error(exc, json_error)
+        if payload.get('calendarOnly') is True:
+            return JsonResponse({'holidayCalendar': calendar})
+        policy = payload.get('calendarPolicy') or {}
+        manual = policy.get('manualHolidays') or []
+        payload = {**payload, 'holidayCalendar': calendar,
+                   'calendarPolicy': {**calendar['effectivePolicy'], 'manualHolidays': manual, 'excludedHolidayIds': []},
+                   'holidays': [*calendar['effectiveHolidays'], *manual]}
     try:
         module_week_starts_on(payload)
         if module_week_boundary_mode(payload) and not module_week_starts_on(payload):
@@ -173,7 +188,7 @@ def curriculum_preview_module_session_plan(
         return json_error(str(exc), fields=['weeklySchedule'])
     from ..application.delivery_schedules import preview_module_session_plan
     try:
-        return JsonResponse(preview_module_session_plan(
+        result = preview_module_session_plan(
             payload, weekly,
             module_schedule_view=module_schedule_view,
             module_delivery_session_plan=module_delivery_session_plan,
@@ -183,7 +198,10 @@ def curriculum_preview_module_session_plan(
             first_weekly_session_day=first_weekly_session_day,
             module_week_starts_on=module_week_starts_on,
             module_session_clock=module_session_clock,
-        ))
+        )
+        if calendar is not None:
+            result['holidayCalendar'] = calendar
+        return JsonResponse(result)
     except ValueError as exc:
         if module_week_boundary_mode(payload) or (payload.get('endDate') and payload.get('weeksNumber')):
             return json_error(str(exc), fields=['weeksNumber', 'endDate'])
@@ -233,6 +251,16 @@ def curriculum_preview_tutor_availability(
     except ValueError as exc:
         return json_error(str(exc), fields=['weeklySchedule'])
 
+    if payload.get('moduleCatalogueId'):
+        from ..infrastructure.module_calendar import preview_module_calendar
+        from .module_commands import calendar_decision_error
+        try:
+            calendar = preview_module_calendar(payload['moduleCatalogueId'], payload)
+        except ValueError as exc:
+            return calendar_decision_error(exc, json_error)
+        manual = (payload.get('calendarPolicy') or {}).get('manualHolidays') or []
+        payload = {**payload, 'holidayCalendar': calendar,
+                   'calendarPolicy': {**calendar['effectivePolicy'], 'manualHolidays': manual, 'excludedHolidayIds': []}}
     from functools import partial
     from ..application.tutor_availability import preview_tutor_availability, TutorAvailabilityUnavailable
     from ..infrastructure.tutor_reads import read_module_rows, read_group_rows, read_tutor_rows

@@ -703,7 +703,7 @@ class SharedModuleRosterTests(unittest.TestCase):
         # Resolve the shared occurrence, then read only the destination's saved
         # attendance. Current members come from the normalized roster boundary.
         read = Mock(side_effect=[[], occurrences, []])
-        membership = types.ModuleType('curriculum_api.attendance_membership')
+        membership = types.ModuleType('curriculum_api.attendance.infrastructure.membership_reads')
         membership.module_roster = Mock(return_value=[{
             'learner_profile_id': 33, 'learner_email': 'destination@example.invalid',
         }])
@@ -715,7 +715,7 @@ class SharedModuleRosterTests(unittest.TestCase):
         replaced.REPLACED_ATTENDANCE_LATERAL_SQL = 'LEFT JOIN LATERAL (SELECT NULL) replaced_attendance ON true'
         with patch.dict(sys.modules, {
             'learner_api.replaced_teams_attendance': replaced,
-            'curriculum_api.attendance_membership': membership,
+            'curriculum_api.attendance.infrastructure.membership_reads': membership,
         }):
             rows = namespace['replaced_module_register_rows']('DEST', ['SOURCE-O'])
         self.assertEqual(rows[0], {'source_occurrence_id': 'SOURCE-O', 'learner_profile_id': None})

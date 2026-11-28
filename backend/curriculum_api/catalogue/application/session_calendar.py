@@ -27,9 +27,15 @@ def calendar_snapshot_from_rows(
 ):
     """Resolve one authored source once, retaining genuine empty and undated states."""
     try:
+        # Prepared module calendars already resolve their actual inheritance.
+        # Only legacy/unprepared modules need a separate parent holiday read.
+        if authoring_modules:
+            needed = {clean_str(row.get('cohort_id')) for row in authoring_modules
+                      if 'holidayCalendar' not in row}
+            cohorts = [row for row in cohorts if clean_str(row.get('id') or row.get('cohort_id')) in needed]
         if strict and any(cohort.get('calendarError') for cohort in cohorts):
             raise CurriculumOverviewUnavailable('Curriculum calendar unavailable.')
-        holidays = select_holidays(cohorts, holiday_rows)
+        holidays = select_holidays(cohorts, holiday_rows) if cohorts else {}
         if strict and any(cohort.get('calendarError') for cohort in cohorts):
             raise CurriculumOverviewUnavailable('Curriculum calendar unavailable.')
         modules = {clean_str(row.get('module_catalogue_id')): row for row in authoring_modules
@@ -137,9 +143,10 @@ def build_sessions_from_authoring_modules(
         ]
         if not live_links:
             continue
-        # The cohort's ticked holidays. They move nothing -- a holiday is a
-        # warning -- but a date that lands on one has to be able to say so.
-        applied_holidays = (holidays_by_cohort or {}).get(clean_str(module.get('cohort_id'))) or []
+        # Use the same effective module calendar as the planner, including a
+        # deliberately empty result. These warnings never move a saved session.
+        applied_holidays = (module['holidayCalendar']['effectiveHolidays'] if 'holidayCalendar' in module
+                            else (holidays_by_cohort or {}).get(clean_str(module.get('cohort_id'))) or [])
         own_holidays = parse_json_value(module.get('session_holidays') or module.get('sessionHolidays'), [])
         closed_dates = holiday_date_set([
             *applied_holidays,

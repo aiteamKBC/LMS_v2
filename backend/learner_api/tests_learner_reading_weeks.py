@@ -9,8 +9,8 @@ and simply names the holiday -- nothing is cancelled and nothing moves.
 The point of these tests is that the learner surface has NO scheduling logic of
 its own. Every assertion below is checked twice -- once against the learner
 payload and once against ``build_module_session_plan`` directly -- so the two can
-never drift. The only thing patched is the cohort's database read; the holiday
-rules and the walk are the real ones.
+never drift. Only prepared calendar inputs are fixtures; the planner and learner adapter
+are the actual production implementations. Canonical SQL is covered by 3D.2.
 """
 
 from unittest.mock import patch
@@ -19,6 +19,8 @@ from django.test import SimpleTestCase
 
 from curriculum_api import views
 from learner_api.training_plan_dashboard import attach_curriculum_slots
+from learner_api.calendar_3d2_test_support import prepared_modules
+from curriculum_api.delivery_calendar import CalendarUnavailable
 
 
 #: Real England bank holidays, in the shape ``curriculum.england_holidays`` stores.
@@ -52,7 +54,7 @@ def learner_module(row=None, *, excluded=(), week_count=None):
     row = row or module_row()
     resolved = {COHORT: holidays(excluded=excluded)}
     payload = {row['id']: {'id': row['id']}}
-    with patch.object(views, 'cohort_selected_holidays_by_cohort', return_value=resolved):
+    with patch('learner_api.weekly_calendar.prepare_weekly_calendars', side_effect=lambda rows: prepared_modules(rows, resolved[COHORT])):
         attach_curriculum_slots(
             [row], payload,
             {row['id']: row['sessions_number'] if week_count is None else week_count},
@@ -209,7 +211,7 @@ class ConsecutiveAndSeparatedHolidays(SimpleTestCase):
     def test_two_holidays_in_a_row_flag_their_own_slots(self):
         resolved = {COHORT: views.scheduling_holidays_from(self.BACK_TO_BACK, START)}
         payload = {'MOD-1': {'id': 'MOD-1'}}
-        with patch.object(views, 'cohort_selected_holidays_by_cohort', return_value=resolved):
+        with patch('learner_api.weekly_calendar.prepare_weekly_calendars', side_effect=lambda rows: prepared_modules(rows, resolved[COHORT])):
             attach_curriculum_slots([module_row(sessions=4)], payload, {'MOD-1': 4})
 
         self.assertEqual(
@@ -299,25 +301,22 @@ class ModulesThatCannotBePlanned(SimpleTestCase):
     def test_a_module_with_no_start_date_gets_an_empty_spine(self):
         row = {**module_row(), 'start_date': None}
         payload = {row['id']: {'id': row['id']}}
-        with patch.object(views, 'cohort_selected_holidays_by_cohort', return_value={}):
+        with patch('learner_api.weekly_calendar.prepare_weekly_calendars', side_effect=prepared_modules):
             attach_curriculum_slots([row], payload, {})
 
         self.assertEqual(payload[row['id']]['curriculumSlots'], [])
         self.assertEqual(payload[row['id']]['effectiveEndDate'], '')
 
-    def test_a_failed_holiday_read_still_produces_a_module(self):
+    def test_an_unavailable_calendar_does_not_invent_a_dated_timeline(self):
         row = module_row()
         payload = {row['id']: {'id': row['id']}}
-        with patch.object(views, 'cohort_selected_holidays_by_cohort', side_effect=RuntimeError('cohort read down')):
-            attach_curriculum_slots([row], payload, {row['id']: 6})
-
-        # No holidays could be resolved, so nothing is flagged -- but the
-        # learner still gets a dated timeline rather than a broken page.
-        self.assertEqual(len(payload[row['id']]['curriculumSlots']), 6)
-        self.assertEqual(payload[row['id']]['effectiveEndDate'], '2026-05-18')
+        with patch('learner_api.weekly_calendar.prepare_weekly_calendars', side_effect=CalendarUnavailable('Required snapshot unavailable')):
+            with self.assertRaises(CalendarUnavailable):
+                attach_curriculum_slots([row], payload, {row['id']: 6})
+        self.assertNotIn('curriculumSlots', payload[row['id']])
 
     def test_a_module_the_payload_does_not_carry_is_skipped(self):
-        with patch.object(views, 'cohort_selected_holidays_by_cohort', return_value={}):
+        with patch('learner_api.weekly_calendar.prepare_weekly_calendars', side_effect=prepared_modules):
             attach_curriculum_slots([module_row()], {}, {})
 
 
@@ -337,7 +336,7 @@ class WeekContentReachesItsMatchingSlot(SimpleTestCase):
         row = module_row()
         resolved = {COHORT: holidays(excluded=['england-and-wales:2026-05-04', 'england-and-wales:2026-05-25'])}
         payload = {row['id']: {'id': row['id']}}
-        with patch.object(views, 'cohort_selected_holidays_by_cohort', return_value=resolved):
+        with patch('learner_api.weekly_calendar.prepare_weekly_calendars', side_effect=lambda rows: prepared_modules(rows, resolved[COHORT])):
             attach_curriculum_slots([row], payload, {row['id']: row['sessions_number']}, self.weeks_by_number(row['id']))
 
         slots = {slot['sessionNumber']: slot for slot in payload[row['id']]['curriculumSlots']}
@@ -347,23 +346,37 @@ class WeekContentReachesItsMatchingSlot(SimpleTestCase):
         self.assertEqual(slots[6]['weekId'], 'W6')
 
     def test_a_reading_week_slot_is_never_enriched(self):
+        # Historical case ID retained. A grid holiday does not create a reading
+        # slot; explicit calendar weeks retain their own authored content.
         row = module_row()
         resolved = {COHORT: holidays(excluded=['england-and-wales:2026-05-25'])}
         payload = {row['id']: {'id': row['id']}}
-        with patch.object(views, 'cohort_selected_holidays_by_cohort', return_value=resolved):
+        with patch('learner_api.weekly_calendar.prepare_weekly_calendars', side_effect=lambda rows: prepared_modules(rows, resolved[COHORT])):
             attach_curriculum_slots([row], payload, {row['id']: row['sessions_number']}, self.weeks_by_number(row['id']))
-
-        reading = next(slot for slot in payload[row['id']]['curriculumSlots'] if slot['type'] == 'reading-week')
-        self.assertNotIn('weekId', reading)
-        self.assertNotIn('weekTitle', reading)
-        self.assertNotIn('learningOutcomes', reading)
+        grid = payload[row['id']]['curriculumSlots']
+        self.assertFalse(any(slot['type'] == 'reading-week' for slot in grid))
+        holiday = next(slot for slot in grid if slot['date'] == '2026-05-04')
+        self.assertEqual((holiday['type'], holiday['cause'], holiday['sessionNumber']), ('live-session', 'holiday', 4))
+        self.assertEqual((holiday['weekId'], holiday['weekTitle'], holiday['learningOutcomes']),
+                         ('W4', 'Authored week 4', ['Outcome 4']))
+        self.assertEqual([slot['sessionNumber'] for slot in grid], list(range(1, 7)))
+        calendar = {**row, 'week_boundary_mode': 'calendar', 'week_starts_on': 'Monday'}
+        with patch('learner_api.weekly_calendar.prepare_weekly_calendars', side_effect=lambda rows: prepared_modules(rows, resolved[COHORT])):
+            attach_curriculum_slots([calendar], payload, {row['id']: 6}, self.weeks_by_number(row['id']), strict=True)
+        slots = payload[row['id']]['curriculumSlots']
+        reading = next(slot for slot in slots if slot['type'] == 'reading-week')
+        self.assertEqual(reading['weekNumber'], 4)
+        self.assertEqual((reading['weekId'], reading['weekTitle'], reading['learningOutcomes']),
+                         ('W4', 'Authored week 4', ['Outcome 4']))
+        self.assertEqual([(slot['weekNumber'], slot['weekId']) for slot in slots],
+                         [(number, f'W{number}') for number in range(1, 7)])
 
     def test_a_slot_with_no_authored_week_is_left_exactly_as_the_scheduler_made_it(self):
         excluded = ['england-and-wales:2026-05-04', 'england-and-wales:2026-05-25']
         row = module_row()
         resolved = {COHORT: holidays(excluded=excluded)}
         payload = {row['id']: {'id': row['id']}}
-        with patch.object(views, 'cohort_selected_holidays_by_cohort', return_value=resolved):
+        with patch('learner_api.weekly_calendar.prepare_weekly_calendars', side_effect=lambda rows: prepared_modules(rows, resolved[COHORT])):
             attach_curriculum_slots([row], payload, {row['id']: row['sessions_number']}, {})
 
         self.assertEqual(payload[row['id']]['curriculumSlots'], planner(row, excluded=excluded)['slots'])

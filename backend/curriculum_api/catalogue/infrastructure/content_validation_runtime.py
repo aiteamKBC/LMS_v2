@@ -40,9 +40,14 @@ def validate_component_authoring_payload(component, path):
 def validate_module_authoring_payload(payload):
     from curriculum_api.catalogue.application.content_validation import validate_module_authoring_payload as implementation
 
+    if payload.get('sessionHolidays') or payload.get('session_holidays'):
+        return [{'path': 'sessionHolidays', 'message': 'Saving private calendar closures is unavailable until their storage is approved.'}]
+
     def read_policy(value):
-        from curriculum_api.calendar_policy import read_policy as read
-        return read(value)
+        from curriculum_api.catalogue.domain.calendar_policy import policy_column_update
+        from curriculum_api.catalogue.infrastructure.calendar_country_reads import calendar_countries
+        policy = value.get('calendarPolicy') if 'calendarPolicy' in value else value.get('calendar_policy')
+        return policy_column_update(policy, None, calendar_countries())
     return implementation(
         payload,
         module_week_starts_on=module_week_starts_on,

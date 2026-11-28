@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from curriculum_api.learning_storage import read_sql
 from curriculum_api.learner_activity_attendance import aware
-from curriculum_api.module_attendance_register import match_session
+from curriculum_api.attendance.infrastructure.module_register import match_session
 from .attendance_rules import INVALID
 
 

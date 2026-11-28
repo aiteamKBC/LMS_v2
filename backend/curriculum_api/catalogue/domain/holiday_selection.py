@@ -2,13 +2,14 @@
 
 from curriculum_api.catalogue.domain.hierarchy_dates import calculate_cohort_end_date as _default_calculate_cohort_end_date
 from curriculum_api.catalogue.domain.hierarchy_values import extract_notes_meta as _default_extract_notes_meta
-from curriculum_api.catalogue.domain.read_contracts import HOLIDAY_SOURCE_AUTHORED as _default_HOLIDAY_SOURCE_AUTHORED
-from curriculum_api.catalogue.domain.read_contracts import HOLIDAY_SOURCE_GOVUK as _default_HOLIDAY_SOURCE_GOVUK
 from curriculum_api.catalogue.domain.values import clean_str as _default_clean_str
 from curriculum_api.catalogue.domain.values import format_date as _default_format_date
 from curriculum_api.catalogue.domain.values import parse_date as _default_parse_date
 from curriculum_api.catalogue.domain.values import parse_int as _default_parse_int
 from curriculum_api.catalogue.domain.values import truthy as _default_truthy
+from curriculum_api.catalogue.domain.holiday_identity import (
+    AmbiguousHolidayIdentity, england_calendar_rows, holiday_row_source, resolve_holiday_identity,
+)
 
 
 def holiday_row_archived(
@@ -58,28 +59,6 @@ def cohort_holiday_period_end(
     if not start_date or months <= 0:
         return ''
     return format_date(calculate_cohort_end_date(start_date, months))
-
-
-def holiday_row_source(
-    row,
-    *,
-    clean_str=_default_clean_str,
-    HOLIDAY_SOURCE_GOVUK=_default_HOLIDAY_SOURCE_GOVUK,
-    HOLIDAY_SOURCE_AUTHORED=_default_HOLIDAY_SOURCE_AUTHORED,
-):
-    """Which of the two tables a holiday row came from.
-
-    ``division`` and ``holiday_date`` are columns only the GOV.UK mirror has, so
-    they identify a bank holiday without the caller having to say. An already
-    serialized row states its own source and is believed.
-    """
-    row = row or {}
-    stated = clean_str(row.get('source')).lower()
-    if stated in {HOLIDAY_SOURCE_GOVUK, HOLIDAY_SOURCE_AUTHORED, 'calendarific'}:
-        return stated
-    if row.get('division') or row.get('holiday_date'):
-        return HOLIDAY_SOURCE_GOVUK
-    return HOLIDAY_SOURCE_AUTHORED
 
 
 def date_ranges_overlap(left_start, left_end, right_start, right_end, *, parse_date=_default_parse_date):

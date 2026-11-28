@@ -97,9 +97,17 @@ class ContentCommandsPostgreSQL(unittest.TestCase):
                 with transaction.atomic():
                     result = views.set_programme_modules_ksb_source(['Synthetic', 'Synthetic'], 'standard:ST0001')
             return result, query(f'SELECT * FROM {SCHEMA}.modules ORDER BY module_catalogue_id'), events
-        result, rows, events = self.compare(scenario)
-        self.assertEqual(result, 1)
-        self.assertNotEqual(rows[0]['ksb_profile_source_id'], 'before')
+        # Historical copied selectors were retired by the canonical pair model.
+        # Keep the old writer as evidence of the deliberate behavior difference.
+        old_result, old_rows, old_events = scenario(True)
+        self.assertEqual(old_result, 1)
+        self.assertEqual(old_rows[0]['ksb_profile_source_id'], 'standard:ST0001')
+        result, rows, events = scenario(False)
+        self.assertEqual(result, 0)
+        self.assertEqual(rows[0]['ksb_profile_source_id'], 'before')
+        self.assertIsNone(rows[0]['updated_at'])
+        self.assertEqual(rows[1], old_rows[1])
+        self.assertEqual(events, old_events)
         self.assertEqual(rows[1]['ksb_profile_source_id'], 'untouched')
         self.assertEqual([e[0] for e in events], ['retire'])
 

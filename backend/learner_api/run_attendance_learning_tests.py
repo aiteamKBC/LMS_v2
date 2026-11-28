@@ -37,7 +37,7 @@ SUITES = (
     'learner_api.tests_weekly_hours',
     'coach_api.tests_monthly_logs',
     'curriculum_api.directory.tests.tests_learner_activity_status',
-    'curriculum_api.meetings.tests.tests_module_attendance_register',
+    'curriculum_api.attendance.tests.tests_module_attendance_register',
     'curriculum_api.directory.tests.test_module_progress_metrics',
     'curriculum_api.tests.TeamsMultiDayRecurrenceTests',
     'curriculum_api.tests.TeamsAttendanceRosterTests',

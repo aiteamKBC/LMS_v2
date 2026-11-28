@@ -3,6 +3,7 @@
 Existing algorithms and call contracts are preserved; dependencies have explicit owners.
 No import of the legacy views module.
 """
+from curriculum_api.catalogue.infrastructure.module_calendar import prepare_calendar_rows
 from curriculum_api.catalogue.infrastructure import free_course_pricing as free_course_pricing
 from curriculum_api.catalogue.application.scope_identity import dedupe_authoring_module_rows
 from curriculum_api.catalogue.domain.archive_policy import active_mapping_rows
@@ -106,6 +107,7 @@ def authoring_catalogue_summaries(include_programme_deleted=False, include_conte
         include_programme_deleted,
         include_content,
         list_only=list_only,
+        prepare_calendar_rows=prepare_calendar_rows,
         AUTHORING_COMPONENTS_TABLE=AUTHORING_COMPONENTS_TABLE,
         AUTHORING_KSB_MAPPINGS_TABLE=AUTHORING_KSB_MAPPINGS_TABLE,
         AUTHORING_MODULES_TABLE=AUTHORING_MODULES_TABLE,

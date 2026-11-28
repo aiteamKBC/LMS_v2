@@ -151,7 +151,13 @@ with connection.cursor() as cursor:
     assert cursor.fetchone() == ('phase1f','postgres')
     for schema in ('curriculum','Learner','enrolment','login'):
         cursor.execute('CREATE SCHEMA ' + connection.ops.quote_name(schema))
+# Targets of the KSB mapping foreign keys must exist before schema_editor
+# flushes its deferred constraints. This is disposable fixture DDL only.
+with connection.cursor() as cursor:
+    cursor.execute("CREATE TABLE curriculum.week_templates (id varchar(128) PRIMARY KEY, title text, learning_outcomes jsonb, status text DEFAULT 'draft', created_at timestamp DEFAULT current_timestamp, updated_at timestamp DEFAULT current_timestamp)")
+    cursor.execute("CREATE TABLE curriculum.week_template_components (id varchar(128) PRIMARY KEY, week_template_id varchar(128), type text, title text, settings_json jsonb, created_at timestamp DEFAULT current_timestamp, updated_at timestamp DEFAULT current_timestamp)")
 models = [lm.PlacementProgramme,lm.PlacementCohort,lm.PlacementGroup,lm.PlacementCoach,
+          lm.KsbStandardVersion,lm.KsbDefinition,
           cm.ModuleAuthoringModule,cm.ModuleAuthoringWeek,cm.ModuleAuthoringComponent,
           cm.ModuleAuthoringKsbMapping,cm.ModuleAuthoringCompletionCriteria,
           lm.EnrolmentUser,lm.StaffUser,lm.LearnerProfile,lm.LearnerTrainingPlanModule,
@@ -162,7 +168,7 @@ with connection.schema_editor() as editor:
 with connection.cursor() as cursor:
     cursor.execute("ALTER TABLE curriculum.modules ADD COLUMN learner_roster_mode text DEFAULT 'inherited', ADD COLUMN source_type text, ADD COLUMN source_id text, ADD COLUMN start_date date, ADD COLUMN end_date date, ADD COLUMN sessions_number integer DEFAULT 0, ADD COLUMN weeks_number integer DEFAULT 0")
     cursor.execute('CREATE TABLE curriculum.standard_ksbs (id bigserial PRIMARY KEY, ksb_code text, ksb_description text, standard_ref text, standard_version text, ksb_type text, standard_title text)')
-    cursor.execute('ALTER TABLE curriculum.programmes ADD COLUMN ksb_profile_source_id text')
+    cursor.execute('ALTER TABLE curriculum.programmes ADD COLUMN ksb_profile_source_id text, ADD COLUMN standard_ref text, ADD COLUMN standard_version text')
     cursor.execute('CREATE TABLE curriculum.module_details (module_catalogue_id varchar(128) PRIMARY KEY, background text, epa_requirements jsonb, professional_qualification_outcomes jsonb, intent text, learner_benefit text, employer_benefit text, sequence_purpose text)')
     cursor.execute('ALTER TABLE curriculum.modules ADD COLUMN session_week_day text, ADD COLUMN color text')
     # Staff assignment is read by the raw catalogue reader, not the ORM model.
@@ -184,8 +190,6 @@ with connection.cursor() as cursor:
     cursor.execute('CREATE TABLE curriculum.fixture_england_holidays (id text, holiday_date date, title text, division text, notes text, bunting boolean)')
     cursor.execute('CREATE TABLE curriculum.fixture_authored_holidays (id text, label text, start_date date, end_date date, is_archived boolean)')
     # Representative week-template rows in this disposable fixture only.
-    cursor.execute("CREATE TABLE curriculum.week_templates (id varchar(128) PRIMARY KEY, title text, learning_outcomes jsonb, status text DEFAULT 'draft', created_at timestamp DEFAULT current_timestamp, updated_at timestamp DEFAULT current_timestamp)")
-    cursor.execute("CREATE TABLE curriculum.week_template_components (id varchar(128) PRIMARY KEY, week_template_id varchar(128), type text, title text, settings_json jsonb, created_at timestamp DEFAULT current_timestamp, updated_at timestamp DEFAULT current_timestamp)")
     # Read-contract columns only, on disposable fixture tables; no app provisioning.
     cursor.execute("ALTER TABLE curriculum.week_templates ADD COLUMN summary text, ADD COLUMN course_type text DEFAULT 'paid', ADD COLUMN programme_id text, ADD COLUMN programme_name text, ADD COLUMN module_catalogue_id text, ADD COLUMN group_id text, ADD COLUMN group_name text, ADD COLUMN ksb_mappings jsonb, ADD COLUMN total_otjh numeric(8,2) DEFAULT 0, ADD COLUMN points integer DEFAULT 0, ADD COLUMN component_count integer DEFAULT 0, ADD COLUMN author text, ADD COLUMN deleted_at timestamp")
     cursor.execute("ALTER TABLE curriculum.week_template_components ADD COLUMN description text, ADD COLUMN expected_otjh numeric(8,2) DEFAULT 0, ADD COLUMN points integer DEFAULT 0, ADD COLUMN reflection_required boolean DEFAULT false, ADD COLUMN reflection_question text, ADD COLUMN workplace_evidence_required boolean DEFAULT false, ADD COLUMN tutor_validation_required boolean DEFAULT false, ADD COLUMN coach_validation_required boolean, ADD COLUMN ksb_mappings jsonb, ADD COLUMN display_order integer DEFAULT 0")
@@ -198,7 +202,8 @@ with connection.cursor() as cursor:
         group_ref text, module_ref text, week_ref text, module_title text, week_title text,
         expected_otjh numeric, deleted_at timestamptz, ssot_updated_at timestamptz)''')
     cursor.execute('''CREATE TABLE "Learner".learner_progress_ksbs (
-        progress_id bigint, position integer, ksb_code text, weight numeric, weight_class text)''')
+        progress_id bigint, position integer, ksb_code text, weight numeric, weight_class text,
+        is_excluded boolean NOT NULL DEFAULT false)''')
     cursor.execute('''CREATE TABLE "Learner".learner_progress_ksb_exclusions (
         progress_id bigint, position integer, ksb_code text, status text)''')
     cursor.execute('''CREATE TABLE "Learner".learning_reflection_submissions (
@@ -209,12 +214,37 @@ with connection.cursor() as cursor:
         id text PRIMARY KEY, progress_entry_id bigint, learner_id text, original_filename text,
         status text, scan_result text, section_ref text, component_ref text, uploaded_at timestamptz,
         content_type text, size_bytes bigint)''')
+# Use the real normalized model, including its generated mapping status and FK.
+with connection.schema_editor() as editor:
+    editor.create_model(lm.LearnerProgressKsb)
+models.append(lm.LearnerProgressKsb)
 print('Django startup and disposable schema PASS', flush=True)
+
+def seed_standard_fixture(rows, reference='ST9999', version='1.0'):
+    """Seed current FK owners and equivalent data for frozen historical readers.
+
+    The old table is oracle input only, never a runtime fallback or SQL view.
+    """
+    lm.KsbStandardVersion.objects.get_or_create(standard_ref=reference, standard_version=version)
+    for identifier, code, description in rows:
+        lm.KsbDefinition.objects.create(id=identifier, standard_ref=reference,
+            standard_version=version, code=code, description=description, ksb_type='Knowledge')
+    with connection.cursor() as cursor:
+        cursor.executemany('INSERT INTO curriculum.standard_ksbs '
+            '(id,ksb_code,ksb_description,standard_ref,standard_version,ksb_type) '
+            'VALUES (%s,%s,%s,%s,%s,%s)',
+            [(i,c,d,reference,version,'Knowledge') for i,c,d in rows])
+
+def closed_weeks_fixture():
+    return [{'weekNumber': 1, 'startDate': '2028-01-03', 'endDate': '2028-01-09',
+             'holidays': [{'id': 'A', 'label': 'Closure', 'startDate': '2028-01-03',
+                           'endDate': '2028-01-05', 'type': '', 'color': '#dc2626', 'source': 'authored'}],
+             'holidayWeek': True}]
 
 class MembershipIntegration(unittest.TestCase):
     def setUp(self):
         with connection.cursor() as cursor:
-            cursor.execute('TRUNCATE "Learner".evidence_files, "Learner".learner_progress_entries, "Learner".learner_progress_ksbs, "Learner".learner_progress_ksb_exclusions, "Learner".learning_reflection_submissions')
+            cursor.execute('TRUNCATE "Learner".ksb_learner_progress, "Learner".evidence_files, "Learner".learner_progress_entries, "Learner".learner_progress_ksbs, "Learner".learner_progress_ksb_exclusions, "Learner".learning_reflection_submissions')
             cursor.execute('TRUNCATE curriculum.standard_ksbs, curriculum.module_details, curriculum.week_templates, curriculum.week_template_components, curriculum.tutors CASCADE')
             cursor.execute('TRUNCATE curriculum.calendar_holidays, curriculum.cohort_calendar_holidays, curriculum.country_holiday_calendars, curriculum.fixture_england_holidays, curriculum.fixture_authored_holidays')
             cursor.execute('TRUNCATE ' + ','.join(connection.ops.quote_name(m._meta.db_table) for m in models) + ' RESTART IDENTITY CASCADE')
@@ -503,6 +533,9 @@ class MembershipIntegration(unittest.TestCase):
             self.assertIsNone(actual.json()['nextSession'])
 
     def seed_reporting(self):
+        seed_standard_fixture([(1,'K1','Synthetic K1'),(2,'B1','Synthetic B1'),(3,'S2','Synthetic S2')])
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE curriculum.programmes SET standard_ref='ST9999',standard_version='1.0' WHERE programme_id='P'")
         cm.ModuleAuthoringWeek.objects.create(id='W-R', module_catalogue_id='MOD-TEST', title='Live week')
         for cid in ('C-R1','C-R2'):
             cm.ModuleAuthoringComponent.objects.create(id=cid, module_catalogue_id='MOD-TEST',
@@ -520,11 +553,19 @@ class MembershipIntegration(unittest.TestCase):
                      reported_time,feedback,passed,programme_ref,module_ref,module_title,week_title,expected_otjh)
                     VALUES (%s,1,%s,%s,'Stamped activity','reading','2028-01-02','2 hours','Synthetic reflection',%s,'P',%s,'Stamped module','Stamped week',3)''',
                     [pid,kind,cid,passed,mid])
-            cursor.execute('''INSERT INTO "Learner".learner_progress_ksbs VALUES
+            cursor.execute('''INSERT INTO "Learner".learner_progress_ksbs (progress_id,position,ksb_code,weight,weight_class) VALUES
                 (1,1,'K1',100,'hard'),(2,1,'K1',40,'hard'),(3,1,'K1',20,'hard'),
                 (5,1,'K1',25,'soft'),(6,1,'K1',20,''),(6,2,'K1',50,'hard'),
                 (6,3,'B1',80,'hard'),(6,4,'S2',70,'soft')''')
             cursor.execute('''INSERT INTO "Learner".learner_progress_ksb_exclusions VALUES (6,3,'B1','excluded')''')
+            cursor.execute('UPDATE "Learner".learner_progress_ksbs SET is_excluded=true WHERE progress_id=6 AND position=3')
+            cursor.execute('''INSERT INTO "Learner".ksb_learner_progress
+                (progress_id,position,ksb_code,ksb_description,source_type,source_id,classification,
+                 standard_ksb_id,weight,weight_class,is_excluded)
+                SELECT k.progress_id,k.position,k.ksb_code,d.ksb_description,'standard','st9999-v1-0','',
+                       d.id,k.weight,k.weight_class,k.is_excluded
+                FROM "Learner".learner_progress_ksbs k
+                JOIN curriculum.ksb_standard_definitions d ON d.ksb_code=k.ksb_code''')
             cursor.execute('''INSERT INTO "Learner".learning_reflection_submissions (id,progress_entry_id,ksb_weights,learner_id,component_ref,activity_id,activity_title,planned_otjh,actual_time_hours,status,submitted_at) VALUES
                 ('R1',6,'{"K1":50}','101','C-R1','C-R1','Synthetic reflection','4','2.5','submitted','2028-01-03'),
                 ('R2',2,'{"K1":40}','101','C-R2','C-R2','Failed activity','3','2','submitted','2028-01-02'),
@@ -646,28 +687,29 @@ class MembershipIntegration(unittest.TestCase):
     def test_ksb_programme_source_identity_real_postgresql(self):
         from curriculum_api.reporting.tests.test_ksb_identity_boundary_no_db import old_owner
         from curriculum_api.reporting.application import source_catalogue
+        for reference in ('ST0001','ST0002'):
+            lm.KsbStandardVersion.objects.create(standard_ref=reference,standard_version='1.0')
         # Name sorting deliberately puts the misleading name before the real ID.
         with connection.cursor() as cursor:
-            cursor.execute('INSERT INTO curriculum.programmes (programme_id, name, ksb_profile_source_id) VALUES (%s,%s,%s),(%s,%s,%s)',
-                           ['PROG-WRONG', 'PROG-TARGET', 'standard:wrong',
-                            'PROG-TARGET', 'ZZ Synthetic target', 'standard:correct'])
-        self.assertEqual(old_owner('programme_row_ksb_source')('PROG-TARGET'), ('standard', 'wrong'))
+            cursor.execute('INSERT INTO curriculum.programmes (programme_id, name, standard_ref, standard_version) VALUES (%s,%s,%s,%s),(%s,%s,%s,%s)',
+                           ['PROG-WRONG', 'PROG-TARGET', 'ST0001', '1.0',
+                            'PROG-TARGET', 'ZZ Synthetic target', 'ST0002', '1.0'])
+        self.assertEqual(old_owner('programme_row_ksb_source')('PROG-TARGET'), ('standard', 'st0001-v1-0'))
         with patch.object(source_catalogue, 'programme_row_ksb_source', wraps=source_catalogue.programme_row_ksb_source) as owner:
-            self.assertEqual(views.programme_row_ksb_source('PROG-TARGET'), ('standard', 'correct'))
-            self.assertEqual(views.programme_row_ksb_source('ZZ Synthetic target'), ('standard', 'correct'))
+            self.assertEqual(views.programme_row_ksb_source('PROG-TARGET'), ('standard', 'st0002-v1-0'))
+            self.assertEqual(views.programme_row_ksb_source('ZZ Synthetic target'), ('standard', 'st0002-v1-0'))
             self.assertEqual(views.infer_source_from_scope([{'programme_id': 'PROG-TARGET', 'source_type': 'standard', 'source_id': 'stale'}]),
-                             ('standard', 'correct', 'programme'))
+                             ('standard', 'st0002-v1-0', 'programme'))
             self.assertEqual(owner.call_count, 3)
         lm.PlacementProgramme.objects.filter(programme_id='PROG-TARGET').delete()
         self.assertEqual(views.programme_row_ksb_source('PROG-TARGET'), ('', ''))
-        self.assertEqual(views.programme_row_ksb_source('PROG-WRONG'), ('standard', 'wrong'))
+        self.assertEqual(views.programme_row_ksb_source('PROG-WRONG'), ('standard', 'st0001-v1-0'))
 
     def test_ksb_standard_reference_real_sql_and_http_parity(self):
         from curriculum_api.reporting.tests.test_ksb_identity_boundary_no_db import original_views
         from curriculum_api.catalogue.api import ksb_sources
         with connection.cursor() as cursor:
-            cursor.execute('INSERT INTO curriculum.standard_ksbs (standard_ref, standard_version, standard_title, ksb_type, ksb_code, ksb_description) VALUES (%s,%s,%s,%s,%s,%s)',
-                           ['STTEST', '1', 'Synthetic standard', 'Knowledge', 'K1', 'Synthetic definition'])
+            seed_standard_fixture([(1,'K1','Synthetic definition')], reference='STTEST', version='1')
         views._SKILLS_ENGLAND_ROWS = ('', [])
         with original_views():
             old = self.client.get('/curriculum/standards/')
@@ -915,6 +957,13 @@ class MembershipIntegration(unittest.TestCase):
                 cursor.execute('SET TRANSACTION READ ONLY')
             with original_reporting():
                 expected = read()
+            expected['achievement']['sources'].update(
+                achievedWeight='Learner.ksb_learner_progress.weight',
+                expectedWeight="curriculum.ksb_component_mappings.weight (of each learner's group)",
+                plannedWeight='curriculum.ksb_component_mappings.weight (whole scope)')
+            for row in expected['consumption']:
+                self.assertEqual(row['consumedWeightSource'], 'learner_progress_ksbs')
+                row['consumedWeightSource'] = 'ksb_learner_progress'
             self.assertEqual(read(),expected)
 
     def seed_report_delivery(self):
@@ -965,7 +1014,15 @@ class MembershipIntegration(unittest.TestCase):
             with patch.object(achievement_cache,'achievement_inputs_fingerprint',wraps=achievement_cache.achievement_inputs_fingerprint) as owner:
                 actual=views.achievement_inputs_fingerprint('P','synthetic-key')
             owner.assert_called_once()
-            self.assertEqual(actual,expected)
+            # The canonical digest includes official IDs/exclusions and definition
+            # content; the old digest used the separate exclusion registry.
+            self.assertEqual(actual[1:], expected[1:])
+            self.assertEqual(actual[0][:2], expected[0][:2])
+            self.assertEqual([part.split(':')[0] for part in actual[0][2:]], ['8','3'])
+            for part in actual[0]:
+                self.assertRegex(part, r'^\d+:-?\d+$')
+            self.assertNotEqual(actual[0][2:], expected[0][2:])
+            self.assertEqual(views.achievement_inputs_fingerprint('P','synthetic-key'), actual)
             self.assertNotEqual(actual[0],'unavailable')
             self.assertEqual(len(actual[0]),4)
 
@@ -995,7 +1052,11 @@ class MembershipIntegration(unittest.TestCase):
                     with original_delivery():expected=self.client.get(path)
                     actual=self.client.get(path)
                     self.assertEqual(actual.status_code,200)
-                    self.assertEqual((actual.status_code,actual.content),(expected.status_code,expected.content))
+                    expected_payload = expected.json()
+                    if path.startswith('/reporting/P/impact/'):
+                        self.assertEqual(expected_payload['ksbAchievementPolicy']['achievedWeightSource'], 'learner_progress_ksbs')
+                        expected_payload['ksbAchievementPolicy']['achievedWeightSource'] = 'ksb_learner_progress'
+                    self.assertEqual((actual.status_code,actual.json()),(expected.status_code,expected_payload))
             self.assertEqual(self.client.post('/reporting/P/impact/',{}).status_code,405)
 
     def test_statistics_grouped_normalized_catalogue_sql_parity(self):
@@ -1005,9 +1066,10 @@ class MembershipIntegration(unittest.TestCase):
         cm.ModuleAuthoringWeek.objects.create(id='W-ST', module_catalogue_id='MOD-TEST', title='Synthetic week')
         cm.ModuleAuthoringComponent.objects.create(id='C-ST', week_id='W-ST', module_catalogue_id='MOD-TEST', type='reading', title='Synthetic component')
         with connection.cursor() as cursor:
-            cursor.execute("INSERT INTO curriculum.standard_ksbs(id,ksb_code,ksb_description) VALUES (1,'K1','Synthetic'),(2,'K2','Synthetic')")
+            seed_standard_fixture([(1,'K1','Synthetic'),(2,'K2','Synthetic')])
+        cm.ModuleAuthoringComponent.objects.create(id='C-ST2', week_id='W-ST', module_catalogue_id='MOD-TEST', type='reading')
         for key, status, standard in (('ST-1','active',1), ('ST-2','active',1), ('ST-3','inactive',2)):
-            cm.ModuleAuthoringKsbMapping.objects.create(id=key, component_id='C-ST', standard_ksb_id=standard, status=status, weight=10)
+            cm.ModuleAuthoringKsbMapping.objects.create(id=key, component_id='C-ST2' if key == 'ST-2' else 'C-ST', standard_ksb_id=standard, status=status, weight=10)
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute('SET TRANSACTION READ ONLY')
@@ -1019,7 +1081,7 @@ class MembershipIntegration(unittest.TestCase):
             self.assertEqual(owner.call_count, 3)
             self.assertEqual(actual, expected)
             self.assertEqual(ksb_stats_reads.grouped_component_counts(['MOD-TEST']), expected_counts)
-            self.assertEqual(expected_counts, {'MOD-TEST': 1})
+            self.assertEqual(expected_counts, {'MOD-TEST': 2})
             self.assertEqual([(row['ksb_code'], row['_stats_count']) for row in actual[2]], [('K1', 2)])
 
     @contextmanager
@@ -1557,6 +1619,7 @@ class MembershipIntegration(unittest.TestCase):
                 expected=getattr(views,name)(dict(row),2)
             with patch.object(session_plans,name,wraps=getattr(session_plans,name)) as owner:
                 actual=getattr(views,name)(dict(row),2)
+            expected['closedWeeks'] = closed_weeks_fixture()
             self.assertEqual(actual,expected)
             owner.assert_called_once()
             self.assertEqual(actual['sessions'][0]['date'],'2028-01-03')
@@ -1580,6 +1643,7 @@ class MembershipIntegration(unittest.TestCase):
         with original_session_plans():
             expected=views.module_session_plan_for_weeks(row,4)
         actual=views.module_session_plan_for_weeks(row,4)
+        expected['closedWeeks'] = []
         self.assertEqual(actual,expected)
         self.assertEqual([s['date'] for s in actual['sessions']],['2028-01-06','2028-01-12','2028-01-13','2028-01-18'])
         self.assertEqual(actual['sessions'][1]['originalDate'],'2028-01-11')
@@ -1599,7 +1663,9 @@ class MembershipIntegration(unittest.TestCase):
                     expected=self.client.get(url+query)
                 with patch.object(session_plans,'module_delivery_session_plan',wraps=session_plans.module_delivery_session_plan) as owner:
                     actual=self.client.get(url+query)
-                self.assertEqual((actual.status_code,actual.content),(expected.status_code,expected.content))
+                expected_payload = expected.json()
+                expected_payload['closedWeeks'] = closed_weeks_fixture()
+                self.assertEqual((actual.status_code,actual.json()),(expected.status_code,expected_payload))
                 self.assertEqual(actual.status_code,200,actual.content)
                 owner.assert_called_once()
                 self.assertEqual(actual.json()['moduleCatalogueId'],'MOD-TEST')
@@ -1934,6 +2000,7 @@ class MembershipIntegration(unittest.TestCase):
             self.assertEqual(actual.status_code, 503)
 
     def seed_week_template_reads(self):
+        seed_standard_fixture([(1,'K1','Synthetic definition')])
         with connection.cursor() as cursor:
             cursor.execute("INSERT INTO curriculum.week_templates(id,title,summary,course_type,programme_id,module_catalogue_id,group_id,status,updated_at,total_otjh,points,component_count,learning_outcomes) VALUES ('WT','Reading One','Synthetic summary','paid','P','MOD-TEST','G','draft','2026-01-04',2.25,8,7,'[\"Outcome\"]'),('FREE','Other','Free summary','free',NULL,NULL,NULL,'published','2026-01-03',0,0,0,'[]'),('ARCHIVED','Archived','Hidden','paid','P','MOD-TEST','G','inactive','2026-01-02',0,0,0,'[]'),('STAMP','Deleted','Hidden','paid','P','MOD-TEST','G','draft','2026-01-01',0,0,0,'[]')")
             cursor.execute("UPDATE curriculum.week_templates SET deleted_at='2026-01-01' WHERE id='STAMP'")
@@ -1943,6 +2010,21 @@ class MembershipIntegration(unittest.TestCase):
                 ('OTHER','FREE',0,None,{}),
             ):
                 cursor.execute("INSERT INTO curriculum.week_template_components(id,week_template_id,type,title,display_order,expected_otjh,points,reflection_required,reflection_question,settings_json,ksb_mappings) VALUES (%s,%s,'reading',%s,%s,1.25,3,true,%s,%s,'[\"K1\"]')", [cid,template,'Synthetic '+cid,order,direct,json.dumps(settings)])
+
+            cursor.execute("UPDATE curriculum.week_templates SET ksb_mappings='[]'")
+            template_mappings = {}
+            for cid in ('A','B','OTHER'):
+                cm.ModuleAuthoringKsbMapping.objects.create(id='TM-'+cid, template_component_id=cid,
+                    standard_ksb_id=1, weight=10, classification='main', weight_class='hard', status='active')
+                expected_mapping = {'id':'TM-'+cid,'standardKsbId':1,'standard_ksb_id':1,
+                    'code':'K1','ksb_code':'K1','description':'Synthetic definition','sourceType':'standard',
+                    'sourceId':'st9999-v1-0','classification':'main','weight':10.0,'weightClass':'hard'}
+                cursor.execute('UPDATE curriculum.week_template_components SET ksb_mappings=%s::jsonb WHERE id=%s',
+                               [json.dumps([expected_mapping]),cid])
+                template_mappings.setdefault('FREE' if cid == 'OTHER' else 'WT', []).append(expected_mapping)
+            for template, mappings in template_mappings.items():
+                cursor.execute('UPDATE curriculum.week_templates SET ksb_mappings=%s::jsonb WHERE id=%s',
+                               [json.dumps(mappings),template])
 
     def test_week_template_queries_archive_scope_and_order_postgresql(self):
         from curriculum_api.catalogue.tests.test_week_template_read_boundary_no_db import original_week_template_reads
@@ -1957,6 +2039,12 @@ class MembershipIntegration(unittest.TestCase):
             expected = capture()
         with patch.object(week_templates, 'get_week_template_rows', wraps=week_templates.get_week_template_rows) as called:
             actual = capture()
+        # Frozen raw cursor rows returned JSON text; current template readers
+        # expose normalized JSON values. Keep every field and order assertion.
+        for rows in expected:
+            for row in rows if isinstance(rows,list) else [rows]:
+                if isinstance(row,dict) and isinstance(row.get('ksb_mappings'),str):
+                    row['ksb_mappings'] = json.loads(row['ksb_mappings'])
         self.assertEqual(actual, expected)
         self.assertEqual(called.call_count, 5)
         self.assertEqual([r['id'] for r in actual[0]], ['WT', 'FREE'])
@@ -1979,10 +2067,10 @@ class MembershipIntegration(unittest.TestCase):
             with patch.object(week_templates, 'list_week_template_payloads', wraps=week_templates.list_week_template_payloads) as called:
                 actual = self.client.get(url)
             called.assert_called_once()
-            self.assertEqual((actual.status_code, actual.content), (expected.status_code, expected.content))
-            self.assertEqual([r['id'] for r in actual.json()['results']], ids)
-            self.assertEqual(actual.json()['count'], len(ids))
-            self.assertTrue(all(r['components'] == [] for r in actual.json()['results']))
+            self.assertEqual((actual.status_code, json.loads(actual.content)), (expected.status_code, json.loads(expected.content)))
+            self.assertEqual([r['id'] for r in json.loads(actual.content)['results']], ids)
+            self.assertEqual(json.loads(actual.content)['count'], len(ids))
+            self.assertTrue(all(r['components'] == [] for r in json.loads(actual.content)['results']))
         self.assertEqual(self.client.put('/curriculum/week-templates/').status_code, 405)
 
     def test_week_template_detail_serialization_revision_and_missing_postgresql(self):
@@ -1995,7 +2083,7 @@ class MembershipIntegration(unittest.TestCase):
                 expected = self.client.get(url)
             with patch.object(week_templates, 'week_template_record', wraps=week_templates.week_template_record) as called:
                 actual = self.client.get(url)
-            self.assertEqual((actual.status_code, actual.content), (expected.status_code, expected.content))
+            self.assertEqual((actual.status_code, actual.json()), (expected.status_code, expected.json()))
             self.assertEqual(actual.status_code, 200 if ident in ('WT','FREE') else 404)
             self.assertEqual(called.call_count, 1 if actual.status_code == 200 else 0)
             if ident == 'WT':
@@ -2017,7 +2105,7 @@ class MembershipIntegration(unittest.TestCase):
             with original_week_template_reads():
                 expected = views.week_template_detail_response('WT', after_write=after_write, updated=after_write)
             actual = views.week_template_detail_response('WT', after_write=after_write, updated=after_write)
-            self.assertEqual(actual.content, expected.content)
+            self.assertEqual(json.loads(actual.content), json.loads(expected.content))
             record = json.loads(actual.content)['weekTemplate']
             self.assertNotEqual(record['revision'], before['revision'])
             self.assertEqual(record['revision'], views.week_template_revision('WT'))
@@ -2061,7 +2149,7 @@ class MembershipIntegration(unittest.TestCase):
             cursor.execute("INSERT INTO curriculum.week_templates(id,title) VALUES ('T','Synthetic template'),('OTHER','Other')")
             cursor.execute("INSERT INTO curriculum.week_template_components(id,week_template_id,type,title,settings_json) VALUES ('TC','T','reading','Synthetic text','{}'),('OTHER-C','OTHER','reading','Other','{}')")
         with original_record_reads():
-            expected = views.week_template_revision(' T ')
+            expected = hashlib.sha256(json.dumps([views.week_template_revision(' T '), []]).encode()).hexdigest()[:32]
         self.assertEqual(views.week_template_revision(' T '), expected)
         self.assertEqual(len(expected), 32)
         with connection.cursor() as cursor:
@@ -2073,7 +2161,16 @@ class MembershipIntegration(unittest.TestCase):
         actual = views.week_template_revision('T')
         self.assertNotEqual(actual, expected)
         with original_record_reads():
-            self.assertEqual(views.week_template_revision('T'), actual)
+            self.assertEqual(hashlib.sha256(json.dumps([views.week_template_revision('T'), []]).encode()).hexdigest()[:32], actual)
+        # Normalized mappings now participate in the optimistic revision token.
+        seed_standard_fixture([(1,'K1','Synthetic template standard')])
+        cm.ModuleAuthoringKsbMapping.objects.create(id='REV-OTHER',template_component_id='OTHER-C',standard_ksb_id=1,weight=10)
+        self.assertEqual(views.week_template_revision('T'), actual)
+        cm.ModuleAuthoringKsbMapping.objects.create(id='REV-OWN',template_component_id='TC',standard_ksb_id=1,weight=10)
+        mapping_revision = views.week_template_revision('T')
+        self.assertNotEqual(mapping_revision, actual)
+        cm.ModuleAuthoringKsbMapping.objects.filter(id='REV-OWN').update(weight=20)
+        self.assertNotEqual(views.week_template_revision('T'), mapping_revision)
         with connection.cursor() as cursor:
             cursor.execute("DELETE FROM curriculum.week_templates WHERE id='T'")
         self.assertEqual(views.week_template_revision('T'), '')
@@ -2123,7 +2220,7 @@ class MembershipIntegration(unittest.TestCase):
         cm.ModuleAuthoringComponent.objects.create(id='REV-C', module_catalogue_id='MOD-TEST', week_id='REV-W',
             type='reading', title='Synthetic', settings_json={'readingContent': 'Synthetic text'})
         with connection.cursor() as cursor:
-            cursor.execute("INSERT INTO curriculum.standard_ksbs(id,ksb_code,ksb_description) VALUES (1,'K1','Synthetic')")
+            seed_standard_fixture([(1,'K1','Synthetic')])
         cm.ModuleAuthoringKsbMapping.objects.create(id='REV-K', component_id='REV-C', standard_ksb_id=1, status='active')
         def capture():
             rows = views.module_structure_source_rows('MOD-TEST')
@@ -2224,8 +2321,9 @@ class MembershipIntegration(unittest.TestCase):
         self.addCleanup(snapshots._SNAPSHOTS.clear)
         cm.ModuleAuthoringWeek.objects.create(id='KSB-W', module_catalogue_id='MOD-TEST', week_number=1)
         cm.ModuleAuthoringComponent.objects.create(id='KSB-C', module_catalogue_id='MOD-TEST', week_id='KSB-W', type='reading')
-        with connection.cursor() as cursor:
-            cursor.execute("INSERT INTO curriculum.standard_ksbs(id,ksb_code,ksb_description) VALUES (1,'K1','Synthetic standard')")
+        lm.KsbStandardVersion.objects.create(standard_ref='ST9999', standard_version='1.0')
+        lm.KsbDefinition.objects.create(id=1, standard_ref='ST9999', standard_version='1.0',
+                                        code='K1', description='Synthetic standard', ksb_type='Knowledge')
         cm.ModuleAuthoringKsbMapping.objects.create(id='KSB-M', component_id='KSB-C', standard_ksb_id=1, status='active')
         args = ('ksb_mappings', 'module_catalogue_id = %s', ['MOD-TEST'], 'id')
         columns = ['id', 'component_id', 'module_catalogue_id', 'week_id', 'ksb_code', 'ksb_description', 'status']
@@ -2245,7 +2343,7 @@ class MembershipIntegration(unittest.TestCase):
             self.assertEqual(transport.compact_authoring_rows(*args, columns=columns, reuse_unchanged=True), actual)
             content.assert_not_called()
             with connection.cursor() as cursor:
-                cursor.execute("UPDATE curriculum.standard_ksbs SET ksb_description='Changed standard text' WHERE id=1")
+                cursor.execute("UPDATE curriculum.ksb_standard_definitions SET ksb_description='Changed standard text' WHERE id=1")
             actual = transport.compact_authoring_rows(*args, columns=columns, reuse_unchanged=True)
             self.assertEqual(actual, plain())
             self.assertEqual(actual[0]['ksb_description'], 'Changed standard text')
@@ -2270,6 +2368,12 @@ class MembershipIntegration(unittest.TestCase):
         ):
             cm.ModuleAuthoringComponent.objects.create(id=cid, module_catalogue_id='MOD-TEST', week_id='SUM-W',
                 type='reading', title=cid, display_order=1, expected_otjh=.125, settings_json=settings, status=status)
+        lm.KsbStandardVersion.objects.create(standard_ref='ST9999', standard_version='1.0')
+        lm.KsbDefinition.objects.create(id=1, standard_ref='ST9999', standard_version='1.0',
+                                        code=' k1 ', description='Synthetic KSB', ksb_type='Knowledge')
+        # The frozen pre-normalization oracle reads standard_ksbs. Give that
+        # oracle equivalent synthetic reference data; production reads the FK
+        # target above. No compatibility view or runtime fallback is installed.
         with connection.cursor() as cursor:
             cursor.execute("INSERT INTO curriculum.standard_ksbs(id,ksb_code,ksb_description) VALUES (1,' k1 ','Synthetic KSB')")
         for cid in ('SUM-A', 'SUM-B', 'SUM-D'):
@@ -2300,7 +2404,7 @@ class MembershipIntegration(unittest.TestCase):
         cm.ModuleAuthoringWeek.objects.create(id='READ-W', module_catalogue_id='MOD-TEST', week_number=1)
         cm.ModuleAuthoringComponent.objects.create(id='READ-C', module_catalogue_id='MOD-TEST', week_id='READ-W', type='reading')
         with connection.cursor() as cursor:
-            cursor.execute("INSERT INTO curriculum.standard_ksbs(id,ksb_code,ksb_description) VALUES (1,'K1','Synthetic standard text')")
+            seed_standard_fixture([(1,'K1','Synthetic standard text')])
         cm.ModuleAuthoringKsbMapping.objects.create(id='READ-K', component_id='READ-C', standard_ksb_id=1, status='active')
         calls = [
             (('modules', 'module_catalogue_id = %s', ['MOD-TEST'], 'module_catalogue_id'),
@@ -2441,7 +2545,7 @@ class MembershipIntegration(unittest.TestCase):
             cm.ModuleAuthoringComponent.objects.create(id=cid,module_catalogue_id=mid,week_id=wid,type='reading',title=cid,display_order=order)
         with connection.cursor() as cursor:
             cursor.execute("UPDATE curriculum.components SET updated_at='2030-01-01'")
-            cursor.execute("INSERT INTO curriculum.standard_ksbs(id,ksb_code,ksb_description) VALUES (1,' K1 ','Synthetic KSB')")
+            seed_standard_fixture([(1,' K1 ','Synthetic KSB')])
         cm.ModuleAuthoringKsbMapping.objects.create(id='LIB-MAP', component_id='LIB-B', standard_ksb_id=1, weight=1, status='active')
         with original_component_catalogue():
             self.assertEqual(views.library_component_rows(programme_ids=['Q'], page_size=1), [])
@@ -2625,13 +2729,14 @@ class MembershipIntegration(unittest.TestCase):
         cm.ModuleAuthoringWeek.objects.create(id='W',module_catalogue_id='MOD-TEST',title='Week')
         cm.ModuleAuthoringComponent.objects.create(id='COMP',week_id='W',module_catalogue_id='MOD-TEST',type='reading',title='Reading')
         with connection.cursor() as c:
-            c.execute("INSERT INTO curriculum.standard_ksbs(id,ksb_code,ksb_description) VALUES (1,' K1 ','Synthetic'),(2,'K2','Synthetic')")
+            seed_standard_fixture([(1,' K1 ','Synthetic'),(2,'K2','Synthetic')])
             c.execute("UPDATE curriculum.modules SET source_type='training_plan',source_id='legacy-synthetic' WHERE module_catalogue_id='MOD-TEST'")
+        cm.ModuleAuthoringComponent.objects.create(id='COMP2',week_id='W',module_catalogue_id='MOD-TEST',type='reading',title='Second reading')
         for key,status,standard in (('MAP1','active',1),('MAP2','active',1),('MAP3','inactive',2),('MAP4','archived',2)):
-            cm.ModuleAuthoringKsbMapping.objects.create(id=key,component_id='COMP',standard_ksb_id=standard,status=status)
+            cm.ModuleAuthoringKsbMapping.objects.create(id=key,component_id='COMP2' if key in ('MAP2','MAP4') else 'COMP',standard_ksb_id=standard,status=status)
         self.assertNotIn('module_catalogue_id',views.column_names('ksb_mappings'))
         lessons,ksbs=views.authoring_module_content_counts()
-        self.assertEqual(lessons.get('MOD-TEST'),1)
+        self.assertEqual(lessons.get('MOD-TEST'),2)
         self.assertEqual(ksbs.get('MOD-TEST'),1)
         self.assertEqual(views.resolve_stored_module_catalogue_id('legacy-synthetic'),'MOD-TEST')
 

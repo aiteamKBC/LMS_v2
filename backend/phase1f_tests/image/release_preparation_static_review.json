@@ -1,0 +1,55 @@
+{
+  "review": "static only; no application imports or test execution",
+  "pending_paths": 288,
+  "statuses": {
+    " M": 128,
+    " D": 19,
+    "??": 141
+  },
+  "python_compiled_in_memory": 205,
+  "compile_errors": [],
+  "conflict_markers": [],
+  "debug_breakpoints": [],
+  "redacted_secret_candidates": [
+    {
+      "path": "backend/curriculum_api/attendance/tests/test_bulk_attendance_learners_no_db.py",
+      "line": 47,
+      "kind": "credential_uri"
+    }
+  ],
+  "environment_pending_paths": [],
+  "reused_final_inputs": 7259,
+  "reused_input_mismatches": [
+    "backend/phase1f_tests/image/ARCHITECTURE_V1_TRACKER.md"
+  ],
+  "snapshots": 69,
+  "snapshot_mismatches": [],
+  "environment_hash_match": {
+    "backend/.env": true
+  },
+  "secret_candidate_disposition": "The sole credential-shaped URI is a synthetic local test value, not an observed real secret; no connection executed.",
+  "final_preservation": {
+    "baseline_files_checked": 7906,
+    "changed_existing_files": [
+      "backend/phase1f_tests/image/ARCHITECTURE_V1_TRACKER.md"
+    ],
+    "missing_existing_files": [],
+    "new_pending_files": [
+      "backend/phase1f_tests/image/release_preparation_baseline.json",
+      "backend/phase1f_tests/image/release_preparation_inventory.json",
+      "backend/phase1f_tests/image/release_preparation_report.json",
+      "backend/phase1f_tests/image/release_preparation_static_review.json"
+    ],
+    "unexpected_new_pending_files": [],
+    "branch": "Architecture",
+    "branch_preserved": true,
+    "head_preserved": true,
+    "index_preserved": true,
+    "environment_fingerprints_preserved": {
+      "backend/.env": true
+    },
+    "git_diff_check_exit": 0,
+    "git_diff_check_diagnostics": "",
+    "no_staged_paths": true
+  }
+}

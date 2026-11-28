@@ -28,7 +28,7 @@ _LOOKUP_SQL = '''
 
 
 _CHOICES_SQL = '''
-    union all select 'h', h.cohort_id::text, ch.source_record_id::text, h.is_selected::text, h.is_excluded::text,
+    union all select 'h', h.cohort_id::text, ch.source_record_id::text, (h.decision = 'include')::text, (h.decision = 'exclude')::text,
                      null, null, h.id::text
     from curriculum.cohort_calendar_holidays h join curriculum.calendar_holidays ch on ch.id = h.calendar_holiday_id
 '''

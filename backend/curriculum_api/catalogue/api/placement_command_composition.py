@@ -86,7 +86,7 @@ from curriculum_api.meetings.infrastructure.tracking_queries import stale_teams_
 from datetime import datetime
 from django.db import DatabaseError
 from django.db import IntegrityError
-from django.db import transaction
+from django.db import connection, transaction
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
@@ -98,6 +98,8 @@ def create_curriculum_cohort(payload):
         return operation(*args, **kwargs)
     return implementation(
         payload,
+        transaction=transaction,
+        connection_alias=connection.alias,
         COHORT_AUTHORING_DETAILS_TABLE=COHORT_AUTHORING_DETAILS_TABLE,
         JsonResponse=JsonResponse,
         apprenticeship_end_override_sent=apprenticeship_end_override_sent,
@@ -190,6 +192,7 @@ def curriculum_cohort_detail(request, identifier):
         resolve_cohort_row=resolve_cohort_row,
         title_case_status=title_case_status,
         transaction=transaction,
+        connection_alias=connection.alias,
         unassign_authoring_modules_from_group=unassign_authoring_modules_from_group,
         update_authoring_rows=update_authoring_rows,
         update_cohort_fields=update_cohort_fields,

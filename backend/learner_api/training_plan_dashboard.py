@@ -123,53 +123,20 @@ def plan_module(row):
             'learning_outcomes': []}
 
 
-def attach_curriculum_slots(module_rows, by_id, week_counts, weeks_by_number=None, *, strict=False, holiday_loader=None):
-    """Give every learner module the curriculum slot spine the Builder shows.
+def attach_curriculum_slots(module_rows, by_id, week_counts, weeks_by_number=None, *, strict=False, calendar_loader=None):
+    """Project the Curriculum-owned Module plan without writing learner records.
 
-    This is a READ of the curriculum scheduler, not a second one. The holidays
-    come from ``cohort_selected_holidays_by_cohort`` -- the same resolution the
-    Module Builder, the Teams series and the tutor conflict check use, with the
-    cohort's own ``excluded_holiday_ids`` deny-list already applied upstream --
-    and the spine comes from ``module_session_plan_for_count``, which is the
-    single door onto ``build_module_session_plan``. Nothing about holidays or
-    Reading Weeks is decided here, so the learner cannot be shown a timeline the
-    curriculum does not itself hold.
-
-    ``slots`` is what makes a holiday visible to a learner at all: a closed
-    delivery slot delivers no session, so a learner reading only session dates
-    sees an unexplained gap. Reading Weeks must come from this spine and never
-    be inferred from gaps between session dates -- a gap is also what a term
-    break, an unauthored week or a module that simply does not deliver that week
-    looks like.
-
-    Holidays are resolved once for every cohort on the page rather than per
-    module, because every module of a cohort shares that cohort's holidays.
-
-    ``weeks_by_number`` maps ``(module_id, week_number)`` to that authored
-    week's ``id``/``title``/``learningOutcomes``/``holidayNote`` (see
-    ``curriculum.weeks``). ``holidayNote`` is already blank unless the author
-    published it, and it is attached only to a slot a holiday lands on.
-    A taught slot's ``sessionNumber`` is the same content-week numbering, so a
-    live-session slot picks up its week's own title and outcomes here rather
-    than the module-wide aggregate. Omitted entirely when the caller has none
-    -- the spine then matches the scheduler's own output exactly, which the
-    Reading Week regression tests rely on.
+    Canonical identity, normalized settings and effective holidays are prepared
+    in one batch. A missing calendar is an error, never an empty holiday set.
+    Authored week metadata is presentation only; the shared planners own dates.
     """
-    from curriculum_api.catalogue.infrastructure.cohort_calendar_composition import cohort_selected_holidays_by_cohort
-    from curriculum_api.catalogue.infrastructure.session_plan_composition import module_session_plan_for_count
-    from curriculum_api.catalogue.infrastructure.session_plan_composition import module_session_plan_for_weeks
-    from curriculum_api.catalogue.domain.delivery_values import module_stored_session_count
+    from curriculum_api.delivery_calendar import (CalendarUnavailable, module_session_plan_for_count,
+        module_session_plan_for_weeks, module_stored_session_count)
+    from .weekly_calendar import prepare_weekly_calendars
 
     weeks_by_number = weeks_by_number or {}
-    try:
-        holidays = (holiday_loader or cohort_selected_holidays_by_cohort)(
-            [row.get('cohort_id') for row in module_rows]
-        )
-    except Exception:
-        if strict:
-            raise
-        log.warning('Could not resolve cohort holidays for the training plan.', exc_info=True)
-        holidays = {}
+    module_rows = (calendar_loader or prepare_weekly_calendars)(
+        [row for row in module_rows if row['id'] in by_id])
 
     for row in module_rows:
         module = by_id.get(row['id'])
@@ -182,8 +149,10 @@ def attach_curriculum_slots(module_rows, by_id, week_counts, weeks_by_number=Non
             plan = planner(
                 row,
                 week_count if study_weeks else module_stored_session_count(row, week_count),
-                holidays=holidays.get(str(row.get('cohort_id') or ''), []),
+                holidays=None,
             )
+        except CalendarUnavailable:
+            raise
         except Exception:
             if strict:
                 raise
@@ -669,7 +638,7 @@ def read_dashboard(source, section=None, *, records=None, targets=None, dashboar
                 to_jsonb(m)->'weekly_schedule' AS weekly_schedule,
                 to_jsonb(m)->'session_holidays' AS session_holidays,
                 to_jsonb(m)->'session_overrides' AS session_overrides,
-                to_jsonb(m)->'calendar_policy' AS calendar_policy,
+                m.calendar_country_code,m.observe_public_holidays,m.weekend_days_mode,m.weekend_days,m.source_type,
                 coalesce(nullif(m.session_week_day,''),g.session_week_day) AS session_week_day,
                 coalesce(nullif(m.session_start_time,''),g.session_start_time) AS session_start_time,
                 coalesce(nullif(m.session_end_time,''),g.session_end_time) AS session_end_time
@@ -844,6 +813,8 @@ def read_dashboard(source, section=None, *, records=None, targets=None, dashboar
 @learner_self_or_staff(kwarg='pk')
 @journal_sources.learner_journal_view
 def training_plan_dashboard(request, kind, pk):
+    from curriculum_api.delivery_calendar import CalendarUnavailable
+
     model = SOURCE_MODELS.get(kind)
     if model is None:
         return JsonResponse({'error': 'Learner not found.'}, status=404)
@@ -872,6 +843,8 @@ def training_plan_dashboard(request, kind, pk):
         return JsonResponse({'error': str(error)}, status=404)
     except ServiceError as error:
         return JsonResponse({'error': str(error)}, status=error.status)
+    except CalendarUnavailable as error:
+        return JsonResponse({'error': str(error)}, status=503)
     except DatabaseError as error:
         cause = getattr(error, '__cause__', None)
         sqlstate = getattr(error, 'sqlstate', None) or getattr(cause, 'sqlstate', None)

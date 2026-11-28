@@ -18,19 +18,25 @@ from curriculum_api.meetings.domain.read_contracts import LIVE_SESSION_TYPE_SQL
 from curriculum_api.meetings.infrastructure.calendar_runtime import module_has_booked_series
 from curriculum_api.meetings.infrastructure.session_runtime import live_session_meeting_scope
 from curriculum_api.meetings.infrastructure.session_runtime import module_live_session_clock
+from .module_calendar import hydrate_module_calendars
 
 
 def delivery_slots_by_catalogue(weeks_by_catalogue, *, modules_by_catalogue=None, groups_by_id=None, holidays_by_cohort=None, strict=False):
     from functools import partial
     from curriculum_api.catalogue.infrastructure import session_reads
     from curriculum_api.catalogue.application.session_links import delivery_slots_by_catalogue as query
+    if modules_by_catalogue is not None:
+        modules_by_catalogue = {row['module_catalogue_id']: row for row in hydrate_module_calendars(modules_by_catalogue.values())}
+
+    def read_modules(ids):
+        return hydrate_module_calendars(session_reads.module_rows(ids, authoring_fetch_all=authoring_fetch_all, modules_table=AUTHORING_MODULES_TABLE))
     return query(
         weeks_by_catalogue,
         modules_by_catalogue=modules_by_catalogue,
         groups_by_id=groups_by_id,
         holidays_by_cohort=holidays_by_cohort,
         strict=strict,
-        read_module_rows=partial(session_reads.module_rows, authoring_fetch_all=authoring_fetch_all, modules_table=AUTHORING_MODULES_TABLE),
+        read_module_rows=read_modules,
         read_group_rows=partial(session_reads.group_rows, authoring_fetch_all=authoring_fetch_all, groups_table=GROUPS_TABLE),
         logger=logger,
         module_week_delivery_slots=module_week_delivery_slots,
@@ -64,7 +70,7 @@ def authoring_session_links_by_catalogue(module_catalogue_ids, *, modules_by_cat
 def build_sessions_from_authoring_modules(authoring_module_rows, holidays_by_cohort=None, groups_by_id=None, *, session_links=None):
     from curriculum_api.catalogue.application.session_calendar import build_sessions_from_authoring_modules as query
     return query(
-        authoring_module_rows,
+        hydrate_module_calendars(authoring_module_rows),
         holidays_by_cohort,
         groups_by_id,
         session_links=session_links,
@@ -78,7 +84,7 @@ def curriculum_sessions_from_rows(rows, training_rows, authoring_modules, cohort
     return query(
         rows,
         training_rows,
-        authoring_modules,
+        hydrate_module_calendars(authoring_modules),
         cohorts,
         groups,
         holiday_rows,
@@ -92,7 +98,7 @@ def curriculum_sessions_from_rows(rows, training_rows, authoring_modules, cohort
 def authored_calendar_snapshot(authoring_modules, cohorts, groups, holiday_rows, **read_options):
     from curriculum_api.catalogue.application.session_calendar import calendar_snapshot_from_rows
     return calendar_snapshot_from_rows(
-        authoring_modules,
+        hydrate_module_calendars(authoring_modules),
         cohorts,
         groups,
         holiday_rows,

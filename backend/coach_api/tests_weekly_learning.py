@@ -350,7 +350,8 @@ class WeeklyLearningTests(SimpleTestCase):
                    if 'AS ksb_mappings' in call.args[0])
         self.assertIn('mapping.component_id=c.id', sql)
         self.assertIn('standard_ksb.id = mapping.standard_ksb_id', sql)
-        self.assertIn("lower(btrim(coalesce(mapping.status, ''))) <> 'inactive'", sql)
+        self.assertIn("mapping.status='active'", sql)
+        self.assertNotIn("<> 'inactive'", sql.split('AS ksb_mappings')[0])
         self.assertIn("'code',standard_ksb.ksb_code", sql)
         self.assertNotIn('description', sql)
         for removed in ('c.ksb_mappings', 'mapping.ksb_code', 'mapping.ksb_description',

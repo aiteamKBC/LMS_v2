@@ -1,0 +1,743 @@
+{
+  "batch": "3D.2.1",
+  "status": "PARTIAL",
+  "generated_utc": "2026-11-27T16:23:28.219374+00:00",
+  "implementation_status": "Approved cache boundary and ten targeted test corrections complete; Batch 3D.2 not closed.",
+  "file_inventory": {
+    "production": [
+      {
+        "path": "backend/curriculum_api/catalogue/api/cache_generation.py",
+        "change": "created"
+      },
+      {
+        "path": "backend/learner_api/response_cache.py",
+        "change": "modified"
+      },
+      {
+        "path": "backend/curriculum_api/delivery_calendar.py",
+        "change": "modified"
+      }
+    ],
+    "tests": [
+      {
+        "path": "backend/learner_api/test_weekly_optimization_no_db.py",
+        "change": "modified"
+      },
+      {
+        "path": "backend/learner_api/test_dashboard_weekly_no_db.py",
+        "change": "modified"
+      },
+      {
+        "path": "backend/coach_api/tests_weekly_learning.py",
+        "change": "modified"
+      },
+      {
+        "path": "backend/learner_api/tests_learner_reading_weeks.py",
+        "change": "modified"
+      },
+      {
+        "path": "backend/learner_api/calendar_integration_3d2_postgresql.py",
+        "change": "modified"
+      }
+    ],
+    "test_runners": [
+      {
+        "path": "backend/phase1f_tests/image/run_calendar_3d2.py",
+        "change": "modified"
+      },
+      {
+        "path": "backend/phase1f_tests/image/check_calendar_3d2_source.py",
+        "change": "modified"
+      },
+      {
+        "path": "backend/phase1f_tests/image/calendar_3d21_runtime.py",
+        "change": "created"
+      }
+    ],
+    "execution_artifacts": [
+      {
+        "path": "backend/phase1f_tests/image/calendar_3d2_frontend_manifest.json",
+        "change": "updated execution evidence"
+      },
+      {
+        "path": "backend/phase1f_tests/image/calendar_3d21_baseline.json",
+        "change": "created"
+      },
+      {
+        "path": "backend/phase1f_tests/image/calendar_3d21_manifest.json",
+        "change": "created"
+      },
+      {
+        "path": "backend/phase1f_tests/image/calendar_3d21_source_verification.json",
+        "change": "created"
+      },
+      {
+        "path": "backend/phase1f_tests/image/calendar_3d21_focused.log",
+        "change": "created"
+      },
+      {
+        "path": "backend/phase1f_tests/image/calendar_3d21_study.log",
+        "change": "created"
+      },
+      {
+        "path": "backend/phase1f_tests/image/calendar_3d21_full.log",
+        "change": "created"
+      },
+      {
+        "path": "backend/phase1f_tests/image/calendar_3d21_frontend.log",
+        "change": "created"
+      },
+      {
+        "path": "backend/phase1f_tests/image/calendar_3d21_source_check.log",
+        "change": "created"
+      },
+      {
+        "path": "backend/phase1f_tests/image/calendar_3d21_verification_summary.json",
+        "change": "created"
+      }
+    ]
+  },
+  "final_source_sha256": {
+    "backend/curriculum_api/catalogue/api/cache_generation.py": "e771c0b1b29edfa7f2921e7149d5967c50a5a3c3ee2eca86cc32f178990a0680",
+    "backend/learner_api/response_cache.py": "26e32e5392f1b2202679bb694b58fba4e95b8866c01d95e7cdd4943b839a2d1d",
+    "backend/curriculum_api/delivery_calendar.py": "ae00aa9114979ac71d676844a0a497b46f970ee506021ed639ed0cf209f781b7",
+    "backend/learner_api/test_weekly_optimization_no_db.py": "2ba1e55983fa389cdbbf996be6ce9f2374bcfc3bd16e140e058748fb9f337af3",
+    "backend/learner_api/test_dashboard_weekly_no_db.py": "eebe65bb702ffed0c7db2641eff42a246619e6154f820470b1634c3c1975b107",
+    "backend/coach_api/tests_weekly_learning.py": "f61d8e802dc320539c2ba4dd02159de1bf15f3866a60a8cda8e46b03fedae343",
+    "backend/learner_api/tests_learner_reading_weeks.py": "096e3f19a1917720fb96511579843f3106f3038822d95198b1e079c0b4cad4ca",
+    "backend/learner_api/calendar_integration_3d2_postgresql.py": "772717ff3558d0c4314f78f33bf593e6cedf13948734150a3c6c22ffbba90a58",
+    "backend/phase1f_tests/image/run_calendar_3d2.py": "67c9ed45c544f53f8c86ab3aea464f93bf4943db5ae98a15e8c5bb41f4135d72",
+    "backend/phase1f_tests/image/check_calendar_3d2_source.py": "acd7ccad4c28488a6b36da122751c47beb0cb25cb7788f711d0870437b7a4928",
+    "backend/phase1f_tests/image/calendar_3d21_runtime.py": "064577f7b5f7e7ae59af674ebd2f59770bda382dc383d22da18f29efbd4af1ec"
+  },
+  "production_diff": {
+    "cache_generation.py": "Reuse existing cache_epochs reader, runtime_state constant and database_reads utilities; no new SQL/provisioning/fallback.",
+    "response_cache.py": "Only _key lazy import points to narrow public API.",
+    "delivery_calendar.py": "Existing calendar_read_generation signature delegates to narrow API."
+  },
+  "test_corrections": {
+    "learning_hours": "Native Progress fixtures; full/narrow total parity; canonical reporting_month allocation; owner/profile distinction; native dedupe, corrections/history; accepted versus draft/pending/returned totals; obsolete reflection-only record never creates a second credit.",
+    "learner_ksb": "Current normalized SQLite synthetic fixtures execute actual eligibility predicate; standard/version, verified status, inline exclusions, owner, visibility, canonical identity, ordering, dedupe and empty/error behavior retained. No TRUE bypass.",
+    "coach_ksb": "Assert existing active-only normalized mapping predicate and removed-column absence; no production change.",
+    "reading_weeks": "Same synthetic fixture proves grid live-session holiday and calendar reading-week authored content/IDs separately; production scheduler unchanged."
+  },
+  "ten_corrected_cases": [
+    {
+      "id": "learner_api.test_weekly_optimization_no_db.WeeklyHoursProjectionTests.test_hours_projection_matches_canonical_across_types_and_lineages",
+      "status": "PASS",
+      "duration_seconds": 0.010595
+    },
+    {
+      "id": "learner_api.test_weekly_optimization_no_db.WeeklyHoursProjectionTests.test_narrow_hours_preserve_native_dedupe_manual_corrections_and_history",
+      "status": "PASS",
+      "duration_seconds": 0.001501
+    },
+    {
+      "id": "learner_api.test_weekly_optimization_no_db.WeeklyHoursProjectionTests.test_hours_without_pending_assignments_read_only_standalone_extras",
+      "status": "PASS",
+      "duration_seconds": 0.000851
+    },
+    {
+      "id": "learner_api.test_weekly_optimization_no_db.WeeklyHoursProjectionTests.test_extra_hours_cte_types_normalized_owner_ids_without_weakening_ownership",
+      "status": "PASS",
+      "duration_seconds": 0.00114
+    },
+    {
+      "id": "learner_api.test_weekly_optimization_no_db.WeeklyHoursProjectionTests.test_standalone_reviewed_extra_matches_full_hour_projection",
+      "status": "PASS",
+      "duration_seconds": 0.002334
+    },
+    {
+      "id": "learner_api.tests_learner_reading_weeks.WeekContentReachesItsMatchingSlot.test_a_reading_week_slot_is_never_enriched",
+      "status": "PASS",
+      "duration_seconds": 0.002547
+    },
+    {
+      "id": "learner_api.test_dashboard_weekly_no_db.RecordedKsbMappingTests.test_only_owned_visible_links_appear_without_duplicates_or_excluded_codes",
+      "status": "PASS",
+      "duration_seconds": 0.00563
+    },
+    {
+      "id": "learner_api.test_dashboard_weekly_no_db.RecordedKsbMappingTests.test_canonical_component_destination_wins_over_old_reference",
+      "status": "PASS",
+      "duration_seconds": 0.001859
+    },
+    {
+      "id": "learner_api.test_dashboard_weekly_no_db.RecordedKsbMappingTests.test_no_mapping_remains_empty_and_an_empty_week_does_not_query",
+      "status": "PASS",
+      "duration_seconds": 0.001793
+    },
+    {
+      "id": "coach_api.tests_weekly_learning.WeeklyLearningTests.test_component_ksbs_use_normalised_mapping_relationships",
+      "status": "PASS",
+      "duration_seconds": 0.006321
+    }
+  ],
+  "backend": {
+    "command": "python -B -I backend/phase1f_tests/image/run_calendar_3d2.py",
+    "exit_code": 1,
+    "start_utc": "2026-11-27T16:14:49.324528+00:00",
+    "finish_utc": "2026-11-27T16:18:34.590222+00:00",
+    "distinct_attempted": 683,
+    "PASS": 660,
+    "FAIL": 0,
+    "ERROR": 23,
+    "SKIPPED": 0,
+    "NOT_RUN": 1,
+    "original_657": "657 PASS; retained by ID, no double counting",
+    "original_27_integration": "27 PASS (subset of 657)",
+    "added_cache_cases": "3 PASS",
+    "mocked_teams": "110 PASS (subset of 657)",
+    "per_case_evidence": "calendar_3d21_manifest.json final runs entry",
+    "all_selected_test_source_hashes_match_executed_manifest": true
+  },
+  "study_weeks": {
+    "source": "backend/curriculum_api/catalogue/tests/tests_study_weeks.py",
+    "modified_in_this_batch": false,
+    "attempted_cases": [
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_chosen_day_is_not_overwritten_with_first_live_session",
+        "status": "ERROR",
+        "duration_seconds": 0.04408,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_holiday_week_keeps_materials_and_refuses_new_manual_live_component",
+        "status": "ERROR",
+        "duration_seconds": 0.008835,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_legacy_and_calendar_holidays_keep_other_content_and_multiple_live_weeks",
+        "status": "ERROR",
+        "duration_seconds": 0.010058,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_single_component_creation_cannot_bypass_a_holiday_week",
+        "status": "ERROR",
+        "duration_seconds": 0.009767,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_teams_rejects_a_non_holiday_day_inside_a_closed_week_before_graph",
+        "status": "ERROR",
+        "duration_seconds": 0.010023,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_saving_a_closure_preserves_existing_component_and_recording_ids",
+        "status": "ERROR",
+        "duration_seconds": 0.010184,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_programme_workspace_edit_retains_the_explicit_week_layout",
+        "status": "ERROR",
+        "duration_seconds": 0.008886,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_learner_materials_use_selected_study_windows_even_without_live_sessions",
+        "status": "ERROR",
+        "duration_seconds": 0.007536,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_learner_training_slots_keep_week_identity_across_a_holiday_gap",
+        "status": "ERROR",
+        "duration_seconds": 0.007276,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_new_group_layout_still_inherits_changed_group_clocks",
+        "status": "ERROR",
+        "duration_seconds": 0.008177,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_an_entirely_closed_module_does_not_fall_back_to_weekly_live_sessions",
+        "status": "ERROR",
+        "duration_seconds": 0.009371,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_preview_matches_group_creation_and_does_not_call_microsoft",
+        "status": "ERROR",
+        "duration_seconds": 0.009429,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_legacy_module_keeps_first_session_weeks_on_unrelated_save",
+        "status": "ERROR",
+        "duration_seconds": 0.007527,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_unassigned_creation_retains_the_choice_for_later_placement",
+        "status": "ERROR",
+        "duration_seconds": 0.006977,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_existing_legacy_module_cannot_be_silently_converted",
+        "status": "ERROR",
+        "duration_seconds": 0.007484,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_invalid_study_week_requests_are_reported_before_writing",
+        "status": "ERROR",
+        "duration_seconds": 0.009335,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_mock_teams_create_and_update_keep_the_holiday_week_out_of_per_day_series",
+        "status": "ERROR",
+        "duration_seconds": 0.010131,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_mock_teams_create_and_update_keep_the_holiday_week_out_of_a_shared_series",
+        "status": "ERROR",
+        "duration_seconds": 0.007941,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_per_day_cleanup_failure_keeps_invitations_pending_and_retries_same_masters",
+        "status": "ERROR",
+        "duration_seconds": 0.007693,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_shared_cleanup_failure_keeps_invitations_pending_and_retries_same_master",
+        "status": "ERROR",
+        "duration_seconds": 0.011338,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_one_to_seven_days_one_two_and_sixteen_weeks_keep_every_link_on_create_and_update",
+        "status": "ERROR",
+        "duration_seconds": 0.00964,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_closed_single_week_cannot_create_an_automatic_empty_teams_series",
+        "status": "ERROR",
+        "duration_seconds": 0.009305,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_saturday_teaching_requires_an_explicit_calendar_override_and_keeps_its_link",
+        "status": "ERROR",
+        "duration_seconds": 0.008111,
+        "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/tests_study_weeks.py\", line 47, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2570, in setUp\n    super().setUp()\n    ~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2351, in setUp\n    self.ensure_programmes_table()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/phase1f/backend/curriculum_api/tests.py\", line 2360, in ensure_programmes_table\n    cursor.execute('create schema if not exists curriculum')\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 23, in execute\n    raise RuntimeError('StudyWeeks historical fixture requires schema provisioning; '\n                       'not authorized in Batch 3D.2.1')\nRuntimeError: StudyWeeks historical fixture requires schema provisioning; not authorized in Batch 3D.2.1\n"
+      }
+    ],
+    "execution_stage": "All 23 stop in inherited setUp before their test bodies. Runtime guard rejects CREATE SCHEMA in the historical harness; not 23 demonstrated production regressions.",
+    "fixture_location": "backend/curriculum_api/tests.py:2351 and :2360",
+    "static_incompatibilities": [
+      "Legacy curriculum.ksb_profiles provisioning in inherited harness",
+      "manualHolidays private closure persistence expectation in create_delivery"
+    ],
+    "not_run": [
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_migration_refreshes_existing_read_views_and_preserves_legacy_rows",
+        "status": "NOT RUN",
+        "reason": "Outside approved scope: ALTER TABLE and migration execution"
+      }
+    ],
+    "skipped": 0,
+    "private_closure_persistence_reopened": false
+  },
+  "cache_verification": {
+    "cases": [
+      {
+        "id": "learner_api.calendar_integration_3d2_postgresql.LearnerCalendarIntegration3D2.test_cache_definition_change_under_same_id_invalidates_after_commit",
+        "status": "PASS",
+        "duration_seconds": 0.006239
+      },
+      {
+        "id": "learner_api.calendar_integration_3d2_postgresql.LearnerCalendarIntegration3D2.test_cache_no_uncommitted_publication_and_rollback_reuses_committed_value",
+        "status": "PASS",
+        "duration_seconds": 0.006144
+      },
+      {
+        "id": "learner_api.calendar_integration_3d2_postgresql.LearnerCalendarIntegration3D2.test_cache_enrolment_transaction_bypasses_cached_response",
+        "status": "PASS",
+        "duration_seconds": 0.004202
+      },
+      {
+        "id": "learner_api.calendar_integration_3d2_postgresql.LearnerCalendarIntegration3D2.test_cache_isolates_learner_viewer_query_and_noncalendar_reads",
+        "status": "PASS",
+        "duration_seconds": 0.006375
+      },
+      {
+        "id": "learner_api.calendar_integration_3d2_postgresql.LearnerCalendarIntegration3D2.test_cache_epoch_failure_disables_cache_without_fake_version",
+        "status": "PASS",
+        "duration_seconds": 0.003274
+      },
+      {
+        "id": "learner_api.calendar_integration_3d2_postgresql.LearnerCalendarIntegration3D2.test_cache_epoch_changed_during_response_is_not_published",
+        "status": "PASS",
+        "duration_seconds": 0.007798
+      },
+      {
+        "id": "learner_api.calendar_integration_3d2_postgresql.LearnerCalendarIntegration3D2.test_narrow_generation_matches_existing_reader_and_compatibility_export",
+        "status": "PASS",
+        "duration_seconds": 0.003775
+      },
+      {
+        "id": "learner_api.calendar_integration_3d2_postgresql.LearnerCalendarIntegration3D2.test_committed_epoch_from_another_connection_retires_both_module_keys",
+        "status": "PASS",
+        "duration_seconds": 0.011886
+      },
+      {
+        "id": "learner_api.calendar_integration_3d2_postgresql.LearnerCalendarIntegration3D2.test_writer_without_epoch_publication_remains_an_explicit_cache_limitation",
+        "status": "PASS",
+        "duration_seconds": 0.004349
+      }
+    ],
+    "remaining_limits": [
+      "Writers must publish the existing shared epoch. A write without epoch publication demonstrably leaves a cached response stale.",
+      "Two actual PostgreSQL connections verified committed/uncommitted epoch visibility; not a multiprocess/shared Redis cache validation.",
+      "No live provider or production cache verification."
+    ]
+  },
+  "frontend": {
+    "command": "python -B -I backend/phase1f_tests/image/run_calendar_3d2_frontend.py",
+    "calendar": "62 PASS",
+    "mocked_teams": "166 PASS",
+    "type_check": "PASS",
+    "build": "PASS",
+    "lint": "PASS; scoped eight existing Calendar files, not entire repository",
+    "commands": [
+      {
+        "command": [
+          "npx",
+          "--no-install",
+          "vitest",
+          "run",
+          "src/pages/curriculum/shared/entities/__tests__/deliveryCalendar.test.tsx",
+          "src/pages/curriculum/shared/entities/__tests__/calendarIntegration3d1.test.tsx",
+          "src/pages/curriculum/shared/entities/__tests__/moduleHolidayDecisions.test.tsx",
+          "src/pages/curriculum/shared/entities/__tests__/calendarCountries.test.tsx",
+          "src/pages/curriculum/shared/entities/__tests__/calendarSaveSafety.test.tsx",
+          "src/lib/__tests__/countryCalendars.test.ts",
+          "src/pages/curriculum/shared/entities/__tests__/moduleCalendarWarnings.test.tsx",
+          "--maxWorkers=1"
+        ],
+        "exit_code": 0,
+        "duration_seconds": 22.047
+      },
+      {
+        "command": [
+          "npm",
+          "run",
+          "test:teams"
+        ],
+        "exit_code": 0,
+        "duration_seconds": 48.901
+      },
+      {
+        "command": [
+          "npm",
+          "run",
+          "type-check"
+        ],
+        "exit_code": 0,
+        "duration_seconds": 243.048
+      },
+      {
+        "command": [
+          "npm",
+          "run",
+          "build"
+        ],
+        "exit_code": 0,
+        "duration_seconds": 112.331
+      },
+      {
+        "command": [
+          "npx",
+          "--no-install",
+          "eslint",
+          "src/pages/curriculum/shared/entities/DeliveryCalendarEditor.tsx",
+          "src/lib/curriculumApi.ts",
+          "src/pages/curriculum/shared/entities/deliveryCalendar.ts",
+          "src/pages/curriculum/shared/entities/moduleForm.helpers.ts",
+          "src/pages/curriculum/module-builder/page.tsx",
+          "src/pages/curriculum/shared/entities/moduleForm.tsx",
+          "src/pages/curriculum/shared/entities/calendarSaveSafety.ts",
+          "src/pages/curriculum/shared/entities/forms.tsx",
+          "--max-warnings",
+          "0"
+        ],
+        "exit_code": 0,
+        "duration_seconds": 17.422
+      }
+    ],
+    "runner_exit_code": 1,
+    "runner_exit_reason": "Own temporary container removal initially failed after all five commands passed. Container was observed exited/non-OOM and removed successfully; network metadata unchanged.",
+    "cleanup_recovery": {
+      "initial_remove_failed": true,
+      "observed_status": "exited",
+      "observed_running": false,
+      "observed_oom_killed": false,
+      "removed_after_exit": true,
+      "scope": "Own temporary frontend container only; no Docker engine restart"
+    },
+    "warnings": "Nonblocking React test act warnings and Vite bundle-size warning; no warning suppression or dependency changes."
+  },
+  "dependencies": {
+    "command": "python -B -I backend/phase1f_tests/image/check_calendar_3d2_source.py",
+    "exit_code": 0,
+    "pre_3d2_baseline": {
+      "top_level": {
+        "modules": 1907,
+        "before_cycles": 1,
+        "after_cycles": 1,
+        "added_edges": [
+          [
+            "curriculum_api.delivery_calendar",
+            "curriculum_api.catalogue.domain.delivery_values"
+          ],
+          [
+            "curriculum_api.catalogue.api.cache_generation",
+            "curriculum_api.catalogue.infrastructure.database_reads"
+          ],
+          [
+            "curriculum_api.catalogue.api.cache_generation",
+            "curriculum_api.catalogue.infrastructure.runtime_state"
+          ],
+          [
+            "curriculum_api.catalogue.api.cache_generation",
+            "curriculum_api.catalogue.infrastructure.cache_epochs"
+          ]
+        ],
+        "expanded_components": [],
+        "added_cycle_edges": [],
+        "before_largest": 1,
+        "after_largest": 1,
+        "response_cache_in_cycle": false
+      },
+      "including_deferred": {
+        "modules": 1907,
+        "before_cycles": 9,
+        "after_cycles": 9,
+        "added_edges": [
+          [
+            "coach_api.views",
+            "curriculum_api.delivery_calendar"
+          ],
+          [
+            "learner_api.response_cache",
+            "curriculum_api.catalogue.api.cache_generation"
+          ],
+          [
+            "learner_api.builder_activity_dates",
+            "curriculum_api.delivery_calendar"
+          ],
+          [
+            "learner_api.personal_learning_reads",
+            "learner_api.weekly_calendar"
+          ],
+          [
+            "learner_api.personal_learning_reads",
+            "curriculum_api.delivery_calendar"
+          ],
+          [
+            "learner_api.personal_learning",
+            "curriculum_api.delivery_calendar"
+          ],
+          [
+            "curriculum_api.delivery_calendar",
+            "curriculum_api.catalogue.infrastructure.authoring_runtime"
+          ],
+          [
+            "curriculum_api.delivery_calendar",
+            "curriculum_api.catalogue.infrastructure.session_reads"
+          ],
+          [
+            "curriculum_api.delivery_calendar",
+            "curriculum_api.catalogue.infrastructure.session_plan_persistence"
+          ],
+          [
+            "curriculum_api.delivery_calendar",
+            "curriculum_api.catalogue.api.cache_generation"
+          ],
+          [
+            "curriculum_api.delivery_calendar",
+            "curriculum_api.catalogue.infrastructure.database_reads"
+          ],
+          [
+            "curriculum_api.delivery_calendar",
+            "curriculum_api.catalogue.infrastructure.session_plan_composition"
+          ],
+          [
+            "curriculum_api.delivery_calendar",
+            "curriculum_api.catalogue.domain.delivery_values"
+          ],
+          [
+            "learner_api.weekly_calendar",
+            "curriculum_api.delivery_calendar"
+          ],
+          [
+            "learner_api.training_plan_dashboard",
+            "learner_api.weekly_calendar"
+          ],
+          [
+            "learner_api.training_plan_dashboard",
+            "curriculum_api.delivery_calendar"
+          ],
+          [
+            "curriculum_api.catalogue.api.cache_generation",
+            "curriculum_api.catalogue.infrastructure.database_reads"
+          ],
+          [
+            "curriculum_api.catalogue.api.cache_generation",
+            "curriculum_api.catalogue.infrastructure.runtime_state"
+          ],
+          [
+            "curriculum_api.catalogue.api.cache_generation",
+            "curriculum_api.catalogue.infrastructure.cache_epochs"
+          ]
+        ],
+        "expanded_components": [],
+        "added_cycle_edges": [
+          [
+            "coach_api.views",
+            "curriculum_api.delivery_calendar"
+          ],
+          [
+            "learner_api.builder_activity_dates",
+            "curriculum_api.delivery_calendar"
+          ],
+          [
+            "curriculum_api.delivery_calendar",
+            "curriculum_api.catalogue.infrastructure.authoring_runtime"
+          ],
+          [
+            "curriculum_api.delivery_calendar",
+            "curriculum_api.catalogue.infrastructure.session_plan_persistence"
+          ],
+          [
+            "curriculum_api.delivery_calendar",
+            "curriculum_api.catalogue.infrastructure.session_plan_composition"
+          ],
+          [
+            "curriculum_api.delivery_calendar",
+            "curriculum_api.catalogue.domain.delivery_values"
+          ],
+          [
+            "learner_api.weekly_calendar",
+            "curriculum_api.delivery_calendar"
+          ],
+          [
+            "learner_api.training_plan_dashboard",
+            "learner_api.weekly_calendar"
+          ],
+          [
+            "learner_api.training_plan_dashboard",
+            "curriculum_api.delivery_calendar"
+          ]
+        ],
+        "before_largest": 450,
+        "after_largest": 450,
+        "response_cache_in_cycle": false
+      }
+    },
+    "before_after_3d21": {
+      "top_level": {
+        "before_cycles": 1,
+        "after_cycles": 1,
+        "before_largest": 1,
+        "after_largest": 1,
+        "response_cache_before_in_cycle": false,
+        "response_cache_after_in_cycle": false,
+        "expanded_components": []
+      },
+      "including_deferred": {
+        "before_cycles": 9,
+        "after_cycles": 9,
+        "before_largest": 451,
+        "after_largest": 450,
+        "response_cache_before_in_cycle": true,
+        "response_cache_after_in_cycle": false,
+        "expanded_components": []
+      }
+    },
+    "method": "Static AST imports, including function-local/deferred imports, across 1907 runtime modules. This does not prove dynamically constructed imports absent.",
+    "remaining_debt": "Existing largest 450-module SCC remains; no broad refactoring."
+  },
+  "snapshots": {
+    "count": 69,
+    "unchanged": true
+  },
+  "query_evidence": [
+    "BATCH_3D1_QUERY_COUNTS [{\"modules\": 1, \"operation_queries_with_group_rows_supplied\": 7, \"calendar_queries\": 6, \"snapshot_queries\": 1}, {\"modules\": 10, \"operation_queries_with_group_rows_supplied\": 6, \"calendar_queries\": 6, \"snapshot_queries\": 1}, {\"modules\": 100, \"operation_queries_with_group_rows_supplied\": 6, \"calendar_queries\": 6, \"snapshot_queries\": 1}]",
+    "3D2 learner calendar total read queries for 1/10/100: [6, 6, 6]",
+    "3D2 coach calendar SQL reads for 1/10/100 (four mocked business fetches excluded): [6, 6, 6]"
+  ],
+  "query_limits": "Calendar loading only, warmed metadata probes, synthetic 1/10/100 modules; one snapshot query each. Coach measurements exclude four mocked business fetches. Not full HTTP throughput or production performance evidence.",
+  "safety": {
+    "branch": "Architecture",
+    "head_unchanged": true,
+    "git_index_unchanged": true,
+    "backend_env_unchanged": true,
+    "unrelated_existing_source_fingerprints_unchanged": true,
+    "neon_connections": 0,
+    "real_business_database_operations": 0,
+    "real_provider_calls": 0,
+    "host_django_startup": false,
+    "production_schema_changes": false,
+    "migration_executed": false,
+    "isolated_postgresql": "Existing reviewed synthetic fixture setup and writes only in disposable Docker database; StudyWeeks additional historical provisioning blocked.",
+    "network_controls": "Network none; application shares disposable PostgreSQL network namespace only; no host mounts, ports or external route; frontend network none.",
+    "docker_networks_unchanged": true,
+    "own_test_containers_removed": true,
+    "git_operations": "Read-only verification only; no commit/PR/push/merge/branch switch."
+  },
+  "syntax": {
+    "status": "PASS",
+    "checker_files": 24,
+    "final_changed_python_files_compiled_in_memory": 11
+  },
+  "git_diff_check": {
+    "status": "PASS",
+    "exit_code": 0
+  },
+  "remaining_blockers": [
+    "23 StudyWeeks test bodies unverified because historical fixture requires out-of-scope provisioning/compatibility work.",
+    "Explicit migration test NOT RUN, unauthorized.",
+    "Two unidentified historical SQL adapter checks remain unexecuted verification gap."
+  ],
+  "historical_evidence_limit": "Historical pre-3D.2 failure classification was source comparison; no claim that an unexecuted historical baseline was run.",
+  "scope_end": "Stopped after Batch 3D.2.1; Batch 3D.2 remains PARTIAL; no Batch 3D.3 or later work.",
+  "earlier_attempts": [
+    {
+      "start_utc": "2026-11-27T16:04:25.728724+00:00",
+      "groups": [
+        "calendar_integration_3d2_postgresql",
+        "test_weekly_optimization_no_db",
+        "tests_learner_reading_weeks",
+        "test_dashboard_weekly_no_db",
+        "tests_weekly_learning"
+      ],
+      "case_statuses": {
+        "PASS": 127,
+        "ERROR": 1
+      }
+    },
+    {
+      "start_utc": "2026-11-27T16:09:37.034696+00:00",
+      "groups": [
+        "tests_study_weeks"
+      ],
+      "case_statuses": {
+        "ERROR": 23
+      }
+    }
+  ],
+  "earlier_attempt_note": "Initial focused run had one ERROR in the newly added synthetic cache fixture (calendar_holidays.title instead of label). Corrected to label; final complete run passes all 30 integration cases. Earlier runs are retained as history and not added to final totals."
+}

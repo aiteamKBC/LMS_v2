@@ -22,7 +22,10 @@ class WorkspaceCompositionContracts(unittest.TestCase):
         self.assertEqual(hashlib.sha256(oracle.SNAPSHOT_PATH.read_bytes()).hexdigest(),
                          '53348bcae934ae55e29a02a7e81c10288c197416a6f0fdc707d6065162537acb')
         for relative, entry in oracle.SNAPSHOT['source_changes'].items():
-            tree = ast.parse((ROOT / relative).read_text(encoding='utf-8'))
+            # Historical filename resolves to its current owner; the existing
+            # oracle still verifies every node and the reviewed KSB fix hashes.
+            owner = {'free_course_native_schema.py': 'catalogue/infrastructure/free_course_native_schema.py'}.get(relative, relative)
+            tree = ast.parse((ROOT / owner).read_text(encoding='utf-8'))
             from curriculum_api.catalogue.tests.parity.placement_names_oracle import restore_tree
             tree = restore_tree(tree, relative)
             self.assertEqual([hashlib.sha256(ast.dump(n).encode()).hexdigest() for n in tree.body],
@@ -31,9 +34,16 @@ class WorkspaceCompositionContracts(unittest.TestCase):
             self.assertEqual([hashlib.sha256(ast.dump(n).encode()).hexdigest() for n in tree.body],
                              entry['order'], relative)
 
-    def test_storage_read_functions_move_without_body_or_signature_changes(self):
+    def test_storage_read_functions_preserve_behavior_except_normalized_physical_route(self):
         for name in ('enabled', 'reset', 'native_read_table', 'read_table'):
             old = ast.parse(oracle.SNAPSHOT['original_functions']['learning_storage.py:' + name]).body[0]
+            if name == 'read_table':
+                # Exact approved delta: translate only the physical fallback,
+                # leaving native/view selection, quoting and readiness intact.
+                assignment = next(n for n in old.body if isinstance(n, ast.Assign))
+                self.assertEqual(ast.dump(assignment.value.orelse), ast.dump(ast.Name(id='table', ctx=ast.Load())))
+                assignment.value.orelse = ast.Call(func=ast.Name(id='ksb_physical_table', ctx=ast.Load()),
+                                                 args=[ast.Name(id='table', ctx=ast.Load())], keywords=[])
             new = current('catalogue/infrastructure/learning_read_routes.py', name)
             self.assertEqual(ast.dump(old), ast.dump(new), name)
 

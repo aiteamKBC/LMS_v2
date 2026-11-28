@@ -36,6 +36,8 @@ def original_cohort_calendar():
 class CohortCalendarParity(SimpleTestCase):
     def setUp(self):
         self.stack = ExitStack()
+        from curriculum_api.catalogue.tests.test_delivery_calendar_no_db import REFERENCE
+        self.stack.enter_context(patch('curriculum_api.calendar_policy.country_reference', return_value=REFERENCE))
         self.addCleanup(self.stack.close)
         self.events = []
         self.holidays = [

@@ -95,6 +95,36 @@ class FreeCourseSoftDeletePostgresTests(SimpleTestCase):
         }
         return self.save(deletedComponentIds=[self.video['id']], weeks=[week])
 
+    def test_canonical_week_archive_keeps_history_and_excludes_live_hours(self):
+        self.add_history()
+        week_id = self.week['freeCourseWeekId']
+        component_ids = [row['id'] for row in self.week['components']]
+        before = self.query('SELECT id, free_module_id, expected_otjh FROM curriculum.free_programme_components '
+                            'WHERE free_module_id=%s ORDER BY id', [week_id])
+        result = self.save(deletedWeekIds=[week_id], deletedComponentIds=component_ids)
+        self.assertEqual([row['freeCourseWeekId'] for row in result['weeks']], [self.second['freeCourseWeekId']])
+        self.assertEqual(catalogue.weeks(week_ids=[week_id]), [])
+        self.assertEqual(catalogue.components(week_ids=[week_id]), [])
+        self.assertEqual(self.query('SELECT id, free_module_id, expected_otjh FROM curriculum.free_programme_components '
+                                    'WHERE free_module_id=%s ORDER BY id', [week_id]), before)
+        self.assertEqual(self.query('SELECT count(*) FROM curriculum.free_programme_components '
+                                    'WHERE free_module_id=%s AND deleted_at IS NOT NULL', [week_id]), [(2,)])
+        self.assertIsNotNone(self.query('SELECT deleted_at FROM curriculum.free_course_weeks WHERE id=%s', [week_id])[0][0])
+        self.assertEqual(self.query('SELECT week_count, component_count, total_otjh FROM curriculum.free_courses '
+                                    'WHERE id=%s', [self.course_id])[0], (1, 1, 3))
+        self.assertEqual(self.query('SELECT component_ref FROM "Learner".learner_free_course_progress'), [(self.video['id'],)])
+
+    def test_canonical_mode_rejects_historical_import_before_any_database_access(self):
+        from curriculum_api.catalogue.api.free_course_import import import_content
+        from curriculum_api.catalogue.infrastructure.free_course_writer_mode import FreeCourseWriterDisabled
+
+        def no_database_access(execute, sql, params, many, context):
+            self.fail('Historical importer must reject canonical mode before accessing storage')
+
+        with connection.execute_wrapper(no_database_access), self.assertRaises(FreeCourseWriterDisabled) as caught:
+            import_content({})
+        self.assertEqual((caught.exception.required, caught.exception.actual), ('legacy', 'canonical'))
+
     def test_replace_assigned_completed_component_preserves_history_and_uses_new_identity(self):
         self.add_history()
         before = self.query('SELECT * FROM "Learner".learner_free_course_progress')

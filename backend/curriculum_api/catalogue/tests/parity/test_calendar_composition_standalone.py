@@ -18,9 +18,197 @@ from curriculum_api.catalogue.tests.parity import calendar_composition_oracle as
 MANIFEST = oracle.SNAPSHOT['manifest']
 
 
+from curriculum_api.catalogue.tests.parity.test_holiday_boundary_standalone import reviewed_lines
+
+# Batch 2 GB scope, and approved Batch 3A normalized configuration only.
+APPROVED_CALENDAR_EDITS = {'cohort_selected_holidays_by_id': [(3,
+                                     [],
+                                     ["        if cohort.get('_calendar_error'):",
+                                      "            return ([], cohort['_calendar_error'])"]),
+                                    (11,
+                                     ['    return query(cohorts, holiday_rows, '
+                                      'read_overview_calendar=read_overview_calendar)'],
+                                     ['    return query(prepare_calendar_rows(cohorts, modules=False), '
+                                      'holiday_rows, read_overview_calendar=read_overview_calendar)'])],
+ 'cohort_selected_holidays_by_cohort': [(7,
+                                         ['    return query(cohort_ids, '
+                                          'authoring_rows_by_id=authoring_rows_by_id, '
+                                          'COHORT_AUTHORING_DETAILS_TABLE=COHORT_AUTHORING_DETAILS_TABLE, '
+                                          'COHORT_ROWS_ORDER=COHORT_ROWS_ORDER, logger=logger, '
+                                          'get_holiday_rows=get_holiday_rows, '
+                                          'read_cohort_calendar=read_cohort_calendar)'],
+                                         ['    return query(cohort_ids, authoring_rows_by_id=lambda *a, **k: '
+                                          'prepare_calendar_rows(authoring_rows_by_id(*a, **k), '
+                                          'modules=False), '
+                                          'COHORT_AUTHORING_DETAILS_TABLE=COHORT_AUTHORING_DETAILS_TABLE, '
+                                          'COHORT_ROWS_ORDER=COHORT_ROWS_ORDER, logger=logger, '
+                                          'get_holiday_rows=get_holiday_rows, '
+                                          'read_cohort_calendar=read_cohort_calendar)'])],
+ 'serialize_cohort_authoring_detail': [(11,
+                                        ['    return query(row, holiday_rows, '
+                                         'get_holiday_rows_safe=get_holiday_rows_safe, '
+                                         'read_policy_calendar=read_policy_calendar, '
+                                         'programme_deleted_row=programme_deleted_row)'],
+                                        ['    return query(prepare_calendar_rows([row], modules=False)[0], '
+                                         'holiday_rows, get_holiday_rows_safe=get_holiday_rows_safe, '
+                                         'read_policy_calendar=read_policy_calendar, '
+                                         'programme_deleted_row=programme_deleted_row)'])],
+ 'cohort_authoring_detail_rows': [(0, [], ['@curriculum_read_scope()'])],
+ 'policy_holidays': [(4,
+                      ['        rows = legacy_rows'],
+                      ['        rows = england_calendar_rows(legacy_rows)'])],
+ 'module_policy': [(0, [], ['@curriculum_read_scope()']),
+                   (1,
+                    [],
+                    ['    if any((key in (module or {}) for key in FIELDS)):',
+                     '        prepared = prepare_calendar_rows([module])[0]',
+                     "        if prepared.get('_calendar_error'):",
+                     "            raise CalendarUnavailable(prepared['_calendar_error'])",
+                     "        return prepared['_effective_calendar_policy']"]),
+                   (6,
+                    ['        return read_policy(fetch_cohort_row(cohort_id) or {})', '    return None'],
+                    ['        parent = fetch_cohort_row(cohort_id)',
+                     '        if parent is None:',
+                     "            raise CalendarUnavailable('The parent delivery calendar is unavailable.')",
+                     '        policy = read_policy(parent)',
+                     '        if policy is not None:',
+                     '            return policy',
+                     '    return {**effective_configuration({}, None, calendar_countries()), '
+                     "'excludedHolidayIds': [], 'manualHolidays': []}"])],
+ 'module_holidays': [(4,
+                      ['    own = read_policy(module)'],
+                      ['    own = read_policy(module) if not any((key in module for key in FIELDS)) or '
+                       'has_explicit_configuration(module) else None'])],
+ 'policy_write': [(0, [], ['@curriculum_read_scope()']),
+                  (1,
+                   ['    policy = merge_policy(payload, stored)',
+                    "    if policy is not None and (not has_column(table, 'calendar_policy')):",
+                    "        raise ValueError('Apply curriculum migration 0090 before saving delivery "
+                    "calendars.')"],
+                   ["    if payload.get('sessionHolidays') or payload.get('session_holidays'):",
+                    "        raise ValueError('Saving private calendar closures is unavailable until their "
+                    "storage is approved.')"]),
+                  (6,
+                   ["    if policy is not None and policy['country'] != 'GB' and "
+                    "policy['observePublicHolidays']:",
+                    '        stored = stored or {}'],
+                   ['    stored = stored or {}',
+                    "    value = payload.get('calendarPolicy') if 'calendarPolicy' in payload else "
+                    "payload.get('calendar_policy')",
+                    '    for row in (payload, stored):',
+                    "        previous = row.get('calendarPolicy') if 'calendarPolicy' in row else "
+                    "row.get('calendar_policy')",
+                    '        if isinstance(previous, str):',
+                    '            import json',
+                    '            previous = json.loads(previous) if previous else None',
+                    "        closures = row.get('sessionHolidays', row.get('session_holidays'))",
+                    '        if isinstance(closures, str):',
+                    '            import json',
+                    '            closures = json.loads(closures) if closures else []',
+                    "        if closures or (isinstance(previous, dict) and previous.get('manualHolidays')):",
+                    "            raise ValueError('Saving private calendar closures is unavailable until "
+                    "their storage is approved.')",
+                    '    reference = calendar_countries()',
+                    '    effective = None',
+                    '    if isinstance(value, dict) and any((key in stored for key in FIELDS)):',
+                    '        try:',
+                    '            effective = read_policy(stored, reference=reference) if table == '
+                    'COHORT_AUTHORING_DETAILS_TABLE else module_policy(stored)',
+                    '        except ValueError:',
+                    '            effective = None',
+                    '    update = policy_column_update(value, stored, reference, effective=effective)',
+                    '    if any((not has_column(table, field) for field in FIELDS)):',
+                    "        raise ValueError('Normalized delivery calendar storage is unavailable.')",
+                    '    proposed = {**stored_configuration(stored), **stored, **update}',
+                    '    if table == COHORT_AUTHORING_DETAILS_TABLE:',
+                    '        policy = read_policy(proposed, reference=reference)',
+                    '    else:',
+                    '        policy = module_policy(proposed)',
+                    "    if policy['country'] != 'GB' and policy['observePublicHolidays']:"]),
+                  (13,
+                   ["    return {'calendar_policy': json_db_value(policy) if policy is not None else None}"],
+                   ['    return update'])]}
+
+
+def replace_exact(tree, before, after):
+    """Reverse one reviewed AST node, retaining the original full-file guard."""
+    expected = ast.parse(before).body[0]
+    replacement = ast.parse(after).body[0] if after else None
+    if isinstance(expected, ast.Expr):
+        expected = expected.value
+        replacement = replacement.value if replacement else None
+    hits = []
+    class Replace(ast.NodeTransformer):
+        def generic_visit(self, node):
+            if ast.dump(node) == ast.dump(expected):
+                hits.append(node)
+                return copy.deepcopy(replacement)
+            return super().generic_visit(node)
+    result = Replace().visit(tree)
+    assert len(hits) == 1, ('Unreviewed source delta', before, len(hits))
+    return result
+
+
+def historical_input(raw, relative):
+    # 3D.1 adds only the reviewed batch-calendar read before tutor projection
+    # and its public export. Reverse those exact nodes, never the frozen source.
+    if relative == 'delivery_calendar.py':
+        # 3D.3 adds the reviewed fresh material export; algorithms remain frozen.
+        raw = replace_exact(raw, 'from .catalogue.infrastructure.module_calendar import hydrate_module_calendars, calendar_review_material', None)
+    elif relative == 'catalogue/infrastructure/tutor_availability_composition.py':
+        raw = replace_exact(raw, 'from curriculum_api.delivery_calendar import hydrate_module_calendars', None)
+        raw = replace_exact(raw, 'module_rows = hydrate_module_calendars(surviving_authoring_module_rows(module_rows))', None)
+    # Accepted dev merge 945451457 predates Batch 3A. These exact deltas explain
+    # the stale approved_dev_source_deltas guard; its fingerprints remain intact.
+    if relative == 'catalogue/domain/read_contracts.py':
+        raw = replace_exact(raw,
+            "('curriculum', 'tutor_module_notifications', 'module_catalogue_id', 'tutorNotifications', None)", None)
+    elif relative == 'catalogue/infrastructure/session_plan_composition.py':
+        raw = replace_exact(raw,
+            'def calendar(row):\n    from .delivery_calendar_runtime import module_holidays\n    if row.get("module_catalogue_id"):\n        return module_holidays(row, None)\n    return module_cohort_selected_holidays(row)', None)
+        raw = replace_exact(raw, 'query(schedule, cache, module_cohort_selected_holidays=calendar)',
+                            'query(schedule, cache, module_cohort_selected_holidays=module_cohort_selected_holidays)')
+        fn = next(n for n in raw.body if getattr(n, 'name', None) == 'module_week_delivery_slots')
+        assert fn.args.kwonlyargs[-1].arg == 'weeks'
+        assert ast.dump(fn.args.kw_defaults[-1]) == ast.dump(ast.Constant(value=None))
+        fn.args.kwonlyargs.pop()
+        fn.args.kw_defaults.pop()
+        for before, after in (
+            ('from curriculum_api.week_plan_alignment import week_plan_offset', None),
+            ("offset = 0 if module_week_boundary_mode(delivery_module) == 'calendar' else week_plan_offset(weeks, session_plan)", None),
+            ('index + 1 - offset', 'index + 1'),
+            ('from curriculum_api.weekly_schedule import module_week_boundary_mode', None),
+        ):
+            raw = replace_exact(raw, before, after)
+    elif relative == 'country_calendars.py':
+        # Explicit 3C.5 orchestration change only. Reverse these frozen literal
+        # hunks, then keep the complete pre-3C fingerprints below unchanged.
+        approved = ROOT / 'catalogue/tests/fixtures/country_sync_3c5_reviewed_edits.json'
+        assert hashlib.sha256(approved.read_bytes()).hexdigest() == '9a788cd7dc00e63fbad93ebccc5ab6958812b1a8311cad19f7b8d29f9cb0e63a'
+        raw = ast.parse(reviewed_lines(ast.unparse(raw), json.loads(approved.read_text())['hunks'], reverse=True))
+        # Batch 3C exact reviewed source delta. The reconstructed pre-3C file
+        # matches the task-start SHA256, including existing Batch 3A changes.
+        # Reverse only these literal hunks; retain every historical fingerprint.
+        delta = ROOT / 'catalogue/tests/fixtures/country_sync_3c_reviewed_edits.json'
+        assert hashlib.sha256(delta.read_bytes()).hexdigest() == '4369728754747b77bfb519d72be8148721ee731fa25bc59c7ad210a6a01b5458'
+        raw = ast.parse(reviewed_lines(ast.unparse(raw), json.loads(delta.read_text())['hunks'], reverse=True))
+        # Batch 3A changes reference validation only; all provider/sync/storage
+        # statements are still compared with the immutable historical source.
+        for before, after in (
+            ('from .catalogue.infrastructure.calendar_country_reads import calendar_countries',
+             'from .calendar_policy import COUNTRIES'),
+            ('reference = calendar_countries()', None),
+            ("country == 'GB' or country not in reference or not reference[country]['is_supported'] or not 2000 <= year <= 2100",
+             "country == 'GB' or country not in {item[0] for item in COUNTRIES} or not 2000 <= year <= 2100"),
+        ):
+            raw = replace_exact(raw, before, after)
+    return raw
+
+
 def tree(relative):
     from curriculum_api.catalogue.tests.parity.cache_composition_oracle import restore_tree
-    return restore_tree(ast.parse((ROOT / relative).read_text(encoding='utf-8-sig')), relative)
+    raw = ast.parse((ROOT / relative).read_text(encoding='utf-8-sig'))
+    return restore_tree(historical_input(raw, relative), relative)
 
 
 def original(relative):
@@ -92,15 +280,155 @@ class CalendarCompositionContracts(unittest.TestCase):
         self.assertEqual(hashlib.sha256(oracle.SNAPSHOT_PATH.read_bytes()).hexdigest(),
                          '5798dac770cf3f7de53ca58ea39ef66a5b217faf41a3c6b0119a6f86edb14a48')
         for relative, record in oracle.SNAPSHOT['source_changes'].items():
-            self.assertEqual([hashlib.sha256(ast.dump(n).encode()).hexdigest() for n in tree(relative).body], record['after'], relative)
-            self.assertEqual([hashlib.sha256(ast.dump(n).encode()).hexdigest() for n in original(relative).body], record['order'], relative)
+            current = tree(relative).body
+            reconstructed = original(relative).body
+            if relative == 'delivery_calendar.py':
+                # 3D.2 adds the approved cross-context read boundary. Every
+                # historical export remains byte-for-byte AST equivalent.
+                additions = current[len(record['after']):]
+                self.assertEqual([node.names[0].name for node in additions[:2]],
+                                 ['CalendarUnavailable', 'module_stored_session_count'])
+                self.assertTrue(all(isinstance(node, ast.ImportFrom) for node in additions[:2]))
+                self.assertEqual([node.name for node in additions[2:]], [
+                    'read_module_calendar_context', 'module_session_plan_for_count',
+                    'module_session_plan_for_weeks', 'project_module_session_plan_to_weeks',
+                    'calendar_read_generation'])
+                self.assertEqual([ast.dump(node) for node in reconstructed[len(record['order']):]],
+                                 [ast.dump(node) for node in additions])
+                reconstructed = reconstructed[:len(record['order'])]
+                current = current[:len(record['after'])]
+            self.assertEqual([hashlib.sha256(ast.dump(n).encode()).hexdigest() for n in current], record['after'], relative)
+            self.assertEqual([hashlib.sha256(ast.dump(n).encode()).hexdigest() for n in reconstructed], record['order'], relative)
 
     def test_all_77_bodies_signatures_and_decorators_are_preserved(self):
         old = {n.name: n for n in original('views.py').body if isinstance(n, ast.FunctionDef)}
         self.assertEqual(len(MANIFEST['functions']), 77)
         for name, owner in MANIFEST['functions'].items():
             actual = next(n for n in tree(owner.replace('.', '/') + '.py').body if getattr(n, 'name', None) == name)
-            self.assertEqual(ast.dump(OwnerImports().visit(copy.deepcopy(old[name]))), ast.dump(actual), name)
+            expected = OwnerImports().visit(copy.deepcopy(old[name]))
+            if name in APPROVED_CALENDAR_EDITS:
+                expected = ast.parse(reviewed_lines(ast.unparse(expected), APPROVED_CALENDAR_EDITS[name])).body[0]
+            if name == 'cohort_authoring_payload':
+                # Approved 3A rejects unsupported private closure persistence
+                # and reads normalized calendar fields; all other code is exact.
+                expected.body[:0] = ast.parse('''
+if (cohort or {}).get('sessionHolidays') or (cohort or {}).get('session_holidays'):
+    raise ValueError('Saving private calendar closures is unavailable until their storage is approved.')
+''').body
+                expected = replace_exact(expected, '''
+def read_policy(*args, **kwargs):
+    from curriculum_api.calendar_policy import read_policy as capability
+    return capability(*args, **kwargs)
+''', '''
+def read_policy(row):
+    from curriculum_api.calendar_policy import read_policy as capability
+    from curriculum_api.catalogue.domain.calendar_policy import stored_configuration
+    return capability({**stored_configuration(row), **row})
+''')
+                # Approved selection-safety injection: reads used by a writer
+                # acquire the owner lock; standalone preparation keeps its port.
+                expected.args.kwonlyargs.append(ast.arg(arg='fetch_cohort'))
+                expected.args.kw_defaults.append(ast.Constant(value=None))
+                keyword = next(k for k in expected.body[-1].value.keywords if k.arg == 'fetch_cohort_row')
+                self.assertEqual(ast.unparse(keyword.value), 'fetch_cohort_row')
+                keyword.value = ast.parse('fetch_cohort if fetch_cohort is not None else fetch_cohort_row', mode='eval').body
+            elif name == 'persist_cohort_authoring_detail':
+                expected.body[1:1] = ast.parse('''
+def persist_calendar_columns(*args, **kwargs):
+    nullable = set(kwargs.get('allow_null_columns') or ())
+    kwargs['allow_null_columns'] = nullable | {'calendar_country_code', 'observe_public_holidays'}
+    return authoring_upsert(*args, **kwargs)
+''').body
+                keyword = next(k for k in expected.body[-1].value.keywords if k.arg == 'authoring_upsert')
+                self.assertEqual(ast.unparse(keyword.value), 'authoring_upsert')
+                keyword.value = ast.Name(id='persist_calendar_columns', ctx=ast.Load())
+                saved_call = expected.body.pop().value
+                keyword = next(k for k in saved_call.keywords if k.arg == 'cohort_authoring_payload')
+                self.assertEqual(ast.unparse(keyword.value), 'cohort_authoring_payload')
+                keyword.value = ast.Name(id='prepare_locked', ctx=ast.Load())
+                expected.body.extend(ast.parse('''
+def read_locked_owner(ident):
+    if ident and connection.vendor == 'postgresql':
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f'select cohort_id from {authoring_table_name(COHORT_AUTHORING_DETAILS_TABLE)} '
+                'where cohort_id = %s for update', [ident],
+            )
+            cursor.fetchall()
+    return fetch_cohort_row(ident)
+
+def prepare_locked(*args, **kwargs):
+    return cohort_authoring_payload(*args, **kwargs, fetch_cohort=read_locked_owner)
+
+with transaction.atomic(using=connection.alias):
+    saved = implementation()
+    if saved is None:
+        transaction.set_rollback(True, using=connection.alias)
+    return saved
+''').body)
+                expected.body[-1].body[0].value = saved_call
+            elif name in ('get_authoring_structure_payload', 'get_authoring_structure_payloads'):
+                # Approved injection at the API composition boundary, not an
+                # Application -> database dependency.
+                keywords = expected.body[-1].value.keywords
+                if name == 'get_authoring_structure_payload':
+                    position = next(i for i, k in enumerate(keywords) if k.arg == 'source_rows')
+                else:
+                    self.assertEqual(ast.unparse(expected.body[-1].value.args[-1]), 'child_rows')
+                    position = -1
+                keywords.insert(position + 1, ast.keyword(arg='prepare_calendar_rows',
+                    value=ast.Name(id='prepare_calendar_rows', ctx=ast.Load())))
+            elif name == 'teams_non_delivery_reason':
+                # Accepted dev merge 945451457, before 3A: the cohort holiday
+                # capability was added without changing the historical body.
+                expected.body[-1].value.keywords.append(ast.keyword(
+                    arg='module_cohort_selected_holidays',
+                    value=ast.Name(id='module_cohort_selected_holidays', ctx=ast.Load())))
+            # Batch 3B changes only the calendar input at these composition
+            # boundaries. Reverse each exact reviewed delta before comparing
+            # every remaining statement with the immutable prior source.
+            if name == 'delivery_slots_by_catalogue':
+                actual = replace_exact(actual, """
+if modules_by_catalogue is not None:
+    modules_by_catalogue = {row['module_catalogue_id']: row for row in hydrate_module_calendars(modules_by_catalogue.values())}
+""", None)
+                actual = replace_exact(actual, """
+def read_modules(ids):
+    return hydrate_module_calendars(session_reads.module_rows(ids, authoring_fetch_all=authoring_fetch_all, modules_table=AUTHORING_MODULES_TABLE))
+""", None)
+                actual = replace_exact(actual, 'read_modules',
+                    'partial(session_reads.module_rows, authoring_fetch_all=authoring_fetch_all, modules_table=AUTHORING_MODULES_TABLE)')
+            elif name == 'build_sessions_from_authoring_modules':
+                actual = replace_exact(actual, 'hydrate_module_calendars(authoring_module_rows)', 'authoring_module_rows')
+            elif name in ('curriculum_sessions_from_rows', 'authored_calendar_snapshot'):
+                actual = replace_exact(actual, 'hydrate_module_calendars(authoring_modules)', 'authoring_modules')
+            elif name == 'teams_non_delivery_reason':
+                actual = replace_exact(actual, """
+def load_module_policy():
+    from curriculum_api.catalogue.infrastructure.delivery_calendar_runtime import module_policy, module_holidays
+    selected = {}
+    def policy(module):
+        selected.update(module)
+        return module_policy(module)
+    def holidays(_policy, _start, _end, inherited):
+        return module_holidays(selected, inherited)
+    return policy, holidays
+""", """
+def load_module_policy():
+    from curriculum_api.catalogue.infrastructure.delivery_calendar_runtime import module_policy, policy_holidays
+    return module_policy, policy_holidays
+""")
+            elif name == 'teams_calendar_sync_verdicts':
+                actual = replace_exact(actual, """
+def read_calendar_inputs(table, *args, **kwargs):
+    rows = authoring_fetch_all(table, *args, **kwargs)
+    if table == AUTHORING_MODULES_TABLE:
+        from curriculum_api.catalogue.infrastructure.module_calendar import hydrate_module_calendars
+        rows = hydrate_module_calendars(rows)
+    return rows
+""", None)
+                actual = replace_exact(actual, 'read_calendar_inputs', 'authoring_fetch_all')
+            self.assertEqual(ast.dump(expected), ast.dump(actual), name)
         for actual in tree('views.py').body:
             if isinstance(actual, ast.FunctionDef):
                 self.assertEqual(ast.dump(OwnerImports().visit(copy.deepcopy(old[actual.name]))),
@@ -119,6 +447,32 @@ class CalendarCompositionContracts(unittest.TestCase):
                 actual = {n.name: n for n in tree(owner.replace('.', '/') + '.py').body if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
                 for name in names:
                     expected = DirectCapabilities().visit(copy.deepcopy(old[name]))
+                    if name in APPROVED_CALENDAR_EDITS:
+                        expected = ast.parse(reviewed_lines(ast.unparse(expected), APPROVED_CALENDAR_EDITS[name])).body[0]
+                    if owner.endswith('country_calendar_reads') and name == 'holidays_for_period':
+                        # Approved 3B batching injects the stored-row reader;
+                        # date/year/expiry logic and the default reader stay exact.
+                        expected.args.kwonlyargs.append(ast.arg(arg='read_calendars'))
+                        expected.args.kw_defaults.append(ast.Constant(value=None))
+                        expected = replace_exact(expected, 'saved_calendars()',
+                            '(read_calendars or saved_calendars)()')
+                    if name == 'module_policy':
+                        expected.body[:0] = ast.parse("""
+if (module or {}).get('holidayCalendar') is not None:
+    return module['holidayCalendar']['effectivePolicy']
+""").body
+                    if name == 'module_holidays':
+                        expected.body[:0] = ast.parse("""
+if module.get('source_type') != 'free_course' and (module.get('module_catalogue_id') or module.get('catalogueId') or module.get('holidayCalendar')):
+    from curriculum_api.catalogue.infrastructure.module_calendar import effective_module_calendar
+    value = module.get('calendarPolicy', module.get('calendar_policy'))
+    policy = read_policy(module) if value else {}
+    return [*effective_module_calendar(module)['effectiveHolidays'], *(policy.get('manualHolidays') or [])]
+""").body
+                    if name == 'date_non_delivery_reason':
+                        expected = ast.parse(ast.unparse(expected).replace(
+                            "rows = policy_holidays(policy, module.get('start_date') or day, module.get('end_date') or day, get_holiday_rows_safe())",
+                            'rows = module_holidays(module, None)')).body[0]
                     current = OwnerImports('curriculum_api.' + owner.rsplit('.', 1)[0]).visit(copy.deepcopy(actual[name]))
                     self.assertEqual(ast.dump(expected), ast.dump(current), (owner, name))
                 old_values = {t.id: n for n in original(relative).body if isinstance(n, ast.Assign)
@@ -139,8 +493,13 @@ class CalendarCompositionContracts(unittest.TestCase):
 
     def test_no_reverse_or_forbidden_layer_dependencies(self):
         for owner in MANIFEST['modules']:
-            for node in ast.walk(tree(owner.replace('.', '/') + '.py')):
+            # Architecture rules inspect actual imports, not reconstructed ones.
+            raw = ast.parse((ROOT / (owner.replace('.', '/') + '.py')).read_text(encoding='utf-8-sig'))
+            for node in ast.walk(raw):
                 if isinstance(node, ast.ImportFrom):
+                    if node.level:
+                        node.module = importlib.util.resolve_name('.' * node.level + (node.module or ''),
+                            'curriculum_api.' + owner.rsplit('.', 1)[0])
                     self.assertNotEqual(node.module, 'curriculum_api.views', owner)
                     self.assertFalse(node.level == 1 and node.module is None and any(a.name == 'views' for a in node.names), owner)
                     if '.infrastructure.' in owner:
@@ -149,6 +508,24 @@ class CalendarCompositionContracts(unittest.TestCase):
                         self.assertFalse(any(x in (node.module or '') for x in ('django', '.infrastructure.', '.api.', 'settings')), owner)
                     if owner.endswith('country_calendar_reads'):
                         self.assertNotIn(node.module, ('requests', 'curriculum_api.country_calendars'))
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        self.assertNotEqual(alias.name, 'curriculum_api.views', owner)
+                        if '.domain.' in owner:
+                            self.assertFalse(any(x in alias.name for x in
+                                ('django', 'psycopg', 'requests', 'redis', '.infrastructure.', '.api.')), owner)
+
+    def test_approved_guard_mapping_rejects_unknown_dependency(self):
+        from curriculum_api.catalogue.tests.parity.cache_composition_oracle import restore_tree
+        for relative in ('catalogue/domain/read_contracts.py', 'catalogue/infrastructure/session_plan_composition.py', 'country_calendars.py'):
+            raw = ast.parse((ROOT / relative).read_text(encoding='utf-8'))
+            raw.body.append(ast.parse('import unapproved_dependency').body[0])
+            with self.assertRaisesRegex(AssertionError, 'Unreviewed source change'):
+                restored = restore_tree(historical_input(raw, relative), relative)
+                if relative == 'country_calendars.py':
+                    # This file's full-file guard belongs to the calendar
+                    # snapshot, not the earlier cache extraction snapshot.
+                    assert [hashlib.sha256(ast.dump(n).encode()).hexdigest() for n in restored.body] == oracle.SNAPSHOT['source_changes'][relative]['after'], 'Unreviewed source change'
 
     def test_refresh_expiry_and_missing_timestamp_parity(self):
         results = []

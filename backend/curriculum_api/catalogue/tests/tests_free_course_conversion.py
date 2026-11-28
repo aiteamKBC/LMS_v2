@@ -6,15 +6,18 @@ from .parity.composition_test_support import composition_fixture
 
 from django.http import JsonResponse
 from django.test import RequestFactory, Client
+from django.test import override_settings
 from django.utils import timezone
 
-from learner_api.models import EnrolmentUser, LearnerProfile, LearnerProgressEntry
+from learner_api.models import (EnrolmentUser, LearnerProfile, LearnerProgressEntry,
+                               LearnerTrainingPlanModule, PlacementProgramme, PlacementCohort, PlacementGroup)
 from learner_api.learning_plan import _effective_plan_ids
 from curriculum_api import views as v
 from curriculum_api.catalogue.api import free_course_conversion as conversion
 from curriculum_api.legacy_free_course_adoption import adopted_courses, adopt_course
 from curriculum_api.legacy_free_course_migration import adopted_id
 from curriculum_api.tests import CurriculumPersistenceTransactionHarness, staff_directory, staff_user_row
+from .free_course_fixture_support import prepare_bridge_fixture, seed_standard
 
 
 class FreeCourseConversionTests(CurriculumPersistenceTransactionHarness):
@@ -22,6 +25,13 @@ class FreeCourseConversionTests(CurriculumPersistenceTransactionHarness):
 
     def setUp(self):
         super().setUp()
+        self.enterContext(override_settings(FREE_COURSE_AUTHORING_WRITE_MODE='legacy'))
+        prepare_bridge_fixture()
+        from django.db import connection
+        from curriculum_api.catalogue.infrastructure.free_course_storage_schema import provision
+        provision(connection)
+        v._TABLE_COLUMNS_CACHE.clear()
+        seed_standard()
         self.enterContext(composition_fixture(v, 'fetch_staff_users_by_access', side_effect=staff_directory(
             staff_user_row('Tutor One', row_id=10),
             staff_user_row('Tutor Move', email='move@example.invalid', row_id=11),
@@ -45,6 +55,37 @@ class FreeCourseConversionTests(CurriculumPersistenceTransactionHarness):
             return_value=SimpleNamespace(role='staff', pk=100)))
         self.enterContext(patch.object(conversion, 'check_structure_save', return_value=None))
         self.enterContext(patch.object(conversion, 'announce_saved'))
+        self.fixture_profile_ids = []
+        self.fixture_enrolment_ids = []
+        self.addCleanup(self.clear_learner_fixtures)
+
+    def clear_learner_fixtures(self):
+        # This transaction harness only flushes managed coach tables. Remove
+        # our normalized child rows before its curriculum cleanup runs.
+        from django.db import connection
+        with connection.cursor() as cursor:
+            for model, field, ids in (
+                (LearnerProgressEntry, 'learner_id', self.fixture_profile_ids),
+                (LearnerTrainingPlanModule, 'learner_id', self.fixture_profile_ids),
+                (LearnerProfile, 'id', self.fixture_profile_ids),
+                (EnrolmentUser, 'id', self.fixture_enrolment_ids),
+            ):
+                if ids:
+                    cursor.execute(f'DELETE FROM {connection.ops.quote_name(model._meta.db_table)} '
+                                   f'WHERE {field}=ANY(%s)', [ids])
+
+    def tree_payload(self, **kwargs):
+        payload = super().tree_payload(**kwargs)
+        payload['programme']['ksbProfileSourceId'] = 'standard:st9999-v1-0'
+        payload['ksbProfileSourceId'] = 'standard:st9999-v1-0'
+        for cohort in payload['cohorts']:
+            for group in cohort['groups']:
+                for module in group['modules']:
+                    for week in module['weekStructure']:
+                        for component in week['components']:
+                            for mapping in component.get('ksbMappings', []):
+                                mapping.update(sourceType='standard', sourceId='st9999-v1-0')
+        return payload
 
     def convert(self, payload=None, module_id=None):
         request = RequestFactory().post('/', json.dumps(self.target if payload is None else payload),
@@ -84,16 +125,22 @@ class FreeCourseConversionTests(CurriculumPersistenceTransactionHarness):
         self.assertEqual(saved['tutor_name'], 'Tutor Move')
         self.assertEqual(saved['tutor_email'], 'move@example.invalid')
         self.assertEqual(json.loads(response.content)['tutor'], 'Tutor Move')
-        self.assertEqual(float(saved['total_otjh']), 7)
+        # The current contract derives hours from components, not the removed
+        # stored total on the module. Preserve the same seven-hour invariant.
+        self.assertEqual(v.get_authoring_structure_payload(self.module_id)['totalOtjh'], 7)
         after = v.module_structure_source_rows(self.module_id)
         for table, rows in before.items():
             if table != v.AUTHORING_MODULES_TABLE:
                 self.assertEqual(after[table], rows, table)
         self.assertEqual(v.authoring_module_exists('MOD-DATA-1'), other)
         self.assertFalse(v.get_authoring_structure_payload(self.module_id)['isFreeCourse'])
-        group = v.resolve_group_row(self.target['groupId'])
-        self.assertIn('MOD-DATA-1', v.parse_json_value(group['module_ids'], []))
-        self.assertEqual(v.parse_json_value(group['module_ids'], []).count(self.module_id), 1)
+        # Group membership is owned by each module's normalized placement,
+        # not the historical groups.module_ids JSON mirror.
+        group_modules = v.authoring_fetch_all(v.AUTHORING_MODULES_TABLE, 'group_id = %s',
+                                             [self.target['groupId']], columns=['module_catalogue_id'])
+        group_ids = [row['module_catalogue_id'] for row in group_modules]
+        self.assertIn('MOD-DATA-1', group_ids)
+        self.assertEqual(group_ids.count(self.module_id), 1)
         self.assertFalse(json.loads(self.convert().content)['converted'])
         self.assertEqual(v.authoring_module_exists(self.module_id), saved)
 
@@ -179,22 +226,41 @@ class FreeCourseConversionTests(CurriculumPersistenceTransactionHarness):
         self.assertEqual(v.authoring_module_exists(self.module_id), before)
 
     def test_existing_commercial_and_apprenticeship_history_and_assignments_stay_unchanged(self):
+        from django.db import connection
+        # The small read fixture lacks fields used by this real ORM history test.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT column_name FROM information_schema.columns WHERE table_schema='Learner' AND table_name='learner_progress_entries'")
+            columns = {row[0] for row in cursor.fetchall()}
+        with connection.schema_editor() as editor:
+            for field in LearnerProgressEntry._meta.local_fields:
+                if field.column not in columns:
+                    editor.add_field(LearnerProgressEntry, field)
+        PlacementProgramme.objects.create(programme_id='PROG-OTHER', name='Other programme')
+        PlacementCohort.objects.create(cohort_id='COHORT-OTHER', cohort_name='Other cohort', programme_id='PROG-OTHER')
+        PlacementGroup.objects.create(group_id='GROUP-OTHER', group_name='Other group', programme_id='PROG-OTHER', cohort_id='COHORT-OTHER')
         original = []
         for index, kind in enumerate(('commercial', 'apprenticeship')):
             plan = [{'moduleId': self.module_id, 'assignmentMode': 'explicit', 'hours': 7}]
             learner = EnrolmentUser.all_learners.create(username=kind, email=f'{kind}@example.invalid',
-                learner_type=kind, programme='Other programme', cohort='Other cohort', group='Other group',
-                training_plan=plan if kind == 'commercial' else None, learning_plan=plan if kind == 'apprenticeship' else None)
+                learner_type=kind, programme_id='PROG-OTHER', cohort_id='COHORT-OTHER', group_id='GROUP-OTHER',
+                training_plan=plan if kind == 'commercial' else None,
+                learning_plan=plan if kind == 'apprenticeship' else None)
+            self.fixture_enrolment_ids.append(learner.pk)
             profile = LearnerProfile.objects.create(enrolment_id=learner.pk, email=learner.email,
-                full_name=kind, learner_type=kind, lifecycle_status='active', learning_plan=plan)
-            progress = LearnerProgressEntry.objects.create(learner=profile, entry_order=index, kind='component',
+                full_name=kind, learner_type=kind, lifecycle_status='active',
+                programme_id='PROG-OTHER', cohort_id='COHORT-OTHER', group_id='GROUP-OTHER')
+            self.fixture_profile_ids.append(profile.pk)
+            assignment = LearnerTrainingPlanModule.objects.create(learner=profile, position=0, curriculum_module_id=self.module_id)
+            progress = LearnerProgressEntry.objects.create(id=100+index, learner=profile, entry_order=index, kind='component',
                 module_ref=self.module_id, week_ref='WEEK-FREE-MOVE', component_ref='COMP-FREE-MOVE',
                 expected_otjh=1.5, verified_seconds=900, submitted_at=timezone.now(), passed=True)
             original.append((learner, LearnerProgressEntry.objects.filter(pk=progress.pk).values().get(),
+                             LearnerTrainingPlanModule.objects.filter(pk=assignment.pk).values().get(),
                              learner.training_plan, learner.learning_plan))
         self.assertEqual(self.convert().status_code, 200)
-        for learner, progress, training, learning in original:
+        for learner, progress, assignment, training, learning in original:
             learner.refresh_from_db()
+            self.assertEqual(LearnerTrainingPlanModule.objects.filter(pk=assignment['id']).values().get(), assignment)
             self.assertEqual(learner.training_plan, training)
             self.assertEqual(learner.learning_plan, learning)
             self.assertEqual((learner.programme, learner.cohort, learner.group), ('Other programme', 'Other cohort', 'Other group'))
@@ -203,13 +269,22 @@ class FreeCourseConversionTests(CurriculumPersistenceTransactionHarness):
 
     def test_group_members_inherit_using_normal_plan_rules_and_other_groups_do_not(self):
         learners = [EnrolmentUser.all_learners.create(username=kind, email=f'group-{kind}@example.invalid',
-            learner_type=kind, programme='Data Analyst', cohort='September 2026', group='Group A',
-            training_plan=None, learning_plan=None) for kind in ('commercial', 'apprenticeship')]
+            learner_type=kind, programme_id='PROG-DATA', cohort_id='COHORT-DATA-1', group_id='GROUP-DATA-1')
+            for kind in ('commercial', 'apprenticeship')]
+        PlacementGroup.objects.create(group_id='GROUP-OTHER', group_name='Other group', programme_id='PROG-DATA', cohort_id='COHORT-DATA-1')
         other = EnrolmentUser.all_learners.create(username='Other', email='other@example.invalid',
-            learner_type='commercial', programme='Data Analyst', cohort='September 2026', group='Other group')
+            learner_type='commercial', programme_id='PROG-DATA', cohort_id='COHORT-DATA-1', group_id='GROUP-OTHER')
         explicit = EnrolmentUser.all_learners.create(username='Explicit', email='explicit@example.invalid',
-            learner_type='commercial', programme='Data Analyst', cohort='September 2026', group='Group A',
+            learner_type='commercial', programme_id='PROG-DATA', cohort_id='COHORT-DATA-1', group_id='GROUP-DATA-1',
             training_plan=[{'moduleId': 'MOD-DATA-1', 'assignmentMode': 'explicit'}])
+        self.fixture_enrolment_ids.extend(learner.pk for learner in [*learners, other, explicit])
+        for learner in [*learners, other, explicit]:
+            profile = LearnerProfile.objects.create(enrolment_id=learner.pk, full_name=learner.username,
+                email=learner.email, learner_type=learner.learner_type, programme_id=learner.programme_id,
+                cohort_id=learner.cohort_id, group_id=learner.group_id)
+            self.fixture_profile_ids.append(profile.pk)
+            if learner == explicit:
+                LearnerTrainingPlanModule.objects.create(learner=profile, position=0, curriculum_module_id='MOD-DATA-1')
         self.assertEqual(self.convert().status_code, 200)
         for learner in learners:
             self.assertIn(self.module_id, _effective_plan_ids(learner, {}))
@@ -252,6 +327,7 @@ class FreeCourseConversionTests(CurriculumPersistenceTransactionHarness):
         self.auth.return_value = SimpleNamespace(role='admin', pk=100)
         self.assertEqual(self.convert().status_code, 200)
 
+    @override_settings(MIDDLEWARE=['django.middleware.csrf.CsrfViewMiddleware'])
     def test_route_requires_csrf_for_cookie_authenticated_write(self):
         response = Client(enforce_csrf_checks=True).post(
             f'/curriculum_api/curriculum/modules/{self.module_id}/convert-free-course/',
@@ -293,4 +369,4 @@ class FreeCourseConversionTests(CurriculumPersistenceTransactionHarness):
             'title': 'New live session', 'expectedOtjh': 1, 'settings': {}})
         saved = v.save_module_authoring_structure(self.module_id, payload, repair_links=False)
         self.assertIn('COMP-NEW-LIVE', [item['id'] for item in saved['weekStructure'][0]['components']])
-        self.assertEqual(float(v.authoring_module_exists(self.module_id)['total_otjh']), 8)
+        self.assertEqual(saved['totalOtjh'], 8)

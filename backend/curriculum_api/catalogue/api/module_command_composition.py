@@ -330,6 +330,15 @@ def _update_module_cover(request, identifier, payload):
 @with_course_storage
 def curriculum_module_detail(request, identifier):
     from curriculum_api.catalogue.api.module_commands import curriculum_module_detail as implementation
+    from curriculum_api.catalogue.infrastructure.module_calendar import (
+        prepare_module_decision_change, persist_module_decision_change, module_decision_result,
+    )
+    def prepare_module_calendar(module_id, payload, expected_revision):
+        from curriculum_api.catalogue.infrastructure.delivery_calendar_runtime import policy_write
+        return prepare_module_decision_change(module_id, payload, expected_revision,
+            read_revision=module_structure_revision, policy_write=policy_write)
+    def persist_module_calendar(module_id, changes):
+        return persist_module_decision_change(module_id, changes, invalidate=invalidate_curriculum_cache)
     def check_structure_save(*args, **kwargs):
         from curriculum_api.module_collaboration import check_structure_save as operation
         return operation(*args, **kwargs)
@@ -348,6 +357,10 @@ def curriculum_module_detail(request, identifier):
         return operation(*args, retained_live_component_ids=retained_live_component_ids, **kwargs)
     return implementation(
         request, identifier,
+        prepare_module_calendar=prepare_module_calendar,
+        persist_module_calendar=persist_module_calendar,
+        read_module_calendar=module_decision_result,
+        connection_alias=connection.alias,
         AUTHORING_MODULES_TABLE=AUTHORING_MODULES_TABLE,
         COURSE_PRICING_FIELDS=COURSE_PRICING_FIELDS,
         JsonResponse=JsonResponse,

@@ -4,6 +4,7 @@ Read and projection capabilities are explicit. Pricing access is read-only;
 no database connection, writer, provider or legacy view is imported here.
 """
 
+from curriculum_api.catalogue.application.calendar_reference import require_calendar_projection
 from curriculum_api.catalogue.domain.component_types import normalise_component_type as _default_normalise_component_type
 from curriculum_api.catalogue.domain.content_validation import frontend_component_type as _default_frontend_component_type
 from curriculum_api.catalogue.domain.content_values import component_coach_validation as _default_component_coach_validation
@@ -23,6 +24,7 @@ def authoring_catalogue_summaries(
     include_content=True,
     *,
     list_only=False,
+    prepare_calendar_rows=require_calendar_projection,
     AUTHORING_COMPONENTS_TABLE,
     AUTHORING_KSB_MAPPINGS_TABLE,
     AUTHORING_MODULES_TABLE,
@@ -139,6 +141,7 @@ def authoring_catalogue_summaries(
 
     summaries = {}
     module_rows_by_catalogue_id = {}
+    module_rows = prepare_calendar_rows(module_rows)
     free_course_prices = lookup_free_course_prices(module_rows)
     for row in module_rows:
         catalogue_id = str(row.get('module_catalogue_id'))
@@ -174,7 +177,9 @@ def authoring_catalogue_summaries(
             'weekStartsOn': module_week_starts_on(row),
             'weekBoundaryMode': module_week_boundary_mode(row),
             'sessionHolidays': parse_json_value(row.get('session_holidays'), []),
-        'calendarPolicy': parse_json_value(row.get('calendar_policy'), None),
+            'calendarPolicy': parse_json_value(row.get('calendar_policy'), None),
+            **({'holidayCalendar': row['holidayCalendar']} if 'holidayCalendar' in row else {}),
+            **({'calendarError': row['_calendar_error']} if '_calendar_error' in row else {}),
             'weekDays': row.get('session_week_day') or '',
             'startTime': row.get('session_start_time') or '',
             'endTime': row.get('session_end_time') or '',
@@ -364,6 +369,7 @@ def authoring_summary_catalogue_item(
         'weekStartsOn': summary.get('weekStartsOn'),
         'weekBoundaryMode': summary.get('weekBoundaryMode'),
         'calendarPolicy': summary.get('calendarPolicy'),
+        **({'holidayCalendar': summary['holidayCalendar']} if 'holidayCalendar' in summary else {}),
         'sessionHolidays': summary.get('sessionHolidays') or [],
         'deliveryWeeks': summary.get('deliveryWeeks'),
         'weekDays': summary.get('weekDays') or '',

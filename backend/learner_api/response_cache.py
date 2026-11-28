@@ -35,6 +35,7 @@ import time
 
 from django.core.cache import cache
 from django.http import HttpResponse
+from django.db import connections
 from curriculum_api.source_activity_ksbs import CACHE_GENERATION_KEY
 
 log = logging.getLogger(__name__)
@@ -47,6 +48,16 @@ WAIT_SECONDS = 60
 LOCK_SECONDS = 90
 POLL_SECONDS = 0.1
 _LEARNER_PATH = re.compile(r'^/learner_api/(?:[^/]+/)+?(?P<kind>[a-z_-]+)/(?P<pk>\d+)(?:/|$)')
+_CALENDAR_READS = frozenset({'dashboard-weekly', 'my-learning', 'dashboard-tab',
+                           'dashboard-header', 'dashboard-bootstrap', 'student-activity'})
+
+
+def _calendar_transaction_open(name):
+    # Never serve/publish a calendar response from an uncommitted view, even
+    # when the caller uses the enrolment alias rather than default.
+    return name in _CALENDAR_READS and any(
+        db.in_atomic_block or (db.connection is not None and not db.get_autocommit())
+        for db in connections.all(initialized_only=True))
 
 
 def ttl_seconds(default=0):
@@ -82,6 +93,9 @@ def _key(request, name, kind, pk):
     raw = f"{viewer}|{request.get_full_path()}"
     digest = hashlib.sha256(raw.encode()).hexdigest()[:32]
     source_version = cache.get(CACHE_GENERATION_KEY) or 'initial'
+    if name in _CALENDAR_READS:
+        from curriculum_api.catalogue.api.cache_generation import calendar_read_generation
+        source_version = f'{source_version}:calendar:{calendar_read_generation()}'
     return f'learner-read:{name}:{kind}:{pk}:{_version(kind, pk)}:{source_version}:{digest}'
 
 
@@ -99,7 +113,7 @@ def cached_learner_read(name, *, default_ttl=0):
         def wrapped(request, *args, **kwargs):
             ttl = ttl_seconds(default_ttl)
             kind, pk = kwargs.get('kind'), kwargs.get('pk')
-            if not ttl or request.method != 'GET' or kind is None or pk is None:
+            if not ttl or request.method != 'GET' or kind is None or pk is None or _calendar_transaction_open(name):
                 return view(request, *args, **kwargs)
             try:
                 key = _key(request, name, kind, pk)
@@ -121,7 +135,12 @@ def cached_learner_read(name, *, default_ttl=0):
                     except Exception:
                         break
                     if stored is not None:
-                        return _restore(stored)
+                        try:
+                            if name not in _CALENDAR_READS or key == _key(request, name, kind, pk):
+                                return _restore(stored)
+                        except Exception:
+                            pass
+                        return view(request, *args, **kwargs)
                     # A failed builder stores no response but releases its lock
                     # in ``finally``.  Notice that release immediately and let
                     # exactly one waiter take over.  Previously every waiter
@@ -139,8 +158,15 @@ def cached_learner_read(name, *, default_ttl=0):
             try:
                 response = view(request, *args, **kwargs)
                 if response.status_code == 200 and not getattr(response, 'streaming', False):
-                    cache.set(key, (200, response.get('Content-Type', 'application/json'),
-                                    response.content), timeout=ttl)
+                    publish = not _calendar_transaction_open(name)
+                    if publish and name in _CALENDAR_READS:
+                        try:
+                            publish = key == _key(request, name, kind, pk)
+                        except Exception:
+                            publish = False
+                    if publish:
+                        cache.set(key, (200, response.get('Content-Type', 'application/json'),
+                                        response.content), timeout=ttl)
                 return response
             finally:
                 try:

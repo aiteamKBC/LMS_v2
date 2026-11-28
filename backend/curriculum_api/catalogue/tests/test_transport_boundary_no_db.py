@@ -29,6 +29,17 @@ def original_transport():
 
 
 class TransportRouting(SimpleTestCase):
+    def test_real_physical_route_reaches_normalized_projection(self):
+        from curriculum_api.catalogue.infrastructure import learning_read_routes as routes
+        from curriculum_api.catalogue.infrastructure import ksb_read_store
+
+        with patch.object(routes, 'native_only', return_value=False), \
+             patch.object(routes, 'enabled', return_value=False):
+            self.assertEqual(routes.read_table('ksb_mappings'), '"curriculum"."ksb_component_mappings"')
+            self.assertEqual(transport._read_source('ksb_mappings'), ksb_read_store.relation())
+            self.assertIn('"ksb_standard_definitions"', transport._read_source('ksb_mappings'))
+            self.assertIn('where m.component_id is not null', transport._read_source('ksb_mappings'))
+
     def test_normalized_mapping_uses_projection_but_routed_sources_stay_routed(self):
         with database_read_fixture('authoring_table_name', side_effect=lambda table: 'physical.' + table), \
              ksb_read_fixture('read_source', return_value='normalized projection') as projection:

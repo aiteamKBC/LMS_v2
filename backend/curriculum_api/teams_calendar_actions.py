@@ -35,7 +35,35 @@ def saved_operation(snapshot, operation_id):
 
 
 def fingerprint(series, rows, module):
-    return hashlib.sha256(json.dumps([series, rows, module], sort_keys=True, default=str).encode()).hexdigest()
+    from .delivery_calendar import calendar_review_material
+    return hashlib.sha256(json.dumps([series, rows, module, calendar_review_material(module)], sort_keys=True, default=str).encode()).hexdigest()
+
+
+def validate_unsent_move(series, rows, command):
+    """Existing move eligibility, checked again after review and transport preflight."""
+    if not command.get('occurrenceId'):
+        return
+    row = next((row for row in rows if row.get('id') == command.get('occurrenceId')
+                and row.get('session_number') == command.get('sessionNumber')), None)
+    if series.get('status') != 'active' or not row or not eligible(row):
+        raise ActionNotSent('This session is no longer eligible to move. Review the remaining changes.')
+    if command.get('action') != 'reschedule' and command.get('type') != 'move':
+        return
+    now = datetime.now(timezone.utc)
+    if utc_datetime(row['scheduled_start']) <= now or utc_datetime(command['start']) <= now:
+        raise ActionNotSent('Only future sessions can be rescheduled. Review the remaining changes.')
+
+
+def revalidate_unsent(live_id, operation_id, index):
+    """Final local read after Graph preflight; never retries a provider mutation."""
+    with transaction.atomic():
+        series, rows, snapshot = load_calendar_state(live_id, lock=True)
+        module = load_module(series, lock=True)
+        operation = saved_operation(snapshot, operation_id)
+        require_managed_calendar(series)
+        if fingerprint(series, rows, module) != operation['version']:
+            raise ActionNotSent('The calendar changed after review. Review the remaining changes.')
+        validate_unsent_move(series, rows, operation['commands'][index])
 
 
 def load_module(series, lock=False):
@@ -191,7 +219,8 @@ def action_preview(live_id, payload, actor):
     if not commands:
         raise ValueError('There are no calendar changes to apply.')
     if action == 'reschedule':
-        holidays = [*v.module_cohort_selected_holidays(module),
+        from curriculum_api.catalogue.infrastructure.delivery_calendar_runtime import module_holidays
+        holidays = [*module_holidays(module, None),
                     *(v.parse_json_value(module.get('session_holidays'), []) or [])]
         closed = v.holiday_date_set(holidays)
         if any(datetime.fromisoformat(c['exception']['date']).date() in closed for c in commands):
@@ -285,7 +314,7 @@ def leftover_preview(live_id, payload, actor, series, rows, saved):
             'warnings': plan['errors']}
 
 
-def graph_action(series, command, comment, notify_attendees=True):
+def graph_action(series, command, comment, notify_attendees=True, *, before_send=None):
     """Exactly one attempted mutation. Transport errors are never auto-retried."""
     from coach_api.views import get_graph_settings, microsoft_graph_token
     try:
@@ -322,6 +351,12 @@ def graph_action(series, command, comment, notify_attendees=True):
             raise ActionNotSent('The Microsoft meeting changed after review. Review it again.')
         if (event.get('onlineMeeting') or {}).get('joinUrl', '') != command['joinUrl']:
             raise ActionNotSent('The meeting link changed after review.')
+        if before_send is not None:
+            before_send()
+        if command['action'] == 'reschedule' and (
+                event_instant(event, 'start') <= datetime.now(timezone.utc)
+                or utc_datetime(command['start']) <= datetime.now(timezone.utc)):
+            raise ActionNotSent('Only future sessions can be rescheduled.')
         if command['action'] == 'cancel':
             if original and original.original_prefix.startswith('groups/'):
                 # Group calendar events use their documented organizer DELETE;
@@ -492,6 +527,7 @@ def action_result(operation):
 
 def continue_action(live_id, operation_id, send=False):
     """Status recovery only reads Microsoft; it never repeats an attempted write."""
+    from .delivery_calendar import CalendarUnavailable
     with transaction.atomic():
         series, rows, snapshot = load_calendar_state(live_id, lock=True)
         if send:
@@ -519,12 +555,14 @@ def continue_action(live_id, operation_id, send=False):
                     command = operation['commands'][index]
                     if command['state'] != 'pending':
                         raise CalendarStateError('This request is already being processed.')
+                    validate_unsent_move(series, rows, command)
                     command['state'] = 'attempted'
                     operation['leaseUntil'] = (datetime.now(timezone.utc) + timedelta(seconds=90)).isoformat()
                     store_snapshot(live_id, snapshot)
                 accepted = graph_action(
                     series, command, operation['comment'],
                     operation.get('notifyAttendees', True),
+                    before_send=lambda: revalidate_unsent(live_id, operation_id, index),
                 )
                 if not accepted:
                     raise CalendarStateError('Microsoft did not confirm the request. Check calendar status before any further action.')
@@ -569,6 +607,16 @@ def continue_action(live_id, operation_id, send=False):
                     current, current_rows, _ = load_calendar_state(live_id)
                     operation['version'] = fingerprint(current, current_rows, load_module(current, lock=True))
                     store_snapshot(live_id, snapshot)
+        except CalendarUnavailable:
+            with transaction.atomic():
+                _, _, snapshot = load_calendar_state(live_id, lock=True)
+                operation = saved_operation(snapshot, operation_id)
+                if operation.get('status') not in ('done', 'failed', 'incomplete'):
+                    uncertain = any(c['state'] == 'attempted' for c in operation['commands'])
+                    operation.update(status='uncertain' if uncertain else 'failed',
+                                     message='The delivery calendar is unavailable. Confirmed changes remain saved; no request will be resent.')
+                    store_snapshot(live_id, snapshot)
+            raise
         except ActionNotSent as exc:
             with transaction.atomic():
                 _, _, snapshot = load_calendar_state(live_id, lock=True)
@@ -601,6 +649,7 @@ def continue_action(live_id, operation_id, send=False):
 @require_POST
 def calendar_action(request, live_session_id):
     from .teams_original_calendar import OriginalCalendarRequired, original_calendar_request
+    from .delivery_calendar import CalendarUnavailable
     try:
         payload = json.loads(request.body)
         if not isinstance(payload, dict):
@@ -622,6 +671,8 @@ def calendar_action(request, live_session_id):
         return JsonResponse(result)
     except signing.BadSignature:
         return JsonResponse({'error': 'This review has expired or changed. Open the review again.'}, status=400)
+    except CalendarUnavailable as exc:
+        return JsonResponse({'error': str(exc)}, status=503)
     except ValueError as exc:
         return JsonResponse({'error': str(exc)}, status=400)
     except OriginalCalendarRequired:

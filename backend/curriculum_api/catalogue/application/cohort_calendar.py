@@ -7,6 +7,7 @@ from curriculum_api.catalogue.domain.hierarchy_dates import parse_epa_months as 
 from curriculum_api.catalogue.domain.holiday_selection import cohort_holiday_period_end as _default_cohort_holiday_period_end
 from curriculum_api.catalogue.domain.holiday_selection import date_ranges_overlap as _default_date_ranges_overlap
 from curriculum_api.catalogue.domain.holiday_selection import holiday_row_source as _default_holiday_row_source
+from curriculum_api.catalogue.domain.holiday_identity import resolve_holiday_identity
 from curriculum_api.catalogue.domain.read_contracts import AUTHORED_HOLIDAY_COLOR as _default_AUTHORED_HOLIDAY_COLOR
 from curriculum_api.catalogue.domain.read_contracts import BANK_HOLIDAY_COLOR as _default_BANK_HOLIDAY_COLOR
 from curriculum_api.catalogue.domain.read_contracts import BANK_HOLIDAY_TYPE as _default_BANK_HOLIDAY_TYPE
@@ -26,65 +27,7 @@ def holiday_row_sort_key(row, *, format_date=_default_format_date, clean_str=_de
     )
 
 
-def serialize_holiday_row(
-    row,
-    *,
-    holiday_row_source=_default_holiday_row_source,
-    format_date=_default_format_date,
-    clean_str=_default_clean_str,
-    HOLIDAY_SOURCE_GOVUK=_default_HOLIDAY_SOURCE_GOVUK,
-    BANK_HOLIDAY_TYPE=_default_BANK_HOLIDAY_TYPE,
-    BANK_HOLIDAY_COLOR=_default_BANK_HOLIDAY_COLOR,
-    AUTHORED_HOLIDAY_COLOR=_default_AUTHORED_HOLIDAY_COLOR,
-):
-    """One holiday in the shape the whole curriculum reads.
-
-    Two tables arrive here. ``curriculum.england_holidays`` gives a single dated
-    bank holiday with a ``title``; ``curriculum.holidays`` gives an authored
-    closure period with a ``label`` and its own start and end date. Both come out
-    as a ``label`` plus a ``startDate``/``endDate`` pair -- a bank holiday simply
-    has the two dates equal -- so ``holiday_date_set``, ``date_ranges_overlap``
-    and the day arithmetic treat a one-day national holiday and a fortnight's
-    closure the same way, which is the only way they should be treated.
-
-    Rows that already arrived serialized are passed straight back through. A
-    caller previewing an unsaved cohort sends holidays as JSON, and it sends
-    them in this shape, not the database one.
-    """
-    row = row or {}
-    source = holiday_row_source(row)
-    holiday_date = format_date(
-        row.get('holiday_date') or row.get('date')
-        or row.get('start_date') or row.get('startDate')
-    )
-    end_date = format_date(row.get('end_date') or row.get('endDate')) or holiday_date
-    label = clean_str(row.get('title') or row.get('label') or row.get('name'))
-    bank_holiday = source == HOLIDAY_SOURCE_GOVUK
-    item = {
-        'id': row.get('id'),
-        'label': label,
-        'startDate': holiday_date,
-        'endDate': end_date,
-        # A bank holiday's type is not stored -- being in the GOV.UK mirror is
-        # what makes it one -- while an authored holiday's type is whatever was
-        # typed on it, including nothing at all.
-        'type': clean_str(row.get('type')) or (BANK_HOLIDAY_TYPE if bank_holiday else ''),
-        'color': clean_str(row.get('color')) or (BANK_HOLIDAY_COLOR if bank_holiday else AUTHORED_HOLIDAY_COLOR),
-        'source': source,
-    }
-    if row.get('country'):
-        item['country'] = row['country']
-    if bank_holiday:
-        # Only GOV.UK rows carry these, and only 'Substitute day' ever appears in
-        # notes. Passed through so a picker can say why Boxing Day moved. An
-        # authored row's notes column is internal bookkeeping (see
-        # append_notes_meta) and is deliberately not published.
-        notes = clean_str(row.get('notes'))
-        if notes:
-            item['notes'] = notes
-        if row.get('bunting') is not None:
-            item['bunting'] = bool(row.get('bunting'))
-    return item
+from .module_calendar import serialize_holiday_row
 
 
 def serialize_england_holiday_row(
@@ -169,6 +112,9 @@ def cohort_holiday_details(
     serialized = [serialize_holiday_row(row) for row in (holiday_rows or [])]
     in_range = holidays_within_period(holiday_rows, start_date, end_date)
     excluded_set = {clean_str(value) for value in (excluded_ids or []) if clean_str(value)}
+    in_range_ids = {clean_str(item.get('id')) for item in in_range}
+    for identifier in excluded_set & in_range_ids:
+        resolve_holiday_identity(identifier, holiday_rows)
     selected = [item for item in in_range if clean_str(item.get('id')) not in excluded_set]
     selected_ids = [clean_str(item.get('id')) for item in selected if clean_str(item.get('id'))]
     excluded_in_range = [
@@ -223,8 +169,8 @@ def serialize_cohort_authoring_detail(
     # back -- it is the human's own choice, not a derived cache, so there is
     # nothing to recompute it from.
     calendar_rows = get_holiday_rows_safe() if holiday_rows is None else holiday_rows
-    calendar_error = ''
-    if row.get('calendar_policy'):
+    calendar_error = row.get('_calendar_error') or ''
+    if not calendar_error and (row.get('calendar_policy') or '_effective_calendar_policy' in row):
         calendar_rows, calendar_error = read_policy_calendar(row, calendar_rows)
     holiday_info = cohort_holiday_details(
         calendar_rows,

@@ -33,6 +33,8 @@ def original_inherited_calendar():
 class InheritedCalendarParity(SimpleTestCase):
     def setUp(self):
         self.stack = ExitStack()
+        from curriculum_api.catalogue.tests.test_delivery_calendar_no_db import REFERENCE
+        self.stack.enter_context(patch('curriculum_api.calendar_policy.country_reference', return_value=REFERENCE))
         self.addCleanup(self.stack.close)
         self.events = []
         self.holidays = [
@@ -175,7 +177,11 @@ class InheritedCalendarParity(SimpleTestCase):
         self.assertEqual(self.events, [])
 
     def test_empty_or_nonlist_preview_inherits_and_cache_preserves_identity(self):
-        for value in ([], None, (), 'not a list'):
+        # Approved 3B difference: an explicit empty preview is authoritative.
+        empty = []
+        self.assertIs(views.module_schedule_holidays({'holidays': empty, 'cohort_id': 'C'}, {}), empty)
+        self.assertEqual(self.events, [])
+        for value in (None, (), 'not a list'):
             result, args, _ = self.compare('module_schedule_holidays', {'holidays':value, 'cohort_id':' C '}, {})
             self.assertEqual(len(result), 2)
             self.assertIs(result, args[1]['C'])

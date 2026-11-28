@@ -56,9 +56,9 @@ class CalendarCompositionRuntime(SimpleTestCase):
                 delivery_calendar_runtime.policy_holidays({'country': 'US', 'observePublicHolidays': True}, '2026-11-23', None, [])
 
     def test_policy_encoding_refuses_missing_schema_without_writing(self):
-        with patch.object(delivery_calendar_runtime, 'merge_policy', return_value={'country': 'US'}), \
+        with patch.object(delivery_calendar_runtime, 'calendar_countries', return_value={'GB': {'is_supported': True, 'default_weekend_days': []}}), \
              patch.object(delivery_calendar_runtime, 'has_column', return_value=False), \
              patch.object(delivery_calendar_runtime, 'holidays_for_period') as read:
-            with self.assertRaisesRegex(ValueError, 'migration 0090'):
+            with self.assertRaisesRegex(ValueError, 'Normalized delivery calendar storage is unavailable'):
                 delivery_calendar_runtime.policy_write({'calendarPolicy': {}}, {}, 'modules')
         read.assert_not_called()

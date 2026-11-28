@@ -8,6 +8,7 @@ from curriculum_api import curriculum_names
 from curriculum_api.catalogue.domain.archive_policy import active_mapping_rows
 from curriculum_api.catalogue.domain.archive_policy import active_week_rows
 from curriculum_api.catalogue.domain.content_values import active_component_rows
+from curriculum_api.catalogue.domain.module_holiday_decisions import semantic_decision_rows
 from curriculum_api.catalogue.infrastructure.database_reads import AUTHORING_ADVANCED_TABLE
 from curriculum_api.catalogue.infrastructure.database_reads import AUTHORING_COMPLETION_TABLE
 from curriculum_api.catalogue.infrastructure.database_reads import AUTHORING_COMPONENTS_TABLE
@@ -54,6 +55,7 @@ STRUCTURE_REVISION_SOURCES = (
     ('mappings', AUTHORING_KSB_MAPPINGS_TABLE, active_mapping_rows, 'id'),
     ('completion', AUTHORING_COMPLETION_TABLE, None, 'module_catalogue_id'),
     ('advanced', AUTHORING_ADVANCED_TABLE, None, 'module_catalogue_id'),
+    ('holiday_decisions', 'module_calendar_holidays', semantic_decision_rows, 'calendar_holiday_id'),
 )
 
 

@@ -12,6 +12,15 @@ from curriculum_api import schema_compat as schema, ksb_mapping_placement as pla
 from curriculum_api.catalogue.tests.test_schema_read_boundary_no_db import frozen, set_original, SNAPSHOT
 
 
+def current_table(name):
+    return table('ksb_component_mappings' if name == 'ksb_mappings' else name)
+
+
+def old_placement_read(owner, method, *args, **kwargs):
+    with database_read_fixture('authoring_table_name', side_effect=table):
+        return getattr(owner, method)(*args, **kwargs)
+
+
 def table(name):
     return '"phase1f_schema_reads"."' + name + '"'
 
@@ -34,10 +43,18 @@ def disposable_schema():
                 cursor.execute("INSERT INTO phase1f_schema_reads.components VALUES ('C1','MOD-SYNTHETIC','W1')")
                 cursor.execute("INSERT INTO phase1f_schema_reads.standard_ksbs VALUES (7,'K1','Synthetic text')")
                 cursor.execute("""INSERT INTO phase1f_schema_reads.ksb_mappings VALUES
-                    ('M1','C1',7,'KSB-SYNTHETIC',40,'main','standard','synthetic','hard','active','2026-01-01'),
-                    ('M2','C1',7,'KSB-SYNTHETIC',20,'secondary',null,null,null,'archived','2026-01-01'),
-                    ('M3',null,8,null,0,null,null,null,null,'active','2026-01-01')""")
-            with database_read_fixture('authoring_table_name', side_effect=table), \
+                    ('M1','C1',7,'st9999-v1-0-7',40,'main','standard','synthetic','hard','active','2026-01-01'),
+                    ('M2','C1',7,'st9999-v1-0-7',20,'secondary',null,null,null,'archived','2026-01-01'),
+                    ('M3',null,8,null,0,null,null,null,null,'active','2026-01-01'),
+                    ('M4','C1',8,null,0,null,null,null,null,'active','2026-01-01')""")
+            # Separate historical and canonical fixture relations: no compatibility views.
+            with connection.cursor() as cursor:
+                cursor.execute('CREATE TABLE phase1f_schema_reads.ksb_standard_definitions (id bigint, ksb_code text, ksb_description text, standard_ref text, standard_version text)')
+                cursor.execute("INSERT INTO phase1f_schema_reads.ksb_standard_definitions VALUES (7,'K1','Synthetic text','ST9999','1.0')")
+                cursor.execute('CREATE TABLE phase1f_schema_reads.ksb_component_mappings AS TABLE phase1f_schema_reads.ksb_mappings')
+                cursor.execute('ALTER TABLE phase1f_schema_reads.ksb_component_mappings DROP COLUMN ksb_id, ADD COLUMN template_component_id text')
+                cursor.execute("UPDATE phase1f_schema_reads.ksb_component_mappings SET template_component_id='T1' WHERE id='M3'")
+            with database_read_fixture('authoring_table_name', side_effect=current_table), \
                     patch.object(schema, '_internal', side_effect=lambda name: 'only ' + table(name)):
                 yield
         finally:
@@ -58,13 +75,16 @@ class SchemaReadsPostgreSQL(unittest.TestCase):
         with disposable_schema():
             original = frozen('ksb_mapping_placement.py')
             for description in (True, False):
-                old = original.relation(include_description=description)
+                old = old_placement_read(original, 'relation', include_description=description)
                 new = placement.relation(include_description=description)
-                self.assertEqual(new, old)
                 actual = rows('select * from ' + new + ' order by id')
-                self.assertEqual(actual, rows('select * from ' + old + ' order by id'))
+                expected = rows('select * from ' + old + ' order by id')
+                self.assertEqual([r['id'] for r in actual], ['M1','M2','M4'])
+                self.assertTrue(all(r['template_component_id'] is None for r in actual))
+                self.assertEqual([{k:v for k,v in r.items() if k != 'template_component_id'} for r in actual],
+                                 [r for r in expected if r['component_id'] is not None])
                 self.assertEqual((actual[0]['module_catalogue_id'], actual[0]['ksb_code']), ('MOD-SYNTHETIC', 'K1'))
-                self.assertIsNone(actual[2]['module_catalogue_id'])
+                self.assertEqual(actual[2]['module_catalogue_id'], 'MOD-SYNTHETIC')
                 self.assertEqual(actual[2]['ksb_code'], '')
                 self.assertEqual('ksb_description' in actual[0], description)
 
@@ -76,11 +96,16 @@ class SchemaReadsPostgreSQL(unittest.TestCase):
             schema.reset_standard_ksb_texts()
             placement.reset_standard_ksb_texts()
             self.assertEqual(schema.standard_ksb_texts([7, 8, None, 7]), original.standard_ksb_texts([7, 8, None, 7]))
-            self.assertEqual(placement.standard_ksb_texts([7, 8, None, 7]), original_placement.standard_ksb_texts([7, 8, None, 7]))
+            self.assertEqual(placement.standard_ksb_texts([7, 8, None, 7]), old_placement_read(original_placement, 'standard_ksb_texts', [7,8,None,7]))
             actual = schema.component_mapping_items(['C1', 'C1', None])
-            self.assertEqual(actual, original.component_mapping_items(['C1', 'C1', None]))
-            self.assertEqual(placement.component_items(['C1']), original_placement.component_items(['C1']))
-            self.assertEqual([item['id'] for item in actual['C1']], ['M1'])
+            self.assertEqual([r['standard_ksb_id'] for r in actual['C1']], [7,8])
+            self.assertEqual({cid:[{k:v for k,v in r.items() if k != 'standard_ksb_id'} for r in items]
+                              for cid,items in actual.items()}, original.component_mapping_items(['C1', 'C1', None]))
+            placed = placement.component_items(['C1'])
+            self.assertEqual([r['standard_ksb_id'] for r in placed['C1']], [7,8])
+            self.assertEqual({cid:[{k:v for k,v in r.items() if k != 'standard_ksb_id'} for r in items]
+                              for cid,items in placed.items()}, old_placement_read(original_placement, 'component_items', ['C1']))
+            self.assertEqual([item['id'] for item in actual['C1']], ['M1','M4'])
             source = rows('select * from ' + table('ksb_mappings') + ' order by id')
             old_rows, new_rows = copy.deepcopy(source), copy.deepcopy(source)
             expected = original.project_rows('ksb_mappings', old_rows, set(source[0]))
@@ -93,7 +118,7 @@ class SchemaReadsPostgreSQL(unittest.TestCase):
             namespace = dict(vars(views))
             exec(compile(SNAPSHOT['entries']['views.py:column_names']['source'], '<frozen columns>', 'exec'), namespace)
             namespace.update(CURRICULUM_SCHEMA='phase1f_schema_reads', _TABLE_COLUMNS_CACHE={}, _TABLE_COLUMNS_LISTED=False)
-            expected = [namespace['column_names'](name) for name in ('ksb_mappings', 'components', 'absent')]
+            expected = [namespace['column_names'](name) for name in ('ksb_component_mappings', 'components', 'absent')]
             with database_read_fixture('CURRICULUM_SCHEMA', 'phase1f_schema_reads'), \
                     database_read_fixture('_TABLE_COLUMNS_CACHE', {}), database_read_fixture('_TABLE_COLUMNS_LISTED', False):
                 self.assertEqual([views.column_names(name) for name in ('ksb_mappings', 'components', 'absent')], expected)
@@ -111,6 +136,6 @@ class SchemaReadsPostgreSQL(unittest.TestCase):
                 schema._ADAPTED.clear()
                 actual = schema.adapt_sql(statement)
             expected = original.adapt_sql(statement)
-            self.assertEqual(actual, expected)
-            self.assertEqual(rows(actual), rows(expected))
-            self.assertEqual([row['id'] for row in rows(actual)], ['M1', 'M3'])
+            self.assertIn('ksb_standard_definitions', actual)
+            self.assertEqual(rows(actual), [r for r in rows(expected) if r['id'] != 'M3'])
+            self.assertEqual([row['id'] for row in rows(actual)], ['M1', 'M4'])

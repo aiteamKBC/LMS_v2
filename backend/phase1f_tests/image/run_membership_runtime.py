@@ -18,7 +18,7 @@ SOURCES = (
     'curriculum_api/views.py',
     'curriculum_api/learner_status_counts.py',
     'curriculum_api/learner_assignments.py',
-    'curriculum_api/attendance_membership.py',
+    'curriculum_api/attendance/infrastructure/membership_reads.py',
     'curriculum_api/directory/domain/placement.py',
     'curriculum_api/directory/application/status_queries.py',
     'curriculum_api/directory/application/assignment_queries.py',

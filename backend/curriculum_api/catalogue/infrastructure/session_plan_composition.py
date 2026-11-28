@@ -58,10 +58,15 @@ def module_delivery_plan(module, session_count, start, holidays=None):
 
 def module_schedule_holidays(schedule, cache=None):
     from curriculum_api.catalogue.application.inherited_calendar import module_schedule_holidays as query
+    def calendar(row):
+        from .delivery_calendar_runtime import module_holidays
+        if row.get('module_catalogue_id'):
+            return module_holidays(row, None)
+        return module_cohort_selected_holidays(row)
     return query(
         schedule,
         cache,
-        module_cohort_selected_holidays=module_cohort_selected_holidays,
+        module_cohort_selected_holidays=calendar,
     )
 
 

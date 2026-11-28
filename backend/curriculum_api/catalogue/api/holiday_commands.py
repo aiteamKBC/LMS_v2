@@ -3,6 +3,10 @@
 No legacy views or provider imports.
 """
 
+from curriculum_api.catalogue.domain.holiday_identity import (
+    AmbiguousHolidayIdentity, holiday_row_source, resolve_holiday_identity,
+)
+
 
 def curriculum_holidays(
     request, *, cached_curriculum_value, curriculum_results_response, curriculum_visibility,
@@ -119,13 +123,17 @@ def curriculum_holiday_detail(
     identifier = clean_str(identifier)
 
     if request.method == 'GET':
-        rows = [
-            item for item in get_holiday_rows(include_archived=True)
-            if clean_str(item.get('id')) == identifier
-        ]
-        if not rows:
+        try:
+            found = resolve_holiday_identity(identifier, get_holiday_rows(include_archived=True))
+            if calendar_holidays.in_use():
+                # Visibility cannot make a shared public identity unique: a
+                # hidden withdrawn official row still owns its identifier.
+                calendar_holidays.holiday_row(identifier)
+        except AmbiguousHolidayIdentity as exc:
+            return json_error(str(exc), status=409)
+        if not found:
             return json_error('Holiday not found.', status=404)
-        return JsonResponse(serialize_holiday_row(rows[0]))
+        return JsonResponse(serialize_holiday_row(found))
 
     if request.method not in {'PATCH', 'DELETE'}:
         return json_error('Method not allowed.', status=405)
@@ -136,7 +144,12 @@ def curriculum_holiday_detail(
         return json_error('The holidays table is not provisioned.', status=404)
 
     if on_calendar:
-        found = calendar_holidays.local_row(identifier)
+        try:
+            found = calendar_holidays.holiday_row(identifier)
+        except AmbiguousHolidayIdentity as exc:
+            return json_error(str(exc), status=409)
+        if found and holiday_row_source(found) != 'authored':
+            return json_error(HOLIDAY_READ_ONLY_MESSAGE, status=405)
         rows = [found] if found else []
     else:
         # Official ids are namespaced strings; manual ids may be integer columns.
@@ -152,7 +165,7 @@ def curriculum_holiday_detail(
 
     if request.method == 'DELETE':
         if on_calendar:
-            calendar_holidays.archive_local(identifier)
+            calendar_holidays.archive_local(rows[0].get('calendar_holiday_id') or identifier)
             invalidate_curriculum_cache()
             return JsonResponse({'archived': True, 'id': identifier})
         payload = archive_payload(source_table, rows[0].get('notes'))
@@ -187,7 +200,7 @@ def curriculum_holiday_detail(
         updates['end_date'] = dates['end']
 
     if on_calendar:
-        calendar_holidays.update_local(identifier, updates)
+        calendar_holidays.update_local(rows[0].get('calendar_holiday_id') or identifier, updates)
         invalidate_curriculum_cache()
         return JsonResponse({'updated': True, 'id': identifier})
     update_rows(source_table, 'id = %s', [identifier], updates)

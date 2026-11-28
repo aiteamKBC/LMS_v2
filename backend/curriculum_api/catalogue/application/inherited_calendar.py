@@ -8,6 +8,7 @@ No writer, provider refresh or schema provisioning belongs here.
 
 from curriculum_api.catalogue.application.cohort_calendar import serialize_holiday_row as _default_serialize_holiday_row
 from curriculum_api.catalogue.application.cohort_calendar import sorted_holidays as _default_sorted_holidays
+from curriculum_api.catalogue.domain.holiday_identity import resolve_holiday_identity
 from curriculum_api.catalogue.domain.values import clean_str as _default_clean_str
 from curriculum_api.catalogue.domain.values import parse_date as _default_parse_date
 from curriculum_api.catalogue.domain.values import parse_json_value as _default_parse_json_value
@@ -52,6 +53,9 @@ def scheduling_holidays_from(
         ]
     excluded_set = {clean_str(value) for value in (excluded_ids or []) if clean_str(value)}
     if excluded_set:
+        eligible_ids = {clean_str(item.get('id')) for item in serialized}
+        for identifier in excluded_set & eligible_ids:
+            resolve_holiday_identity(identifier, holiday_rows)
         serialized = [item for item in serialized if clean_str(item.get('id')) not in excluded_set]
     return sorted_holidays(serialized)
 
@@ -83,7 +87,7 @@ def cohort_selected_holidays_by_id(
         if not cohort_id:
             continue
         calendar_rows = holiday_rows
-        if cohort.get('calendarPolicy') or cohort.get('calendar_policy'):
+        if cohort.get('calendarPolicy') or cohort.get('calendar_policy') or 'calendar_country_code' in cohort:
             calendar_rows, calendar_error = read_overview_calendar(cohort, holiday_rows)
             if calendar_error is not None:
                 cohort['calendarError'] = calendar_error
@@ -104,20 +108,32 @@ def module_schedule_holidays(
 ):
     """The ticked holidays that move one schedule's sessions.
 
-    A caller that already holds the list (a form previewing a cohort selection
-    that is not stored yet) wins; otherwise the parent cohort's ticked selection
-    is read, which is the same set every other dated view of the module skips.
-
-    ``cache`` is a plain dict keyed by cohort id. A tutor roster asks about one
-    slot once per name, so without it the same cohort's holidays were re-read
-    from the database once per tutor per module.
+    An explicitly supplied list, including [], wins. Persisted Modules use
+    their own effective calendar; anonymous allocations retain Cohort lookup.
+    The cache is operation-local and separates settings, decisions, period,
+    preview context and generation, rather than sharing siblings' results.
     """
     explicit = (schedule or {}).get('holidays')
-    if isinstance(explicit, list) and explicit:
+    if isinstance(explicit, list):
         return explicit
     cohort_id = clean_str((schedule or {}).get('cohort_id'))
-    if not cohort_id:
+    module_id = clean_str((schedule or {}).get('module_catalogue_id'))
+    if not cohort_id and not module_id:
         return []
+    if module_id:
+        import json
+        fields = ('cohort_id', 'start_date', 'end_date', 'startDate', 'endDate',
+                  'calendarPolicy', 'calendar_policy', 'calendar_country_code',
+                  'observe_public_holidays', 'weekend_days_mode', 'weekend_days',
+                  'holidayCalendar', 'holidayDecisions', 'holidayDecisionScope',
+                  'resetHolidayDecisions', 'previewContext', 'calendarGeneration')
+        key = ('module', module_id, json.dumps({key: schedule[key] for key in fields if key in schedule},
+                                              sort_keys=True, default=str))
+        if cache is None:
+            return module_cohort_selected_holidays(schedule)
+        if key not in cache:
+            cache[key] = module_cohort_selected_holidays(schedule)
+        return cache[key]
     if cache is None:
         return module_cohort_selected_holidays({'cohort_id': cohort_id})
     if cohort_id not in cache:
@@ -190,7 +206,7 @@ def cohort_selected_holidays_by_cohort(
         if not cohort_id:
             continue
         calendar_rows = holiday_rows
-        if cohort.get('calendar_policy'):
+        if cohort.get('calendar_policy') or 'calendar_country_code' in cohort:
             calendar_rows = read_cohort_calendar(cohort, holiday_rows)
         grouped[cohort_id] = scheduling_holidays_from(
             calendar_rows,

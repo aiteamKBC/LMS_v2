@@ -36,6 +36,43 @@ class FreeCourseAuthoringEndpointTests(SimpleTestCase):
         self.assertIs(resolve(catalogue_url).func, views.catalogue)
         self.assertIs(resolve(course_url).func, views.course)
 
+    def test_structure_compatibility_route_still_uses_its_existing_handler(self):
+        match = resolve('/curriculum_api/curriculum/free-courses/FREE-1/structure/')
+        self.assertIs(match.func, authoring.authoring)
+        self.assertEqual(match.kwargs['course_id'], 'FREE-1')
+
+    def test_compatibility_missing_and_unadopted_courses_do_not_start_a_transaction(self):
+        for course, status in ((None, 404), ({'id': 'FREE-1'}, 409)):
+            with self.subTest(course=course), \
+                 mock.patch.object(authoring, '_course', return_value=course), \
+                 mock.patch('django.db.transaction.atomic') as atomic, \
+                 mock.patch.object(authoring.edits, 'edit_structure') as edit:
+                response = self._call(authoring.authoring, self.factory.get('/'), 'FREE-1',
+                                      account=self._staff())
+                self.assertEqual(response.status_code, status)
+                if status == 409:
+                    self.assertEqual(json.loads(response.content)['code'], 'free_course_adoption_required')
+                atomic.assert_not_called()
+                edit.assert_not_called()
+
+    def test_historical_structure_contract_enters_atomic_before_editing(self):
+        # A synthetic historical bridge tests the retained handler branch;
+        # it does not restore that bridge in the current canonical reader.
+        course = {'id': 'FREE-1', 'module_catalogue_id': 'MOD-1'}
+        with mock.patch.object(authoring, '_course', return_value=course), \
+             mock.patch('django.db.transaction.atomic') as atomic, \
+             mock.patch.object(authoring.edits, 'edit_structure') as edit:
+            def inside_transaction(*args, **kwargs):
+                atomic.return_value.__enter__.assert_called_once_with()
+                self.assertEqual(args[:4], ('GET', 'FREE-1', course, 'MOD-1'))
+                return authoring._reply({'preserved': True})
+            edit.side_effect = inside_transaction
+            response = self._call(authoring.authoring, self.factory.get('/'), 'FREE-1',
+                                  account=self._staff())
+            self.assertEqual(json.loads(response.content), {'preserved': True})
+            atomic.assert_called_once_with()
+            atomic.return_value.__exit__.assert_called_once_with(None, None, None)
+
     def test_catalogue_200_has_private_cache_and_valid_matching_etag(self):
         document = {
             "schemaVersion": authoring.CATALOGUE_SCHEMA_VERSION,

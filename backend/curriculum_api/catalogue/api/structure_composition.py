@@ -3,6 +3,7 @@
 Existing algorithms and call contracts are preserved; dependencies have explicit owners.
 No import of the legacy views module.
 """
+from curriculum_api.catalogue.infrastructure.module_calendar import prepare_calendar_rows
 from curriculum_api import archive_state
 from curriculum_api.catalogue.infrastructure import free_course_pricing as free_course_pricing
 from curriculum_api.catalogue.domain.archive_policy import active_mapping_rows
@@ -72,6 +73,7 @@ def get_authoring_structure_payload(module_catalogue_id, include_archived=False,
         module_catalogue_id,
         include_archived,
         source_rows=source_rows,
+        prepare_calendar_rows=prepare_calendar_rows,
         AUTHORING_ADVANCED_TABLE=AUTHORING_ADVANCED_TABLE,
         AUTHORING_COMPLETION_TABLE=AUTHORING_COMPLETION_TABLE,
         AUTHORING_COMPONENTS_TABLE=AUTHORING_COMPONENTS_TABLE,
@@ -129,6 +131,7 @@ def get_authoring_structure_payloads(module_catalogue_ids, include_staff=True, i
         include_extra,
         component_columns,
         child_rows,
+        prepare_calendar_rows=prepare_calendar_rows,
         AUTHORING_ADVANCED_TABLE=AUTHORING_ADVANCED_TABLE,
         AUTHORING_COMPLETION_TABLE=AUTHORING_COMPLETION_TABLE,
         AUTHORING_COMPONENTS_TABLE=AUTHORING_COMPONENTS_TABLE,

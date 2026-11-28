@@ -1,0 +1,249 @@
+{
+  "captured_at_utc": "2026-11-28T09:01:06.945992+00:00",
+  "checks": {
+    "all_baseline_files_preserved": {
+      "pass": true,
+      "details": []
+    },
+    "existing_changes_owned": {
+      "pass": true,
+      "details": []
+    },
+    "new_source_files_owned": {
+      "pass": true,
+      "details": []
+    },
+    "branch_preserved": {
+      "pass": true,
+      "details": "Architecture"
+    },
+    "head_preserved": {
+      "pass": true,
+      "details": "b7fc7f3b302cd9b8cafc0893b9c0c040ab29891f"
+    },
+    "index_preserved": {
+      "pass": true,
+      "details": null
+    },
+    "env_preserved": {
+      "pass": true,
+      "details": null
+    },
+    "historical_snapshots_preserved": {
+      "pass": true,
+      "details": {
+        "count": 69,
+        "failures": []
+      }
+    },
+    "python_syntax": {
+      "pass": true,
+      "details": {
+        "files": [
+          "backend/curriculum_api/catalogue/domain/module_holiday_decisions.py",
+          "backend/curriculum_api/catalogue/infrastructure/calendar_country_reads.py",
+          "backend/curriculum_api/catalogue/infrastructure/module_calendar.py",
+          "backend/curriculum_api/catalogue/tests/calendar_review_3d3_postgresql.py",
+          "backend/curriculum_api/catalogue/tests/parity/test_calendar_composition_standalone.py",
+          "backend/curriculum_api/catalogue/tests/tests_study_weeks.py",
+          "backend/curriculum_api/delivery_calendar.py",
+          "backend/curriculum_api/meetings/tests/calendar_safety_3d3_no_db.py",
+          "backend/curriculum_api/meetings/tests/test_calendar_actions_no_db.py",
+          "backend/curriculum_api/meetings/tests/test_teams_imported_calendar_update_no_db.py",
+          "backend/curriculum_api/meetings/tests/test_teams_imported_meeting_edit_no_db.py",
+          "backend/curriculum_api/teams_calendar_actions.py",
+          "backend/curriculum_api/teams_imported_calendar_update.py",
+          "backend/curriculum_api/teams_imported_meeting_edit.py",
+          "backend/phase1f_tests/image/check_accelerated_completion.py",
+          "backend/phase1f_tests/image/run_calendar_3d2.py",
+          "backend/phase1f_tests/image/run_calendar_3d2_frontend.py"
+        ],
+        "errors": []
+      }
+    },
+    "historical_studyweeks_bodies_unchanged": {
+      "pass": true,
+      "details": {
+        "original_count": 24,
+        "changed_or_missing": []
+      }
+    },
+    "two_supported_studyweeks_cases_added": {
+      "pass": true,
+      "details": [
+        "test_canonical_include_preserves_authored_and_historical_identities",
+        "test_private_closure_rejection_is_atomic_and_preserves_history"
+      ]
+    },
+    "top_level_no_cycle_expansion": {
+      "pass": true,
+      "details": null
+    },
+    "including_deferred_no_cycle_expansion": {
+      "pass": true,
+      "details": null
+    },
+    "changed_domain_imports_pure": {
+      "pass": true,
+      "details": {
+        "closure": [
+          "curriculum_api.catalogue.domain.holiday_identity",
+          "curriculum_api.catalogue.domain.module_holiday_decisions",
+          "curriculum_api.catalogue.domain.read_contracts",
+          "curriculum_api.catalogue.domain.values"
+        ],
+        "forbidden": []
+      }
+    },
+    "git_diff_check": {
+      "pass": true,
+      "details": {
+        "exit_code": 0,
+        "output": "",
+        "output_truncated": false
+      }
+    }
+  },
+  "errors": [],
+  "baseline_file_count": 7245,
+  "changed_existing_files": [
+    "backend/curriculum_api/catalogue/domain/module_holiday_decisions.py",
+    "backend/curriculum_api/catalogue/infrastructure/calendar_country_reads.py",
+    "backend/curriculum_api/catalogue/infrastructure/module_calendar.py",
+    "backend/curriculum_api/catalogue/tests/parity/test_calendar_composition_standalone.py",
+    "backend/curriculum_api/catalogue/tests/tests_study_weeks.py",
+    "backend/curriculum_api/delivery_calendar.py",
+    "backend/curriculum_api/meetings/tests/test_calendar_actions_no_db.py",
+    "backend/curriculum_api/meetings/tests/test_teams_imported_calendar_update_no_db.py",
+    "backend/curriculum_api/meetings/tests/test_teams_imported_meeting_edit_no_db.py",
+    "backend/curriculum_api/teams_calendar_actions.py",
+    "backend/curriculum_api/teams_imported_calendar_update.py",
+    "backend/curriculum_api/teams_imported_meeting_edit.py",
+    "backend/phase1f_tests/image/ARCHITECTURE_V1_TRACKER.md",
+    "backend/phase1f_tests/image/run_calendar_3d2.py",
+    "backend/phase1f_tests/image/run_calendar_3d2_frontend.py",
+    "frontend/src/mocks/navigation.ts",
+    "frontend/src/router/config.tsx"
+  ],
+  "new_files_sha256": {
+    "backend/curriculum_api/catalogue/tests/calendar_review_3d3_postgresql.py": "c98905bc37b303f2aa69eebb9377193469be84eb5db6942f0662d607d8bea761",
+    "backend/curriculum_api/meetings/tests/calendar_safety_3d3_no_db.py": "b7e5990d3ddde70ce2dcd86e1d6530358e9acdbbb5bdfd4d603fbfc93c2db3af",
+    "backend/phase1f_tests/image/accelerated_calendar_inventory.json": "bf0b1c28b3a96194b7a86c14d6a744548f9022491140c5faf000d1cf58cc859a",
+    "backend/phase1f_tests/image/accelerated_completion_backend_manifest.json": "904de6a1b22af7c5e27a5fcf44240c504148747ade252abaef3d104c099de93a",
+    "backend/phase1f_tests/image/accelerated_completion_baseline.json": "1c2ff6c7e0eaff668e170d2e8fff6f7cee89b64bd446242a4375561403c9149a",
+    "backend/phase1f_tests/image/accelerated_completion_frontend_manifest.json": "a7e6839a93816829f998ea8c3103a79701cf890b11146f0e54c1b8cfa04e2496",
+    "backend/phase1f_tests/image/accelerated_completion_verification_summary.json": "c961bf56e0bd6dd11143b23f0274052657060bba4b01d6ef16359c056fb769a1",
+    "backend/phase1f_tests/image/accelerated_explorer_inventory.json": "c76966f83ee5b05314e596576e87fe495e413833229b01f58d41ea07d4cb2c0c",
+    "backend/phase1f_tests/image/check_accelerated_completion.py": "f7d69af4da98f838817326a25f2cc19465732ffa0d2288c7ee012eef50afb735",
+    "frontend/src/pages/workspace/admin/database/__tests__/databaseExplorer.test.tsx": "5ba8ed7f205c00c8085ca2190111bf9f581fbdd2d48c6dba81ee2f31cf1cf8fe",
+    "frontend/src/pages/workspace/admin/database/__tests__/databaseExplorerAccess.test.tsx": "b0bfc7b7eaf4e29187e2da3ef9ddcbe5947c4e4d57cacce07f81f9535a06b34a",
+    "frontend/src/pages/workspace/admin/database/__tests__/expectedCatalogue.json": "d05a085f68be06d02f5929010fde502493c18caeda562530ef126c3517f3fb94",
+    "frontend/src/pages/workspace/admin/database/catalogue.ts": "0fb222e56ab83444c8c3757d1e4822e2505296647de1320543ea6e32f9cb79f0",
+    "frontend/src/pages/workspace/admin/database/page.tsx": "669f79a99877cea73ea160079a804b9ec64bd05fd90058ce2c2537a80eb7c2f4"
+  },
+  "changed_files_sha256": {
+    "backend/curriculum_api/catalogue/domain/module_holiday_decisions.py": "377dc61ce42b55505aec4ae435d5a08912c2e2eab90ea1f9381b6b78aefe30ca",
+    "backend/curriculum_api/catalogue/infrastructure/calendar_country_reads.py": "44dd8c5d93d6c9eb66562dd76e04b0f541536a449366687103409bb34ec921a5",
+    "backend/curriculum_api/catalogue/infrastructure/module_calendar.py": "fb129e23ad82ea3425a331f58e7be6a57dbf2658f2c0176acde00fea13acdeea",
+    "backend/curriculum_api/catalogue/tests/parity/test_calendar_composition_standalone.py": "3091a3cdd0187f4c292fa8a71483e8d2a07a630e564d417849dc0de24e83416c",
+    "backend/curriculum_api/catalogue/tests/tests_study_weeks.py": "7fbbf85a29d81002d21efb14be11cf891b814ef7ab4aeffc3e3bbb9efff5a8a1",
+    "backend/curriculum_api/delivery_calendar.py": "aaf6460daf99fd9359cc30885d5319a35a35eb09b0b0bf75576288406325c19c",
+    "backend/curriculum_api/meetings/tests/test_calendar_actions_no_db.py": "6d93b512c579b864567357fe3c8b55574270d43dab64fefb6b9c3dafd24ce617",
+    "backend/curriculum_api/meetings/tests/test_teams_imported_calendar_update_no_db.py": "ab05895e782eef917f03ac69581371cea4112398e7485f15cf26badd11c86da2",
+    "backend/curriculum_api/meetings/tests/test_teams_imported_meeting_edit_no_db.py": "099ad225dedd0122dd8acfd0ea1f6d7eb98fa29cbd1207a80f6abbb81b6b3814",
+    "backend/curriculum_api/teams_calendar_actions.py": "69d119eefc86c9458d5f7d4a57d5f29b18d3af55386fefbbafef1efbc9f4d6d6",
+    "backend/curriculum_api/teams_imported_calendar_update.py": "34ed80a1b40a8d36876f201b3eec0f9d894d991bdf29dd16040af19519d90a94",
+    "backend/curriculum_api/teams_imported_meeting_edit.py": "f863bb842ae2bb6be77443852bae6c031e1b294676b97e63a2093142e837865d",
+    "backend/phase1f_tests/image/ARCHITECTURE_V1_TRACKER.md": "96196cef18b1398942a04cfbcb2d9e96b7648b0d0749ea7975362605935676da",
+    "backend/phase1f_tests/image/run_calendar_3d2.py": "286ba47cca009bc49814eabd01224a42536b6bdef613652db1ff1bac6fa21216",
+    "backend/phase1f_tests/image/run_calendar_3d2_frontend.py": "ecfae03952899f45be0c12532acbcfea4513f1e4c3630be9d39f147257becb01",
+    "frontend/src/mocks/navigation.ts": "60207a022b2ba4d63d0719628917f43f8df2b1e944c24c13d41495cacf24c3b0",
+    "frontend/src/router/config.tsx": "d4aada50c19b22226a2350ef9bc596be7b12613e565e6ca498f02822c996f0de"
+  },
+  "owned_files_sha256": {
+    "backend/curriculum_api/catalogue/domain/module_holiday_decisions.py": "377dc61ce42b55505aec4ae435d5a08912c2e2eab90ea1f9381b6b78aefe30ca",
+    "backend/curriculum_api/catalogue/infrastructure/calendar_country_reads.py": "44dd8c5d93d6c9eb66562dd76e04b0f541536a449366687103409bb34ec921a5",
+    "backend/curriculum_api/catalogue/infrastructure/module_calendar.py": "fb129e23ad82ea3425a331f58e7be6a57dbf2658f2c0176acde00fea13acdeea",
+    "backend/curriculum_api/catalogue/tests/calendar_review_3d3_postgresql.py": "c98905bc37b303f2aa69eebb9377193469be84eb5db6942f0662d607d8bea761",
+    "backend/curriculum_api/catalogue/tests/parity/test_calendar_composition_standalone.py": "3091a3cdd0187f4c292fa8a71483e8d2a07a630e564d417849dc0de24e83416c",
+    "backend/curriculum_api/catalogue/tests/tests_study_weeks.py": "7fbbf85a29d81002d21efb14be11cf891b814ef7ab4aeffc3e3bbb9efff5a8a1",
+    "backend/curriculum_api/delivery_calendar.py": "aaf6460daf99fd9359cc30885d5319a35a35eb09b0b0bf75576288406325c19c",
+    "backend/curriculum_api/meetings/tests/calendar_safety_3d3_no_db.py": "b7e5990d3ddde70ce2dcd86e1d6530358e9acdbbb5bdfd4d603fbfc93c2db3af",
+    "backend/curriculum_api/meetings/tests/test_calendar_actions_no_db.py": "6d93b512c579b864567357fe3c8b55574270d43dab64fefb6b9c3dafd24ce617",
+    "backend/curriculum_api/meetings/tests/test_teams_imported_calendar_update_no_db.py": "ab05895e782eef917f03ac69581371cea4112398e7485f15cf26badd11c86da2",
+    "backend/curriculum_api/meetings/tests/test_teams_imported_meeting_edit_no_db.py": "099ad225dedd0122dd8acfd0ea1f6d7eb98fa29cbd1207a80f6abbb81b6b3814",
+    "backend/curriculum_api/teams_calendar_actions.py": "69d119eefc86c9458d5f7d4a57d5f29b18d3af55386fefbbafef1efbc9f4d6d6",
+    "backend/curriculum_api/teams_imported_calendar_update.py": "34ed80a1b40a8d36876f201b3eec0f9d894d991bdf29dd16040af19519d90a94",
+    "backend/curriculum_api/teams_imported_meeting_edit.py": "f863bb842ae2bb6be77443852bae6c031e1b294676b97e63a2093142e837865d",
+    "backend/phase1f_tests/image/ARCHITECTURE_V1_TRACKER.md": "96196cef18b1398942a04cfbcb2d9e96b7648b0d0749ea7975362605935676da",
+    "backend/phase1f_tests/image/check_accelerated_completion.py": "f7d69af4da98f838817326a25f2cc19465732ffa0d2288c7ee012eef50afb735",
+    "backend/phase1f_tests/image/run_calendar_3d2.py": "286ba47cca009bc49814eabd01224a42536b6bdef613652db1ff1bac6fa21216",
+    "backend/phase1f_tests/image/run_calendar_3d2_frontend.py": "ecfae03952899f45be0c12532acbcfea4513f1e4c3630be9d39f147257becb01",
+    "frontend/src/mocks/navigation.ts": "60207a022b2ba4d63d0719628917f43f8df2b1e944c24c13d41495cacf24c3b0",
+    "frontend/src/pages/workspace/admin/database/__tests__/databaseExplorer.test.tsx": "5ba8ed7f205c00c8085ca2190111bf9f581fbdd2d48c6dba81ee2f31cf1cf8fe",
+    "frontend/src/pages/workspace/admin/database/__tests__/databaseExplorerAccess.test.tsx": "b0bfc7b7eaf4e29187e2da3ef9ddcbe5947c4e4d57cacce07f81f9535a06b34a",
+    "frontend/src/pages/workspace/admin/database/__tests__/expectedCatalogue.json": "d05a085f68be06d02f5929010fde502493c18caeda562530ef126c3517f3fb94",
+    "frontend/src/pages/workspace/admin/database/catalogue.ts": "0fb222e56ab83444c8c3757d1e4822e2505296647de1320543ea6e32f9cb79f0",
+    "frontend/src/pages/workspace/admin/database/page.tsx": "669f79a99877cea73ea160079a804b9ec64bd05fd90058ce2c2537a80eb7c2f4",
+    "frontend/src/router/config.tsx": "d4aada50c19b22226a2350ef9bc596be7b12613e565e6ca498f02822c996f0de"
+  },
+  "graphs": {
+    "top_level": {
+      "modules_before": 1909,
+      "modules_after": 1909,
+      "cycles_before": 1,
+      "cycles_after": 1,
+      "largest_before": 1,
+      "largest_after": 1,
+      "new_or_expanded_components": [],
+      "added_edges": [],
+      "added_edges_inside_existing_component": [],
+      "response_cache_in_cycle": false
+    },
+    "including_deferred": {
+      "modules_before": 1909,
+      "modules_after": 1909,
+      "cycles_before": 9,
+      "cycles_after": 9,
+      "largest_before": 450,
+      "largest_after": 450,
+      "new_or_expanded_components": [],
+      "added_edges": [
+        [
+          "curriculum_api.teams_calendar_actions",
+          "curriculum_api.delivery_calendar"
+        ],
+        [
+          "curriculum_api.teams_imported_calendar_update",
+          "curriculum_api.delivery_calendar"
+        ],
+        [
+          "curriculum_api.teams_imported_meeting_edit",
+          "curriculum_api.delivery_calendar"
+        ]
+      ],
+      "added_edges_inside_existing_component": [
+        [
+          "curriculum_api.teams_calendar_actions",
+          "curriculum_api.delivery_calendar"
+        ],
+        [
+          "curriculum_api.teams_imported_calendar_update",
+          "curriculum_api.delivery_calendar"
+        ],
+        [
+          "curriculum_api.teams_imported_meeting_edit",
+          "curriculum_api.delivery_calendar"
+        ]
+      ],
+      "response_cache_in_cycle": false
+    }
+  },
+  "scope_limitations": [
+    "Static source verification does not prove runtime, HTTP, provider or database behavior.",
+    "Import graph covers Python import statements, including deferred imports; dynamically constructed imports are not resolved.",
+    "Existing 450-module component remains technical debt; internal edges are reported separately.",
+    "New evidence artifacts are fingerprinted at this run; active test runners may subsequently update their outputs."
+  ],
+  "pass": true
+}

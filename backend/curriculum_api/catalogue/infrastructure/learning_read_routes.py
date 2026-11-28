@@ -1,6 +1,7 @@
 """Read-source selection and its shared readiness cache; no writer or API imports."""
 from time import monotonic
 from django.db import connection
+from curriculum_api.canonical_read_sql import ksb_physical_table
 from curriculum_api.catalogue.infrastructure.free_course_contract import NATIVE_VIEWS
 from .learning_relations import TABLES, REFERENCE_VIEWS
 from .storage_context import native_only
@@ -85,5 +86,5 @@ def native_read_table(table):
 def read_table(table, db=connection):
     if native_only() and table in NATIVE_VIEWS:
         return native_read_table(table)
-    name = READ_VIEWS[table] if table in READ_VIEWS and enabled(db) else table
+    name = READ_VIEWS[table] if table in READ_VIEWS and enabled(db) else ksb_physical_table(table)
     return f'"curriculum"."{name}"' if db.vendor == 'postgresql' else db.ops.quote_name(name)

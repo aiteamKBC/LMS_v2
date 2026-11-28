@@ -43,6 +43,15 @@ def original_holidays():
             fn = env[name]
             old = FunctionType(fn.__code__, vars(module), name, fn.__defaults__)
             old.__kwdefaults__ = fn.__kwdefaults__
+            if filename == 'calendar_holidays.py' and name == '_shape':
+                # Compare unchanged legacy fields; Batch 2 adds only internal
+                # ownership metadata, verified independently by its tests.
+                original_shape = old
+                def old(record, original_shape=original_shape):
+                    result = original_shape(record[:15])
+                    result.update(calendar_holiday_id=record[0], source_kind=record[1],
+                                  country_code=record[15], country_calendar_id=record[16])
+                    return result
             for decorator in reversed(entry['decorators']):
                 old = eval(decorator, vars(module))(old)
             stack.enter_context(patch.object(module, name, old))
@@ -69,6 +78,7 @@ def holiday_scope(old, events, *, normalized=True, values=None):
         for name, value in dict(in_use=Mock(return_value=normalized), _now=Mock(return_value=NOW),
                 create_local=recording(events, 'create-local', copy.deepcopy(LOCAL)),
                 local_row=Mock(return_value=copy.deepcopy(LOCAL)),
+                holiday_row=Mock(return_value=copy.deepcopy(LOCAL)),
                 update_local=recording(events, 'update-local', 1), archive_local=recording(events, 'archive-local', 1),
                 official_exists=Mock(return_value=False)).items():
             stack.enter_context(patch.object(calendar, name, value))
@@ -134,6 +144,7 @@ class HolidayBoundaryParity(SimpleTestCase):
             def scenario(old):
                 events = []
                 with holiday_scope(old, events), patch.object(calendar, 'local_row', return_value=None), \
+                        patch.object(calendar, 'holiday_row', return_value=None), \
                         patch.object(calendar, 'official_exists', return_value=official):
                     result = views.curriculum_holiday_detail(request('PATCH', {'label': 'No'}), 'official:synthetic')
                 return response(result), events

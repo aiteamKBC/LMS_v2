@@ -31,11 +31,46 @@ class CohortCalendarContracts(unittest.TestCase):
         for name, entry in SNAPSHOT.items():
             source = entry['source'].replace('calendar_holidays.in_use()', 'calendar_in_use()').replace('calendar_holidays.rows()', 'calendar_rows()')
             old = ast.parse(source).body[0]
-            new = function(ROOT.parent.parent.joinpath(*entry['module'].split('.')).with_suffix('.py'), name)
+            owner = ROOT / 'domain/holiday_identity.py' if name == 'holiday_row_source' else ROOT.parent.parent.joinpath(*entry['module'].split('.')).with_suffix('.py')
+            if name == 'serialize_holiday_row':
+                owner = ROOT / 'application/module_calendar.py'
+            new = function(owner, name)
+            if name == 'serialize_holiday_row':
+                # Batch 3B adds canonical identity without replacing public id.
+                source = ast.unparse(old).replace("if row.get('country'):", "if row.get('country') or row.get('country_code'):").replace("item['country'] = row['country']", "item['country'] = row.get('country') or row['country_code']")
+                source = source.replace('    if bank_holiday:', "    if row.get('calendar_holiday_id') or row.get('calendarHolidayId'):\n        item['calendarHolidayId'] = row.get('calendar_holiday_id') or row['calendarHolidayId']\n    if bank_holiday:")
+                old = ast.parse(source).body[0]
+            if name == 'cohort_holiday_details':
+                # Only the approved Batch 2 ambiguity guard precedes the old
+                # exclusion. Keep the frozen fixture and all other statements.
+                pos = next(i for i, n in enumerate(old.body)
+                           if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'selected')
+                old.body[pos:pos] = ast.parse(
+                    "in_range_ids = {clean_str(item.get('id')) for item in in_range}\n"
+                    "for identifier in excluded_set & in_range_ids:\n"
+                    "    resolve_holiday_identity(identifier, holiday_rows)"
+                ).body
+            if name == 'holiday_row_source':
+                old.body[0].value.value = old.body[0].value.value.replace(
+                    'Which of the two tables a holiday row came from.',
+                    'Public source classification, with normalized ownership authoritative.')
+                old.body[2:2] = ast.parse(
+                    "kind = row.get('source_kind')\n"
+                    "if kind is not None:\n"
+                    "    return {'local': HOLIDAY_SOURCE_AUTHORED, 'england_official': HOLIDAY_SOURCE_GOVUK, "
+                    "'country_official': 'calendarific'}[kind]"
+                ).body
             if name == 'serialize_cohort_authoring_detail':
                 old_branch = next(n for n in old.body if isinstance(n, ast.If))
                 new_branch = next(n for n in new.body if isinstance(n, ast.If))
-                self.assertEqual(ast.dump(new_branch.test), ast.dump(old_branch.test))
+                # Batch 3A: normalized inherited settings participate; an
+                # unavailable projection remains a visible warning.
+                expected_test = ast.parse("not calendar_error and (row.get('calendar_policy') or '_effective_calendar_policy' in row)", mode='eval').body
+                self.assertEqual(ast.dump(new_branch.test), ast.dump(expected_test))
+                old_branch.test = expected_test
+                for statement in old.body:
+                    if isinstance(statement, ast.Assign) and ast.unparse(statement.targets[0]) == 'calendar_error':
+                        statement.value = ast.parse("row.get('_calendar_error') or ''", mode='eval').body
                 self.assertEqual(ast.unparse(new_branch.body[0]), 'calendar_rows, calendar_error = read_policy_calendar(row, calendar_rows)')
                 new_branch.body = deepcopy(old_branch.body)
             self.assertEqual([ast.dump(n) for n in new.body], [ast.dump(n) for n in old.body], name)
@@ -69,7 +104,14 @@ class CohortCalendarContracts(unittest.TestCase):
         sys.path.insert(0, str(ROOT.parent.parent))
         for module in {entry['module'] for entry in SNAPSHOT.values()}:
             path = ROOT.parent.parent.joinpath(*module.split('.')).with_suffix('.py')
-            self.assertFalse(any(isinstance(n, (ast.Import, ast.ImportFrom)) for n in ast.walk(tree(path))))
+            imports = [ast.unparse(n) for n in ast.walk(tree(path)) if isinstance(n, (ast.Import, ast.ImportFrom))]
+            expected = []
+            if module.endswith('.application.cohort_calendar'):
+                expected = ['from curriculum_api.catalogue.domain.holiday_identity import resolve_holiday_identity',
+                            'from .module_calendar import serialize_holiday_row']
+            elif module.endswith('.domain.holiday_selection'):
+                expected = ['from curriculum_api.catalogue.domain.holiday_identity import AmbiguousHolidayIdentity, england_calendar_rows, holiday_row_source, resolve_holiday_identity']
+            self.assertEqual(imports, expected)
             importlib.import_module(module)
         for forbidden in ('django', 'requests', 'curriculum_api.views', 'curriculum_api.country_calendars'):
             self.assertNotIn(forbidden, sys.modules)

@@ -1,0 +1,62 @@
+{
+  "backend_counts": {
+    "PASS": 647,
+    "FAIL": 5,
+    "ERROR": 5
+  },
+  "backend_distinct": 657,
+  "baseline_pass": 494,
+  "new_postgresql_pass": 27,
+  "frontend_calendar_pass": 62,
+  "frontend_mocked_teams_pass": 166,
+  "backend_mocked_teams_in_baseline": 110,
+  "known_unexecuted": [
+    "Two unidentified historical SQL adapter checks",
+    "Full persisted StudyWeeks suite: only its obsolete holiday_loader test seam updated; equivalent week identity covered by new calendar-reading-week case"
+  ],
+  "overall": "PARTIAL",
+  "architecture": "BLOCKED: new deferred edges within legacy SCC; response_cache expands SCC 450 to 451",
+  "isolation_backend_network_stable": true,
+  "isolation_frontend_network_stable": true,
+  "frontend_prior_network_anomaly_preserved": true,
+  "changed_existing_files": [
+    "backend/coach_api/views.py",
+    "backend/learner_api/response_cache.py",
+    "backend/learner_api/builder_activity_dates.py",
+    "backend/curriculum_api/catalogue/tests/tests_study_weeks.py",
+    "backend/learner_api/personal_learning_reads.py",
+    "backend/curriculum_api/catalogue/tests/parity/test_calendar_composition_standalone.py",
+    "backend/learner_api/personal_learning.py",
+    "backend/learner_api/tests_builder_activity_dates.py",
+    "backend/curriculum_api/delivery_calendar.py",
+    "backend/coach_api/weekly_learning.py",
+    "backend/learner_api/tests_learner_reading_weeks.py",
+    "backend/learner_api/weekly_calendar.py",
+    "backend/learner_api/test_weekly_optimization_no_db.py",
+    "backend/learner_api/training_plan_dashboard.py",
+    "backend/learner_api/test_weekly_json_null_no_db.py"
+  ],
+  "new_source_test_files": [
+    "backend/learner_api/calendar_integration_3d2_postgresql.py",
+    "backend/learner_api/calendar_3d2_test_support.py",
+    "backend/phase1f_tests/image/run_calendar_3d2.py",
+    "backend/phase1f_tests/image/run_calendar_3d2_frontend.py",
+    "backend/phase1f_tests/image/check_calendar_3d2_source.py"
+  ],
+  "failed_case_ids": [
+    "learner_api.test_weekly_optimization_no_db.WeeklyHoursProjectionTests.test_hours_projection_matches_canonical_across_types_and_lineages",
+    "learner_api.test_weekly_optimization_no_db.WeeklyHoursProjectionTests.test_narrow_hours_preserve_native_dedupe_manual_corrections_and_history",
+    "learner_api.test_weekly_optimization_no_db.WeeklyHoursProjectionTests.test_hours_without_pending_assignments_read_only_standalone_extras",
+    "learner_api.test_weekly_optimization_no_db.WeeklyHoursProjectionTests.test_extra_hours_cte_types_normalized_owner_ids_without_weakening_ownership",
+    "learner_api.test_weekly_optimization_no_db.WeeklyHoursProjectionTests.test_standalone_reviewed_extra_matches_full_hour_projection",
+    "learner_api.tests_learner_reading_weeks.WeekContentReachesItsMatchingSlot.test_a_reading_week_slot_is_never_enriched",
+    "learner_api.test_dashboard_weekly_no_db.RecordedKsbMappingTests.test_only_owned_visible_links_appear_without_duplicates_or_excluded_codes",
+    "learner_api.test_dashboard_weekly_no_db.RecordedKsbMappingTests.test_canonical_component_destination_wins_over_old_reference",
+    "learner_api.test_dashboard_weekly_no_db.RecordedKsbMappingTests.test_no_mapping_remains_empty_and_an_empty_week_does_not_query",
+    "coach_api.tests_weekly_learning.WeeklyLearningTests.test_component_ksbs_use_normalised_mapping_relationships"
+  ],
+  "historical_snapshots_preserved": 69,
+  "production_shared_database_access": false,
+  "external_provider_calls": false,
+  "git_head_index_env_unchanged": true
+}

@@ -43,13 +43,13 @@ def cache_status(row):
                 count=len(parse_json_value(row.get('holidays'), [])), message=row.get('last_error') or '')
 
 
-def holidays_for_period(country, start, end=None):
+def holidays_for_period(country, start, end=None, *, read_calendars=None):
     """Read only. A missing/expired calendar never silently becomes England."""
     start = parse_date(start)
     end = parse_date(end) or start
     if not start:
         raise CalendarUnavailable('Set delivery dates to select the required holiday years.')
-    rows = {int(row['year']): row for row in saved_calendars() if row['country'] == country}
+    rows = {int(row['year']): row for row in (read_calendars or saved_calendars)() if row['country'] == country}
     output = []
     for year in range(start.year, max(start.year, end.year) + 1):
         row = rows.get(year)

@@ -109,6 +109,16 @@ class SchemaNotProvisionedMiddleware:
     def process_exception(self, request, exception):
         from .catalogue.application.read_errors import CatalogueReadUnavailable
         from .catalogue.application.staff_profiles import StaffDirectoryUnavailable
+        from .catalogue.domain.holiday_identity import AmbiguousHolidayIdentity
+        # Catalogue readers wrap failed projections as read-unavailable. Keep
+        # the explicitly approved identity conflict when it is the cause.
+        cause = exception
+        seen = set()
+        while isinstance(cause, CatalogueReadUnavailable) and id(cause) not in seen:
+            seen.add(id(cause))
+            cause = cause.__cause__
+        if isinstance(cause, AmbiguousHolidayIdentity):
+            return JsonResponse({'error': str(cause)}, status=409)
         if isinstance(exception, (CatalogueReadUnavailable, StaffDirectoryUnavailable)):
             # Report unavailability without exposing SQL, connection details or
             # the chained database exception. Real empty reads remain successful.

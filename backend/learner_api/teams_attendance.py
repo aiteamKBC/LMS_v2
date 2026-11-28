@@ -786,7 +786,7 @@ def sync_verified_teams_attendance_reporting(
         module_refs,
         all_learners=all_learners,
     )
-    from curriculum_api.shared_session_register import shared_register_rows
+    from curriculum_api.attendance.infrastructure.shared_register import shared_register_rows
     shared_rows = shared_register_rows(database=database, module_refs=module_refs,
         learner_ids=learner_ids, learner_emails=learner_emails, all_learners=all_learners)
     occurrence_ids = (

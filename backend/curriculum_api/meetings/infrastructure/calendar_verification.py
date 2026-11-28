@@ -34,8 +34,17 @@ def teams_non_delivery_reason(targets, time_zone='Europe/London', holiday_rows=N
     from curriculum_api.meetings.application.delivery_validation import teams_non_delivery_reason as implementation
 
     def load_module_policy():
-        from curriculum_api.catalogue.infrastructure.delivery_calendar_runtime import module_policy, policy_holidays
-        return module_policy, policy_holidays
+        from curriculum_api.catalogue.infrastructure.delivery_calendar_runtime import module_policy, module_holidays
+        selected = {}
+
+        def policy(module):
+            selected.update(module)
+            return module_policy(module)
+
+        def holidays(_policy, _start, _end, inherited):
+            return module_holidays(selected, inherited)
+
+        return policy, holidays
 
     def load_non_delivery_reason():
         from curriculum_api.calendar_policy import non_delivery_reason
@@ -93,6 +102,12 @@ def teams_calendar_sync_verdict(module_row, occurrence_rows, holidays=None, grou
 def teams_calendar_sync_verdicts(module_catalogue_ids, occurrences_by_module, occurrences_readable=True):
     """Compose the existing runtime capabilities for the meeting boundary."""
     from curriculum_api.meetings.application.calendar_status import teams_calendar_sync_verdicts as implementation
+    def read_calendar_inputs(table, *args, **kwargs):
+        rows = authoring_fetch_all(table, *args, **kwargs)
+        if table == AUTHORING_MODULES_TABLE:
+            from curriculum_api.catalogue.infrastructure.module_calendar import hydrate_module_calendars
+            rows = hydrate_module_calendars(rows)
+        return rows
     def calendar_fallback():
         from curriculum_api.catalogue.infrastructure.country_calendar_reads import CalendarUnavailable
 
@@ -107,7 +122,7 @@ def teams_calendar_sync_verdicts(module_catalogue_ids, occurrences_by_module, oc
         occurrences_readable,
         AUTHORING_MODULES_TABLE=AUTHORING_MODULES_TABLE,
         GROUPS_TABLE=GROUPS_TABLE,
-        authoring_fetch_all=authoring_fetch_all,
+        authoring_fetch_all=read_calendar_inputs,
         authoring_session_links_by_catalogue=authoring_session_links_by_catalogue,
         calendar_fallback=calendar_fallback,
         clean_str=clean_str,

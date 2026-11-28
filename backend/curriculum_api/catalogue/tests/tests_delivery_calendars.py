@@ -53,7 +53,7 @@ class DeliveryCalendarPersistenceTests(CurriculumPersistenceTransactionHarness):
         self.assertEqual(country_calendars.holidays_for_period('SA', '2026-01-01')[0]['startDate'], '2026-09-24')
         self.assertEqual(views.get_holiday_rows(), manual_before)
 
-    def test_failed_sync_is_visible_and_expired_provider_data_is_purged(self):
+    def test_failed_sync_is_visible_and_expired_provider_data_is_retained(self):
         with composition_fixture(country_calendars, 'fetch_holidays', return_value=[official()]):
             country_calendars.ensure_calendar('SA', 2026)
         with connection.cursor() as cursor:
@@ -62,7 +62,7 @@ class DeliveryCalendarPersistenceTests(CurriculumPersistenceTransactionHarness):
             result = country_calendars.sync_saved()
         self.assertEqual(result[0]['status'], 'error')
         saved = country_calendars.saved_calendars()[0]
-        self.assertEqual(views.parse_json_value(saved['holidays'], []), [])
+        self.assertEqual(views.parse_json_value(saved['holidays'], []), [official()])
         self.assertIn('outage', saved['last_error'])
         with self.assertRaises(country_calendars.CalendarUnavailable):
             country_calendars.holidays_for_period('SA', '2026-01-01')

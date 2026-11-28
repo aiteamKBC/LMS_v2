@@ -376,12 +376,11 @@ def save_module_authoring_structure(
     calendar_update = {}
     if 'calendarPolicy' in payload or 'calendar_policy' in payload:
         try:
-            calendar_update = policy_write(payload, existing_module_row, AUTHORING_MODULES_TABLE)
+            calendar_update = policy_write(payload, {**existing_module_row, 'cohort_id': cohort_id}, AUTHORING_MODULES_TABLE)
         except ValueError as exc:
             raise ModuleAuthoringValidationError([{'path': 'calendarPolicy', 'message': str(exc)}]) from exc
     # A stale builder or copied week must not introduce Live components into
     # closed weeks. Only stored Live identities in the same week are historical.
-    from curriculum_api.calendar_policy import merge_policy
     from curriculum_api.live_holiday_policy import without_new_closed_live
     closure_module = {**existing_module_row, 'module_catalogue_id': module_catalogue_id,
         'cohort_id': cohort_id, 'group_id': group_id, 'schedule_mode': schedule_mode,
@@ -390,7 +389,7 @@ def save_module_authoring_structure(
         'weeks_number': authored_week_count, 'sessions_number': stored_sessions_number,
         'start_date': payload.get('startDate', payload.get('start_date', existing_module_row.get('start_date'))),
         'end_date': payload.get('endDate', payload.get('end_date', existing_module_row.get('end_date'))),
-        'calendar_policy': merge_policy(payload, existing_module_row)}
+        **calendar_update}
     stored_live_rows = (list(stored_rows.get(AUTHORING_COMPONENTS_TABLE) or []) if light else
         authoring_fetch_all(AUTHORING_COMPONENTS_TABLE, 'module_catalogue_id = %s', [module_catalogue_id]))
     weeks = without_new_closed_live(closure_module, weeks, stored_live_rows)
@@ -444,7 +443,7 @@ def save_module_authoring_structure(
             **calendar_update,
             'tutor_name': tutor_name or None,
             'tutor_email': tutor_email or None,
-        }, allow_null_columns={'price', 'week_starts_on', 'week_boundary_mode', 'calendar_policy'})
+        }, allow_null_columns={'price', 'week_starts_on', 'week_boundary_mode', 'calendar_country_code', 'observe_public_holidays'})
         if is_free_course:
             # After the module write: on the old database that write is what
             # creates or refreshes the free course row the price is kept on.

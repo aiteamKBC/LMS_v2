@@ -241,7 +241,7 @@ def effective_assignments(student, eligible):
     without exactly one linked learner profile nothing is assigned, and the
     learner still chooses any eligible module manually.
     """
-    from .attendance_membership import assigned_module_ids_by_profile
+    from curriculum_api.attendance.infrastructure.membership_reads import assigned_module_ids_by_profile
     profile_ids = getattr(student, 'profile_ids', None) or set()
     if len(profile_ids) != 1:
         return set()

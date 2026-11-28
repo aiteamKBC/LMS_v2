@@ -109,7 +109,7 @@ from curriculum_api.weekly_schedule import first_weekly_session_day
 from curriculum_api.weekly_schedule import merged_week_starts_on
 from curriculum_api.weekly_schedule import merged_weekly_schedule
 from datetime import datetime
-from django.db import transaction
+from django.db import connection, transaction
 import json
 
 
@@ -174,7 +174,7 @@ MODULE_ARCHIVED_SAVE_REFUSED = (
 
 
 @with_course_storage
-def save_module_authoring_structure(module_catalogue_id, payload, *, repair_links=True, write_changed_only=False, light=False, stored_rows=None, stored_structure=None, build_result=True, _legacy_live_ids=None):
+def save_module_authoring_structure(module_catalogue_id, payload, *, repair_links=True, write_changed_only=False, light=False, stored_rows=None, stored_structure=None, build_result=True, _legacy_live_ids=None, defer_invalidation=False):
     from curriculum_api.catalogue.application.module_authoring import save_module_authoring_structure as implementation
     def refresh_totals(*args, **kwargs):
         from curriculum_api.catalogue.infrastructure.course_storage_writes import refresh_totals as operation
@@ -243,7 +243,7 @@ def save_module_authoring_structure(module_catalogue_id, payload, *, repair_link
         get_authoring_structure_payload=get_authoring_structure_payload,
         get_program_config_rows=get_program_config_rows,
         has_column=has_column,
-        invalidate_curriculum_cache=invalidate_curriculum_cache,
+        invalidate_curriculum_cache=(lambda: transaction.on_commit(invalidate_curriculum_cache, using=connection.alias)) if defer_invalidation else invalidate_curriculum_cache,
         json=json,
         json_db_value=json_db_value,
         ksb_mapping_placement=ksb_mapping_placement,

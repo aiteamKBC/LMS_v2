@@ -26,7 +26,7 @@ def module_structure_revision(
 ):
     """Fingerprint of everything a structure PATCH would replace.
 
-    Six indexed single-module reads, or the exact source rows already read for
+    Scoped single-module reads, or the exact source rows already read for
     an editor GET. PATCH always uses fresh reads. A module that is not stored
     fingerprints as the empty structure, so a fresh draft is never a conflict.
 

@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from learner_api.alternative_recovery import equivalent_alternatives_by_occurrence
 from learner_api.models import LearnerProfile
-from .attendance_membership import assigned_module_ids_by_profile
+from curriculum_api.attendance.infrastructure.membership_reads import assigned_module_ids_by_profile
 from .models import LiveSession, LiveSessionAttendance, LiveSessionLearnerAttendance, LiveSessionOccurrence, ModuleAuthoringModule
 from .session_results_policy import instant
 

@@ -1,6 +1,6 @@
 """The holiday calendar on the current curriculum database: ``calendar_holidays``.
 
-One table holds both halves of the calendar, told apart by ``source_kind``:
+One table holds three sources, told apart by ``source_kind``:
 
 ``england_official``
     England and Wales bank holidays as GOV.UK publishes them, one date each.
@@ -11,6 +11,9 @@ One table holds both halves of the calendar, told apart by ``source_kind``:
     This organisation's own closure periods, authored on the Holidays page.
     ``source_record_id`` is the number the page and the cohorts know the
     holiday by; ``id`` is ``local:<number>``.
+``country_official``
+    Country-owned public holidays, linked to a country calendar. Their existing
+    public source classification is ``calendarific``; they are never authored.
 
 A cohort's holiday choices live in ``cohort_calendar_holidays`` (selected /
 excluded), keyed to ``calendar_holidays.id`` with ``ON DELETE RESTRICT``.
@@ -57,7 +60,7 @@ def _now():
 # --- reading ------------------------------------------------------------------
 
 _COLUMNS = ('id, source_kind, source_record_id, label, start_date, end_date, category, color, notes, '
-            'is_archived, division, bunting, fetched_at, created_at, updated_at')
+            'is_archived, division, bunting, fetched_at, created_at, updated_at, country_code, country_calendar_id')
 
 
 def _shape(record):
@@ -81,6 +84,12 @@ def local_row(identifier):
         identifier, LOCAL=LOCAL, TABLE=TABLE, _COLUMNS=_COLUMNS, _ref=_ref, _shape=_shape,
         connection=connection,
     )
+
+
+def holiday_row(identifier):
+    from .catalogue.infrastructure.holiday_store import holiday_row as implementation
+    return implementation(identifier, TABLE=TABLE, _COLUMNS=_COLUMNS, _ref=_ref,
+                          _shape=_shape, connection=connection)
 
 
 def official_exists(identifier):
@@ -147,10 +156,11 @@ def last_fetched():
 
 # --- a cohort's choices ---------------------------------------------------------
 
-def cohort_choices(cohort_ids=None):
+def cohort_choices(cohort_ids=None, *, with_identity=False):
     from .catalogue.infrastructure.holiday_store import cohort_choices as implementation
     return implementation(
         cohort_ids, CHOICES_TABLE=CHOICES_TABLE, TABLE=TABLE, _ref=_ref, connection=connection,
+        with_identity=with_identity,
     )
 
 
@@ -175,6 +185,7 @@ def store_cohort_choices(payload, rows):
     return implementation(
         payload, rows, CHOICES_TABLE=CHOICES_TABLE, TABLE=TABLE, _id_list=_id_list, _ref=_ref,
         cohort_choices=cohort_choices, connection=connection, in_use=in_use, invalidate=invalidate,
+        transaction=transaction,
     )
 
 

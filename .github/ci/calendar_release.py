@@ -166,7 +166,26 @@ def run_one_off(service, source, image, mode, digest, clock=time.monotonic, slee
         sleep(10)
 
 
+def operational_preflight():
+    """Architecture is code-ready, not authorized for the shared live pipeline.
+
+    Its normalized calendar schema must never enter the legacy additive gate.
+    Owner-reviewed target/aliases, synthetic acceptance, worker/schedule and
+    full-artifact rollback verification are still required before enabling it.
+    There is deliberately no environment-variable bypass or fabricated receipt.
+    """
+    profile = os.environ.get('ARCHITECTURE_RELEASE')
+    if profile not in {'true', 'false'}:
+        raise ReleaseError('Architecture release classification is unresolved')
+    if profile == 'true':
+        raise ReleaseError(
+            'Architecture deployment BLOCKED: normalized-schema read-only target '
+            'verification, database aliases, workers/schedules and rollback approval '
+            'remain outstanding; no migrations or external release operations permitted')
+
+
 def schema_gate(required):
+    operational_preflight()
     release = candidate()
     proof_file = STATE / 'schema-proof.json'
     proof_file.unlink(missing_ok=True)
@@ -188,6 +207,7 @@ def schema_gate(required):
 
 
 def verified_candidate():
+    operational_preflight()
     release = candidate()
     proof = json.loads((STATE / 'schema-proof.json').read_text(encoding='utf-8'))
     if (proof.get('commit') != release['commit'] or proof.get('digest') != release['digest']
@@ -205,11 +225,13 @@ def verified_candidate():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=('record', 'schema', 'verified-digest'))
+    parser.add_argument('action', choices=('record', 'schema', 'verified-digest', 'operational-preflight'))
     parser.add_argument('--repository-uri')
     parser.add_argument('--tag')
     args = parser.parse_args()
-    if args.action == 'record':
+    if args.action == 'operational-preflight':
+        operational_preflight()
+    elif args.action == 'record':
         candidate_record(args.repository_uri, args.tag)
     elif args.action == 'schema':
         required = os.environ.get('CALENDAR_SCHEMA_REQUIRED')

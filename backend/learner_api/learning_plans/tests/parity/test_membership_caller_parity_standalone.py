@@ -27,7 +27,7 @@ from curriculum_api.catalogue.domain.values import clean_str, normalise
 
 SOURCES = {
     name: ast.parse((BACKEND / 'curriculum_api' / name).read_text(encoding='utf-8'))
-    for name in ('views.py', 'learner_status_counts.py', 'attendance_membership.py')
+    for name in ('views.py', 'learner_status_counts.py', 'attendance/infrastructure/membership_reads.py')
 }
 # Follow the current direct exports; do not reconstruct a former implementation.
 SOURCES['learner_status_counts.py'] = ast.Module(body=[
@@ -121,9 +121,9 @@ def callers(policy, facts, targets):
     shared = ('from curriculum_api.catalogue.infrastructure.cache_runtime import curriculum_read_scope',
               'from curriculum_api.catalogue.infrastructure.catalogue_resolution import programme_identity_candidates',
               'from curriculum_api.catalogue.infrastructure.placement_runtime import scope_programme_identifier',
-              'from .learner_status_counts import learner_facts, members_for_lineages, placement_lineages')
-    source_function('attendance_membership.py', 'assigned_module_ids_by_profile', env, shared)
-    source_function('attendance_membership.py', 'module_roster', env,
+              'from curriculum_api.learner_status_counts import learner_facts, members_for_lineages, placement_lineages')
+    source_function('attendance/infrastructure/membership_reads.py', 'assigned_module_ids_by_profile', env, shared)
+    source_function('attendance/infrastructure/membership_reads.py', 'module_roster', env,
                     ('from learner_api.models import LearnerProfile',) + shared)
     return env, calls
 

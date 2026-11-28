@@ -1,6 +1,8 @@
-import { CALENDAR_COUNTRIES, CALENDAR_DAYS, calendarSessionClashes } from './deliveryCalendar';
+import { useCalendarCountries } from './useCalendarCountries';
+import { CALENDAR_DAYS, calendarPreset, calendarSessionClashes, englandCalendarHolidays, moduleDecisionPatch } from './deliveryCalendar';
 import { DeliveryCalendarEditor } from './DeliveryCalendarEditor';
-import type { DeliveryCalendarPolicy } from '@/lib/curriculumApi';
+import { privateClosureSaveError, PRIVATE_CLOSURE_SAVE_MESSAGE, moduleDecisionSaveError } from './calendarSaveSafety';
+import type { DeliveryCalendarPolicy, ModuleHolidayCalendar, ModuleHolidayDecision } from '@/lib/curriculumApi';
 import { moduleFormTarget, type ModuleFormDeliveryRef, type ModuleFormTarget } from './moduleForm.helpers';
 export type { ModuleFormTarget } from './moduleForm.helpers';
 // ============================================================================
@@ -134,6 +136,7 @@ const MODULE_FIELD_LABELS: Record<string, string> = {
   coverImage: 'cover image',
   pricing: 'course pricing',
   calendarPolicy: 'delivery calendar',
+  holidayDecisions: 'Module holiday decisions',
   selectedWeekStart: 'study week starts on',
 };
 
@@ -225,8 +228,12 @@ export function ModuleFormDrawer({
   const [sessionsPerWeek, setSessionsPerWeek] = useState('1');
   const [scheduleMode, setScheduleMode] = useState<'group' | 'custom'>('group');
   const [calendarPolicy, setCalendarPolicy] = useState<DeliveryCalendarPolicy | null>(null);
+  const [moduleDecisions, setModuleDecisions] = useState<ModuleHolidayDecision[]>([]);
+  const [moduleCalendar, setModuleCalendar] = useState<ModuleHolidayCalendar | null>(null);
   const [calendarRows, setCalendarRows] = useState<CurriculumHoliday[] | null>(null);
-  const [calendarReady, setCalendarReady] = useState(true);
+  const [calendarReady, setCalendarReady] = useState(false);
+  const [calendarDraft, setCalendarDraft] = useState(false);
+  const calendarReference = useCalendarCountries(open);
   const [weekDays, setWeekDays] = useState('');
   const [groupStartTime, setGroupStartTime] = useState('');
   const [groupEndTime, setGroupEndTime] = useState('');
@@ -347,9 +354,12 @@ export function ModuleFormDrawer({
   const liveValues = {
     name, programmeId, cohortId, groupIds, sessionsNumber, scheduleMode, sessionsPerWeek, weekDays,
     groupStartTime, groupEndTime, weeklyTimes, startDate, targetEndDate, tutor, status,
-    description, color, coverImage, deliveryPattern, pricing, calendarPolicy, selectedWeekStart,
+    description, color, coverImage, deliveryPattern, pricing, calendarPolicy, selectedWeekStart, holidayDecisions: moduleDecisions,
   };
-  const dirty = !sameFormValues(liveValues, baseline.current);
+  const holidayDecisionChange = moduleDecisionPatch((baseline.current.holidayDecisions as ModuleHolidayDecision[]) || [], moduleDecisions);
+  const holidayDecisionKey = JSON.stringify(holidayDecisionChange);
+  const canonicalModuleId = module?.id;
+  const dirty = calendarDraft || !sameFormValues(liveValues, baseline.current);
   const liveRef = useRef<Record<string, unknown>>(liveValues);
   liveRef.current = liveValues;
   const coEdit = useFormFieldMerge(baseline, liveRef, MODULE_FIELD_LABELS);
@@ -503,6 +513,7 @@ export function ModuleFormDrawer({
       coverImage: cleanText(record?.coverImage),
       pricing: { isForSale: record?.isForSale === true, price: record?.price ?? '' },
       calendarPolicy: record?.calendarPolicy || null,
+      holidayDecisions: record?.holidayCalendar?.decisions || [],
       selectedWeekStart: record?.weekBoundaryMode === 'calendar' ? record.weekStartsOn || '' : '',
     };
     if (isFreeCourse) {
@@ -575,6 +586,7 @@ export function ModuleFormDrawer({
     setCoverImage(coEdit.take(verdict, 'coverImage', initial.coverImage));
     setPricing(coEdit.take(verdict, 'pricing', initial.pricing));
     setCalendarPolicy(coEdit.take(verdict, 'calendarPolicy', initial.calendarPolicy));
+    setModuleDecisions(coEdit.take(verdict, 'holidayDecisions', initial.holidayDecisions));
     coEdit.publish();
   }, [allowSeed, attachedGroupIds, coEdit, cohorts, defaults?.cohortId, defaults?.groupId, defaults?.programmeId, groups, guard.stored, isFreeCourse, module, open, selectableProgrammes]);
 
@@ -639,15 +651,15 @@ export function ModuleFormDrawer({
   // period: a plan pushed later by the holidays it stepped over finishes after
   // the cohort's practical end date, and the sessions that overshoot still have
   // to step over the bank holidays they land on.
-  const effectiveCalendarPolicy = calendarPolicy || selectedCohort?.calendarPolicy || null;
+  const effectiveCalendarPolicy = moduleCalendar?.effectivePolicy || calendarPolicy || selectedCohort?.calendarPolicy || (calendarReference.countries.some(item => item.code === 'GB' && item.isSupported) ? calendarPreset(calendarReference.countries) : null);
   const restDays = effectiveCalendarPolicy?.weekendDays;
   const usesEnglandRestDays = !effectiveCalendarPolicy || (effectiveCalendarPolicy.country === 'GB'
     && restDays?.length === 2 && restDays.includes('Saturday') && restDays.includes('Sunday'));
   const restDayCountry = effectiveCalendarPolicy?.country === 'GB' ? 'England'
-    : CALENDAR_COUNTRIES.find(([code]) => code === effectiveCalendarPolicy?.country)?.[1] || effectiveCalendarPolicy?.country;
+    : calendarReference.countries.find(item => item.code === effectiveCalendarPolicy?.country)?.label || effectiveCalendarPolicy?.country;
   const restDayHint = usesEnglandRestDays ? undefined
     : `Weekly rest days for ${restDayCountry}: ${CALENDAR_DAYS.filter(day => restDays?.includes(day)).join(', ')}. Delivery on these days is unusual.`;
-  const legacyCalendarHolidays = useMemo(() => holidaysForScheduling(holidays, selectedCohort?.startDate,
+  const legacyCalendarHolidays = useMemo(() => holidaysForScheduling(englandCalendarHolidays(holidays), selectedCohort?.startDate,
     calendarPolicy ? [] : selectedCohort?.excludedHolidayIds), [holidays, selectedCohort, calendarPolicy]);
   const cohortHolidays = useMemo(
     () => [...(calendarRows || (effectiveCalendarPolicy?.country && effectiveCalendarPolicy.country !== 'GB' ? [] : legacyCalendarHolidays)), ...(module?.sessionHolidays || [])],
@@ -744,21 +756,23 @@ export function ModuleFormDrawer({
   // was fetched for is compared against it below, so a plan left over from the
   // previous weeks value is never read as this one's answer.
   const planInputs = useMemo(
-    () => JSON.stringify([scheduleMode, weekBoundaryMode, weekStartsOn, scheduleMode === 'custom' ? targetEndDate : '', startDate, totalSessions, weekDays, weeklySchedule, cohortHolidays.map(holiday => holiday.id), calendarPolicy]),
-    [calendarPolicy, cohortHolidays, scheduleMode, weekBoundaryMode, weekStartsOn, targetEndDate, startDate, totalSessions, weekDays, weeklySchedule],
+    () => JSON.stringify([scheduleMode, weekBoundaryMode, weekStartsOn, scheduleMode === 'custom' ? targetEndDate : '', startDate, totalSessions, weekDays, weeklySchedule, cohortHolidays, calendarPolicy, canonicalModuleId, holidayDecisionKey]),
+    [calendarPolicy, cohortHolidays, canonicalModuleId, holidayDecisionKey, scheduleMode, weekBoundaryMode, weekStartsOn, targetEndDate, startDate, totalSessions, weekDays, weeklySchedule],
   );
   useEffect(() => {
-    if (!open || !startDate || weeksEntered <= 0 || !scheduleComplete || !weekStartComplete || !validWeeklyTimes) { setPlan(null); setPlanFor(''); setPlanLoading(false); return undefined; }
+    if (!open || (!isFreeCourse && !calendarReady) || !startDate || weeksEntered <= 0 || !scheduleComplete || !weekStartComplete || !validWeeklyTimes) { setPlan(null); setPlanFor(''); setPlanLoading(false); return undefined; }
     let active = true;
     setPlanLoading(true);
     const timer = setTimeout(() => {
       previewModuleSessionPlan({
+        moduleCatalogueId: canonicalModuleId, cohortId, ...(JSON.parse(holidayDecisionKey) as Partial<import('@/lib/curriculumApi').ModuleHolidayDecisionPatch> | null),
         startDate,
         numberOfSessions: totalSessions,
         ...((scheduleMode === 'custom' || usesCalendarWeeks) ? { scheduleMode, weeksNumber: weeksEntered, endDate: targetEndDate || projectModuleEndDate(startDate, weeksEntered, usesCalendarWeeks ? weekStartsOn : ''), ...(weekStartsOn ? { weekStartsOn } : {}), weekBoundaryMode } : {}),
         weeklySchedule,
         weekDays,
         holidays: cohortHolidays,
+        ...(JSON.parse(holidayDecisionKey) as Partial<import('@/lib/curriculumApi').ModuleHolidayDecisionPatch> | null),
         calendarPolicy,
       })
         .then(result => { if (active) { setPlan(result); setPlanFor(planInputs); } })
@@ -766,7 +780,7 @@ export function ModuleFormDrawer({
         .finally(() => { if (active) setPlanLoading(false); });
     }, 300);
     return () => { active = false; clearTimeout(timer); };
-  }, [calendarPolicy, cohortHolidays, open, planInputs, scheduleComplete, weekStartComplete, needsWeekStart, usesCalendarWeeks, weekBoundaryMode, weekStartsOn, totalSessions, startDate, weekDays, weeklySchedule, validWeeklyTimes, weeksEntered, scheduleMode, targetEndDate]);
+  }, [isFreeCourse, calendarReady, calendarPolicy, canonicalModuleId, cohortId, holidayDecisionKey, cohortHolidays, open, planInputs, scheduleComplete, weekStartComplete, needsWeekStart, usesCalendarWeeks, weekBoundaryMode, weekStartsOn, totalSessions, startDate, weekDays, weeklySchedule, validWeeklyTimes, weeksEntered, scheduleMode, targetEndDate]);
 
   // The module's own calendar span -- start date plus the whole weeks entered.
   // Independent of the generated session plan, which answers a different
@@ -821,7 +835,7 @@ export function ModuleFormDrawer({
   // These are the same fields the save uses.
   // ==========================================================================
   const conflictSlot = useMemo(() => (
-    (scheduleMode === 'custom' || usesCalendarWeeks ? weeklySchedule.length > 0 && scheduleComplete && weekStartComplete && validWeeklyTimes && startDate && totalSessions > 0 : groupWeeklySchedule.length > 0 && groupStartDate && groupTotalSessions > 0)
+    (isFreeCourse || calendarReady) && (scheduleMode === 'custom' || usesCalendarWeeks ? weeklySchedule.length > 0 && scheduleComplete && weekStartComplete && validWeeklyTimes && startDate && totalSessions > 0 : groupWeeklySchedule.length > 0 && groupStartDate && groupTotalSessions > 0)
       ? {
         startDate: scheduleMode === 'custom' || usesCalendarWeeks ? startDate : groupStartDate,
         sessionsNumber: scheduleMode === 'custom' || usesCalendarWeeks ? totalSessions : groupTotalSessions,
@@ -832,12 +846,13 @@ export function ModuleFormDrawer({
         endTime: (scheduleMode === 'custom' ? weeklySchedule[0]?.endTime : groupWeeklySchedule[0]?.endTime) || undefined,
         cohortId: cohortId || cleanText(selectedGroup?.cohortId) || undefined,
         holidays: cohortHolidays,
+        ...(JSON.parse(holidayDecisionKey) as Partial<import('@/lib/curriculumApi').ModuleHolidayDecisionPatch> | null),
         calendarPolicy,
         // Editing: the module must not be reported as blocking its own slot.
         moduleCatalogueId: module?.id || undefined,
       }
       : null
-  ), [calendarPolicy, cohortHolidays, cohortId, groupPattern?.days, groupStartDate, groupTotalSessions, groupWeeklySchedule, module?.id, selectedGroup?.cohortId, scheduleMode, weeklySchedule, scheduleComplete, weekStartComplete, weekStartsOn, usesCalendarWeeks, weekBoundaryMode, validWeeklyTimes, startDate, totalSessions, weekDays, weeksEntered, endDate]);
+  ), [isFreeCourse, calendarReady, calendarPolicy, holidayDecisionKey, cohortHolidays, cohortId, groupPattern?.days, groupStartDate, groupTotalSessions, groupWeeklySchedule, module?.id, selectedGroup?.cohortId, scheduleMode, weeklySchedule, scheduleComplete, weekStartComplete, weekStartsOn, usesCalendarWeeks, weekBoundaryMode, validWeeklyTimes, startDate, totalSessions, weekDays, weeksEntered, endDate]);
   // Destructured rather than used through the hook's return value, which is a
   // fresh object every render: the memos below key off the parts that actually
   // move, so a keystroke in the name field does not rebuild the picker.
@@ -1115,6 +1130,27 @@ export function ModuleFormDrawer({
   const showSchedule = !isFreeCourse && (lockGroup || showPlacement);
 
   const submit = async () => {
+    const closureError = privateClosureSaveError(calendarPolicy, module?.sessionHolidays);
+    if (!isFreeCourse && (calendarDraft || closureError)) { setError(closureError || PRIVATE_CLOSURE_SAVE_MESSAGE); return; }
+    if (!isFreeCourse && calendarPolicy?.excludedHolidayIds.length) {
+      setError('Module holiday exclusions are preview-only and cannot currently be saved. Your selections have been kept.'); return;
+    }
+    const decisionError = moduleDecisionSaveError(holidayDecisionChange, moduleCalendar);
+    if (decisionError) { setError(decisionError); return; }
+    if (module && holidayDecisionChange && !moduleHours.dirty
+        && sameFormValues({ ...liveValues, holidayDecisions: baseline.current.holidayDecisions }, baseline.current)) {
+      if (!calendarReady) { setError('Load the Module calendar before saving.'); return; }
+      setSaving(true); setError(null);
+      try {
+        const outcome = await guard.save(expectedRevision => updateCurriculumModule(module.id, guardedInput(holidayDecisionChange, expectedRevision)));
+        if (!outcome.saved) return;
+        await onSaved({ catalogueId: module.id, name: name.trim(), created: false });
+        onClose();
+      } catch (reason) {
+        setError(curriculumErrorMessage(reason, 'Holiday decisions were not saved. Your draft has been kept.'));
+      } finally { setSaving(false); }
+      return;
+    }
     const hoursError = moduleHours.validate();
     if (hoursError) { setError(hoursError); return; }
     // A target-only edit must not reschedule or reload the authored structure.
@@ -1127,7 +1163,7 @@ export function ModuleFormDrawer({
       return;
     }
     const renameOnly = Boolean(module && isNameOnlyEdit(liveValues, baseline.current));
-    if (!calendarReady) { setError('Load the delivery calendar before saving.'); return; }
+    if (!isFreeCourse && !calendarReady) { setError('Load the delivery calendar before saving.'); return; }
     const trimmed = name.trim();
     if (!trimmed) { setError('Give the module a name.'); return; }
     if (isFreeCourse && pricing.isForSale && (
@@ -1303,7 +1339,7 @@ export function ModuleFormDrawer({
       let dates: string[] = [];
       try {
         if (startDate && totalSessions > 0 && weeklySchedule.length) {
-          const review = await previewModuleSessionPlan({ startDate, endDate, numberOfSessions: totalSessions,
+          const review = await previewModuleSessionPlan({ moduleCatalogueId: canonicalModuleId, cohortId, ...(holidayDecisionChange || {}), startDate, endDate, numberOfSessions: totalSessions,
             ...((scheduleMode === 'custom' || usesCalendarWeeks) ? { scheduleMode, weeksNumber: weeksEntered, weekStartsOn, weekBoundaryMode } : {}),
             weeklySchedule, holidays: cohortHolidays, calendarPolicy });
           dates = review.sessions.map(session => session.date);
@@ -1341,6 +1377,7 @@ export function ModuleFormDrawer({
           ? primaryPattern.days.split(', ').map(day => ({ day, startTime: primaryPattern.startTime, endTime: primaryPattern.endTime }))
           : [];
         const patchPayload = renameOnly ? { name: trimmed } : {
+          ...(holidayDecisionChange || {}),
           ...coursePricing,
           name: trimmed,
           notes: description,
@@ -1723,10 +1760,12 @@ export function ModuleFormDrawer({
       {/* Weeks describe the authored module structure. The selected Group owns
           the delivery days and clock; this form owns the module date window. */}
       {!isFreeCourse && <DeliveryCalendarEditor module value={calendarPolicy} onChange={setCalendarPolicy}
+        moduleCatalogueId={canonicalModuleId} cohortId={cohortId} decisions={moduleDecisions}
+        calendarGeneration={guard.stored?.holidayCalendar} onDecisionsChange={setModuleDecisions} onCalendarChange={setModuleCalendar}
         inheritedPolicy={selectedCohort?.calendarPolicy} inheritedExcludedIds={selectedCohort?.excludedHolidayIds}
         legacyHolidays={legacyCalendarHolidays} startDate={startDate || selectedCohort?.startDate || ''}
         endDate={endDate || selectedCohort?.endDate || startDate}
-        onHolidaysChange={setCalendarRows} onReadyChange={setCalendarReady} />}
+        onHolidaysChange={setCalendarRows} onReadyChange={setCalendarReady} onDraftChange={setCalendarDraft} />}
 
       {usesCalendarWeeks && <FormField label="Study week starts on" required
         hint="This sets the week containers for all components. Live sessions use the teaching days selected below.">

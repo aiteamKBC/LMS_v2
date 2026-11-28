@@ -106,7 +106,15 @@ class RevisionHistoryPostgreSQL(unittest.TestCase):
                     actual = quality.curriculum_quality_audit_trail(request)
                 called.assert_called_once()
                 self.assertEqual(actual.status_code, 200)
-                self.assertEqual(actual.content, expected.content)
+                expected_payload = json.loads(expected.content)
+                # Current history exposes per-entity log boundaries. Frozen history
+                # returned an empty map; never synthesize recovered events.
+                self.assertEqual(expected_payload['revisionStartedAt'], {})
+                expected_payload['revisionStartedAt'] = dict.fromkeys((
+                    'cohort','component','group','holiday','ksb_mapping','live_session','module',
+                    'module_completion','module_details','programme','week','week_template','week_template_component'))
+                expected_payload['revisionStartedAt']['module'] = '2026-11-20T00:00:00'
+                self.assertEqual(json.loads(actual.content), expected_payload)
                 payload = json.loads(actual.content)
                 self.assertEqual(payload['total'], 0 if identifier == 'missing' else 2)
                 self.assertFalse(payload['recoveredHistory'])

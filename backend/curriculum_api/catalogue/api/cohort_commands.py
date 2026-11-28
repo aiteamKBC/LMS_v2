@@ -4,7 +4,30 @@ Named capabilities are supplied by the existing composition seam during migratio
 No legacy module, provider or settings object is imported here.
 """
 
+from functools import wraps
+from curriculum_api.catalogue.domain.holiday_identity import AmbiguousHolidayIdentity
 
+
+def _holiday_identity_response(operation):
+    """Map the holiday conflict only after the entire create has rolled back."""
+    @wraps(operation)
+    def respond(*args, **capabilities):
+        try:
+            with capabilities['transaction'].atomic(using=capabilities.get('connection_alias', 'default')):
+                response = operation(*args, **capabilities)
+                if response.status_code >= 400:
+                    # A caught validation/storage failure must not commit a
+                    # partially created owner or any queued cache callbacks.
+                    capabilities['transaction'].set_rollback(
+                        True, using=capabilities.get('connection_alias', 'default'),
+                    )
+                return response
+        except AmbiguousHolidayIdentity as exc:
+            return capabilities['json_error'](str(exc), status=409)
+    return respond
+
+
+@_holiday_identity_response
 def create_curriculum_cohort(
     payload,
     *,
@@ -37,8 +60,10 @@ def create_curriculum_cohort(
     restore_soft_delete_payload,
     title_case_status,
     unique_cohort_id,
+    transaction,
     update_authoring_rows,
     update_cohort_fields,
+    connection_alias='default',
 ):
     """Create a cohort directly in ``curriculum.cohorts`` (normalized only)."""
     calendar_update = {}
@@ -164,9 +189,9 @@ def create_curriculum_cohort(
             reason='live-namesake-in-same-programme' if existing_id != clean_str(cohort_id) else 'same-id',
         )
         updates.update(calendar_update)
-        nullable.append('calendar_policy')
+        nullable.extend(('calendar_country_code', 'observe_public_holidays'))
         update_cohort_fields(existing_id, updates, allow_null_columns=tuple(nullable))
-        invalidate_curriculum_cache()
+        transaction.on_commit(invalidate_curriculum_cache, using=connection_alias)
         return JsonResponse({'created': False, 'cohort': curriculum_cohort_from_authoring_detail({
             'cohortId': existing_id,
             'cohortName': name,
@@ -216,12 +241,14 @@ def create_curriculum_cohort(
             {'source_type': 'module_authoring', 'source_id': cohort_id},
             raise_on_error=True,
         )
+    except AmbiguousHolidayIdentity:
+        raise
     except (Exception, AssertionError) as exc:
         log_curriculum_decision(
             'cohort.create', outcome='failed', entity_id=cohort_id,
             parent_id=programme_id, reason='write-failed',
         )
-        invalidate_curriculum_cache()
+        transaction.on_commit(invalidate_curriculum_cache, using=connection_alias)
         return json_error(f'The cohort could not be stored: {exc}', status=500)
     # And read back, because a write can report success and still leave nothing
     # the id lookup behind every child create can find.
@@ -230,7 +257,7 @@ def create_curriculum_cohort(
             'cohort.create', outcome='failed', entity_id=cohort_id,
             parent_id=programme_id, reason='row-not-stored',
         )
-        invalidate_curriculum_cache()
+        transaction.on_commit(invalidate_curriculum_cache, using=connection_alias)
         return json_error('The cohort could not be stored. Nothing was saved.', status=500)
     # Logged here rather than before the write, so the decision log cannot claim
     # a cohort was created and then report the same one failed.
@@ -238,7 +265,7 @@ def create_curriculum_cohort(
         'cohort.create', outcome='created', entity_id=cohort_id, parent_id=programme_id,
         reason='archived-namesake-ignored' if archived_cohort_ids else '',
     )
-    invalidate_curriculum_cache()
+    transaction.on_commit(invalidate_curriculum_cache, using=connection_alias)
     return JsonResponse({'created': True, 'cohort': curriculum_cohort_from_authoring_detail({
         'cohortId': cohort_id,
         'cohortName': name,
@@ -310,6 +337,7 @@ def curriculum_cohort_detail(
     unassign_authoring_modules_from_group,
     update_authoring_rows,
     update_cohort_fields,
+    connection_alias='default',
 ):
     if request.method not in {'PATCH', 'DELETE'}:
         return json_error('Method not allowed.', status=405)
@@ -354,109 +382,110 @@ def curriculum_cohort_detail(
             'cohort.archive', outcome='soft_deleted', entity_id=cohort_id,
             parent_id=clean_str(cohort_row.get('programme_id')),
         )
-        invalidate_curriculum_cache()
+        transaction.on_commit(invalidate_curriculum_cache, using=connection_alias)
         return JsonResponse({'deleted': True, 'permanent': False, 'id': cohort_id})
 
     payload = json_body(request)
     if payload is None:
         return json_error('Invalid JSON body.')
 
-    duration_months = payload.get('durationMonths')
-    start_date = payload.get('startDate') if 'startDate' in payload else format_date(cohort_row.get('start_date'))
-    # An unsent holiday selection keeps the stored one. The selection is used by
-    # module session planning; it does not change the cohort contract dates.
-    patch_holiday_ids = (
-        payload.get('holidayIds') if 'holidayIds' in payload
-        else payload.get('holiday_ids') if 'holiday_ids' in payload
-        else parse_json_value(cohort_row.get('holiday_ids'), [])
-    )
-    computed_end = (
-        format_date(cohort_practical_end_date(start_date, duration_months, patch_holiday_ids))
-        if duration_months else ''
-    )
-    end_date = payload.get('endDate') or computed_end or format_date(cohort_row.get('end_date'))
-    # end_date is the practical period end; the apprenticeship end date is
-    # re-derived from it on every PATCH so moving one moves the other.
-    epa_months = payload_epa_months(payload, cohort_row)
-    epa_sent = 'epaMonths' in payload or 'epa_months' in payload
-    # An authored apprenticeship end date overrides that derivation. Unsent keeps
-    # the stored one; an explicit blank clears it and the EPA rule takes over.
-    override = format_date(payload_apprenticeship_end_override(payload, cohort_row))
-    override_sent = apprenticeship_end_override_sent(payload)
-
-    # Build a targeted update: only columns explicitly present in the payload
-    # (or derived from them) are written. programme_id / group_ids / source_type
-    # are never rebuilt from name-derived data.
-    updates = {}
-    if 'calendarPolicy' in payload:
-        try:
-            updates.update(policy_write(payload, cohort_row, COHORT_AUTHORING_DETAILS_TABLE))
-        except ValueError as exc:
-            return json_error(str(exc), fields=['calendarPolicy'])
-    if 'name' in payload and clean_str(payload.get('name')):
-        updates['cohort_name'] = clean_str(payload.get('name'))
-    if 'startDate' in payload:
-        updates['start_date'] = payload.get('startDate') or None
-    if end_date:
-        updates['end_date'] = end_date or None
-    if duration_months is not None:
-        updates['duration_months'] = parse_int(duration_months, cohort_row.get('duration_months') or 0)
-    if epa_sent:
-        updates['epa_months'] = epa_months
-    if override_sent:
-        updates['apprenticeship_end_override'] = override or None
-    if end_date or epa_sent or override_sent:
-        updates['apprenticeship_end_date'] = format_date(
-            cohort_apprenticeship_end_date(end_date, epa_months, override)
-        ) or None
-    if 'color' in payload and clean_str(payload.get('color')):
-        updates['color'] = payload.get('color')
-    if 'holidayIds' in payload or 'holiday_ids' in payload:
-        updates['holiday_ids'] = json_db_value(parse_notes_id_list(
-            payload.get('holidayIds') if 'holidayIds' in payload else payload.get('holiday_ids')
-        ))
-    # The holidays unticked in the cohort drawer. Unsent leaves the stored
-    # exclusions alone -- checked the same way as holidayIds above, by key
-    # presence rather than truthiness, so an explicit empty list (nothing
-    # excluded, i.e. "Select all") is written rather than ignored.
-    if 'excludedHolidayIds' in payload or 'excluded_holiday_ids' in payload:
-        updates['excluded_holiday_ids'] = json_db_value(parse_notes_id_list(
-            payload.get('excludedHolidayIds') if 'excludedHolidayIds' in payload else payload.get('excluded_holiday_ids')
-        ))
-    # Programme reassignment is only honoured when an explicit canonical id or a
-    # resolvable programme name is supplied; otherwise the stored parent stands.
-    explicit_programme_id = clean_str(payload.get('programmeId') or payload.get('programme_id'))
-    if explicit_programme_id or clean_str(payload.get('programme')):
-        resolved = canonical_programme_id(explicit_programme_id, clean_str(payload.get('programme')))
-        if resolved:
-            updates['programme_id'] = resolved
-            if clean_str(payload.get('programme')):
-                updates['programme_name'] = clean_str(payload.get('programme'))
-    updates['status'] = title_case_status(
-        clean_str(cohort_row.get('status')) == 'archived',
-        start_date,
-        end_date,
-    )
-    if curriculum_name_only_patch(payload):
-        # Stored dates, EPA boundaries and status are not authored by a rename.
-        updates = {'cohort_name': updates['cohort_name']}
-
-    nullable = ['apprenticeship_end_date', 'calendar_policy']
-    if epa_sent:
-        nullable.append('epa_months')
-    if override_sent:
-        nullable.append('apprenticeship_end_override')
-    # Optimistic concurrency, opt-in, as on the module structure PATCH. The
-    # drawer sends every field it renders, including the ones this reader never
-    # touched, so a save built before a colleague's would put their work back to
-    # what it was -- silently, because nothing here compared the two.
-    expected_revision = requested_expected_revision(request, payload)
-    # One transaction around the check and the write; see lock_record_row.
     CohortRenameConflict, propagate_cohort_name = cohort_rename_bindings()
     try:
-        with transaction.atomic():
-            if expected_revision or 'cohort_name' in updates:
-                lock_record_row(COHORT_AUTHORING_DETAILS_TABLE, 'cohort_id = %s', [cohort_id])
+        with transaction.atomic(using=connection_alias):
+            lock_record_row(COHORT_AUTHORING_DETAILS_TABLE, 'cohort_id = %s', [cohort_id])
+            cohort_row = fetch_cohort_row(cohort_id)
+            if not cohort_row:
+                return json_error('Cohort not found.', status=404)
+            duration_months = payload.get('durationMonths')
+            start_date = payload.get('startDate') if 'startDate' in payload else format_date(cohort_row.get('start_date'))
+            # An unsent holiday selection keeps the stored one. The selection is used by
+            # module session planning; it does not change the cohort contract dates.
+            patch_holiday_ids = (
+                payload.get('holidayIds') if 'holidayIds' in payload
+                else payload.get('holiday_ids') if 'holiday_ids' in payload
+                else parse_json_value(cohort_row.get('holiday_ids'), [])
+            )
+            computed_end = (
+                format_date(cohort_practical_end_date(start_date, duration_months, patch_holiday_ids))
+                if duration_months else ''
+            )
+            end_date = payload.get('endDate') or computed_end or format_date(cohort_row.get('end_date'))
+            # end_date is the practical period end; the apprenticeship end date is
+            # re-derived from it on every PATCH so moving one moves the other.
+            epa_months = payload_epa_months(payload, cohort_row)
+            epa_sent = 'epaMonths' in payload or 'epa_months' in payload
+            # An authored apprenticeship end date overrides that derivation. Unsent keeps
+            # the stored one; an explicit blank clears it and the EPA rule takes over.
+            override = format_date(payload_apprenticeship_end_override(payload, cohort_row))
+            override_sent = apprenticeship_end_override_sent(payload)
+
+            # Build a targeted update: only columns explicitly present in the payload
+            # (or derived from them) are written. programme_id / group_ids / source_type
+            # are never rebuilt from name-derived data.
+            updates = {}
+            if 'calendarPolicy' in payload:
+                try:
+                    updates.update(policy_write(payload, cohort_row, COHORT_AUTHORING_DETAILS_TABLE))
+                except ValueError as exc:
+                    return json_error(str(exc), fields=['calendarPolicy'])
+            if 'name' in payload and clean_str(payload.get('name')):
+                updates['cohort_name'] = clean_str(payload.get('name'))
+            if 'startDate' in payload:
+                updates['start_date'] = payload.get('startDate') or None
+            if end_date:
+                updates['end_date'] = end_date or None
+            if duration_months is not None:
+                updates['duration_months'] = parse_int(duration_months, cohort_row.get('duration_months') or 0)
+            if epa_sent:
+                updates['epa_months'] = epa_months
+            if override_sent:
+                updates['apprenticeship_end_override'] = override or None
+            if end_date or epa_sent or override_sent:
+                updates['apprenticeship_end_date'] = format_date(
+                    cohort_apprenticeship_end_date(end_date, epa_months, override)
+                ) or None
+            if 'color' in payload and clean_str(payload.get('color')):
+                updates['color'] = payload.get('color')
+            if 'holidayIds' in payload or 'holiday_ids' in payload:
+                updates['holiday_ids'] = json_db_value(parse_notes_id_list(
+                    payload.get('holidayIds') if 'holidayIds' in payload else payload.get('holiday_ids')
+                ))
+            # The holidays unticked in the cohort drawer. Unsent leaves the stored
+            # exclusions alone -- checked the same way as holidayIds above, by key
+            # presence rather than truthiness, so an explicit empty list (nothing
+            # excluded, i.e. "Select all") is written rather than ignored.
+            if 'excludedHolidayIds' in payload or 'excluded_holiday_ids' in payload:
+                updates['excluded_holiday_ids'] = json_db_value(parse_notes_id_list(
+                    payload.get('excludedHolidayIds') if 'excludedHolidayIds' in payload else payload.get('excluded_holiday_ids')
+                ))
+            # Programme reassignment is only honoured when an explicit canonical id or a
+            # resolvable programme name is supplied; otherwise the stored parent stands.
+            explicit_programme_id = clean_str(payload.get('programmeId') or payload.get('programme_id'))
+            if explicit_programme_id or clean_str(payload.get('programme')):
+                resolved = canonical_programme_id(explicit_programme_id, clean_str(payload.get('programme')))
+                if resolved:
+                    updates['programme_id'] = resolved
+                    if clean_str(payload.get('programme')):
+                        updates['programme_name'] = clean_str(payload.get('programme'))
+            updates['status'] = title_case_status(
+                clean_str(cohort_row.get('status')) == 'archived',
+                start_date,
+                end_date,
+            )
+            if curriculum_name_only_patch(payload):
+                # Stored dates, EPA boundaries and status are not authored by a rename.
+                updates = {'cohort_name': updates['cohort_name']}
+
+            nullable = ['apprenticeship_end_date', 'calendar_country_code', 'observe_public_holidays']
+            if epa_sent:
+                nullable.append('epa_months')
+            if override_sent:
+                nullable.append('apprenticeship_end_override')
+            # Optimistic concurrency, opt-in, as on the module structure PATCH. The
+            # drawer sends every field it renders, including the ones this reader never
+            # touched, so a save built before a colleague's would put their work back to
+            # what it was -- silently, because nothing here compared the two.
+            expected_revision = requested_expected_revision(request, payload)
             if expected_revision:
                 current_revision = cohort_record_revision(cohort_id)
                 if current_revision != expected_revision:
@@ -466,9 +495,9 @@ def curriculum_cohort_detail(
             if 'cohort_name' in updates:
                 propagate_cohort_name(fetch_cohort_row(cohort_id), updates['cohort_name'])
             update_cohort_fields(cohort_id, updates, allow_null_columns=tuple(nullable))
-    except CohortRenameConflict as exc:
+    except (CohortRenameConflict, AmbiguousHolidayIdentity) as exc:
         return json_error(str(exc), status=409)
-    invalidate_curriculum_cache()
+    transaction.on_commit(invalidate_curriculum_cache, using=connection_alias)
     # Read after the commit, so the token handed back is the one a reader would
     # fingerprint now rather than one a rollback could take away.
     return JsonResponse({'updated': True, 'id': cohort_id, 'revision': cohort_record_revision(cohort_id)})

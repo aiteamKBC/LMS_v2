@@ -1,6 +1,7 @@
 """Original-meeting edit regressions; no Django setup, database or network."""
 import ast
 import copy
+import importlib
 from contextlib import nullcontext
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -41,6 +42,11 @@ class OriginalMeetingEditTests(unittest.TestCase):
         actions = ast.parse((Path(__file__).parents[2] / 'teams_calendar_actions.py').read_text(encoding='utf-8'))
         eligible = next(node for node in actions.body if isinstance(node, ast.FunctionDef) and node.name == 'eligible')
         exec(compile(ast.Module(body=[eligible], type_ignores=[]), 'real-calendar-eligibility', 'exec'), self.ns)
+        self.original_load_edit = self.ns['load_edit']
+        self.ns['ActionNotSent'] = RuntimeError
+        self.ns['utc_datetime'] = base['utc_datetime']
+        guard = next(node for node in actions.body if isinstance(node, ast.FunctionDef) and node.name == 'validate_unsent_move')
+        exec(compile(ast.Module(body=[guard], type_ignores=[]), 'real-unsent-guard', 'exec'), self.ns)
         self.series = {'id': 'LIVE', 'meeting_type': 'linked-external', 'status': 'active',
                        'join_url': JOIN, 'online_meeting_id': 'ONLINE'}
         self.master = {**event('2030-10-18', 'MASTER'), 'type': 'seriesMaster', 'isOrganizer': True,
@@ -95,6 +101,10 @@ class OriginalMeetingEditTests(unittest.TestCase):
         self.v.module_cohort_selected_holidays = Mock(return_value=[])
         self.v.parse_json_value = lambda value, default: value or default
         self.v.holiday_date_set = lambda _: set()
+        effective_calendar = patch.object(importlib.import_module('curriculum_api.catalogue.infrastructure.delivery_calendar_runtime'), 'module_holidays',
+            side_effect=lambda module, inherited: self.v.module_cohort_selected_holidays(module))
+        effective_calendar.start()
+        self.addCleanup(effective_calendar.stop)
         package = types.ModuleType('curriculum_api')
         package.__path__ = [str(Path(__file__).parents[2])]
         package.views = self.v

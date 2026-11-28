@@ -1,11 +1,17 @@
 import { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { importCountryCalendar, type CurriculumHoliday, type DeliveryCalendarPolicy } from '@/lib/curriculumApi';
+import { fetchCountryCalendars, importCountryCalendar, type CurriculumHoliday, type DeliveryCalendarPolicy } from '@/lib/curriculumApi';
 import { DeliveryCalendarEditor } from '../DeliveryCalendarEditor';
 import { calendarPreset, calendarSessionClashes, effectiveCalendarHolidays } from '../deliveryCalendar';
 
-vi.mock('@/lib/curriculumApi', () => ({ importCountryCalendar: vi.fn() }));
+import { reloadCalendarCountries } from '../useCalendarCountries';
+vi.mock('@/lib/curriculumApi', () => ({ importCountryCalendar: vi.fn(), fetchCountryCalendars: vi.fn() }));
+const countries = [
+  { code: 'GB', label: 'United Kingdom', isSupported: true, weekendDays: ['Saturday', 'Sunday'], coverageLabel: 'England' },
+  { code: 'SA', label: 'Saudi Arabia', isSupported: true, weekendDays: ['Friday', 'Saturday'], coverageLabel: '' },
+  { code: 'EG', label: 'Egypt', isSupported: true, weekendDays: ['Friday', 'Saturday'], coverageLabel: '' },
+];
 const england: CurriculumHoliday[] = [{ id: 'uk', label: 'UK public day', startDate: '2026-09-22', endDate: '2026-09-22', source: 'gov.uk' }];
 const saudi: CurriculumHoliday[] = [{ id: 'sa', label: 'Saudi public day', startDate: '2026-09-23', endDate: '2026-09-23', source: 'calendarific', country: 'SA' }];
 
@@ -19,7 +25,11 @@ function Harness({ module = false, inheritedPolicy = null, inheritedExcludedIds 
 }
 
 describe('delivery calendar choices', () => {
-  beforeEach(() => { vi.mocked(importCountryCalendar).mockReset().mockResolvedValue({ holidays: saudi }); });
+  beforeEach(async () => {
+    vi.mocked(importCountryCalendar).mockReset().mockResolvedValue({ holidays: saudi });
+    vi.mocked(fetchCountryCalendars).mockReset().mockResolvedValue({ countries, calendars: [] });
+    await reloadCalendarCountries();
+  });
 
   it('leaves England inherited without making an API request', async () => {
     render(<Harness />);
@@ -50,18 +60,18 @@ describe('delivery calendar choices', () => {
   });
 
   it('adds a module holiday directly from inheritance while preserving the country, exclusions and cohort', async () => {
-    const inherited = calendarPreset('SA');
+    const inherited = calendarPreset(countries, 'SA');
     render(<Harness module inheritedPolicy={inherited} inheritedExcludedIds={['sa']} />);
     await waitFor(() => expect(screen.getByTestId('ready').textContent).toBe('true'));
     fireEvent.click(screen.getByRole('button', { name: 'Add custom holiday' }));
     expect(screen.getByTestId('policy').textContent).toBe('null');
     fireEvent.change(screen.getByRole('textbox', { name: 'Holiday name' }), { target: { value: 'Reading break' } });
     fireEvent.change(screen.getByLabelText('First day off'), { target: { value: '2026-09-24' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add holiday' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add to preview' }));
     const selected = JSON.parse(screen.getByTestId('policy').textContent || '{}');
     expect(selected).toMatchObject({ country: 'SA', weekendDays: ['Friday', 'Saturday'], excludedHolidayIds: ['sa'],
       manualHolidays: [{ label: 'Reading break', startDate: '2026-09-24', endDate: '2026-09-24' }] });
-    expect(inherited).toEqual(calendarPreset('SA'));
+    expect(inherited).toEqual(calendarPreset(countries, 'SA'));
     await waitFor(() => expect(screen.getByTestId('effective').textContent).not.toContain('Saudi public day'));
   });
 
@@ -76,7 +86,7 @@ describe('delivery calendar choices', () => {
   });
 
   it('makes module customizations explicit and restores inheritance', async () => {
-    render(<Harness module inheritedPolicy={calendarPreset('SA')} />);
+    render(<Harness module inheritedPolicy={calendarPreset(countries, 'SA')} />);
     await waitFor(() => expect(screen.getByTestId('effective').textContent).toContain('Saudi public day'));
     expect(screen.queryByLabelText('Country')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Customize this module' }));
@@ -87,7 +97,7 @@ describe('delivery calendar choices', () => {
   });
 
   it('keeps extra holidays optional and preserves an unfinished entry when its form is hidden', async () => {
-    render(<Harness module inheritedPolicy={calendarPreset('SA')} />);
+    render(<Harness module inheritedPolicy={calendarPreset(countries, 'SA')} />);
     await waitFor(() => expect(screen.getByTestId('effective').textContent).toContain('Saudi public day'));
     fireEvent.click(screen.getByRole('button', { name: 'Customize this module' }));
     const original = screen.getByTestId('policy').textContent;
@@ -106,8 +116,8 @@ describe('delivery calendar choices', () => {
     expect(screen.getByTestId('policy').textContent).toBe(original);
   });
 
-  it('saves an extra holiday for this module without changing the cohort or clearing it with public holidays', async () => {
-    const inherited = calendarPreset('SA');
+  it('previews an extra holiday for this module without changing the cohort or clearing it with public holidays', async () => {
+    const inherited = calendarPreset(countries, 'SA');
     render(<Harness module inheritedPolicy={inherited} />);
     await waitFor(() => expect(screen.getByTestId('effective').textContent).toContain('Saudi public day'));
     fireEvent.click(screen.getByRole('button', { name: 'Customize this module' }));
@@ -115,7 +125,7 @@ describe('delivery calendar choices', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Holiday name' }), { target: { value: 'College break' } });
     fireEvent.change(screen.getByLabelText('First day off'), { target: { value: '2026-09-24' } });
     fireEvent.change(screen.getByLabelText('Last day off (optional)'), { target: { value: '2026-09-25' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add holiday' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add to preview' }));
     expect(screen.queryByRole('textbox', { name: 'Holiday name' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add custom holiday' })).toHaveFocus();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Apply public holidays' }));
@@ -124,7 +134,7 @@ describe('delivery calendar choices', () => {
       manualHolidays: [{ label: 'College break', startDate: '2026-09-24', endDate: '2026-09-25', source: 'authored' }] });
     expect(selected.manualHolidays).toHaveLength(1);
     await waitFor(() => expect(JSON.parse(screen.getByTestId('effective').textContent || '[]')).toEqual(selected.manualHolidays));
-    expect(inherited).toEqual(calendarPreset('SA'));
+    expect(inherited).toEqual(calendarPreset(countries, 'SA'));
     expect(screen.getByRole('checkbox', { name: /College break/ })).toBeChecked();
   });
 
@@ -138,7 +148,7 @@ describe('delivery calendar choices', () => {
     await waitFor(() => expect(screen.getByTestId('effective').textContent).toContain('Saudi public day'));
     expect(screen.getByRole('textbox', { name: 'Holiday name' })).toHaveValue('Campus break');
     expect(screen.getByLabelText('First day off')).toHaveValue('2026-09-24');
-    fireEvent.click(screen.getByRole('button', { name: 'Add holiday' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add to preview' }));
     fireEvent.change(screen.getByLabelText('Country'), { target: { value: 'GB' } });
     const selected = JSON.parse(screen.getByTestId('policy').textContent || '{}');
     expect(selected).toMatchObject({ country: 'GB', weekendDays: ['Saturday', 'Sunday'],
@@ -170,13 +180,13 @@ describe('delivery calendar choices', () => {
 
   it('keeps manual closures when public holidays are disabled', () => {
     const manual = { ...england[0], id: 'manual:one', source: 'authored' as const };
-    const selected = { ...calendarPreset('SA'), observePublicHolidays: false, manualHolidays: [manual] };
+    const selected = { ...calendarPreset(countries, 'SA'), observePublicHolidays: false, manualHolidays: [manual] };
     expect(effectiveCalendarHolidays(selected, saudi)).toEqual([manual]);
     expect(effectiveCalendarHolidays({ ...selected, weekendDays: [] }, [])).toEqual([manual]);
   });
 
   it('reviews each affected session date once and distinguishes weekly rest from public holidays', () => {
-    const rows = calendarSessionClashes(['2026-09-19', '2026-09-23', '2026-09-23', '2026-09-24'], calendarPreset('SA'), saudi);
+    const rows = calendarSessionClashes(['2026-09-19', '2026-09-23', '2026-09-23', '2026-09-24'], calendarPreset(countries, 'SA'), saudi);
     expect(rows).toEqual([
       { date: '2026-09-19', reason: 'Saturday: weekly rest day' },
       { date: '2026-09-23', reason: 'Public holiday: Saudi public day' },

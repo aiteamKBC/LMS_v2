@@ -21,6 +21,10 @@ def record_revision(
     the write itself bumps would make every fingerprint differ from the last,
     and one that trusted database order would refuse saves at random.
 
+    An optional sixth source item lists the fields to fingerprint. Relationship
+    sources use it to ignore generated row IDs without losing canonical identity
+    or the authored decision. Five-item sources retain their existing behavior.
+
     Returns '' when a table cannot be read at all, and also when the FIRST
     source -- by convention the record's own row -- matches nothing. Callers
     treat '' as "this could not be checked" and refuse the guarded save rather
@@ -33,7 +37,9 @@ def record_revision(
     something not yet stored.)
     """
     material = []
-    for index, (label, table, where_sql, params, sort_column) in enumerate(sources):
+    for index, source in enumerate(sources):
+        label, table, where_sql, params, sort_column = source[:5]
+        fields = source[5] if len(source) > 5 else None
         try:
             rows = authoring_fetch_all(
                 table,
@@ -42,6 +48,10 @@ def record_revision(
                 ensure_tables=False,
                 exclude_columns=STRUCTURE_REVISION_VOLATILE_COLUMNS,
             )
+            if fields is not None:
+                # Relationship identity/decision, not a replacement row's serial ID.
+                # Missing required columns fail closed like an unavailable source.
+                rows = [{field: row[field] for field in fields} for row in rows]
         except Exception:
             # A table that cannot be read must not fail the request it was asked
             # about; the caller decides what an unreadable fingerprint means.

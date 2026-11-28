@@ -4,7 +4,7 @@ import copy
 import json
 import logging
 from urllib.parse import quote
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_GET

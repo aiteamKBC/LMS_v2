@@ -3,6 +3,8 @@
 Existing algorithms and call contracts are preserved; dependencies have explicit owners.
 No import of the legacy views module.
 """
+from curriculum_api.catalogue.infrastructure.calendar_country_reads import prepare_calendar_rows
+from curriculum_api.catalogue.infrastructure.cache_runtime import curriculum_read_scope
 from curriculum_api.catalogue.domain.archive_policy import programme_deleted_row
 from curriculum_api.catalogue.domain.archive_values import archive_stamp_fields
 from curriculum_api.catalogue.domain.holiday_selection import cohort_holiday_period_end
@@ -70,6 +72,8 @@ def build_cohorts_and_groups(training_rows=None, program_configs=None, include_a
 def cohort_selected_holidays_by_id(cohorts, holiday_rows):
 
     def read_overview_calendar(cohort, holiday_rows):
+        if cohort.get('_calendar_error'):
+            return [], cohort['_calendar_error']
         from curriculum_api.calendar_policy import read_policy
         from curriculum_api.catalogue.infrastructure.delivery_calendar_runtime import policy_holidays
         from curriculum_api.catalogue.infrastructure.country_calendar_reads import CalendarUnavailable
@@ -79,7 +83,7 @@ def cohort_selected_holidays_by_id(cohorts, holiday_rows):
             return ([], str(exc))
     from curriculum_api.catalogue.application.inherited_calendar import cohort_selected_holidays_by_id as query
     return query(
-        cohorts,
+        prepare_calendar_rows(cohorts, modules=False),
         holiday_rows,
         read_overview_calendar=read_overview_calendar,
     )
@@ -94,7 +98,7 @@ def cohort_selected_holidays_by_cohort(cohort_ids):
     from curriculum_api.catalogue.application.inherited_calendar import cohort_selected_holidays_by_cohort as query
     return query(
         cohort_ids,
-        authoring_rows_by_id=authoring_rows_by_id,
+        authoring_rows_by_id=lambda *a, **k: prepare_calendar_rows(authoring_rows_by_id(*a, **k), modules=False),
         COHORT_AUTHORING_DETAILS_TABLE=COHORT_AUTHORING_DETAILS_TABLE,
         COHORT_ROWS_ORDER=COHORT_ROWS_ORDER,
         logger=logger,
@@ -123,7 +127,7 @@ def serialize_cohort_authoring_detail(row, holiday_rows=None):
             return ([], str(exc))
     from curriculum_api.catalogue.application.cohort_calendar import serialize_cohort_authoring_detail as query
     return query(
-        row,
+        prepare_calendar_rows([row], modules=False)[0],
         holiday_rows,
         get_holiday_rows_safe=get_holiday_rows_safe,
         read_policy_calendar=read_policy_calendar,
@@ -131,6 +135,7 @@ def serialize_cohort_authoring_detail(row, holiday_rows=None):
     )
 
 
+@curriculum_read_scope()
 def cohort_authoring_detail_rows():
     # One holiday read for the whole page: every cohort resolves its own
     # holidays from its own dates, but they all resolve them against the same

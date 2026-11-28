@@ -50,7 +50,7 @@ class QRPolicyTests(SimpleTestCase):
         # learner's profile (70). QR reads nothing from the legacy JSON plan.
         self.assigned = {'M1'}
         self.membership = self.enterContext(mock.patch(
-            'curriculum_api.attendance_membership.assigned_module_ids_by_profile',
+            'curriculum_api.attendance.infrastructure.membership_reads.assigned_module_ids_by_profile',
             side_effect=lambda profile_ids, module_ids: {
                 int(profile_id): self.assigned & set(module_ids) for profile_id in profile_ids}))
         self.mods = [module(), module('M2', group='G2', cohort='C2'), module('OTHER', 'P2', 'G3', 'C3')]

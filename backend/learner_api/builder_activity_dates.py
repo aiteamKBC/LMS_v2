@@ -1,6 +1,7 @@
 """Read-only delivery dates for every component in assigned Builder modules."""
 
 import json
+from copy import deepcopy
 from bisect import bisect_right
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -63,7 +64,9 @@ STUDY_WEEK_SCHEDULE_SQL = """CASE WHEN to_jsonb(m)->>'week_boundary_mode'='calen
         'schedule_mode',to_jsonb(m)->'schedule_mode',
         'weekly_schedule',to_jsonb(m)->'weekly_schedule',
         'session_holidays',to_jsonb(m)->'session_holidays',
-        'calendar_policy',to_jsonb(m)->'calendar_policy')
+        'calendar_country_code',m.calendar_country_code,
+        'observe_public_holidays',m.observe_public_holidays,
+        'weekend_days_mode',m.weekend_days_mode,'weekend_days',m.weekend_days)
     ELSE '{}'::jsonb END"""
 
 
@@ -120,8 +123,8 @@ def read_builder_activity_dates(cursor, module_ids, components=None, *, resolved
     """
     if not module_ids:
         return {}
-    from curriculum_api.catalogue.infrastructure.session_plan_persistence import apply_module_session_plan_to_weeks
-    from curriculum_api.catalogue.infrastructure.cohort_calendar_composition import cohort_selected_holidays_by_cohort
+    from curriculum_api.delivery_calendar import CalendarUnavailable, project_module_session_plan_to_weeks
+    from .weekly_calendar import prepare_weekly_calendars
 
     if resolved_metadata is not None and all(key in resolved_metadata for key in
                                              ('schedule_modules', 'weeks', 'schedule_components')):
@@ -162,6 +165,7 @@ def read_builder_activity_dates(cursor, module_ids, components=None, *, resolved
     else:
         components = [row for row in components if str(row[1]) in modules]
     dates = {}
+    stored_settings = {}
     fallback_schedule_cache = {}
     for component_id, module_id, week_id, title, component_type, settings in components:
         week = weeks.get((str(module_id), str(week_id)))
@@ -171,19 +175,31 @@ def read_builder_activity_dates(cursor, module_ids, components=None, *, resolved
             settings = json.loads(settings)
         component = {'id': str(component_id), 'title': title,
                      'type': str(component_type or '').replace('_', '-'),
-                     'settings': settings if isinstance(settings, dict) else {}}
+                     'settings': deepcopy(settings) if isinstance(settings, dict) else {}}
         dates[component['id']] = _with_due_timing(
             _component_schedule(component, week['title'] if week else '', fallback_schedule_cache),
             component['settings'],
         )
+        if dates[component['id']]['date_source'] == 'builder_session':
+            stored_settings[component['id']] = deepcopy(component['settings'])
         if week is not None:
             week['components'].append(component)
 
-    holidays = cohort_selected_holidays_by_cohort([module['cohort_id'] for module in modules.values()])
+    modules = {str(row['module_catalogue_id']): row for row in prepare_weekly_calendars(modules.values())}
     for module_id, module in modules.items():
         module_weeks = [week for (parent_id, _), week in weeks.items() if parent_id == module_id]
-        apply_module_session_plan_to_weeks(module, {}, module_weeks,
-                                          holidays=holidays.get(str(module['cohort_id']), []))
+        project_module_session_plan_to_weeks(module, {}, module_weeks)
+        if module.get('_calendar_error') and any(
+            dates[component['id']]['date_source'] == 'undated'
+            for week in module_weeks for component in week['components']
+        ):
+            raise CalendarUnavailable(module['_calendar_error'])
+        # The projection may stamp a new fallback date on an unbooked component.
+        # Explicit stored dates remain authoritative for learner presentation.
+        for week in module_weeks:
+            for component in week['components']:
+                if component['id'] in stored_settings:
+                    component['settings'] = stored_settings[component['id']]
         placements = [delivery_week(module_id, week) for week in module_weeks]
         starts = sorted({placement['start'] for week, placement in zip(module_weeks, placements)
                          if placement['start'] and (not week['components'] or any(

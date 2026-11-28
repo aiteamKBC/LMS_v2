@@ -11,6 +11,7 @@ from curriculum_api.catalogue.infrastructure.lifecycle_runtime import surviving_
 from curriculum_api.catalogue.infrastructure.placement_runtime import safe_group_delivery_rows
 from curriculum_api.catalogue.infrastructure.row_queries import safe_authoring_module_rows
 from curriculum_api.catalogue.infrastructure.session_plan_composition import module_session_dates
+from curriculum_api.delivery_calendar import hydrate_module_calendars
 
 
 def module_slot_clash_dates(left, right, holiday_cache=None):
@@ -26,6 +27,7 @@ def module_slot_clash_dates(left, right, holiday_cache=None):
 
 def tutor_conflict_context(module_rows=None):
     from curriculum_api.catalogue.application.tutor_availability import tutor_conflict_context as query
+    module_rows = hydrate_module_calendars(surviving_authoring_module_rows(module_rows))
     return query(
         module_rows,
         safe_group_delivery_rows=safe_group_delivery_rows,

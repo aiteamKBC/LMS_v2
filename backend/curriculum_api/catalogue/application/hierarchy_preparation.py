@@ -57,8 +57,10 @@ def cohort_authoring_payload(
 ):
     cohort = cohort or {}
     calendar_update = {}
+    calendar_stored = {}
     if 'calendarPolicy' in cohort or 'calendar_policy' in cohort:
-        calendar_update = policy_write(cohort, None, COHORT_AUTHORING_DETAILS_TABLE)
+        calendar_stored = fetch_cohort_row(clean_str(cohort.get('id') or cohort.get('cohortId'))) or {}
+        calendar_update = policy_write(cohort, calendar_stored, COHORT_AUTHORING_DETAILS_TABLE)
     rows = rows or []
     groups = groups or []
     meta = {}
@@ -117,12 +119,10 @@ def cohort_authoring_payload(
             stored_cohort = fetch_cohort_row(clean_str(cohort.get('id') or meta.get('cohort_id'))) or {}
         excluded_holiday_ids = parse_json_value(stored_cohort.get('excluded_holiday_ids'), [])
     calendar_rows = holiday_rows or []
-    calendar_value = calendar_update.get('calendar_policy')
-    if not calendar_update:
-        stored_cohort = stored_cohort or fetch_cohort_row(clean_str(cohort.get('id') or meta.get('cohort_id'))) or {}
-        calendar_value = stored_cohort.get('calendar_policy')
-    if calendar_value:
-        calendar_rows = policy_holidays(read_policy({'calendar_policy': calendar_value}), start_date, holiday_period_end, calendar_rows)
+    stored_cohort = stored_cohort or calendar_stored or fetch_cohort_row(clean_str(cohort.get('id') or meta.get('cohort_id'))) or {}
+    calendar_value = read_policy({**stored_cohort, **calendar_update})
+    if calendar_value is not None:
+        calendar_rows = policy_holidays(calendar_value, start_date, holiday_period_end, calendar_rows)
     holiday_info = cohort_holiday_details(
         calendar_rows,
         excluded_holiday_ids,

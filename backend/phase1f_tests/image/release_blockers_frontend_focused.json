@@ -1,0 +1,65 @@
+{
+  "bundle_sha256": "37120a4fb1b727f3b651689097b8640337a084d0f13ee88b40a0fd9166687197",
+  "isolation": {
+    "network": "none",
+    "mounts": [],
+    "ports": []
+  },
+  "networks_before": [
+    {
+      "id": "2483624c6a843330344a1bebb28ea8ca6a80cb36080811cf643b6c48e0668f8d",
+      "name": "bridge",
+      "driver": "bridge",
+      "internal": false
+    },
+    {
+      "id": "d0b183f993c81348fd8b541bec8b2f98b862372542bf55cd2fc9ee8fd6de4230",
+      "name": "host",
+      "driver": "host",
+      "internal": false
+    },
+    {
+      "id": "55b7d0384e7b2b4bfc5aced727c394b589b68fbbbd98616bdf31e50f6a66e333",
+      "name": "none",
+      "driver": "null",
+      "internal": false
+    }
+  ],
+  "commands": [
+    {
+      "command": [
+        "npx",
+        "--no-install",
+        "vitest",
+        "run",
+        "src/pages/curriculum/england-holidays/__tests__/CountryCalendarPanel.test.tsx",
+        "--maxWorkers=1"
+      ],
+      "exit_code": 0,
+      "duration_seconds": 3.726,
+      "output": "\n\u001b[1m\u001b[30m\u001b[46m RUN \u001b[49m\u001b[39m\u001b[22m \u001b[36mv4.1.10 \u001b[39m\u001b[90m/tmp/calendar-frontend\u001b[39m\n\n \u001b[32m\u2713\u001b[39m src/pages/curriculum/england-holidays/__tests__/CountryCalendarPanel.test.tsx \u001b[2m(\u001b[22m\u001b[2m9 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[33m 468\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m9 passed\u001b[39m\u001b[22m\u001b[90m (9)\u001b[39m\n\u001b[2m   Start at \u001b[22m 11:35:02\n\u001b[2m   Duration \u001b[22m 2.02s\u001b[2m (transform 371ms, setup 143ms, import 387ms, tests 468ms, environment 812ms)\u001b[22m\n\n"
+    }
+  ],
+  "prior_runs": [],
+  "networks_after": [
+    {
+      "id": "2483624c6a843330344a1bebb28ea8ca6a80cb36080811cf643b6c48e0668f8d",
+      "name": "bridge",
+      "driver": "bridge",
+      "internal": false
+    },
+    {
+      "id": "d0b183f993c81348fd8b541bec8b2f98b862372542bf55cd2fc9ee8fd6de4230",
+      "name": "host",
+      "driver": "host",
+      "internal": false
+    },
+    {
+      "id": "55b7d0384e7b2b4bfc5aced727c394b589b68fbbbd98616bdf31e50f6a66e333",
+      "name": "none",
+      "driver": "null",
+      "internal": false
+    }
+  ],
+  "all_network_metadata_unchanged": true
+}

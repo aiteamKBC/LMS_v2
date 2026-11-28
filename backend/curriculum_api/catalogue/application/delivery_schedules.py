@@ -74,7 +74,7 @@ def module_schedule_view(
     # `holidays` is only ever what a caller sent. A screen previewing a cohort
     # selection that is not saved yet is the one place the ticked set cannot be
     # read back from `cohort_id`, so it may hand the list over directly.
-    holidays = module.get('holidays') or module.get('linkedHolidays') or module.get('selectedHolidays') or []
+    holidays = next((module[key] for key in ('holidays', 'linkedHolidays', 'selectedHolidays') if key in module), None)
     weekly = module_weekly_schedule(module)
     return {
         'module_catalogue_id': first('module_catalogue_id', 'moduleCatalogueId', 'catalogueId', 'catalogue_id'),
@@ -90,7 +90,8 @@ def module_schedule_view(
         # handed payload-shaped candidates that never reach the modules table.
         'group_id': first('group_id', 'groupId'),
         'group_name': first('group_name', 'groupName', 'group'),
-        'holidays': holidays if isinstance(holidays, list) else [],
+        **({'holidays': holidays} if isinstance(holidays, list) else {}),
+        **({'holidayCalendar': module['holidayCalendar']} if 'holidayCalendar' in module else {}),
         # 'Unassigned' is a real stored value, not a name. Normalising it away
         # here is what makes an unassigned module skip the check entirely.
         'tutor_name': tutor if staff_assignment_key(tutor) else '',
@@ -104,7 +105,11 @@ def module_schedule_view(
         'week_starts_on': module_week_starts_on(module),
         'week_boundary_mode': module_week_boundary_mode(module),
         'session_holidays': parse_json_value(module.get('session_holidays') or module.get('sessionHolidays'), []),
-        'calendar_policy': module.get('calendarPolicy') if 'calendarPolicy' in module else module.get('calendar_policy'),
+        **({'calendar_policy': module['calendarPolicy']} if 'calendarPolicy' in module else
+           {'calendar_policy': module['calendar_policy']} if 'calendar_policy' in module else {}),
+        **{key: module[key] for key in ('calendar_country_code', 'observe_public_holidays',
+                                      'weekend_days_mode', 'weekend_days', 'source_type',
+                                      '_effective_calendar_policy') if key in module},
         'session_overrides': session_overrides(module),
         'session_start_time': first('session_start_time', 'startTime', 'start_time'),
         'session_end_time': first('session_end_time', 'endTime', 'end_time'),

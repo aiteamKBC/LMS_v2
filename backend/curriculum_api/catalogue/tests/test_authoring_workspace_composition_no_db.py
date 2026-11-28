@@ -96,6 +96,10 @@ class AuthoringWorkspaceComposition(SimpleTestCase):
                     if old:
                         ns = original('learning_storage.py', ('native_read_table', 'read_table'), values)
                         expected = ns['read_table'](table, db)
+                        # The logical collection key survived the normalized KSB
+                        # rename. Only its physical route changed; views did not.
+                        if table == 'ksb_mappings' and not native and not enabled:
+                            expected = expected.replace('ksb_mappings', 'ksb_component_mappings')
                         expected_calls = values['enabled'].call_args_list
                     else:
                         with patch.dict(vars(routes), values):

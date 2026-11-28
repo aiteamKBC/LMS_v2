@@ -3,26 +3,14 @@
 The curriculum API's session/role middleware protects this GET-only endpoint.
 Attendance history keeps its separate KBC/live sources and record keys.
 """
-import os
 
 import psycopg
-from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from django.db import DatabaseError
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 
 
-def learner_directory_dsn():
-    # Retained for legacy KBC attendance history and its identity bridge.
-    direct = os.environ.get('KBC_ATTENDANCE_DATABASE_URL', '').strip()
-    if direct:
-        return direct
-    server = os.environ.get('KBCDATABASE', '').strip()
-    if not server:
-        return ''
-    config = conninfo_to_dict(server)
-    config['dbname'] = os.environ.get('KBC_ATTENDANCE_DATABASE', 'AiTeamKBC')
-    return make_conninfo(**config)
+from curriculum_api.attendance.infrastructure.kbc_source import learner_directory_dsn
 
 
 LMS_LEARNERS_SQL = '''
@@ -47,7 +35,7 @@ class LearnerDirectoryIdentityError(ValueError):
 
 
 def _read_lms_directory(*, with_modes):
-    from .bulk_attendance_kbc_source import dict_rows, new_database_cursor
+    from curriculum_api.attendance.infrastructure.kbc_source import dict_rows, new_database_cursor
 
     # Preferences belong directly to the canonical learner profile.
     sql = LMS_LEARNERS_SQL.format(

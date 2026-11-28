@@ -43,7 +43,7 @@ def saved_attendance_rows(source, profile, *, now):
 
 def attendance_to_date(source, profile, *, now=None, register=None):
     """Overview counts saved KBC history and the final live learner register."""
-    from curriculum_api.bulk_attendance_live_policy import merge_live_over_kbc
+    from curriculum_api.attendance.domain.live_history import merge_live_over_kbc
     from .attendance import _summarize_attendance
 
     now = now or timezone.now()
@@ -67,7 +67,7 @@ def _attendance_module_name(title):
 
 def module_attendance_to_date(displayed, register, *, now, legacy_subjects=()):
     """Project recorded outcomes onto Overview identities, never authored targets."""
-    from curriculum_api.bulk_attendance_live_policy import merge_live_over_kbc
+    from curriculum_api.attendance.domain.live_history import merge_live_over_kbc
     from .attendance import _summarize_attendance
     from .attendance_lectures import _module_key
 

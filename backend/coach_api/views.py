@@ -10063,7 +10063,6 @@ def collect_live_session_events(
         from learner_api.calendar_shared_delivery import read_shared_calendar_slots
 
         shared_calendar_slots = read_shared_calendar_slots(learner_module_ids, learner_live_components)
-    holidays_by_cohort_id: dict[str, list[dict]] = {}
     active_series_by_module: dict[str, dict] = {}
     occurrences_by_series_and_number: dict[tuple[str, int], dict] = {}
     try:
@@ -10097,6 +10096,7 @@ def collect_live_session_events(
     # it once avoids the previous duplicate full-table pass and skips DDL checks
     # that belong to deployment/migrations, not a dashboard GET request.
     training_rows = authoring_modules_as_training_rows(ensure_tables=False)
+    scoped_rows = []
     for row in training_rows:
         if not is_operational_training_row(row):
             continue
@@ -10154,13 +10154,18 @@ def collect_live_session_events(
         if session_count <= 0:
             continue
 
-        cohort_id = clean_text(row.get("_meta", {}).get("cohort_id"))
-        if cohort_id not in holidays_by_cohort_id:
-            holidays_by_cohort_id[cohort_id] = fetch_cohort_selected_holidays(cohort_id)
-        cohort_holidays = holidays_by_cohort_id[cohort_id]
+        scoped_rows.append((row, programme, cohort, group, module_catalogue_id, module_weeks, session_count))
 
-        delivery_day_name = clean_text(row.get("session_week_day")) or parse_date(module_start).strftime("%A")
-        plan = build_module_session_plan(module_start, session_count, delivery_day_name, cohort_holidays)
+    # Hydrate only the authorized modules, once for the operation. The public
+    # Curriculum boundary owns normalized settings, decisions and inheritance.
+    from curriculum_api.delivery_calendar import read_module_calendar_context, module_session_plan_for_count
+
+    calendars = {row['module_catalogue_id']: row for row in read_module_calendar_context([
+        {**row, 'module_catalogue_id': module_id, 'cohort_id': row.get('_meta', {}).get('cohort_id')}
+        for row, _, _, _, module_id, _, _ in scoped_rows
+    ])}
+    for row, programme, cohort, group, module_catalogue_id, module_weeks, session_count in scoped_rows:
+        plan = module_session_plan_for_count(calendars[module_catalogue_id], session_count)
         if plan["warnings"]:
             continue
 
@@ -10173,7 +10178,8 @@ def collect_live_session_events(
         planned_live_sessions = []
         planned_week_counts = {}
         for session in plan["sessions"]:
-            week_index = (session["sessionNumber"] - 1) // delivery_days
+            week_index = (session["weekNumber"] - 1 if calendars[module_catalogue_id].get('week_boundary_mode') == 'calendar'
+                          else (session["sessionNumber"] - 1) // delivery_days)
             week = ordered_weeks[week_index] if week_index < len(ordered_weeks) else None
             week_id = clean_text(week.get("id")) if week else ""
             # The authored live components are the authority for which weeks
@@ -10187,7 +10193,22 @@ def collect_live_session_events(
             planned_live_sessions.append((session, week, week_id))
             planned_week_counts[week_id] = planned_week_counts.get(week_id, 0) + 1
 
-        for occurrence_number, (session, week, week_id) in enumerate(planned_live_sessions, start=1):
+        event_slots = dict(enumerate(planned_live_sessions, start=1))
+        # Calendar changes can remove a derived slot, but cannot remove or
+        # renumber an already dated occurrence. Keep its previous authored-week
+        # association; only unbooked fallback slots use the newly read plan.
+        legacy_live_weeks = [week for week in ordered_weeks
+                             if not has_authored_live_components or clean_text(week.get('id')) in live_week_ids]
+        for (series_id, number), occurrence in occurrences_by_series_and_number.items():
+            saved_start = occurrence.get('scheduled_start')
+            if series_id != tracked_series_id or number <= 0 or not isinstance(saved_start, datetime):
+                continue
+            week_index = (number - 1) // delivery_days
+            week = legacy_live_weeks[week_index] if week_index < len(legacy_live_weeks) else None
+            event_slots[number] = ({'sessionNumber': number, 'date': saved_start.date().isoformat()},
+                                   week, clean_text(week.get('id')) if week else '')
+
+        for occurrence_number, (session, week, week_id) in sorted(event_slots.items()):
             session_for_event = {**session, "sessionNumber": occurrence_number}
             tracked_occurrence = occurrences_by_series_and_number.get(
                 (tracked_series_id, occurrence_number)
@@ -10746,6 +10767,8 @@ def collect_generated_timetable(
     include_scheduler_queues: bool = True,
     include_unlinked_bookings: bool = False,
 ) -> dict:
+    from curriculum_api.delivery_calendar import CalendarUnavailable
+
     active_rows = fetch_owner_active_learner_profiles(owner_email)
     review_rows = fetch_caseload_timetable_profiles(owner_email)
     learner_profile_map = build_learner_profile_map(review_rows)
@@ -10771,6 +10794,8 @@ def collect_generated_timetable(
                 end_date=end_date,
                 include_past=bool(start_date or end_date),
             )
+        except CalendarUnavailable:
+            raise
         except Exception as exc:
             logger.warning("Could not collect live session events for %s: %s", owner_email, exc)
 

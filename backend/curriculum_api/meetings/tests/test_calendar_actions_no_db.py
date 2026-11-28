@@ -4,6 +4,7 @@ Run directly with Python. Every external transport and storage boundary is mocke
 the fixture rejects socket connections, including accidental Graph/DB access.
 """
 import copy
+import importlib
 import functools
 import hashlib
 from collections import defaultdict
@@ -59,6 +60,15 @@ class ManagementTests(CalendarFixture):
             module_schedule_view=lambda m: m, find_tutor_schedule_conflicts=Mock(return_value=[]),
             module_cohort_selected_holidays=Mock(return_value=[]), parse_json_value=lambda value, fallback: value or fallback,
             holiday_date_set=lambda items: {datetime.fromisoformat(item).date() for item in items})
+        effective_calendar = patch.object(importlib.import_module('curriculum_api.catalogue.infrastructure.delivery_calendar_runtime'), 'module_holidays',
+            side_effect=lambda module, inherited: self.v.module_cohort_selected_holidays(module))
+        effective_calendar.start()
+        self.addCleanup(effective_calendar.stop)
+        self.calendar_material = {'policy': 'synthetic', 'decisions': []}
+        review_material = patch('curriculum_api.delivery_calendar.calendar_review_material',
+            side_effect=lambda module: copy.deepcopy(self.calendar_material))
+        review_material.start()
+        self.addCleanup(review_material.stop)
         self.previous_views = getattr(package, 'views', None)
         package.views = self.v
         self.addCleanup(lambda: setattr(package, 'views', self.previous_views))
@@ -74,7 +84,7 @@ class ManagementTests(CalendarFixture):
             signing=types.SimpleNamespace(dumps=sign, loads=lambda token, **_: copy.deepcopy(self.tokens[token])), SALT='test',
             httpx=types.SimpleNamespace(HTTPError=TransportError), transaction=types.SimpleNamespace(atomic=nullcontext),
             __package__='curriculum_api')
-        names = ['saved_operation', 'fingerprint', 'eligible', 'require_managed_calendar', 'action_preview', 'confirm_action', 'continue_action', 'action_result', 'verified_move']
+        names = ['validate_unsent_move', 'revalidate_unsent', 'saved_operation', 'fingerprint', 'eligible', 'require_managed_calendar', 'action_preview', 'confirm_action', 'continue_action', 'action_result', 'verified_move']
         functions(ROOT / 'teams_calendar_actions.py', names, self.ns)
         @contextmanager
         def reader():
@@ -96,13 +106,15 @@ class ManagementTests(CalendarFixture):
         row = next(row for row in self.rows if row['id'] == command['occurrenceId'])
         row.update(scheduled_start=command['start'], scheduled_end=command['end'], graph_event_id=command['eventId'])
 
-    def graph_action(self, _series, command, _comment, _notify=True):
+    def graph_action(self, _series, command, _comment, _notify=True, *, before_send=None):
         """Microsoft accepting the mutation, and its calendar afterwards.
 
         A cancelled occurrence leaves the master's instances and joins its
         cancelledOccurrences; a cancelled master leaves the calendar entirely.
         A move is verified separately, so it only has to be accepted here.
         """
+        if before_send is not None:
+            before_send()
         if command['action'] != 'cancel':
             return True
         if command.get('rootId') and command['rootId'] != command['eventId']:
@@ -384,7 +396,8 @@ class ManagementTests(CalendarFixture):
             weeks[0]['components'][0]['settings'].update(sessionRescheduled=True, sessionDate='2026-10-09',
                 sessionTime='12:00', sessionDateTimeUtc='2026-10-09T11:00:00Z', durationMinutes=90)
         self.v.apply_module_session_plan_to_weeks = apply
-        with patch.dict(sys.modules, {'curriculum_api.views': self.v}):
+        with patch.object(importlib.import_module('curriculum_api.catalogue.infrastructure.session_plan_persistence'),
+                          'apply_module_session_plan_to_weeks', side_effect=apply):
             plan = [{'moduleId': 'MODULE-1', 'assignmentMode': 'explicit', 'weeks': [
                 {'weekId': 'W1', 'sessionDate': '2026-10-08', 'components': [
                     {'componentId': 'C1', 'type': 'live_session', 'completed': True}]}]},
@@ -471,10 +484,12 @@ class PureTests(unittest.TestCase):
         graph = types.ModuleType('coach_api.views')
         graph.get_graph_settings = lambda: {'base_url': 'https://graph.microsoft.com/v1.0'}
         graph.microsoft_graph_token = lambda: 'synthetic-token'
-        event = {'isCancelled': False, '@odata.etag': 'version-1', 'onlineMeeting': {'joinUrl': 'synthetic-link'}}
+        event = {'isCancelled': False, '@odata.etag': 'version-1', 'onlineMeeting': {'joinUrl': 'synthetic-link'},
+                 'start': {'dateTime': '2026-11-01T10:00:00Z', 'timeZone': 'UTC'}}
         client = types.SimpleNamespace(get=Mock(return_value=types.SimpleNamespace(status_code=200, json=lambda: event)),
             post=Mock(return_value=types.SimpleNamespace(status_code=202)), patch=Mock(return_value=types.SimpleNamespace(status_code=200)))
-        ns = {'httpx': types.SimpleNamespace(Client=lambda **_: nullcontext(client), HTTPError=TransportError),
+        ns = {'datetime': Frozen, 'timezone': timezone, 'event_instant': event_instant, 'utc_datetime': utc_datetime,
+              'httpx': types.SimpleNamespace(Client=lambda **_: nullcontext(client), HTTPError=TransportError),
               'quote': quote, 'CalendarStateError': CalendarStateError, 'ActionNotSent': ActionNotSent,
               'SILENT_UPDATE_HEADERS': {'Prefer': 'outlook.send-invitations="none"'}}
         functions(ROOT / 'teams_calendar_actions.py', ['graph_action'], ns)
@@ -490,6 +505,21 @@ class PureTests(unittest.TestCase):
             self.assertTrue(ns['graph_action'](series, command, '', False))
             self.assertEqual(client.patch.call_args.kwargs['headers'], {'Prefer': 'outlook.send-invitations="none"'})
             client.post.assert_not_called()
+            before_send = Mock(side_effect=ActionNotSent('Synthetic calendar drift'))
+            with self.assertRaises(ActionNotSent):
+                ns['graph_action'](series, command, '', before_send=before_send)
+            before_send.assert_called_once_with()
+            self.assertEqual(client.patch.call_count, 2)
+            class Later(Frozen):
+                @classmethod
+                def now(cls, tz=None):
+                    return datetime(2030, 1, 1, tzinfo=timezone.utc)
+            def cross_start():
+                ns['datetime'] = Later
+            with self.assertRaisesRegex(ActionNotSent, 'future sessions'):
+                ns['graph_action'](series, command, '', before_send=cross_start)
+            self.assertEqual(client.patch.call_count, 2)
+            ns['datetime'] = Frozen
             event['@odata.etag'] = 'changed'
             with self.assertRaises(ActionNotSent):
                 ns['graph_action'](series, command, '')

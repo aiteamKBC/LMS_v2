@@ -318,10 +318,10 @@ def provision_module_authoring_tables(
         cursor.execute(f'''
             create table if not exists {authoring_table_name('cohort_calendar_holidays')} (
                 id {serial_key},
-                cohort_id varchar(128) not null,
+                cohort_id varchar not null,
                 calendar_holiday_id text not null,
-                is_selected boolean not null default false,
-                is_excluded boolean not null default false
+                decision varchar(10) not null default 'include' check (decision in ('include', 'exclude')),
+                unique (cohort_id, calendar_holiday_id)
             )
         ''')
         cursor.execute(f'''

@@ -5900,3 +5900,349 @@ Follow-up: the remaining consumer reverse imports were closed by the 2026-11-22 
   existing cross-context Quiz API dependency and import cycles remain. Other
   root feature families, previous Review failures and deferred Teams validation
   remain; this batch does not close full Curriculum acceptance or G01-G05.
+
+### 2026-11-25 - Free Course stabilization: PARTIAL, concrete blockers isolated
+
+- Checkout: Architecture at b7fc7f3b302cd9b8cafc0893b9c0c040ab29891f;
+  clean task-start tree. This is a newer HEAD than the preceding extraction.
+- Production change: catalogue/api/free_course_authoring.py imports Django's
+  transaction alongside DatabaseError. The new HTTP regression reproduces
+  NameError against the task-start source (67/68 PASS, one ERROR), then passes
+  against the fix (68/68 PASS). Canonical /authoring/ and compatibility
+  /structure/ routes remain separate; missing/adoption-required 404/409 remain.
+  This does not restore a module bridge in the canonical course reader.
+- Test changes: tests_free_course_conversion.py, tests_free_course_storage.py,
+  test_free_course_authoring_endpoint_no_db.py and free_course_fixture_support.py.
+  Historical bridge fixtures have explicit legacy writer mode, pre-cutover
+  columns and synthetic normalized Standard/placement/plan rows. Existing
+  enrolment saved-plan compatibility assertions and history checks remain;
+  normalized assignment preservation is checked too. Fixture cleanup respects
+  FK order. CSRF is tested with the actual middleware enabled. Migration checks
+  cover both the active replacement graph and original dependency order.
+  The historical price backfill is arranged as historical data, rather than
+  bypassing the current pricing writer's missing-catalogue-record rejection.
+  The eight-hour assertion reads the current serialized total, not an obsolete
+  module column. No failing test was skipped or deleted.
+- integration.py fixture setup now creates week-template FK targets before
+  schema_editor's deferred constraints, and includes KsbStandardVersion and
+  KsbDefinition. Before this test-only correction, the current model's new FK
+  prevented every test from starting. Application models/migrations unchanged.
+- Historical combined suite: baseline 34 run, 2 PASS / 19 FAIL / 13 ERROR;
+  final 34 run, 29 PASS / 1 FAIL / 4 ERROR / 0 SKIP. Separately, conversion is
+  17/19 PASS and storage/import/command is 12/15 PASS. Remaining failures:
+  (1) three structure-snapshot consumers still reach physical ksb_mappings,
+  whereas the current normalized table is ksb_component_mappings;
+  (2) a canonical Free Course reader requires title on historical 0080 weeks,
+  whose field is week_title; (3) current status-based archival leaves the
+  historical bridge's deleted_at assertion unsatisfied. Do not add fake
+  compatibility views, change archive rules or claim these paths passed.
+- Current feature tests 77/77 PASS; read/HTTP contracts 68/68 PASS; real
+  PostgreSQL writer/rollback tests 19/19 PASS; guarded standalone parity 8/8
+  PASS. Broader shared suite: 180 run, 24 failure events / 33 error events /
+  0 skips (includes subtest events). It is NOT accepted on this HEAD. Evidence
+  includes stale Standard fixtures/FKs, missing normalized progress relations,
+  and the physical KSB read-source mismatch; the previous 180/180 result cannot
+  be carried forward. No unrelated shared behavior was changed to green it.
+- Explicit-import graph on this task's baseline: backend 9 -> 9 cyclic SCCs,
+  largest 450 -> 450; curriculum 3 -> 3, largest 199 -> 199. Syntax and
+  git diff --check PASS; all 69 catalogue JSON fixtures byte-for-byte unchanged.
+  Runtime isolation was proved before each initdb/Django startup: no external
+  network, host mounts, credentials or ports; all six aliases confined to the
+  disposable database. No Neon, providers, Teams tests, host Django, Git commit,
+  PR, push or deployment. Task containers removed.
+- Evidence: D:/Temp/HP/lms-free-course-stabilization-20261125/ (preimages,
+  task.diff, scope-verification.json, dependency-graph.json, isolated logs).
+  Commands: python -I -B -X utf8 <evidence>/{baseline,conversion,storage,final,
+  feature,reads,reads-before,writers}/run_runtime.py native-final;
+  feature/run_runtime.py runtime; run_standalone.py; check_graph.py;
+  AST syntax/scope verification; git diff --check. The reads-before run overlays
+  only the task-start API source, retaining identical fixtures and tests.
+- Next: correct and verify the shared normalized KSB read-source boundary;
+  decide supported historical bridge compatibility versus canonical-only
+  consumers before modifying those contracts. Repair the current shared-suite
+  fixtures and re-establish acceptance before Attendance work. G01-G05 and
+  full Curriculum/release acceptance remain OPEN.
+
+### 2026-11-25 - Normalized KSB read routing and canonical Free Course acceptance
+
+- Architecture at b7fc7f3b302cd9b8cafc0893b9c0c040ab29891f; all seven
+  pre-existing changed/untracked files preserved. Production delta this task:
+  learning_read_routes.read_table uses the existing ksb_physical_table mapping
+  for physical reads. Native/union views, readiness, SQL filters and writers
+  are unchanged. Compact reads now reach the existing component/standard
+  projection instead of the nonexistent physical ksb_mappings relation.
+- Regression proof: the new real-routing test fails against the task-start
+  route and passes after the fix. PostgreSQL verifies cold/warm KSB reads,
+  joined-text changes, component placement changes and revision refreshes.
+  Two shared fixtures now seed normalized standard definitions; the frozen
+  summary oracle separately retains equivalent historical reference rows.
+- User decision: canonical storage is the supported runtime; pre-cutover
+  storage is retained for migration/data-preservation verification only.
+  Historical 0080 tests no longer call a canonical reader or today's archive
+  writer against the obsolete bridge schema. Migration tests preserve original
+  IDs, archive timestamps and stored hours. Separate current-writer tests verify
+  archived content disappears from live reads/totals while learner history and
+  content remain stored; canonical mode rejects historical import before SQL.
+  No production migration, writer policy or environment configuration changed.
+- Conversion assertions now read calculated hours and normalized module/group
+  ownership, retaining the seven-hour, sibling-preservation and retry checks.
+- Actual isolated results: historical/conversion 34/34 plus routing/composition
+  14/14 PASS (48 total); current reads/HTTP 68/68 PASS; feature 77/77 PASS;
+  current writer/rollback/archive 21/21 PASS. No skips. The 34 historical cases
+  include the approved contract separation, not an unchanged-suite parity claim.
+- Shared acceptance: 180 run, 20 failure events / 28 error events / 0 skips,
+  versus 24/33 previously; nine prior failure IDs resolved, none introduced.
+  Remaining normalized-schema fixtures/read-contract mismatches are not accepted.
+  Standalone workspace suite: 7/8 PASS, one existing missing-source-path error
+  (curriculum_api/free_course_native_schema.py); path absent at task start too.
+- Explicit-import cycles unchanged: backend 9 SCCs (largest 450), curriculum
+  3 (largest 199). Syntax/diff checks PASS; frozen JSON fixtures unchanged.
+  Isolation proved before initdb/Django; all aliases disposable, no host mounts,
+  external network or credentials. Task containers removed. No Neon, Teams
+  tests, external providers, commit, PR, branch switch, push or deployment.
+- Evidence: D:/Temp/HP/lms-free-course-ksb-routing-20261125/ (task.diff,
+  preimages.zip, result-comparison.json, dependency-graph.json and isolated logs).
+  Commands: python -I -B <evidence>/{before,targeted,historical,feature,reads,
+  writers}/run_runtime.py native-final; feature/run_runtime.py runtime;
+  run_standalone.py; check_graph.py; AST checks; git diff --check.
+- Scoped KSB/canonical acceptance: PASS. Full Curriculum/shared acceptance:
+  PARTIAL. Next: reconcile remaining shared normalized KSB/progress fixtures
+  and stale source-oracle paths before Attendance. G01-G05 remain OPEN.
+
+
+### 2026-11-25 - Shared canonical-schema acceptance restored
+
+- Scope: test fixtures, historical source guards and the isolated test bundle
+  only. No production application code, endpoints, writers, migrations or
+  settings changed in this batch; all prior working-tree changes retained.
+- Before: shared 180 tests had 20 failure events / 28 error events; standalone
+  workspace guards passed 7/8. Fixtures still seeded retired KSB/progress tables,
+  invalid duplicate component/definition pairs and JSON-only template mappings.
+  The static bundle omitted function-local holiday dependencies.
+- After: fixtures seed real normalized standard/progress models and FK owners,
+  exact programme/version identity and template mappings. Equivalent historical
+  rows exist only for frozen readers. Deduplication is exercised across valid
+  components; active/inactive/archive and learner-exclusion assertions remain.
+- Tests explicitly account for existing canonical source labels, definition-aware
+  fingerprints, closedWeeks, history boundaries and retired copied selectors.
+  Template revisions additionally reject own-mapping changes while ignoring
+  another template's mappings. JSON payload comparisons retain all values and
+  array ordering; object-key byte ordering is not asserted across JSONB and
+  application-constructed mapping dictionaries. No failing case was skipped.
+- Historical source guards resolve the moved native-schema owner and reverse
+  exactly the canonical-schema hunks verified against merge 945451457 and
+  c7c816307. Full immutable fingerprints remain enforced; frozen JSON files
+  were not regenerated. Two negative mutations reject an extra statement and
+  an unreviewed physical relation.
+- Actual results: shared isolated PostgreSQL/ORM/HTTP acceptance 180/180 PASS,
+  0 failures/errors/skips (13.134s test execution); standalone source/policy
+  guards 8/8 PASS; negative source-guard checks 2/2 PASS. The shared 180 test
+  identities are unchanged. These are current-contract tests, not a claim that
+  every pre-canonical response is byte-identical.
+- Changed files: image/{integration.py,schema_reads_postgresql.py,
+  content_commands_postgresql.py,revision_history_postgresql.py,
+  run_import_smoke.py,ARCHITECTURE_V1_TRACKER.md}; catalogue/tests/parity/
+  {test_workspace_composition_standalone.py,native_ksb_contracts.py}.
+- Isolation: OS network-none proof before initdb/Django; PostgreSQL on tmpfs,
+  no host mounts/ports/credentials, read-only application filesystem; all six
+  aliases restricted to the disposable database. Containers removed after
+  every attempt. No Neon, external providers, Teams suites, Git writes or deploy.
+- Evidence: D:/Temp/HP/lms-shared-acceptance-20261125/ (preimages.zip,
+  runtime.log, runtime-isolation.json, runtime-command.json, task.diff,
+  scope-verification.json, result-comparison.json).
+  Commands: python -I -B <evidence>/run_runtime.py runtime;
+  guarded run_standalone.py and run_source_guard.py; AST/scope checks;
+  git diff --check. Intermediate failed runs are retained as iteration*.log.
+- Batch status: PASS for this shared acceptance selection. Full Curriculum
+  modernization/release and G01-G05 remain OPEN. Next executable area:
+  Attendance ownership boundaries and callers, starting with pure policies and
+  read responsibilities; preserve identity and writer/provider behavior.
+
+
+### 2026-11-25 - Attendance policy and read ownership boundary
+
+- Status: extraction COMPLETE; acceptance PARTIAL because one pre-existing
+  shared-history contract test still fails. No new failing test or skipped case.
+- Before: seven root production files (754 lines), with pure attendance decisions
+  mixed into concrete readers; six associated tests under meetings/tests.
+- After: attendance/domain/{live_history,parallel_recovery,shared_register}.py
+  owns live-history precedence, unambiguous parallel recovery and shared-register
+  projection. attendance/infrastructure owns membership_reads, profile_identity,
+  module_register, recorded_outcomes, parallel_recovery and shared_register.
+  Six test modules now live in attendance/tests. No empty API/Application folders.
+- Old -> new: attendance_membership -> infrastructure/membership_reads;
+  bulk_attendance_identity -> infrastructure/profile_identity;
+  bulk_attendance_live_policy -> domain/live_history;
+  bulk_attendance_live_recovery -> infrastructure/parallel_recovery + its pure
+  domain policy; bulk_attendance_recorded -> infrastructure/recorded_outcomes;
+  shared_session_register -> infrastructure/shared_register + domain projection;
+  module_attendance_register -> infrastructure/module_register. All paths are
+  under curriculum_api/attendance; all seven old production files and six old
+  test files are removed after updating imports, patch targets and source loaders.
+- Preserved: all 24 moved function/class bodies, all top-level constants/SQL,
+  normalized membership, profile/Aptem/enrolment identity separation, ambiguous
+  identity rejection, recovery precedence, shared-module ownership and watch
+  evidence keys. Production callers changed imports only. No writer body,
+  endpoint, URL, model, migration, setting or provider operation changed.
+- Actual tests: identical Attendance selection before/after: 86 run, 85 PASS,
+  1 FAIL, 0 errors/skips. The same failing test expects no module status predicate
+  in shared history, while the current SQL excludes inactive modules/owners.
+  This batch preserves that SQL and the assertion; changing either is a separate
+  behavioral decision. No claim of full attendance-history acceptance.
+- Initial runner had 11 failure events/1 error: PostgreSQL schema introspection
+  in SQLite-only fixtures and omitted engagement app registration. Corrected
+  isolated test settings use six in-memory SQLite aliases and explicit plain
+  AppConfig registration; all Django/psycopg connections remain forbidden.
+  Replayed task-start sources inside the sanitized Docker archive, without
+  reverting the checkout, to verify the identical 85/86 result.
+- Other actual checks: membership caller parity 10/10 PASS; KBC history policy /
+  consumer regression 32/32 PASS; shared disposable PostgreSQL ORM/HTTP acceptance
+  180/180 PASS (12.927s). No assertion weakened, snapshot regenerated or test skipped.
+- Static checks: syntax PASS; git diff --check PASS; 92 frozen fixture files
+  unchanged. Eager production import cycle groups: 0 -> 0; including function-local
+  imports: 9 -> 9, with no newly introduced cycle groups. Domain closure contains
+  no framework/SQL/provider imports; legacy lazy cycles remain outside this claim.
+- Safety: current Architecture checkout retained. Network-none containers, no host
+  mounts/credentials/ports, synthetic disposable data only; containers removed.
+  No Neon, real provider operation, Teams suite, Git commit/PR/push or deployment.
+- Evidence: D:/Temp/HP/lms-attendance-boundary-20261125/{preimages.zip,moves.json,
+  source-parity.json,task.diff,result-comparison.json,runtime.log}; before-compatible/
+  contains the replay baseline; shared/ contains PostgreSQL results and isolation.
+  Commands: python -I -B <evidence>/run_runtime.py runtime; same under
+  before-compatible/ and shared/; guarded run_standalone.py with the membership
+  caller parity and KBC history test paths; check_scope.py; git diff --check.
+- Next: resolve the existing inactive-module shared-history contract, then extract
+  daily/monthly attendance HTTP orchestration and concrete readers. Remaining
+  Attendance writers, QR handlers, KBC source adapters and evidence-identity
+  integration stay explicit backlog. Full Curriculum/release and G01-G05 OPEN.
+
+### Attendance daily/monthly read boundary — 2026-11-25 — PASS (scoped)
+
+- Old: bulk_attendance_live_day_records.py mixed HTTP, orchestration, series
+  selection and ORM reads in 218 lines. Removed after updating the URL import.
+- New under curriculum_api/attendance: api/live_register.py (73 lines),
+  application/live_register_queries.py (95), domain/live_register.py (15),
+  infrastructure/live_register_reads.py (74). API supplies the concrete reader;
+  Application/Domain import no Django, SQL, settings or provider code. No old shim.
+- Both URLs, decorators, request parsing, response bytes/key ordering, errors,
+  query predicates, missing-identity omission, group/module scopes, recurring-series
+  preference and timezone boundaries preserved. Daily/monthly status predicates
+  intentionally remain distinct. No writer, model or production schema changed.
+- User decision: retain current inactive-module/link/owner exclusion in shared
+  history. Corrected the contradictory test; production SHARED_SERIES_SQL unchanged.
+  PostgreSQL fixtures verify inactive target, intermediate link and owning module.
+- Tests moved into attendance/tests; added frozen original-source oracle and
+  10 HTTP/ORM-call parity cases plus 5 real PostgreSQL cases. The latter compare
+  exact SQL/parameters and response bytes, with registration/parallel/recorded
+  enrichment injected; this is not new full authentication/provider acceptance.
+- Actual results: Attendance 96/96 PASS, 0 failures/errors/skips (0.785s);
+  shared PostgreSQL/ORM/HTTP 180 + new attendance 5 = 185/185 PASS (12.871s).
+  Initial PostgreSQL run: 184 PASS/1 fixture error (physical shared-source column
+  absent from the model-backed fixture); corrected only the disposable test schema
+  and seed, then reran all 185. Existing six standalone read tests also PASS.
+- Static: syntax and git diff --check PASS; both parser ASTs and URL declarations
+  unchanged; 92 existing frozen fixtures unchanged. Eager import cycles 0 -> 0;
+  including function-local imports 9 -> 9; no new groups or forbidden policy edges.
+- Safety: Architecture checkout retained; existing work preserved. Network-none,
+  no host mounts/credentials/ports; synthetic disposable PostgreSQL only; containers
+  removed. No Neon, Teams suite, providers, commits, PRs, pushes or deployments.
+- Evidence: D:/Temp/HP/lms-attendance-read-api-20261125/ (preimages.zip, task.diff,
+  final-scope.json, runtime.log, selection.json); shared/ contains PostgreSQL logs,
+  initial-fixture-error.log and isolation evidence. Commands: python -I -B
+  <evidence>/run_runtime.py; same under shared/; check_scope.py; git diff --check.
+- Next: KBC history/source boundary, read paths first with mocked FDW/direct
+  connections. Attendance writers, QR and remaining identity/source integration
+  remain backlog. This closes the prior contradictory-test blocker only;
+  full Curriculum/release acceptance and G01-G05 remain OPEN.
+
+### KBC history/source read boundary - 2026-11-25 - PASS (scoped)
+
+- Old -> new: bulk_attendance_kbc_history.py 702 -> 195 lines; remaining six
+  functions are the unchanged correction/write endpoints and helpers. Read HTTP
+  adapters now live in attendance/api/history.py (108 lines), orchestration in
+  application/history_queries.py (98), value rules in domain/kbc_history.py (24),
+  exact SQL/live/recorded readers in infrastructure/kbc_reads.py (318).
+- Removed bulk_attendance_kbc_source.py (75 lines) after all import updates;
+  infrastructure/kbc_source.py (99) now owns source choice, DSN precedence and
+  the existing shared transaction adapter. Directory 113 -> 101 lines, importing
+  its existing DSN function from that owner. Net 594 lines leave root modules;
+  no empty folders, duplicated source selector or compatibility source file.
+- Preserved: all 27 relocated/retained function bodies (apart from necessary
+  absolute imports), SQL constants, routes and directory SELECT. Live-over-KBC
+  merge, last-four date ranking, guest exclusion, unmarked rows, optional email
+  compatibility, monthly date semantics, error boundaries, warnings and private
+  cache headers retain their existing behavior. No writer body/schema changed.
+- Moved three KBC/directory test suites into attendance/tests and retargeted
+  patch sites to actual owners. Added eight old/new HTTP/orchestration parity
+  tests (including existing API role gate) and four PostgreSQL read tests.
+- Actual checks: original standalone KBC suite 32/32 PASS before and after;
+  isolated Attendance/directory/preferences baseline 139/139 PASS; final suite
+  147/147 PASS (2.926s). Shared PostgreSQL/ORM/HTTP 185 + KBC 4 = 189/189 PASS
+  (13.752s); zero failures/errors/skips in final runs. Initial new parity-spy
+  expectation incorrectly required source orchestration for an empty page;
+  corrected it to assert the original no-read shortcut, then reran all 147.
+- PostgreSQL tests use two ordinary local synthetic tables, explicitly zero
+  foreign tables, and a guarded direct transport to the disposable database.
+  Actual SQL/results match the frozen original; linked read-only/10s timeout
+  controls verified. No claim about live FDW connectivity or production performance.
+- Static checks: syntax and git diff --check PASS; 93 prior frozen fixtures
+  unchanged. Eager import cycles 0 -> 0; including local imports 9 -> 9, no new
+  groups. Application/Domain closure has no infrastructure/framework imports.
+  Scoped LF cleanup preserves identical ASTs; unrelated source work preserved.
+- Evidence: D:/Temp/HP/lms-kbc-read-boundary-20261125/ (preimages.zip,
+  initial-status.txt, extraction.json, final-scope.json, task.diff, runtime.log);
+  baseline/ and shared/ contain selected-test logs and isolation evidence.
+  Commands: python -I -B <evidence>/run_runtime.py; same under baseline/ and
+  shared/; previous guarded run_standalone.py with the old/new KBC test paths;
+  check_scope.py; git diff --check. All containers removed; no host mounts,
+  external network, Neon/provider calls, Teams suite, commits, PRs or deployment.
+- Next: remaining attendance directory and correction/live-register ownership,
+  preserving writer transactions and identities, then QR/link responsibilities.
+  KBC direct/email compatibility remains active behavior, not dead code removed
+  by this batch. Full Curriculum/release acceptance and G01-G05 remain OPEN.
+
+
+### Accelerated completion ? 2026-11-28
+
+| Phase | Status | Actual result | Remaining limit |
+|---|---|---|---|
+| 3D.2 | PASS within approved scope | StudyWeeks24/24: canonical Include preserves identities/content/history; private closure400 is atomic | Original private-success case DEFERRED; migration NOT RUN |
+| 3D.3 | PASS within reviewed move scope | Fresh normalized settings/definitions/decisions in review fingerprints; time/eligibility after Graph preflight and durable save; concurrent ledger evidence retained | Existing recurrence-extension aging semantics require separate decision; no live Graph verification |
+| 3D.4 | PASS within reviewed integration scope | CalendarUnavailable503 preserves endpoint envelopes and durable attempts; original integration/cache30/30 plus query-count guards pass | Saved dates unchanged; private persistence and unidentified two SQL-adapter checks remain excluded |
+| 4 | BUSINESS DECISION REQUIRED / storage tests BLOCKED | No established source-hours workflow found;19/19 actual journal/official-hours consumer tests pass unchanged | Recover Nov24 schema capture for9storage tests; define absent workflow before implementation |
+| 5 | PASS for static Explorer | Existing local origin/dev feature restored:95tables/13groups, Admin gate,3calendar description fixes;19Explorer+50auth tests pass | No live schema/column reader; local tracking ref freshness unverified |
+| Final gate | PASS for executed scope; overall PARTIAL | Backend748unique PASS (full745 then affected149 including3new); Frontend297PASS; typecheck/build/lint pass | Architecture completion/release/G01?G05 not declared |
+
+- Old -> new: Teams reviews now detect relevant calendar-only changes and refuse stale/historical unsent moves; unavailable handling retains concurrent attempts/completions. No new weekend/closed-week move rule. Already attempted operations remain status-only, never automatically resent/reversed.
+- Query contract remains6calendar queries for1/10/100Modules, with1snapshot query. Fresh Teams mutation guards add safety reads; no live performance claim.
+- Historical24StudyWeeks methods and69snapshots remain intact. Existing450-module SCC remains technical debt; no new/expanded component,3new deferred edges within it.
+- Detailed per-phase file ownership/preimages: accelerated_calendar_inventory.json and accelerated_explorer_inventory.json. Final counts, commands, limitations and deferred items: accelerated_completion_verification_summary.json. Static fingerprints: accelerated_completion_source_report.json.
+- Actual commands: python -B -I backend/phase1f_tests/image/run_calendar_3d2.py; affected Teams rerun with exact five --group selections recorded in summary; run_calendar_3d2_frontend.py; check_accelerated_completion.py; git diff --check.
+- Preserved current Architecture checkout, HEAD/index, unrelated dirty work and.env fingerprints. Only disposable synthetic PostgreSQL; networknone/nohostmounts/noports/no realcredentials. Created containers removed; final verification Docker network metadata unchanged. Two initial attempts observed changed bridge IDs (cause unestablished); none/host IDs and network-none guards stayed valid. No network-changing command issued. No Neon/providers/migrations/Git mutations.
+- Residual fixture warnings (not certified): optional cache-warm enrolment.Created_users, Teams integrity audit storage, mocked dial-in enrichment. Existing frontend act/build dependency warnings remain; lint/typecheck/build exit0.
+- Next approval decisions: Source Planned Hours workflow and recovery of newer schema metadata; recurrence-extension aging policy if desired. Review actual diff/CI/staging separately before any commit or deployment; none executed.
+
+
+### Final Batch 4 closure review - 2026-11-28
+
+- Classification: source-planned-hours storage, nine historical storage tests and static Explorer documentation exist; no application reader/writer/API workflow was found in the current checkout or relevant local Git history. This does not prove no historical/external writer.
+- No production or test source changes. Proposed acceptance exclusion: unimplemented source-default/bulk application is outside this release, preserving all tables/data. Owner acceptance is still required; feature NOT IMPLEMENTED, not PASS.
+- Exact Nov24 schema capture not recovered from local project/ignored files, Desktop, Temp, attachments, project archives or 70,603 reachable Git objects. Oct18 metadata checksums match after restoring original CRLF in memory; it lacks several constraints expected by the nine tests. Tests remain BLOCKED, not skipped or passed. One precise metadata-only owner request is prepared, not executed; no schema change request justified.
+- Focused existing-consumer tests: journal 8/8 and official-hours protection 11/11 PASS in network-none Docker; database-free selection, no PostgreSQL initialization. All task containers removed. Bridge network ID changed for an undetermined reason; none/host and isolation guards remained valid, no network-changing command issued.
+- Reuse evidence: 7,259 prior final input fingerprints matched before this documentation update; 69 snapshots and all 24 original StudyWeeks bodies unchanged. StudyWeeks = 22 historical + 2 new PASS; original private-success DEFERRED and migration NOT RUN. 19 re-executed tests add no unique cases: total remains 748 backend + 297 frontend = 1,045.
+- Three deferred Teams-to-delivery-calendar edges reviewed as necessary shared read-boundary use; no source change, new SCC or expansion. Existing 450-module component remains debt.
+- Gates: G01/G03/G04 PARTIAL overall; G02 and G06 BLOCKED/unverified; G05 satisfied only for approved code-only work. Release requires named reviewers, scope disposition, exact-candidate CI, separately authorized staging and full-artifact rollback/deployment approval.
+- Evidence: batch4_closure_report.json (classification, rules, decisions, request, exact nine blocked tests, gates); batch4_closure_verification.json (executed StudyWeeks IDs, fingerprints and preservation); batch4_closure_focused_manifest.json (19 actual test results); batch4_closure_baseline.json (task-start protection).
+
+
+### Final scope acceptance and release preparation - 2026-11-28
+
+- Owner accepted deferral of the absent Source Planned Hours defaults/bulk workflow. Four tables, data, existing consumers and storage tests remain; nine storage tests stay BLOCKED and excluded, never PASS. No metadata connection is needed/authorized for this closure. This supersedes the previous pending business-scope decision only.
+- Current complete pending inventory: 288 paths (128 modified tracked, 19 deleted tracked, 141 untracked). Exact A-H classifications, exclusions and proposed atomic commit groups are in release_preparation_inventory.json. No staging/index/commit/PR/push/merge/deployment action occurred.
+- Implementation closure is NOT declared: R-CAL-01 confirms combined Module decisions validate stored cohort/date scope while preview/save use draft scope. R-CAL-02 records country-reference failure classification as400, requiring deliberate module/sync response-contract disposition. R-UI-01 is a minor sticky Retry error. No application correction performed; findings are documented before any proposed correction.
+- Prior regression evidence reused: 748 backend +297 frontend =1045 unique PASS, zero FAIL/ERROR in final executed selection; StudyWeeks24 PASS, original private-success DEFERRED, migration NOT RUN. 7,259 prior fingerprints checked: only the intended tracker documentation changed. All69 snapshots and runtime graph evidence remain valid:9 SCCs, largest450, no new/expanded SCC. This turn ran no tests;205 pending Python files compiled in memory, no syntax/conflict/debug-breakpoint findings; git diff --check PASS.
+- Attendance deletion preservation:9 production modules and10 tests have actual owners; six retained KBC writer bodies are AST-identical. Historical147/189 PASS logs and21 reconstructed changed paths plus29 preimage files verified. These dated/overlapping runs are not added to1045 and do not certify later full-tree behavior.
+- Existing unchanged CI blocks release: legacy calendar gate can run migrations and requires removed JSONB fields; frontend tests cannot block deployment; PostgreSQL acceptance selection is absent; partial frontend-upload rollback can fail to restore. aws-staging is not isolation proof; worker/schedule/provider effects require owner verification. No workflow was changed or executed.
+- Gates: G01/G03/G04 PARTIAL, G02/G06 BLOCKED, G05 PASS only for authorized scope. Implementation completion NOT CLOSED pending findings; local executed regression PASS; V1 acceptance PARTIAL; commit/CI/staging/production NOT READY. Named reviewers, exact-candidate checks, approved staging and complete artifact rollback remain required.
+- Evidence: release_preparation_report.json (findings, seven verdicts, six gates,15 staging checks, full application rollback), release_preparation_inventory.json (exact paths/groups/reasons), release_preparation_static_review.json (static/fingerprint checks), release_preparation_baseline.json (local preservation evidence, excluded from commit).
+- Stop here. Next: separately approve bounded calendar corrections/contract disposition and CI/rollback corrections, run affected verification, review exact inventory, then obtain explicit Git/staging/deployment approval. No Source Planned Hours feature, database change, provider call or additional batch was started.

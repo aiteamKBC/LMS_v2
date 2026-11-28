@@ -32,13 +32,38 @@ def policy_branch(node):
                 (isinstance(n.test, ast.BoolOp) or isinstance(n.test, ast.Call)))
 
 
+MODULE_CACHE_BRANCH = "if module_id:\n    import json\n    fields = ('cohort_id', 'start_date', 'end_date', 'startDate', 'endDate',\n              'calendarPolicy', 'calendar_policy', 'calendar_country_code',\n              'observe_public_holidays', 'weekend_days_mode', 'weekend_days',\n              'holidayCalendar', 'holidayDecisions', 'holidayDecisionScope',\n              'resetHolidayDecisions', 'previewContext', 'calendarGeneration')\n    key = ('module', module_id, json.dumps({key: schedule[key] for key in fields if key in schedule}, sort_keys=True, default=str))\n    if cache is None:\n        return module_cohort_selected_holidays(schedule)\n    if key not in cache:\n        cache[key] = module_cohort_selected_holidays(schedule)\n    return cache[key]\n"
+
+
 class InheritedCalendarContracts(unittest.TestCase):
     def test_original_bodies_except_the_two_explicit_lazy_read_adapters(self):
         for name, entry in SNAPSHOT.items():
             old = ast.parse(entry['source']).body[0]
             new = function(ROOT / 'application/inherited_calendar.py', name)
+            if name == 'module_schedule_holidays':
+                # Explicit Batch 3B delta, not a replacement frozen snapshot.
+                before = ast.unparse(old).replace('isinstance(explicit, list) and explicit', 'isinstance(explicit, list)')
+                before = before.replace('    if not cohort_id:', "    module_id = clean_str((schedule or {}).get('module_catalogue_id'))\n    if not cohort_id and not module_id:")
+                branch = ast.parse(MODULE_CACHE_BRANCH).body[0]
+                pos = next(i for i, n in enumerate(new.body) if isinstance(n, ast.If) and ast.unparse(n.test) == 'module_id')
+                self.assertEqual(ast.dump(new.body[pos]), ast.dump(branch))
+                new.body.pop(pos)
+                old = ast.parse(before).body[0]
+                # The docstring describes the now Module-aware cache.
+                new.body[0] = deepcopy(old.body[0])
+            if name == 'scheduling_holidays_from':
+                branch = next(n for n in old.body if isinstance(n, ast.If) and ast.unparse(n.test) == 'excluded_set')
+                # Assert the exact approved guard; compare the remaining source
+                # unchanged, including the date bound and exclusion expression.
+                branch.body[:0] = ast.parse(
+                    "eligible_ids = {clean_str(item.get('id')) for item in serialized}\n"
+                    "for identifier in excluded_set & eligible_ids:\n"
+                    "    resolve_holiday_identity(identifier, holiday_rows)"
+                ).body
             if name in ('cohort_selected_holidays_by_id', 'cohort_selected_holidays_by_cohort'):
                 before, after = policy_branch(old), policy_branch(new)
+                # Approved 3A normalized rows also require policy resolution.
+                before.test = ast.BoolOp(op=ast.Or(), values=[*(before.test.values if isinstance(before.test, ast.BoolOp) else [before.test]), ast.parse("'calendar_country_code' in cohort", mode='eval').body])
                 self.assertEqual(ast.dump(before.test), ast.dump(after.test))
                 expected = ('calendar_rows, calendar_error = read_overview_calendar(cohort, holiday_rows)\n'
                             'if calendar_error is not None:\n    cohort["calendarError"] = calendar_error'
@@ -75,8 +100,10 @@ class InheritedCalendarContracts(unittest.TestCase):
             self.assertEqual({k.arg: ast.unparse(k.value) for k in call.keywords}, entry['bindings'])
 
     def test_owner_has_no_framework_legacy_or_provider_imports(self):
-        self.assertFalse(any(isinstance(n, (ast.Import, ast.ImportFrom))
-                             for n in ast.walk(tree(ROOT / 'application/inherited_calendar.py'))))
+        self.assertEqual([ast.unparse(n) for n in ast.walk(tree(ROOT / 'application/inherited_calendar.py'))
+                          if isinstance(n, (ast.Import, ast.ImportFrom))], [
+            'from curriculum_api.catalogue.domain.holiday_identity import resolve_holiday_identity', 'import json'
+        ])
         sys.path.insert(0, str(ROOT.parent.parent))
         importlib.import_module('curriculum_api.catalogue.application.inherited_calendar')
         for forbidden in ('django', 'requests', 'curriculum_api.views', 'curriculum_api.country_calendars'):

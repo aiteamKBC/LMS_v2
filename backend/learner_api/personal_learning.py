@@ -25,6 +25,8 @@ from .working_rules import DeclaredCompletionError, validation_response_payload
 
 
 def endpoint(view):
+    from curriculum_api.delivery_calendar import CalendarUnavailable
+
     @csrf_exempt
     @functools.wraps(view)
     def wrapped(request, *args, **kwargs):
@@ -48,6 +50,8 @@ def endpoint(view):
             response = JsonResponse({'error': str(exc)}, status=404)
         except DeclaredCompletionError as exc:
             response = JsonResponse(validation_response_payload(exc), status=409)
+        except CalendarUnavailable as exc:
+            response = JsonResponse({'error': str(exc)}, status=503)
         except (ValueError, TypeError) as exc:
             response = JsonResponse({'error': str(exc)}, status=400)
         except DatabaseError:

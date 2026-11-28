@@ -12,9 +12,8 @@ from curriculum_api.catalogue.infrastructure.course_storage_reads import read_sq
 
 def learning_schedule(context):
     from .training_plan_dashboard import plan_module, rows
-    from curriculum_api.catalogue.infrastructure.cohort_calendar_composition import cohort_selected_holidays_by_cohort
-    from curriculum_api.catalogue.infrastructure.session_plan_composition import module_session_plan_for_count
-    from curriculum_api.catalogue.domain.delivery_values import module_stored_session_count
+    from curriculum_api.delivery_calendar import module_session_plan_for_count, module_stored_session_count
+    from .weekly_calendar import prepare_weekly_calendars
     mid = context['module_id']
     with connections['enrolment'].cursor() as cursor:
         cursor.execute(read_sql('''SELECT m.*, m.module_catalogue_id AS id,
@@ -32,8 +31,8 @@ def learning_schedule(context):
         weeks = cursor.fetchall()
     result = plan_module(row)
     result['learning_outcomes'] = list(dict.fromkeys(value for week in weeks for value in (week[0] if isinstance(week[0], list) else []) if isinstance(value, str) and value.strip()))
-    holidays = cohort_selected_holidays_by_cohort([row.get('cohort_id')])
-    plan = module_session_plan_for_count(row, module_stored_session_count(row, len(weeks)), holidays=holidays.get(str(row.get('cohort_id') or ''), []))
+    row = prepare_weekly_calendars([row])[0]
+    plan = module_session_plan_for_count(row, module_stored_session_count(row, len(weeks)))
     result.update(curriculumSlots=plan.get('slots') or [], effectiveEndDate=plan.get('finalEndDate') or '', originalEndDate=plan.get('originalEndDate') or '')
     return {'modules': [result], 'moduleLinks': {f'current:{mid}': {'id': mid, 'title': row['title']}}, 'generatedAt': timezone.now().isoformat()}
 

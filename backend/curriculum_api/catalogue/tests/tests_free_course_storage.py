@@ -1,4 +1,9 @@
-"""Storage links, imports and price ownership on the isolated PostgreSQL runner."""
+"""Historical bridge/import fixtures and migration preservation, not runtime support.
+
+Current catalogue/archival behavior is checked on canonical storage in
+free_course_reads_postgresql and tests_free_course_soft_delete_postgres.
+Never run current catalogue readers against this pre-cutover 0080 fixture.
+"""
 from copy import deepcopy
 from decimal import Decimal
 from unittest.mock import patch
@@ -23,11 +28,14 @@ from curriculum_api.legacy_free_course_adoption import adopted_courses
 from curriculum_api.legacy_free_course_migration import adopted_id
 from curriculum_api.tests import CurriculumPersistenceHarness, CurriculumPersistenceTransactionHarness
 from curriculum_api.catalogue.tests import tests_standalone_courses as standalone
+from .free_course_fixture_support import prepare_bridge_fixture
 
 
 class FreeCourseStorageTests(CurriculumPersistenceHarness):
     def setUp(self):
         super().setUp()
+        self.enterContext(override_settings(FREE_COURSE_AUTHORING_WRITE_MODE='legacy'))
+        prepare_bridge_fixture()
         # These tests exercise the historical 0080 bridge/import stage that
         # precedes native cutover. The base harness only creates base tables.
         from curriculum_api.catalogue.infrastructure.free_course_storage_schema import provision
@@ -44,13 +52,12 @@ class FreeCourseStorageTests(CurriculumPersistenceHarness):
     def root(self):
         return v.free_programme_fetch_all(v.FREE_COURSES_TABLE, 'module_catalogue_id = %s', ['MOD-FREE'])[0]
 
-    def test_new_course_is_linked_and_edits_update_all_three_tables(self):
+    def test_historical_bridge_links_and_edits_update_all_three_tables(self):
         self.save()
         root = self.root()
         self.assertEqual(root['price'], Decimal('49.95'))
         self.assertEqual((root['week_count'], root['component_count']), (1, 2))
         self.assertEqual(adopted_courses()[root['id']], 'MOD-FREE')
-        self.assertEqual(v.get_free_programme_modules_payload('FREE-COURSES'), [])
         v.update_authoring_rows(v.AUTHORING_WEEKS_TABLE, 'id = %s', ['WEEK-FREE'], {'title': 'Edited week'})
         v.update_authoring_rows(v.AUTHORING_COMPONENTS_TABLE, 'id = %s', ['COMP-FREE-A'], {'title': 'Edited reading'})
         week = v.free_programme_fetch_all(v.FREE_PROGRAMME_MODULES_TABLE, 'authoring_week_id = %s', ['WEEK-FREE'])[0]
@@ -143,17 +150,45 @@ class FreeCourseStorageTests(CurriculumPersistenceHarness):
         with self.assertRaises(ValueError):
             import_plan(export)
 
-    def test_import_keeps_inactive_weeks_archived_without_hours(self):
+    def test_migration_preserves_historical_archive_identity_and_hours(self):
+        from curriculum_api.catalogue.infrastructure.free_course_storage_schema import provision
         export = self.export()
-        export['weeks'][0]['status'] = 'inactive'
         export['components'][0]['expected_otjh'] = 3
         import_content(export)
-        module_id = adopted_id('MOD', 'FC-IMPORT', 'FC-IMPORT')
-        self.assertEqual(v.get_authoring_structure_payload(module_id)['weekStructure'], [])
-        self.assertEqual(float(v.authoring_module_exists(module_id)['total_otjh']), 0)
+        week_id = adopted_id('WEEK', 'FC-IMPORT', 'SOURCE-LINK')
+        component_id = adopted_id('COMP', 'FC-IMPORT', 'SOURCE-COMP')
+        archived_at = timezone.now()
+        # Arrange the actual historical contract: deleted_at was authoritative
+        # before status-based module archival. Do not run today's archive writer
+        # against the old bridge and mislabel that as supported runtime behavior.
+        with connection.cursor() as cursor:
+            for table in ('weeks', 'components'):
+                cursor.execute(f'ALTER TABLE curriculum.{table} DISABLE TRIGGER free_course_storage_sync')
+            cursor.execute('UPDATE curriculum.weeks SET deleted_at=%s WHERE id=%s', [archived_at, week_id])
+            cursor.execute('UPDATE curriculum.components SET deleted_at=%s WHERE id=%s', [archived_at, component_id])
+            cursor.execute('SELECT id, week_id, expected_otjh, deleted_at FROM curriculum.components WHERE id=%s',
+                           [component_id])
+            original = cursor.fetchone()
+        provision(connection)
         component = v.free_programme_fetch_all(v.FREE_PROGRAMME_COMPONENTS_TABLE, 'id = %s', ['SOURCE-COMP'])[0]
         self.assertIsNotNone(component['deleted_at'])
         self.assertEqual(float(component['expected_otjh']), 3)
+        self.assertEqual(component['authoring_component_id'], component_id)
+        week = v.free_programme_fetch_all(v.FREE_PROGRAMME_MODULES_TABLE, 'id = %s', ['SOURCE-LINK'])[0]
+        self.assertIsNotNone(week['deleted_at'])
+        self.assertEqual(week['authoring_week_id'], week_id)
+        self.assertEqual(float(week['total_otjh']), 0)
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT id, week_id, expected_otjh, deleted_at FROM curriculum.components WHERE id=%s',
+                           [component_id])
+            self.assertEqual(cursor.fetchone(), original)
+            # Historical bridge timestamps are without time zone; compare using
+            # PostgreSQL's actual projection type, while the source stays exact.
+            cursor.execute('SELECT f.deleted_at = c.deleted_at::timestamp '
+                           'FROM curriculum.free_programme_components f '
+                           'JOIN curriculum.components c ON c.id=f.authoring_component_id '
+                           'WHERE f.id=%s', ['SOURCE-COMP'])
+            self.assertEqual(cursor.fetchone(), (True,))
 
     def test_import_refuses_existing_component_identity_in_another_course(self):
         import_content(self.export())
@@ -189,8 +224,12 @@ class FreeCourseStorageTests(CurriculumPersistenceHarness):
         with connection.cursor() as cursor:
             for table in ('modules', 'weeks', 'components'):
                 cursor.execute(f'ALTER TABLE curriculum.{table} DISABLE TRIGGER free_course_storage_sync')
-        payload.update(isForSale=True, price='17.25')
         v.save_module_authoring_structure(payload['catalogueId'], payload, repair_links=False)
+        # Arrange the historical pre-0080 state directly: current pricing
+        # correctly refuses sale metadata without a linked catalogue record.
+        with connection.cursor() as cursor:
+            cursor.execute('UPDATE curriculum.modules SET is_for_sale=true, price=17.25, currency=%s '
+                           'WHERE module_catalogue_id=%s', ['GBP', payload['catalogueId']])
         before = v.module_structure_source_rows(payload['catalogueId'])
         provision(connection)
         self.assertEqual(v.module_structure_source_rows(payload['catalogueId']), before)
@@ -210,9 +249,12 @@ class FreeCourseStorageTests(CurriculumPersistenceHarness):
                    if key not in {'curriculum_api', 'learner_api'}}
         with override_settings(MIGRATION_MODULES=modules):
             loader = MigrationLoader(None)
-        self.assertEqual(loader.graph.leaf_nodes('curriculum_api'),
-                         [('curriculum_api', '0082_independent_free_course_storage')])
-        plan = loader.graph.forwards_plan(('curriculum_api', '0082_independent_free_course_storage'))
+            historical = MigrationLoader(None, replace_migrations=False)
+        leaves = loader.graph.leaf_nodes('curriculum_api')
+        self.assertEqual(len(leaves), 1, leaves)
+        # Current replacement baselines collapse historical nodes in the active
+        # graph. Keep checking the original files and their dependency order.
+        plan = historical.graph.forwards_plan(('curriculum_api', '0082_independent_free_course_storage'))
         self.assertLess(plan.index(('learner_api', '0026_free_course_relations')),
                         plan.index(('curriculum_api', '0082_independent_free_course_storage')))
 
@@ -229,11 +271,18 @@ class FreeCourseStorageTests(CurriculumPersistenceHarness):
 
 
 class FreeCourseImportCommandTests(CurriculumPersistenceTransactionHarness):
-    databases = {'default', 'enrolment'}
+    # The real command intentionally opens READ ONLY transactions on every alias.
+    # The isolated runner verifies all six point only to its disposable database.
+    databases = '__all__'
 
     def setUp(self):
         super().setUp()
+        self.enterContext(override_settings(FREE_COURSE_AUTHORING_WRITE_MODE='legacy'))
+        prepare_bridge_fixture()
         v.ensure_free_programme_tables()
+        from curriculum_api.catalogue.infrastructure.free_course_storage_schema import provision
+        provision(connection)
+        v._TABLE_COLUMNS_CACHE.clear()
         # The shared transaction fixture temporarily limits available apps
         # while flushing. Do not reuse the command registry cached by that flush.
         get_commands.cache_clear()
