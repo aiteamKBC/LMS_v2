@@ -86,18 +86,45 @@ it.each(['commercial', 'apprenticeship'] as const)('submits %s assignment hours 
   expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
 });
 
-it.each(['commercial', 'apprenticeship'] as const)('lets %s continue after saving an answer file without learning statements', async kind => {
+it.each(['commercial', 'apprenticeship'] as const)('fills the %s answer and statements after an answer file upload', async kind => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+    answerText: 'Readable content from the uploaded assignment.',
+    whatYouLearned: 'Draft knowledge', understood: 'Draft understanding', gainedSkills: 'Draft skills',
+  }) }));
   vi.mocked(checkMonthlyAssignment).mockResolvedValue(['answer', 'learning', 'evidence', 'ksbs', 'planned', 'declarations', 'hours', 'reflection', 'benefit', 'impact', 'action', 'meeting', 'presentation']
     .map(key => ({ key, label: `Complete ${key}`, passed: key !== 'learning' })));
   render(<AssignmentSubmissionWizard {...props} kind={kind} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Upload answer file' }));
   expect(screen.getByText('Selected answer: Work.pdf')).toBeVisible();
+  await waitFor(() => expect(screen.getByRole('textbox', { name: /Your answer/ })).toHaveValue('Readable content from the uploaded assignment.'));
+  expect(screen.getByRole('textbox', { name: /I learned/ })).toHaveValue('Draft knowledge');
+  expect(screen.getByRole('textbox', { name: /I understood/ })).toHaveValue('Draft understanding');
+  expect(screen.getByRole('textbox', { name: /I gained skills/ })).toHaveValue('Draft skills');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Next' }));
   await screen.findByText('Step 2 of 8 — Evidence & cross-referencing');
   expect(saveLearningReflectionSubmission).toHaveBeenCalledWith(expect.objectContaining({
-    assignmentAnswer: '', monthlyAssignment: expect.objectContaining({ answerFile: { id: 'answer-1', name: 'Work.pdf' } }),
+    assignmentAnswer: 'Readable content from the uploaded assignment.', monthlyAssignment: expect.objectContaining({ answerFile: { id: 'answer-1', name: 'Work.pdf' } }),
   }));
+});
+
+it('allows the next tab while file text and statements are still being prepared', async () => {
+  let finish!: (value: unknown) => void;
+  const fetch = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+  vi.stubGlobal('fetch', fetch);
+  render(<AssignmentSubmissionWizard {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Upload answer file' }));
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith('/learner_api/reflection/learning-statements/', expect.any(Object)));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  await screen.findByText('Step 2 of 8 — Evidence & cross-referencing');
+  await act(async () => {
+    finish({ ok: true, json: async () => ({ answerText: 'Extracted while on Evidence',
+      whatYouLearned: 'Knowledge from file', understood: 'Understanding from file', gainedSkills: 'Skills from file' }) });
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(screen.getByRole('textbox', { name: /Your answer/ })).toHaveValue('Extracted while on Evidence');
+  expect(screen.getByRole('textbox', { name: /I learned/ })).toHaveValue('Knowledge from file');
 });
 
 it('submits saved manual assignment time without a detailed time table or confirmation', async () => {

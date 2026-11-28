@@ -6,6 +6,8 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
+from .assignment_answer_text import AnswerTextError, read_assignment_answer_file
+
 
 logger = logging.getLogger(__name__)
 
@@ -22,19 +24,34 @@ def _generate_learning_statements(request):
         payload = json.loads(request.body or b'{}')
         if not isinstance(payload, dict):
             raise ValueError()
+    except (ValueError, UnicodeDecodeError):
+        return _error('Invalid request.', 400, 'invalid_json')
+    answer_file_id = payload.get('answerFileId')
+    if answer_file_id is not None:
+        try:
+            answer = read_assignment_answer_file(
+                payload.get('learnerKind'), payload.get('learnerId'),
+                payload.get('activityId'), answer_file_id,
+            )
+        except AnswerTextError as exc:
+            return _error(str(exc), exc.status, 'answer_file_unreadable')
+        except Exception:
+            logger.exception('Could not read assignment answer file for learning statements')
+            return _error('Could not read the answer file. You can write the statements yourself or retry.', 502, 'answer_file_unavailable')
+        if len(answer.split()) < 120:
+            return _error('The uploaded answer needs at least 120 readable words to generate learning statements.', 400, 'invalid_answer', answer)
+    else:
         answer = str(payload.get('text') or '').strip()
         if len(answer.split()) < 120:
             return _error('Write at least 120 words before generating learning statements.', 400, 'invalid_answer')
-    except (ValueError, UnicodeDecodeError):
-        return _error('Invalid request.', 400, 'invalid_json')
     if not settings.OPENAI_API_KEY:
-        return _error('AI generation is not configured.', 503, 'openai_not_configured')
+        return _error('AI generation is not configured.', 503, 'openai_not_configured', answer if answer_file_id is not None else None)
     try:
         client = _openai_client()
         if client is None:
-            return _error('AI generation is unavailable.', 503, 'openai_package_missing')
+            return _error('AI generation is unavailable.', 503, 'openai_package_missing', answer if answer_file_id is not None else None)
         if _moderation_flagged(client, answer):
-            return _error('Please review your answer before generating learning statements.', 422, 'inappropriate_content')
+            return _error('Please review your answer before generating learning statements.', 422, 'inappropriate_content', answer if answer_file_id is not None else None)
         fields = ('whatYouLearned', 'understood', 'gainedSkills')
         schema = {'type': 'object', 'additionalProperties': False,
                   'properties': {key: {'type': 'string'} for key in fields}, 'required': list(fields)}
@@ -55,11 +72,11 @@ def _generate_learning_statements(request):
             raise ValueError('Invalid model output')
         result = {k: result[k].strip() for k in fields}
         if _moderation_flagged(client, '\n'.join(result.values())):
-            return _error('Generated statements could not be used. Please write them yourself.', 422, 'inappropriate_content')
-        return JsonResponse(result)
+            return _error('Generated statements could not be used. Please write them yourself.', 422, 'inappropriate_content', answer if answer_file_id is not None else None)
+        return JsonResponse({**result, **({'answerText': answer} if answer_file_id is not None else {})})
     except Exception:
         logger.exception('Learning statement generation failed')
-        return _error('Could not generate learning statements. You can write them yourself or retry.', 502, 'generation_failed')
+        return _error('Could not generate learning statements. You can write them yourself or retry.', 502, 'generation_failed', answer if answer_file_id is not None else None)
 
 MAX_AUDIO_BYTES = 15 * 1024 * 1024
 ALLOWED_CONTENT_TYPES = {
@@ -95,8 +112,8 @@ PROOFREAD_SCHEMA = {
 }
 
 
-def _error(message, status, code):
-    return JsonResponse({"error": message, "code": code}, status=status)
+def _error(message, status, code, answer_text=None):
+    return JsonResponse({"error": message, "code": code, **({"answerText": answer_text} if answer_text is not None else {})}, status=status)
 
 
 def _moderation_flagged(client, text):

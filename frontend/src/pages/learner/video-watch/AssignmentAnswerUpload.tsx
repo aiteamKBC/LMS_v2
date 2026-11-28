@@ -20,6 +20,7 @@ export function AssignmentAnswerUpload({ kind, learnerId, componentId, details, 
   const [uploading, setUploading] = useState(false);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState('');
+  const [pendingName, setPendingName] = useState('');
 
   const upload = async (file: File) => {
     setError('');
@@ -27,6 +28,7 @@ export function AssignmentAnswerUpload({ kind, learnerId, componentId, details, 
       setError('Choose a PDF or Word file between 1 byte and 50 MB.');
       return;
     }
+    setPendingName(file.name);
     setUploading(true);
     try {
       const saved = await uploadEvidence(kind, learnerId, file, componentId, details);
@@ -45,6 +47,7 @@ export function AssignmentAnswerUpload({ kind, learnerId, componentId, details, 
       setError(reason instanceof Error ? reason.message : 'Could not upload the answer file.');
     } finally {
       setUploading(false);
+      setPendingName('');
     }
   };
 
@@ -68,10 +71,14 @@ export function AssignmentAnswerUpload({ kind, learnerId, componentId, details, 
 
   return <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5" aria-label="Upload assignment answer">
     <label htmlFor={inputId} className="block text-sm font-semibold text-slate-900">Or upload your assignment answer</label>
-    <p className="mt-1 text-xs leading-5 text-slate-600">PDF or Word, up to 50 MB. A completed upload lets you continue to Evidence. You can write your learning statements before final submission.</p>
-    <input id={inputId} type="file" accept={ACCEPT} disabled={disabled || uploading}
-      className="mt-3 block w-full rounded-lg border border-slate-200 bg-white p-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-2 file:font-semibold file:text-primary-700 disabled:opacity-50"
-      onChange={event => { const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = ''; }} />
+    <p className="mt-1 text-xs leading-5 text-slate-600">PDF or Word, up to 50 MB. After upload, readable text fills your answer and drafts learning statements. You can continue to Evidence while they generate.</p>
+    <div className="mt-3 flex w-full items-center gap-3 rounded-lg border border-slate-200 bg-white p-2 text-sm">
+      <input id={inputId} type="file" accept={ACCEPT} disabled={disabled || uploading}
+        className="peer sr-only"
+        onChange={event => { const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = ''; }} />
+      <label htmlFor={inputId} className="cursor-pointer rounded-md bg-primary-50 px-3 py-2 font-semibold text-primary-700 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary-700">Choose file</label>
+      <span className="min-w-0 truncate text-slate-700" aria-live="polite">{uploading ? pendingName : selected?.name || 'No file selected'}</span>
+    </div>
     {uploading && <p role="status" className="mt-2 text-sm text-slate-600">Uploading and scanning your answer file…</p>}
     {selected && <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
       <span className="min-w-0 flex-1 truncate font-semibold text-emerald-900">Answer file: {selected.name}</span>

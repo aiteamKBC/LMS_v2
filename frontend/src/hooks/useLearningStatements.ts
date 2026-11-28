@@ -3,37 +3,45 @@ import { useEffect, useRef, useState } from 'react';
 export type LearningStatements = { whatYouLearned: string; understood: string; gainedSkills: string };
 
 export function useLearningStatements(answer: string, learnerId: string, learnerKind: string, activityId: string, enabled: boolean,
-  current: LearningStatements, apply: (result: Partial<LearningStatements>) => void) {
+  current: LearningStatements, apply: (result: Partial<LearningStatements>) => void, answerFile?: { id: string; name: string },
+  onAnswerExtracted?: (text: string, previousAnswer: string) => void) {
   const [status, setStatus] = useState('');
   const [phase, setPhase] = useState<'loading' | 'success' | 'error'>('loading');
-  const latest = useRef({ current, apply });
-  latest.current = { current, apply };
+  const latest = useRef({ current, apply, answer, onAnswerExtracted });
+  latest.current = { current, apply, answer, onAnswerExtracted };
   const requestRef = useRef<AbortController | null>(null);
   const [generating, setGenerating] = useState(false);
+  const requestAnswer = answerFile?.id ? undefined : answer;
   useEffect(() => {
     requestRef.current?.abort(); requestRef.current = null;
     setGenerating(false); setStatus('');
     return () => { requestRef.current?.abort(); requestRef.current = null; };
-  }, [answer, learnerId, learnerKind, activityId, enabled]);
-  const canGenerate = enabled && answer.trim().split(/\s+/).filter(Boolean).length >= 120 && !generating;
-  const generate = async () => {
+  }, [requestAnswer, answerFile?.id, learnerId, learnerKind, activityId, enabled]);
+  const canGenerate = enabled && (Boolean(answerFile?.id) || answer.trim().split(/\s+/).filter(Boolean).length >= 120) && !generating;
+  const generate = async (automatic = false) => {
     if (!canGenerate || requestRef.current) return;
     const snapshot = { ...latest.current.current };
+    const previousAnswer = latest.current.answer;
     const controller = new AbortController();
     requestRef.current = controller;
     setGenerating(true); setPhase('loading');
-    setStatus('Generating learning statements from your answer?');
+    setStatus(automatic ? 'Reading your uploaded file and preparing learning statements…' : 'Generating learning statements from your answer…');
     try {
       const response = await fetch('/learner_api/reflection/learning-statements/', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
-        body: JSON.stringify({ text: answer, learnerId, learnerKind, activityId }),
+        body: JSON.stringify({ ...(answerFile?.id ? { answerFileId: answerFile.id } : { text: answer }), learnerId, learnerKind, activityId }),
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Generation failed.');
       if (controller.signal.aborted) return;
+      if (answerFile?.id && (automatic || !previousAnswer.trim())
+        && typeof result.answerText === 'string' && latest.current.answer === previousAnswer) {
+        latest.current.onAnswerExtracted?.(result.answerText, previousAnswer);
+      }
+      if (!response.ok) throw new Error(result.error || 'Generation failed.');
       const update: Partial<LearningStatements> = {};
       for (const field of Object.keys(snapshot) as (keyof LearningStatements)[]) {
-        if (typeof result[field] === 'string' && result[field].trim() && latest.current.current[field] === snapshot[field]) update[field] = result[field];
+        if (typeof result[field] === 'string' && result[field].trim() && latest.current.current[field] === snapshot[field]
+          && (!automatic || !snapshot[field].trim())) update[field] = result[field];
       }
       if (Object.keys(update).length) latest.current.apply(update);
       setPhase('success');

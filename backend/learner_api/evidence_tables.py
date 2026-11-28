@@ -1,7 +1,6 @@
-"""Idempotent creation of the evidence tables on the Neon (`enrolment`) DB.
+"""Verify or create evidence tables on the Neon (`enrolment`) DB.
 
-Two tables, both created with `CREATE TABLE IF NOT EXISTS` so they are safe to
-call on every request path (mirrors curriculum_api.ensure_module_authoring_tables).
+Existing complete schemas use read-only checks. New schemas use idempotent DDL.
 The Neon schemas are authored/owned outside Django, so we manage these with raw
 SQL rather than Django migrations — consistent with the rest of learner_api.
 
@@ -26,12 +25,61 @@ from django.db import connections
 
 _READY = False
 
+_REQUIRED_COLUMNS = {
+    'evidence_files': {
+        'id', 'learner_kind', 'learner_id', 'azure_oid', 'section_ref',
+        'container', 'blob_name', 'original_filename', 'content_type',
+        'size_bytes', 'status', 'scan_result', 'uploaded_by', 'uploaded_at',
+        'reviewed_at', 'Training_plan_details', 'component_ref',
+        'progress_entry_id',
+    },
+    'Evidence': {'id', 'Azure_id', 'Evidence_name', 'Evidence_path'},
+}
+_REQUIRED_INDEXES = {
+    'idx_evidence_files_learner', 'idx_evidence_files_section',
+    'idx_evidence_files_status', 'idx_evidence_files_component_ref',
+    'idx_evidence_files_progress_entry',
+}
+
+
+def _schema_ready(cur):
+    """Existing deployments need no DDL just to accept an evidence upload.
+
+    The app's write role can insert evidence but may not own these tables, so
+    even an idempotent ALTER TABLE would make the first upload fail with 500.
+    """
+    cur.execute(
+        'select to_regclass(%s) is not null, to_regclass(%s) is not null',
+        ['"Learner"."evidence_files"', '"Learner"."Evidence"'],
+    )
+    if cur.fetchone() != (True, True):
+        return False
+    cur.execute(
+        'select table_name, column_name from information_schema.columns '
+        'where table_schema = %s and table_name in (%s, %s)',
+        ['Learner', 'evidence_files', 'Evidence'],
+    )
+    found = {table: set() for table in _REQUIRED_COLUMNS}
+    for table, column in cur.fetchall():
+        if table in found:
+            found[table].add(column)
+    if any(not required <= found[table] for table, required in _REQUIRED_COLUMNS.items()):
+        return False
+    cur.execute(
+        'select indexname from pg_indexes where schemaname = %s and tablename = %s',
+        ['Learner', 'evidence_files'],
+    )
+    return _REQUIRED_INDEXES <= {row[0] for row in cur.fetchall()}
+
 
 def ensure_evidence_tables():
     global _READY
     if _READY:
         return
     with connections["enrolment"].cursor() as cur:
+        if _schema_ready(cur):
+            _READY = True
+            return
         # Lifecycle table (own metadata + status). Kept in the curriculum schema
         # alongside the other app-owned Neon tables.
         cur.execute("create schema if not exists \"Learner\"")

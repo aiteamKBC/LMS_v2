@@ -28,6 +28,64 @@ it('does not send incomplete or locked answers', async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it('generates from a selected answer file without sending the textbox text', async () => {
+  const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ whatYouLearned: 'From the file', understood: '', gainedSkills: '' }) });
+  vi.stubGlobal('fetch', fetch);
+  const apply = vi.fn();
+  const { result } = renderHook(() => useLearningStatements('', '1', 'apprenticeship', 'A', true,
+    { whatYouLearned: '', understood: '', gainedSkills: '' }, apply, { id: 'file-1', name: 'answer.docx' }));
+  expect(result.current.canGenerate).toBe(true);
+  expect(fetch).not.toHaveBeenCalled();
+  await act(async () => { await result.current.generate(); });
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+    answerFileId: 'file-1', learnerId: '1', learnerKind: 'apprenticeship', activityId: 'A',
+  });
+  expect(apply).toHaveBeenCalledWith({ whatYouLearned: 'From the file' });
+});
+
+it('automatically fills empty statements and extracted answer without replacing written statements', async () => {
+  const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+    answerText: 'Extracted file content', whatYouLearned: 'Generated knowledge',
+    understood: 'Generated understanding', gainedSkills: 'Generated skills',
+  }) });
+  vi.stubGlobal('fetch', fetch);
+  const apply = vi.fn();
+  const onAnswerExtracted = vi.fn();
+  const { result } = renderHook(() => useLearningStatements('', '1', 'commercial', 'A', true,
+    { whatYouLearned: 'My own knowledge', understood: '', gainedSkills: '' },
+    apply, { id: 'file-1', name: 'answer.pdf' }, onAnswerExtracted));
+  await act(async () => { await result.current.generate(true); });
+  expect(onAnswerExtracted).toHaveBeenCalledWith('Extracted file content', '');
+  expect(apply).toHaveBeenCalledWith({ understood: 'Generated understanding', gainedSkills: 'Generated skills' });
+});
+
+it('keeps extracted text when statement generation fails', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, json: async () => ({
+    error: 'AI generation is not configured.', answerText: 'Extracted file content',
+  }) }));
+  const apply = vi.fn();
+  const onAnswerExtracted = vi.fn();
+  const { result } = renderHook(() => useLearningStatements('', '1', 'commercial', 'A', true,
+    { whatYouLearned: '', understood: '', gainedSkills: '' },
+    apply, { id: 'file-1', name: 'answer.pdf' }, onAnswerExtracted));
+  await act(async () => { await result.current.generate(true); });
+  expect(onAnswerExtracted).toHaveBeenCalledWith('Extracted file content', '');
+  expect(apply).not.toHaveBeenCalled();
+  expect(result.current.status).toBe('AI generation is not configured.');
+});
+
+it('fills an empty answer when regenerating from an already selected file', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+    answerText: 'Recovered scanned answer', whatYouLearned: 'Recovered knowledge',
+  }) }));
+  const onAnswerExtracted = vi.fn();
+  const { result } = renderHook(() => useLearningStatements('', '1', 'commercial', 'A', true,
+    { whatYouLearned: '', understood: '', gainedSkills: '' }, vi.fn(),
+    { id: 'file-1', name: 'answer.pdf' }, onAnswerExtracted));
+  await act(async () => { await result.current.generate(); });
+  expect(onAnswerExtracted).toHaveBeenCalledWith('Recovered scanned answer', '');
+});
+
 it('keeps written statements when generation returns empty or whitespace-only fields', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ whatYouLearned: '', understood: '  ', gainedSkills: '\n' }) }));
   const apply = vi.fn();

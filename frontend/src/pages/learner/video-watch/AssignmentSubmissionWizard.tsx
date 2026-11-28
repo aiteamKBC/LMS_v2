@@ -160,6 +160,7 @@ export function AssignmentSubmissionForm({
   }, [step, qualityTarget]);
   const [savedTopicQuestion, setSavedTopicQuestion] = useState<string | null>(null);
   const [answers, setAnswers] = useState<AssignmentAnswers>(EMPTY_ANSWERS);
+  const [autoGenerateFileId, setAutoGenerateFileId] = useState<string | null>(null);
   // The Training Plan month seeds a new assignment; a saved draft always wins.
   const [defaultMonth] = useState(() => initialMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(initialMonth) ? initialMonth : londonDate().slice(0, 7));
   const [monthly, setMonthly] = useState<MonthlyAssignment>(() => emptyMonthlyAssignment(ksbMappings.map(m => m.code), defaultMonth));
@@ -203,7 +204,7 @@ export function AssignmentSubmissionForm({
   const learningConfirmed = monthly.plannedReviewed === true && monthly.newKnowledge === true
     && monthly.newSkills === true && monthly.sharingConsent === true;
   const learningGeneration = useLearningStatements(
-    answers.assignmentAnswer, learnerId, kind, componentId, !readOnly && !loading && step === 0,
+    answers.assignmentAnswer, learnerId, kind, componentId, !readOnly && !loading,
     { whatYouLearned: answers.whatYouLearned, understood: monthly.understood, gainedSkills: monthly.gainedSkills },
     result => {
       if (!Object.keys(result).length || submittingRef.current) return;
@@ -215,7 +216,19 @@ export function AssignmentSubmissionForm({
         presentationReviewed: false, presentationToken: '',
       }));
     },
+    personalStudy ? undefined : monthly.answerFile,
+    (text, previousAnswer) => {
+      if (submittingRef.current) return;
+      setAnswers(current => current.assignmentAnswer === previousAnswer ? { ...current, assignmentAnswer: text } : current);
+      setChecks([]);
+      setMonthly(current => ({ ...current, presentationReviewed: false, presentationToken: '' }));
+    },
   );
+  useEffect(() => {
+    if (!autoGenerateFileId || monthly.answerFile?.id !== autoGenerateFileId || !learningGeneration.canGenerate) return;
+    setAutoGenerateFileId(null);
+    void learningGeneration.generate(true);
+  }, [autoGenerateFileId, monthly.answerFile?.id, learningGeneration]);
   lockedRef.current = locked;
   const evidenceNames = [...new Set([...monthly.evidence.filter(item => !item.url).map(item => item.name), ...(monthly.answerFile ? [monthly.answerFile.name] : []), ...(monthly.uploadedPresentation ? [monthly.uploadedPresentation.name] : [])])];
   const cleanQuestionHtml = useMemo(
@@ -607,9 +620,12 @@ export function AssignmentSubmissionForm({
               <MonthlyAnswerField qualityTarget="answer" title={title} label={personalStudy ? 'Your answer (at least 120 words; one point per line)' : 'Your answer (at least 120 words; one point per line), or upload a file below'} value={answers.assignmentAnswer} onChange={value => setAnswer('assignmentAnswer', value)} disabled={readOnly || submittingRef.current} rows={10} minimumWords={120} onePointPerLine generation={{ enabled: learningGeneration.canGenerate, busy: learningGeneration.generating, onGenerate: () => { if (!(answers.whatYouLearned || monthly.understood || monthly.gainedSkills) || window.confirm('Replace the three learning statements with new drafts from your answer?')) void learningGeneration.generate(); } }} />
               {!personalStudy && <AssignmentAnswerUpload kind={kind} learnerId={learnerId} componentId={componentId} details={evidenceDetails}
                 selected={monthly.answerFile} disabled={readOnly || submittingRef.current}
-                onSelected={file => changeMonthly(current => ({ ...current, answerFile: file }))}
+                onSelected={file => {
+                  changeMonthly(current => ({ ...current, answerFile: file }));
+                  setAutoGenerateFileId(file?.id || null);
+                }}
                 onEvidenceChanged={onEvidenceChanged} />}
-              <p className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-6 text-blue-900">{personalStudy ? 'Write at least 120 words, then click Generate learning statements to draft the three fields below. Review and edit the generated text before submitting.' : 'If you write an answer, use at least 120 words to generate draft learning statements. If you upload a file, you can continue to Evidence now, then write the three learning statements before final submission.'}</p>
+              <p className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-6 text-blue-900">{personalStudy ? 'Write at least 120 words, then click Generate learning statements to draft the three fields below. Review and edit the generated text before submitting.' : 'After upload, readable file text appears in your answer and learning statements are drafted automatically when the file has at least 120 readable words. You can continue to Evidence while they generate. Review and edit every statement before final submission.'}</p>
               {learningGeneration.status && <div
                 className={`mt-4 flex items-start gap-3 rounded-xl border p-4 sm:p-5 ${learningGeneration.phase === 'error' ? 'border-amber-300 bg-amber-50 text-amber-950' : learningGeneration.phase === 'success' ? 'border-emerald-300 bg-emerald-50 text-emerald-950' : 'border-blue-300 bg-blue-50 text-blue-950'}`}
                 role={learningGeneration.phase === 'error' ? 'alert' : 'status'}

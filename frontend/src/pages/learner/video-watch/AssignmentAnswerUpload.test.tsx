@@ -17,11 +17,14 @@ const props = {
 it('selects a scanned document and refreshes the learner evidence list', async () => {
   vi.mocked(uploadEvidence).mockResolvedValue({ id: 'answer-1', status: 'approved', scanResult: 'clean', filename: 'Work.pdf', sectionRef: 'COMP-1' });
   vi.mocked(fetchEvidence).mockResolvedValue([{ id: 'answer-1', filename: 'Work.pdf', status: 'approved' }] as Awaited<ReturnType<typeof fetchEvidence>>);
-  render(<AssignmentAnswerUpload {...props} />);
+  const { rerender } = render(<AssignmentAnswerUpload {...props} />);
   fireEvent.change(screen.getByLabelText('Or upload your assignment answer'), { target: { files: [new File(['work'], 'Work.pdf', { type: 'application/pdf' })] } });
   await waitFor(() => expect(props.onSelected).toHaveBeenCalledWith({ id: 'answer-1', name: 'Work.pdf' }));
   expect(uploadEvidence).toHaveBeenCalledWith('apprenticeship', '1', expect.any(File), 'COMP-1', {});
   await waitFor(() => expect(props.onEvidenceChanged).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ id: 'answer-1' })])));
+  rerender(<AssignmentAnswerUpload {...props} selected={{ id: 'answer-1', name: 'Work.pdf' }} />);
+  expect(screen.getByText('Work.pdf')).toBeVisible();
+  expect(screen.queryByText('No file selected')).not.toBeInTheDocument();
 });
 
 it('does not accept an unsupported file or a rejected scan', async () => {
