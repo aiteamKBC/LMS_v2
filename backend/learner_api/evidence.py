@@ -3,8 +3,7 @@
 Lifecycle (see EVIDENCE_CLOUD.md):
     upload -> QUARANTINE container + evidence_files row (status 'pending')
            -> scan (see _scan; no scanner infra yet -> TODO)
-           -> promote to APPROVED (status 'approved') and record the approved
-              blob in "Learner"."Evidence"  ── OR ── move to REJECTED.
+           -> promote to APPROVED (status 'approved') or move to REJECTED.
     download -> short-lived SAS URL, ONLY from the approved container, ONLY for
                 approved rows.
 
@@ -33,7 +32,7 @@ from .evidence_tables import ensure_evidence_tables, ensure_evidence_write_table
 from .evidence_ownership import plan_component_id, profile_id_for_source
 from .evidence_retention import retained_by_submission
 from .evidence_storage import (
-    azure_configured, upload_to_quarantine, move_blob, blob_url, get_download_sas,
+    azure_configured, upload_to_quarantine, move_blob, get_download_sas,
     delete_blob,
 )
 from login.permissions import learner_self_or_admin, learner_self_or_staff
@@ -151,19 +150,6 @@ def _scan(_data_container, _blob_name) -> str:
     return "clean"
 
 
-def _record_approved_evidence(cur, blob_name, original_filename, approved_path):
-    """Insert the approved blob into "Learner"."Evidence" (the requested index).
-    Idempotent on Azure_id so a re-promote doesn't duplicate the row."""
-    cur.execute('SELECT 1 FROM "Learner"."Evidence" WHERE "Azure_id" = %s LIMIT 1', [blob_name])
-    if cur.fetchone():
-        return
-    cur.execute(
-        'INSERT INTO "Learner"."Evidence" ("Azure_id", "Evidence_name", "Evidence_path") '
-        "VALUES (%s, %s, %s)",
-        [blob_name, original_filename, approved_path],
-    )
-
-
 def _learner_profile_ids_for_source(cur, learner_id, learner_kind=None):
     from .reflection_submissions import _learner_profile_ids_for_source as resolve
     return resolve(cur, learner_id, learner_kind)
@@ -219,8 +205,7 @@ def _evidence_lineage(kind, learner_id, section_ref):
 # Learners and admins can upload to the selected learner's portfolio.
 @learner_self_or_admin(kwarg="pk")
 def upload_evidence(request, kind, pk):
-    """Multipart upload -> quarantine -> (scan) -> promote to approved.
-    On approval the blob is recorded in "Learner"."Evidence"."""
+    """Multipart upload -> quarantine -> scan -> canonical metadata lifecycle."""
     if request.method != "POST":
         return _error("Method not allowed.", 405)
     if kind not in VALID_KINDS:
@@ -319,10 +304,8 @@ def upload_evidence(request, kind, pk):
             # edits -- and the second is the one that says whether the file was
             # accepted at all.
             _record_evidence_file(cur.fetchone())
-            if status == "approved":
-                _record_approved_evidence(cur, blob_name, f.name, blob_url(approved, blob_name))
     except DatabaseError as exc:
-        logger.warning("Could not update evidence status / record approval: %s", exc)
+        logger.warning("Could not update evidence status: %s", exc)
         return _error("Upload stored but metadata update failed.", 502)
 
     return JsonResponse(
@@ -616,11 +599,6 @@ def delete_evidence(request, kind, pk, file_id):
             # row still exists, and a trail entry for a deletion that cannot say
             # what was deleted is the one entry that most needed to.
             _record_evidence_file(cur.fetchone(), deleted=True)
-            # Approved uploads are also indexed in "Learner"."Evidence" by blob
-            # name (see _record_approved_evidence); drop that entry too rather
-            # than leave it pointing at a blob that no longer exists.
-            if blob_name:
-                cur.execute('delete from "Learner"."Evidence" where "Azure_id" = %s', [blob_name])
     except DatabaseError as exc:
         logger.warning("Could not delete evidence row: %s", exc)
         return _error("Could not remove the evidence record.", 502)

@@ -20,6 +20,38 @@ def cursor_connections(cursor):
 
 
 class HomeSummarySectionTests(SimpleTestCase):
+    def test_home_summary_entrypoint_preserves_both_verified_canonical_identities(self):
+        for kind, enrolment_id, profile_id in (
+            ('commercial', 285, 407), ('apprenticeship', 676, 975),
+        ):
+            with self.subTest(kind=kind):
+                model = MagicMock()
+                model.DoesNotExist = type('Missing', (Exception,), {})
+                source = SimpleNamespace(pk=enrolment_id)
+                model.all_learners.only.return_value.get.return_value = source
+                owner = {'id': profile_id, 'enrolment_id': enrolment_id}
+                cursor = MagicMock()
+                cursor.fetchall.return_value = []
+                with patch.dict(week_module.SOURCE_MODELS, {kind: model}), \
+                     patch.object(week_module.canonical_learning, 'require_profile',
+                                  return_value=owner), \
+                     patch.object(week_module.canonical_learning, 'entries_for',
+                                  return_value=[]) as ledger, \
+                     patch.object(week_module.canonical_learning, 'metrics',
+                                  return_value={'otjh': {}}), \
+                     patch.object(week_module, 'connections', cursor_connections(cursor)), \
+                     patch.object(week_module, 'rows', return_value=[]), \
+                     patch.object(week_module, 'read_builder_activity_dates', return_value={}), \
+                     patch('learner_api.home_progress.read_home_progress', return_value={
+                         'otjh': {}, 'period': {'start': None, 'end': '2026-10-18'}}):
+                    response = overview_week.__wrapped__.__wrapped__(
+                        RequestFactory().get('/?section=home-summary'), kind, enrolment_id
+                    )
+
+                self.assertEqual(response.status_code, 200)
+                ledger.assert_called_once_with(owner, training_summary=True)
+                self.assertIs(source._canonical_profile, owner)
+
     def test_current_modules_are_independent_of_progress_and_attendance(self):
         cursor = MagicMock()
         cursor.fetchall.return_value = [('MOD-1', 'Marketing', True), ('MOD-2', 'Attendance only', False)]
@@ -112,19 +144,18 @@ class HomeSummarySectionTests(SimpleTestCase):
              patch.object(week_module.canonical_learning, 'entries_for', return_value=[]) as ledger, \
              patch.object(week_module.canonical_learning, 'metrics', return_value={'otjh': {}}) as metrics, \
              patch.object(week_module, 'connections', cursor_connections(cursor)), \
-             patch.object(week_module, '_direct_progress_records', return_value=[]) as progress, \
+             patch.object(week_module, 'direct_progress_from_canonical', return_value=[]) as progress, \
              patch.object(week_module, 'rows', return_value=[]), \
              patch.object(week_module, 'read_builder_activity_dates', return_value={}), \
              patch('learner_api.home_progress.read_home_progress', return_value={'otjh': {}, 'period': {'start': None, 'end': '2026-10-18'}}):
             week_module.read_week(source, home_kind='commercial', home_summary=True)
 
         identity.assert_called_once_with(265)
-        ledger.assert_called_once_with(owner, lineage_only=True)
+        ledger.assert_called_once_with(owner, training_summary=True)
         metrics.assert_called_once_with(265, owner=owner, records=ledger.return_value)
         self.assertIs(source._canonical_profile, owner)
         # The verified owner row is the profile; no second "Learner".learners lookup.
-        profile = progress.call_args.kwargs['profile']
-        self.assertEqual((profile.id, profile.enrolment_id), (9, 265))
+        progress.assert_called_once_with(ledger.return_value)
 
     def test_compact_payload_keeps_home_fields_and_skips_plan_aggregates(self):
         now = datetime(2026, 10, 14, 9, tzinfo=timezone.utc)
@@ -146,7 +177,7 @@ class HomeSummarySectionTests(SimpleTestCase):
              patch.object(week_module.canonical_learning, 'entries_for', return_value=[]), \
              patch.object(week_module.canonical_learning, 'metrics', return_value=metrics), \
              patch.object(week_module, 'connections', cursor_connections(cursor)), \
-             patch.object(week_module, '_direct_progress_records', return_value=[]), \
+             patch.object(week_module, 'direct_progress_from_canonical', return_value=[]), \
              patch.object(week_module, 'rows', return_value=native), \
              patch.object(week_module, 'read_builder_activity_dates', return_value=dates) as builder, \
              patch('learner_api.home_progress.read_home_progress', return_value={

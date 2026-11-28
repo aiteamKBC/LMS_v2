@@ -27,6 +27,7 @@ from django.db import DatabaseError, connections
 from django.http import JsonResponse
 
 from curriculum_api.programme_name_sql import programme_name_sql
+from curriculum_api.archive_state import live_sql
 from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
 from curriculum_api.catalogue.infrastructure.course_storage_reads import read_sql
 
@@ -60,7 +61,9 @@ def programmes(request):
     if request.method != "GET":
         return _error("Method not allowed.", 405)
     if request.GET.get("format") == "options":
-        return _guard(lambda: _rows("SELECT programme_id AS id, name AS title FROM curriculum.programmes WHERE COALESCE(is_archived, false) = false ORDER BY name, programme_id", []))
+        return _guard(lambda: _rows(
+            "SELECT programme_id AS id, name AS title FROM curriculum.programmes "
+            "WHERE " + live_sql("programmes") + " ORDER BY name, programme_id", []))
 
     return _guard(lambda: [
         r["name"]
@@ -68,7 +71,7 @@ def programmes(request):
             "SELECT DISTINCT COALESCE(NULLIF(name, ''), NULLIF(programme_id, '')) AS name "
             "FROM curriculum.programmes "
             "WHERE COALESCE(NULLIF(name, ''), NULLIF(programme_id, '')) IS NOT NULL "
-            "  AND COALESCE(is_archived, false) = false "
+            "  AND " + live_sql("programmes") + " "
             "ORDER BY name"
         )
     ])

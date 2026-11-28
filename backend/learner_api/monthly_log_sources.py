@@ -40,9 +40,10 @@ def profile(learner_id):
 
 def learners(email, search):
     coach_email = learner_coach_sql('p', 'email')
-    return query(f'''SELECT u.id, u."Username" AS name, u."Programme" AS programme
+    return query(f'''SELECT u.id, u."Username" AS name, programme.name AS programme
         FROM enrolment."Created_users" u
         LEFT JOIN "Learner".learners p ON p.enrolment_id=u.id
+        LEFT JOIN curriculum.programmes programme ON programme.programme_id=u.programme_id
         WHERE p.id IS NOT NULL
           AND (%s='' OR lower(btrim({coach_email}))=%s)
           AND (%s='' OR u."Username" ILIKE %s OR u."Email" ILIKE %s)

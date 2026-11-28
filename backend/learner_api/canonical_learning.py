@@ -877,9 +877,11 @@ def component_parts(item, owner, record):
     """Read authored local content through the learner's exact progress identity."""
     if record is None:
         return []
+    # This is an exact historical progress read. An inactive curriculum row must
+    # not erase the learner's submitted work or its authored context.
     quizzes = query('''SELECT DISTINCT q.id,q.title,q.short_description,q.show_correct_answer
         FROM "Learner".learner_progress_entries p
-        JOIN curriculum.components c ON c.id=p.component_ref AND c.deleted_at IS NULL
+        JOIN curriculum.components c ON c.id=p.component_ref
         JOIN curriculum.quiz_component_links link ON link.component_id=c.id
         JOIN curriculum.quizzes q ON q.id=link.quiz_id
         WHERE p.id=%s AND p.learner_id=%s AND p.deleted_at IS NULL
@@ -934,7 +936,7 @@ def component_parts(item, owner, record):
                           'attempt': attempt, 'answers_available': bool(attempt), 'definition': {
                               'description': quiz.get('short_description'), 'questions': questions}}})
     components = query('''SELECT c.description,c.settings_json FROM "Learner".learner_progress_entries p
-        JOIN curriculum.components c ON c.id=p.component_ref AND c.deleted_at IS NULL
+        JOIN curriculum.components c ON c.id=p.component_ref
         WHERE p.id=%s AND p.learner_id=%s AND p.deleted_at IS NULL''', [record['id'], owner['id']])
     if components:
         component = components[0]
@@ -1467,7 +1469,7 @@ def metrics_from_records(records, monthly_targets, *, include_ksb_points=False):
     return result
 
 
-def metrics(learner_id, *, owner=None, records=None):
+def metrics(learner_id, *, owner=None, records=None, targets=None):
     """Return verified canonical dashboard metrics for one learner.
 
     ``owner`` is this learner's already-verified ``require_profile`` row.
@@ -1477,7 +1479,11 @@ def metrics(learner_id, *, owner=None, records=None):
     from learner_api import journal_sources
     # Only counts and hours leave here, so raw evidence bodies are not loaded.
     records = entries_for(owner, lineage_only=True) if records is None else records
-    result = metrics_from_records(records, targets_for(owner))
+    # Aggregate readers may already own the exact programme-scoped target map.
+    # Reusing it avoids a duplicate remote round trip without changing the
+    # metrics rule or accepting a target from another canonical owner.
+    targets = targets_for(owner) if targets is None else targets
+    result = metrics_from_records(records, targets)
     if journal_sources.enabled():
         planned = programme_planned_hours(learner_id, owner=owner)
         result['otjh']['planned'] = planned

@@ -119,6 +119,69 @@ class IsolatedProgressWriteTests(TestCase):
         row.refresh_from_db()
         self.assertIsNone(row.completed_at)
 
+    def test_historical_reading_correction_reaches_cards_detail_and_certificates(self):
+        """A verified data repair needs no alternate runtime completion rule."""
+        import json
+        from types import SimpleNamespace
+        from django.test import RequestFactory
+        from . import certificate_progress, free_course_selectors, free_courses_view as view
+        from .test_free_course_progress_status_no_db import inner
+
+        owner = SimpleNamespace(pk=501)
+        components = [dict(id=f"HIST-{i}", free_module_id="W", type="reading",
+                           expected_otjh=1) for i in range(24)]
+        catalogue = ({"FREE-1": {"id": "FREE-1", "course_name": "Synthetic history"}},
+                     [{"id": "W", "course_id": "FREE-1"}], components)
+        for i in range(24):
+            self.progress(component_ref=f"HIST-{i}", is_completed=i < 18,
+                          activity_state="completed" if i < 18 else "reading_viewed",
+                          completed_at=None)
+        # Unverified views and another learner must not be swept into the repair.
+        pending = self.progress(component_ref="CONFIRM", free_course_ref="OTHER",
+                                activity_state="reading_viewed", is_completed=False)
+        other = self.progress(learner_id=502, component_ref="HIST-18",
+                              activity_state="reading_viewed", is_completed=False)
+        manager = LearnerFreeCourseProgress.objects.using("enrolment")
+        before_ids = list(manager.values_list("id", flat=True))
+        self.enterContext(patch.object(view, '_resolve_source', return_value=(owner, None)))
+        self.enterContext(patch.object(view, 'assigned_course_ids', return_value=['FREE-1']))
+        self.enterContext(patch.object(view, '_scoped_rows', return_value=catalogue))
+        self.enterContext(patch.object(free_course_selectors, 'canonical_learner', return_value=owner))
+        self.enterContext(patch.object(free_course_selectors, 'assigned_course_ids', return_value=['FREE-1']))
+
+        def projections(expected):
+            summary = json.loads(inner(view.free_courses)(
+                RequestFactory().get('/'), 'commercial', 19).content)['freeCourses'][0]
+            self.assertEqual(summary['completedActivities'], expected)
+            self.assertEqual(summary['progressPercentage'], expected / 24 * 100)
+            detail = view._course_detail('FREE-1', catalogue[0]['FREE-1'],
+                                        catalogue[1], components, view._completed_refs(501, ['FREE-1']))
+            self.assertEqual(sum(a['is_completed'] for a in detail['weeks'][0]['activities']), expected)
+            for kind in ('commercial', 'apprenticeship'):
+                progress = certificate_progress.free_course_progress(
+                    SimpleNamespace(pk=19, learner_type=kind), 'free:FREE-1')
+                self.assertEqual((progress['trackableDone'], progress['trackableTotal']), (expected, 24))
+                self.assertEqual(progress['progressPercent'], expected / 24 * 100)
+                self.assertIsNone(progress['otjHours'])
+
+        projections(18)
+        # Only the six independently verified records are corrected; their
+        # original completion dates are unknown and must remain unknown.
+        self.assertEqual(manager.filter(learner_id=501, free_course_ref='FREE-1',
+                                        component_ref__in=[f'HIST-{i}' for i in range(18, 24)],
+                                        is_completed=False).update(
+                                            is_completed=True), 6)
+        projections(24)
+        self.assertEqual(set(manager.filter(component_ref__in=[f'HIST-{i}' for i in range(18, 24)],
+                                            learner_id=501).values_list('activity_state', flat=True)),
+                         {'reading_viewed'})
+        self.assertEqual(list(manager.values_list('id', flat=True)), before_ids)
+        self.assertFalse(manager.exclude(completed_at=None).exists())
+        for untouched in (pending, other):
+            untouched.refresh_from_db()
+            self.assertFalse(untouched.is_completed)
+            self.assertEqual(untouched.activity_state, 'reading_viewed')
+
     def test_incomplete_and_archived_records_do_not_count_even_with_dates(self):
         from .free_course_progress import completed_component_refs
         at = datetime(2026, 1, 1, tzinfo=timezone.utc)

@@ -49,6 +49,10 @@ class PerformanceTimingMiddleware:
                 f'app;dur={application_ms:.1f}, total;dur={total_ms:.1f}'
             )
             response['X-DB-Query-Count'] = str(query_count)
+            # Payload bytes are part of the uncached endpoint inventory. Never
+            # materialise a streaming response merely to measure it.
+            if not getattr(response, 'streaming', False):
+                response['X-Response-Bytes'] = str(len(response.content))
         if diagnostic_account:
             response['X-LMS-Performance-Diagnostic'] = '1'
 

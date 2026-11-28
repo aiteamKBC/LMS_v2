@@ -1,6 +1,7 @@
 """Database-free safety regressions for LMS alias reconciliation."""
 import importlib.util
 import inspect
+import json
 from pathlib import Path
 import unittest
 from unittest.mock import MagicMock, patch
@@ -226,6 +227,89 @@ class MembershipActivityOwnershipTests(unittest.TestCase):
                 state = reconciliation._existing_state(None, self.eligible, candidates, [])
                 self.assertEqual(state['activity_actions'][0]['action'], expected)
 
+
+class CanonicalTargetWriteTests(unittest.TestCase):
+    def candidate(self):
+        return {
+            'learner_id': 41, 'enrolment_id': 91, 'programme_id': 'PROG-1',
+            'aptem_id': 7001, 'source_activity_id': 'material:8',
+            'activity_type': 'reading', 'source_activity_title': 'Reading',
+            'activity_status': 'completed', 'source_course_ref': '50',
+            'source_catalog_activity_id': 500, 'source_learner_ids': ['100', '101'],
+            'completion_signals': {'status_completed': True},
+            'source_updated_at': None, 'curriculum_component_ref': 'COMP-1',
+        }
+
+    def test_activity_source_insert_uses_canonical_columns_and_keeps_alias_lineage(self):
+        cursor = MagicMock()
+        cursor.fetchone.return_value = (1,)
+
+        created = reconciliation._insert_activity_source(
+            cursor, self.candidate(), 72, 'old_lms:41:50:material:8', 5,
+        )
+
+        self.assertTrue(created)
+        sql, params = cursor.execute.call_args.args
+        columns = sql.split(') VALUES', 1)[0]
+        self.assertIn('learner_id,programme_id,source_system,source_activity_id', columns)
+        self.assertNotIn('enrolment_id', columns)
+        self.assertNotIn('aptem_id', columns)
+        payload = json.loads(params[9])
+        self.assertEqual(payload['identity_lineage'], {
+            'canonical_learner_id': 41,
+            'account_enrolment_id': 91,
+            'aptem_id': 7001,
+        })
+        self.assertEqual(payload['source_learner_ids'], ['100', '101'])
+
+    def test_progress_insert_column_list_has_no_retired_identity_fields(self):
+        source = inspect.getsource(reconciliation._insert_progress_entry)
+        columns = source.split('INSERT INTO "Learner".learner_progress_entries (', 1)[1].split(
+            ') VALUES', 1,
+        )[0]
+        self.assertIn('id,learner_id,entry_order', columns)
+        self.assertIn('passed,programme_id,source_system,source_activity_id', columns)
+        self.assertNotIn('enrolment_id', columns)
+        self.assertNotIn('aptem_id', columns)
+
+    def identities(self):
+        owner = {
+            'learner_id': 41, 'enrolment_id': 91, 'programme_id': 'PROG-1',
+            'aptem_id': 7001, 'owner_email': 'learner@example.test',
+            'account_id': 91, 'account_email': 'learner@example.test',
+            'account_aptem_id': '7001',
+        }
+        alias = {
+            'aptem_id': 7001, 'canonical_lms_id': 100, 'lms_learner_id': 101,
+            'lms_email': 'former@example.test', 'learner_profile_id': 41,
+        }
+        return {7001: {'owner': owner, 'aliases': [alias]}}, owner, alias
+
+    def test_identity_rows_are_locked_and_reverified_before_writes(self):
+        eligible, owner, alias = self.identities()
+        with patch.object(reconciliation, '_rows', side_effect=[
+            [{key: owner[key] for key in ('learner_id', 'enrolment_id', 'programme_id',
+                                          'aptem_id', 'owner_email')}],
+            [{'id': 91, 'account_email': owner['account_email'],
+              'account_aptem_id': owner['account_aptem_id']}],
+            [alias],
+        ]) as read:
+            reconciliation._lock_and_verify_identity_owners(
+                MagicMock(), {'eligible': eligible},
+            )
+        self.assertIn('FOR KEY SHARE', read.call_args_list[0].args[1])
+        self.assertIn('FOR SHARE', read.call_args_list[2].args[1])
+
+    def test_identity_change_aborts_before_target_writes(self):
+        eligible, owner, _alias = self.identities()
+        changed = {key: owner[key] for key in ('learner_id', 'enrolment_id', 'programme_id',
+                                               'aptem_id', 'owner_email')}
+        changed['enrolment_id'] = 999
+        with patch.object(reconciliation, '_rows', return_value=[changed]):
+            with self.assertRaisesRegex(ValueError, 'ownership changed'):
+                reconciliation._lock_and_verify_identity_owners(
+                    MagicMock(), {'eligible': eligible},
+                )
 
 if __name__ == '__main__':
     unittest.main()

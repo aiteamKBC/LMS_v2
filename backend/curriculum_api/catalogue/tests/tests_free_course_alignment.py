@@ -82,6 +82,22 @@ class AlignmentPlanTests(SimpleTestCase):
         with self.assertRaisesRegex(ValueError, 'unambiguously'):
             build_plan(self.source, self.target)
 
+    def test_preserves_explicit_historical_reading_outcome_and_original_state(self):
+        self.source['free_programme_components'][0]['type'] = 'reading'
+        self.source['learner_free_course_progress'][0].update(
+            activity_state='reading_viewed', is_completed=True, completed_at=None)
+        saved = build_plan(self.source, self.target).inserts['learner_free_course_progress'][0]
+        self.assertEqual((saved['activity_state'], saved['is_completed'], saved['completed_at']),
+                         ('reading_viewed', True, None))
+
+    def test_reading_history_exception_does_not_accept_unstarted_or_other_types(self):
+        for kind, state in [('video', 'reading_viewed'), ('reading', 'not_started')]:
+            self.source['free_programme_components'][0]['type'] = kind
+            self.source['learner_free_course_progress'][0].update(
+                activity_state=state, is_completed=True, completed_at=None)
+            with self.subTest(kind=kind, state=state), self.assertRaisesRegex(ValueError, 'completion state'):
+                build_plan(self.source, self.target)
+
     def test_rejects_a_reused_enrolment_id_with_a_different_permanent_identity(self):
         self.target['enrolment_uuids'][50] = 'another-person'
         with self.assertRaisesRegex(ValueError, 'UUID differs'):

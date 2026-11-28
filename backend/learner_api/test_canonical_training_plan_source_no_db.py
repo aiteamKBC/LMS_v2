@@ -53,24 +53,33 @@ class CanonicalTrainingPlanSourceTests(SimpleTestCase):
             install_canonical_training_plan(source, profile)
 
     def test_upcoming_module_ids_use_the_canonical_owner_without_loading_children(self):
+        for enrolment_id, profile_id in ((285, 407), (676, 975)):
+            with self.subTest(enrolment_id=enrolment_id):
+                source = SimpleNamespace(pk=enrolment_id)
+                owner = {'id': profile_id, 'enrolment_id': enrolment_id}
+                cursor = MagicMock()
+                cursor.fetchall.return_value = [('MOD-2',), ('MOD-1',), (None,)]
+                connection = MagicMock()
+                connection.cursor.return_value.__enter__.return_value = cursor
+
+                with patch('learner_api.learning_plan.connections', {'enrolment': connection}):
+                    result = install_canonical_training_plan_module_ids(source, owner)
+
+                self.assertEqual(result, [{'moduleId': 'MOD-2'}, {'moduleId': 'MOD-1'}])
+                self.assertIs(source._canonical_training_plan, result)
+                sql, params = cursor.execute.call_args.args
+                self.assertEqual(params, [profile_id])
+                self.assertIn('WHERE plan_module.learner_id=%s', sql)
+                self.assertNotIn('learner_training_plan_weeks', sql)
+                self.assertNotIn('learner_training_plan_components', sql)
+                self.assertNotIn('curriculum.components', sql)
+
+    def test_upcoming_module_ids_reject_a_missing_enrolment_contract(self):
         source = SimpleNamespace(pk=285)
-        owner = {'id': 407, 'enrolment_id': 285}
-        cursor = MagicMock()
-        cursor.fetchall.return_value = [('MOD-2',), ('MOD-1',), (None,)]
-        connection = MagicMock()
-        connection.cursor.return_value.__enter__.return_value = cursor
-
-        with patch('learner_api.learning_plan.connections', {'enrolment': connection}):
-            result = install_canonical_training_plan_module_ids(source, owner)
-
-        self.assertEqual(result, [{'moduleId': 'MOD-2'}, {'moduleId': 'MOD-1'}])
-        self.assertIs(source._canonical_training_plan, result)
-        sql, params = cursor.execute.call_args.args
-        self.assertEqual(params, [407])
-        self.assertIn('WHERE plan_module.learner_id=%s', sql)
-        self.assertNotIn('learner_training_plan_weeks', sql)
-        self.assertNotIn('learner_training_plan_components', sql)
-        self.assertNotIn('curriculum.components', sql)
+        with patch('learner_api.learning_plan.connections') as databases, \
+             self.assertRaisesMessage(ValueError, 'does not own'):
+            install_canonical_training_plan_module_ids(source, {'id': 407})
+        databases.__getitem__.assert_not_called()
 
     def test_upcoming_module_ids_reject_a_same_number_foreign_canonical_owner(self):
         source = SimpleNamespace(pk=285)

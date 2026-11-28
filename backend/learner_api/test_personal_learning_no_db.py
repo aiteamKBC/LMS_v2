@@ -484,6 +484,7 @@ class PersonalLearningTests(unittest.TestCase):
         # The AST loader deliberately omits imports. Use the real pure formatter
         # imported by the production view, retaining sanitization in these tests.
         ns = {**self.ns, 'copy': copy, 'datetime': datetime,
+              'live_sql': lambda alias='': f'{alias}."status" not in (\'inactive\', \'archived\')',
               'sanitize_feedback': feedback_format.sanitize_feedback,
               'feedback_plain_text': feedback_format.feedback_plain_text}
         functions('personal_learning_review.py', ns)
@@ -500,13 +501,19 @@ class PersonalLearningTests(unittest.TestCase):
     def test_only_assigned_coach_can_access_work_and_admin_cannot_review_their_own(self):
         ns = self.review_namespace()
         coach = {'id': 9, 'uuid': 'staff-9', 'name': 'Course Coach', 'email': 'coach@example.invalid'}
-        ns['coach_candidates'] = lambda: [coach]
-        self.cursor.fetchall.return_value = [(7, 'MOD-A', {'reading:C1': {'id': 'SUB1'}}, 'Synthetic Admin',
-                                            'admin@example.invalid', {'coach_name': 'Course Coach'})]
+        second = {'id': 10, 'uuid': 'staff-10', 'name': 'Second Coach', 'email': 'second@example.invalid'}
+        ns['coach_candidates'] = lambda: [coach, second]
+        courses = [(7, 'MOD-A', {'reading:C1': {'id': 'SUB1'}}, 'Synthetic Admin',
+                    'admin@example.invalid', 'G-1')]
+        assignments = [('G-1', 'Course Coach', 'coach@example.invalid'),
+                       ('G-1', 'Second Coach', 'second@example.invalid')]
+        self.cursor.fetchall.side_effect = [courses, assignments] * 4
         request = types.SimpleNamespace(coach_staff=types.SimpleNamespace(id=9),
                     login_account=types.SimpleNamespace(id=11, email='coach@example.invalid'))
         self.assertEqual(len(list(ns['review_courses'](request))), 1)
         request.coach_staff.id = 10
+        self.assertEqual(len(list(ns['review_courses'](request))), 1)
+        request.coach_staff.id = 12
         self.assertEqual(list(ns['review_courses'](request)), [])
         request.coach_staff.id = 9
         request.login_account = self.account

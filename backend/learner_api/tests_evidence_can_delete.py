@@ -15,6 +15,7 @@ though no coach would ever see it. A hand-in is a row in
 sends -- and that is what these assert.
 """
 import inspect
+import json
 from unittest.mock import MagicMock, patch
 
 from django.db import DatabaseError
@@ -84,8 +85,6 @@ class EvidenceUploadDeleteTests(SimpleTestCase):
         self.enterContext(patch.object(evidence, "ensure_evidence_write_tables"))
         self.enterContext(patch.object(evidence, "upload_to_quarantine"))
         self.enterContext(patch.object(evidence, "move_blob"))
-        self.enterContext(patch.object(evidence, "blob_url", return_value="https://files.example.test/evidence"))
-        self.enterContext(patch.object(evidence, "_record_approved_evidence"))
         record_evidence_file = self.enterContext(patch.object(evidence, "_record_evidence_file"))
         self.enterContext(patch.object(
             evidence,
@@ -108,6 +107,54 @@ class EvidenceUploadDeleteTests(SimpleTestCase):
         self.assertNotIn("created_user_id", insert_call.args[0])
         self.assertEqual(insert_call.args[1][2:4], [248, "COMP-1"])
         self.assertEqual(insert_call.args[1][-3:], [77, "COMP-1", 902])
+        self.assertTrue(all('"Learner"."Evidence"' not in call.args[0]
+                            for call in cursor.execute.call_args_list))
+        record_evidence_file.assert_called_once_with(audit_row)
+
+    def test_rejected_upload_keeps_the_canonical_row_and_rejected_storage_route(self):
+        cursor = MagicMock()
+        audit_row = tuple(range(len(evidence.EVIDENCE_AUDIT_COLUMNS)))
+        cursor.fetchone.return_value = audit_row
+        connection = self.enterContext(patch.object(evidence, "_conn"))
+        connection.return_value.cursor.return_value.__enter__.return_value = cursor
+        self.enterContext(patch.object(evidence, "azure_configured", return_value=True))
+        self.enterContext(patch.object(evidence, "ensure_evidence_write_tables"))
+        self.enterContext(patch.object(evidence, "upload_to_quarantine"))
+        move_blob = self.enterContext(patch.object(evidence, "move_blob"))
+        self.enterContext(patch.object(evidence, "_scan", return_value="infected"))
+        record_evidence_file = self.enterContext(patch.object(evidence, "_record_evidence_file"))
+        self.enterContext(patch.object(
+            evidence,
+            "_evidence_lineage",
+            return_value={
+                "learner_profile_id": 248,
+                "plan_component_id": 77,
+                "component_ref": "COMP-1",
+                "progress_entry_id": 902,
+            },
+        ))
+        uploaded = SimpleUploadedFile("report.pdf", b"evidence", content_type="application/pdf")
+        request = self.factory.post("/upload/", {"section_ref": "COMP-1", "file": uploaded})
+
+        response = inspect.unwrap(evidence.upload_evidence)(request, kind="commercial", pk=56)
+
+        self.assertEqual(response.status_code, 201)
+        payload = json.loads(response.content)
+        self.assertEqual(payload, {
+            "id": payload["id"], "status": "rejected", "scanResult": "infected",
+            "filename": "report.pdf", "sectionRef": "COMP-1",
+        })
+        blob_name = cursor.execute.call_args_list[0].args[1][4]
+        move_blob.assert_called_once_with(
+            evidence.settings.AZURE_QUARANTINE_CONTAINER,
+            evidence.settings.AZURE_REJECTED_CONTAINER,
+            blob_name,
+        )
+        update_sql, update_params = cursor.execute.call_args_list[1].args
+        self.assertIn('update "Learner"."evidence_files"', update_sql)
+        self.assertEqual(update_params[:2], ["rejected", "infected"])
+        self.assertTrue(all('"Learner"."Evidence"' not in call.args[0]
+                            for call in cursor.execute.call_args_list))
         record_evidence_file.assert_called_once_with(audit_row)
 
     def test_delete_of_another_learners_file_is_not_found(self):

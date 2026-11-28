@@ -12,20 +12,22 @@ class PresetCacheTests(SimpleTestCase):
     def test_installed_cache_reads_the_group_preset_once(self):
         from . import learning_plan
         source = self.learner(_plan_preset_cache={})
-        with patch.object(learning_plan, '_group_module_ids', return_value=['M1', 'M2']) as preset:
+        with patch.object(learning_plan, 'placement_ids', return_value={'group_id': 'G-ID'}), \
+             patch.object(learning_plan, '_group_module_ids', return_value=['M1', 'M2']) as preset:
             first = learning_plan._effective_plan_ids(source, learning_plan.request_preset_cache(source))
             second = learning_plan._effective_plan_ids(source, learning_plan.request_preset_cache(source))
-        preset.assert_called_once_with('Programme', 'G1')
+        preset.assert_called_once_with('', '', group_id='G-ID')
         self.assertEqual(first, ['M1', 'M2'])
         self.assertEqual(second, first)
         # Callers receive copies; mutating one result cannot change the cache.
         first.append('M3')
-        self.assertEqual(source._plan_preset_cache[('Programme', 'G1')], ['M1', 'M2'])
+        self.assertEqual(source._plan_preset_cache[('group_id', 'G-ID')], ['M1', 'M2'])
 
     def test_without_an_installed_cache_each_resolution_is_independent(self):
         from . import learning_plan
         source = self.learner()
-        with patch.object(learning_plan, '_group_module_ids', return_value=['M1']) as preset:
+        with patch.object(learning_plan, 'placement_ids', return_value={'group_id': 'G-ID'}), \
+             patch.object(learning_plan, '_group_module_ids', return_value=['M1']) as preset:
             learning_plan._effective_plan_ids(source, learning_plan.request_preset_cache(source))
             learning_plan._effective_plan_ids(source, learning_plan.request_preset_cache(source))
         self.assertEqual(preset.call_count, 2)
@@ -220,8 +222,12 @@ class MonthlyFallbackModeTests(SimpleTestCase):
         hours, hours_cursor = self.read(monthly_hours_only=True)
         self.assertEqual(hours, plan['monthlyOtjh'])
         self.assertIn('2026-11', hours)
-        self.assertIn('curriculum.ksb_mappings', plan_cursor.execute.call_args_list[1].args[0])
-        self.assertNotIn('curriculum.ksb_mappings', hours_cursor.execute.call_args_list[1].args[0])
+        plan_components = next(call.args[0] for call in plan_cursor.execute.call_args_list
+                               if 'FROM curriculum.components c' in call.args[0])
+        hours_components = next(call.args[0] for call in hours_cursor.execute.call_args_list
+                                if 'FROM curriculum.components c' in call.args[0])
+        self.assertIn('curriculum.ksb_component_mappings', plan_components)
+        self.assertNotIn('curriculum.ksb_component_mappings', hours_components)
 
     def test_monthly_reader_requests_only_the_monthly_hours_mode(self):
         from .test_dashboard_monthly_no_db import MonthlyProjectionTests

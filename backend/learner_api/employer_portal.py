@@ -722,11 +722,12 @@ def employer_dashboard_metrics(request, employer_id):
     from .training_plan_dashboard import plan_planned_hours
 
     try:
-        fields = ('id', 'email', 'aptem_id', 'programme', 'cohort', 'group', 'group_name',
+        fields = ('id', 'email', 'aptem_id',
                   'programme_id', 'cohort_id', 'group_id', 'training_plan', 'learning_plan') if section == 'summary' else (
             ('id', 'email', 'aptem_id') if section == 'status' else (
             (*HOME_SOURCE_FIELDS, 'learner_type') if section == 'progress' else (
-            *HOME_SOURCE_FIELDS, 'learner_type', 'group', 'training_plan', 'learning_plan', 'modules', 'weeks', 'components')
+            *HOME_SOURCE_FIELDS, 'programme_id', 'cohort_id', 'group_id',
+            'training_plan', 'learning_plan', 'modules', 'weeks', 'components')
         ))
         learners = list(SOURCE_MODELS["apprenticeship"].all_learners
                         .filter(employer_id=employer.pk).only(*fields))

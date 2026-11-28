@@ -56,16 +56,41 @@ def read_bulk(owners, read, *, now=None):
     now = now or timezone.now()
     ids = list(owners)
     slots = ','.join(['%s'] * len(ids))
-    frozen = protected_months(ids, read)
-    result = {ident: {'protected': frozen.get(ident, {}), 'lectures': [], 'frozen_rows': []} for ident in ids}
-    for ident, months in frozen.items():
-        for month, capture in months.items():
-            result[ident]['frozen_rows'].extend(dict(item) for item in capture.get('rows') or []
-                if isinstance(item, dict) and item.get('source_system') == SOURCE
-                and item.get('reporting_month') == month)
-    lectures = read(f'''SELECT r.learner_profile_id,r.occurrence_id,r.module_catalogue_id,
+    # Signatures, other month locks and the final attendance register share the
+    # same owner scope. Read them in one round trip; the row discriminator below
+    # preserves the previous protected-month and lecture projections exactly.
+    base_rows = read(f'''SELECT 'protected' AS row_kind,
+        s.learner_id AS learner_profile_id,s.report_month,s.signature_data,
+        CAST(NULL AS text) AS occurrence_id,CAST(NULL AS text) AS module_catalogue_id,
+        CAST(NULL AS date) AS session_date,CAST(NULL AS text) AS live_session_id,
+        CAST(NULL AS integer) AS session_number,CAST(NULL AS timestamptz) AS scheduled_start,
+        CAST(NULL AS timestamptz) AS scheduled_end,CAST(NULL AS text) AS module_title,
+        s.signed_at AS sort_at,CAST(s.id AS text) AS sort_id
+        FROM "Learner".learner_monthly_signatures s
+        WHERE s.learner_id IN ({slots}) AND s.review_confirmed IS TRUE
+        UNION ALL
+        SELECT 'protected',locked.learner_id,locked.report_month,NULL,
+        NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL
+        FROM (
+          SELECT learner_id,report_month FROM "Learner".learner_monthly_targets
+          WHERE learner_id IN ({slots}) AND month_status IN ('partially_signed','locked')
+          UNION
+          SELECT l.id,e.report_month FROM "Learner".learners l
+          JOIN "Learner".manual_month_finalization_events e ON e.learner_id=l.id
+          WHERE l.id IN ({slots}) AND e.event_type='finalized'
+            AND NOT EXISTS(SELECT 1 FROM "Learner".manual_month_finalization_events newer
+              WHERE newer.learner_id=e.learner_id AND newer.report_month=e.report_month AND newer.id>e.id)
+          UNION
+          SELECT l.id,s.report_month FROM "Learner".learners l
+          JOIN "Learner".monthly_audit_signoffs s ON s.learner_id=CAST(l.aptem_id AS text)
+          WHERE l.id IN ({slots}) AND s.review_confirmed IS TRUE
+        ) locked
+        UNION ALL
+        SELECT 'lecture',r.learner_profile_id,NULL,NULL,
+        r.occurrence_id,r.module_catalogue_id,
         (o.scheduled_start AT TIME ZONE 'Europe/London')::date AS session_date,
-        o.live_session_id,o.session_number,o.scheduled_start,o.scheduled_end,m.title AS module_title
+        o.live_session_id,o.session_number,o.scheduled_start,o.scheduled_end,m.title,
+        o.scheduled_start,CAST(r.occurrence_id AS text)
         FROM curriculum.live_session_learner_attendance r
         JOIN curriculum.live_session_occurrences o ON o.id=r.occurrence_id AND o.live_session_id=r.live_session_id
         JOIN curriculum.live_sessions s ON s.id=o.live_session_id
@@ -73,7 +98,22 @@ def read_bulk(owners, read, *, now=None):
         WHERE r.learner_profile_id IN ({slots}) AND r.attendance_status='present'
           AND lower(coalesce(o.status,'')) NOT IN ('cancelled','canceled','deleted','failed','superseded')
           AND lower(coalesce(s.status,'')) NOT IN ('cancelled','canceled','deleted','failed','superseded')
-        ORDER BY r.learner_profile_id,o.scheduled_start,r.occurrence_id,r.module_catalogue_id''', ids)
+        ORDER BY row_kind,sort_at NULLS LAST,sort_id''', ids * 5)
+    frozen = defaultdict(dict)
+    lectures = []
+    for item in base_rows:
+        ident = int(item['learner_profile_id'])
+        if item['row_kind'] == 'protected':
+            frozen[ident].setdefault(item['report_month'], metadata(item.get('signature_data')))
+        else:
+            lectures.append(item)
+    frozen = dict(frozen)
+    result = {ident: {'protected': frozen.get(ident, {}), 'lectures': [], 'frozen_rows': []} for ident in ids}
+    for ident, months in frozen.items():
+        for month, capture in months.items():
+            result[ident]['frozen_rows'].extend(dict(item) for item in capture.get('rows') or []
+                if isinstance(item, dict) and item.get('source_system') == SOURCE
+                and item.get('reporting_month') == month)
     candidates = defaultdict(list)
     for lecture in lectures:
         ident = int(lecture['learner_profile_id'])

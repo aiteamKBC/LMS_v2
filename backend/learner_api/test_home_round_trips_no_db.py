@@ -177,14 +177,26 @@ class CanonicalMetricsPayloadTests(SimpleTestCase):
             canonical_learning.metrics(121, owner=owner)
         entries.assert_called_once_with(owner, lineage_only=True)
 
+    def test_metrics_reuses_caller_owned_targets(self):
+        from learner_api import canonical_learning
+        owner = {"id": 21, "enrolment_id": 121}
+        targets = {"2026-10": 12.5}
+        with patch.object(canonical_learning, "entries_for", return_value=[]), \
+             patch.object(canonical_learning, "targets_for", side_effect=AssertionError('duplicate target read')):
+            result = canonical_learning.metrics(121, owner=owner, records=[], targets=targets)
+        self.assertEqual(result['otjh']['planned'], 12.5)
+
     def test_only_an_object_payload_is_reduced_to_its_lineage_reference(self):
         from learner_api import canonical_learning
         with patch.object(canonical_learning, "query", return_value=[]) as query, \
              patch.object(canonical_learning, "current_records", return_value=[]):
             canonical_learning.entries_for({"id": 21}, lineage_only=True)
-            light = query.call_args.args[0]
+            light = next(call.args[0] for call in query.call_args_list
+                         if 'FROM canonical p' in call.args[0])
+            query.reset_mock()
             canonical_learning.entries_for({"id": 21})
-            full = query.call_args.args[0]
+            full = next(call.args[0] for call in query.call_args_list
+                        if 'FROM canonical p' in call.args[0])
         self.assertIn("SELECT to_jsonb(p) AS payload", full)
         self.assertIn("CASE WHEN jsonb_typeof(p.source_payload)='object'", light)
         # Assert the preserved keys without fixing their SQL argument order.
@@ -208,7 +220,7 @@ class AttemptsRelationMemoTests(SimpleTestCase):
         with patch.object(current_learning, "query", return_value=[{"name": None}]) as query:
             self.assertFalse(current_learning.attempts_relation_exists())
             self.assertFalse(current_learning.attempts_relation_exists())
-        self.assertEqual(query.call_count, 2)
+        self.assertEqual(query.call_count, 1)
 
 
 class HomeAttendanceProfileTests(SimpleTestCase):
@@ -231,5 +243,7 @@ class HomeAttendanceProfileTests(SimpleTestCase):
 
     def test_without_an_owner_the_register_resolves_the_profile_itself(self):
         learner = SimpleNamespace(pk=121)
-        register = self.run_home(learner)
-        register.assert_called_once_with(learner, module_ids=["MOD-1"])
+        with patch.object(home_progress.canonical_learning, 'require_profile', return_value={'id': 21}) as owner:
+            register = self.run_home(learner)
+        owner.assert_called_once_with(121)
+        register.assert_called_once_with(learner, module_ids=["MOD-1"], learner_profile_id=21)

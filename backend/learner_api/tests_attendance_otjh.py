@@ -212,10 +212,27 @@ class AttendanceOtjhTests(SimpleTestCase):
         owners = [self.owner, {'id': 80, 'enrolment_id': 8, 'learner_type': 'commercial'}]
         with patch.object(self, 'read', wraps=self.read) as read:
             facts = policy.read_bulk(owners, read, now=self.now)
-        self.assertEqual(read.call_count, 5)
+        self.assertEqual(read.call_count, 3)
         self.assertEqual([self.hours(policy.projection([], facts[ident])) for ident in (70, 80)], [2.5, 2.5])
         self.assertEqual(policy.projection([], facts[70])[0]['id'], 'attendance:O1')
         self.assertEqual(policy.projection([], facts[80])[0]['id'], 'attendance:O2')
+
+    def test_batched_union_types_every_nullable_lecture_column_for_postgresql(self):
+        self.lecture()
+        with patch.object(self, 'read', wraps=self.read) as read:
+            policy.read_bulk([self.owner], read, now=self.now)
+        sql = next(call.args[0] for call in read.call_args_list if 'row_kind' in call.args[0])
+        for declaration in (
+            'CAST(NULL AS text) AS occurrence_id',
+            'CAST(NULL AS text) AS module_catalogue_id',
+            'CAST(NULL AS date) AS session_date',
+            'CAST(NULL AS text) AS live_session_id',
+            'CAST(NULL AS integer) AS session_number',
+            'CAST(NULL AS timestamptz) AS scheduled_start',
+            'CAST(NULL AS timestamptz) AS scheduled_end',
+            'CAST(NULL AS text) AS module_title',
+        ):
+            self.assertIn(declaration, sql)
 
     def test_signed_locked_finalized_and_audit_signed_months_keep_existing_hours(self):
         self.lecture()

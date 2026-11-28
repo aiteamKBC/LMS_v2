@@ -385,7 +385,7 @@ class OverviewProjectionTests(SimpleTestCase):
              patch.object(overview.canonical, 'entries_for', return_value=records) as entries, \
              patch.object(overview.canonical, 'targets_for', return_value={'2026-10': 10}), \
              patch.object(overview.canonical, 'query', return_value=[]), \
-             patch.object(overview.canonical, 'metrics_bulk', return_value={265: metrics}) as totals, \
+             patch.object(overview.canonical, 'metrics', return_value=metrics) as totals, \
              patch.object(overview, 'connections', {'enrolment': SimpleNamespace(cursor=lambda: MagicMock())}), \
              patch.object(overview.schedule, 'plan_module_ids', return_value=(['M1'], {})), \
              patch.object(overview, 'module_rows', return_value={'M1': module}), \
@@ -420,7 +420,7 @@ class OverviewProjectionTests(SimpleTestCase):
         self.assertEqual(result['modules'][0]['hours'], {'actual': 1, 'planned': 12})
         self.assertEqual(result['programme'][0]['percent'], 100)
         entries.assert_called_once_with(owner, training_summary=True)
-        totals.assert_called_once_with([265], learner_workspace=True)
+        totals.assert_called_once_with(265, owner=owner, records=records, targets={'2026-10': 10})
         weekly.assert_called_once_with(source, monthly_hours_only=True)
         facts.assert_called_once()
         legacy.assert_not_called()

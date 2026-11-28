@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
@@ -46,3 +47,42 @@ class ProjectionPerformanceTests(SimpleTestCase):
         self.assertEqual(fields['query_count_by_alias'], {'default': 1, 'enrolment': 1})
         self.assertEqual(set(fields['db_duration_ms_by_alias']), {'default', 'enrolment'})
         self.assertNotIn('sql', fields)
+
+    def test_failed_statement_and_sqlstate_are_diagnostic_only(self):
+        class DriverError(RuntimeError):
+            sqlstate = '57014'
+
+        measurement = ProjectionPerformance('monthly', kind='commercial', learner_id=12)
+        with self.assertRaises(DriverError):
+            measurement.execute_for(
+                'enrolment',
+                lambda *_: (_ for _ in ()).throw(DriverError('cancelled')),
+                'SELECT  *\nFROM curriculum.modules WHERE id=%s',
+                ['private-value'], False, {},
+            )
+
+        self.assertEqual(measurement.failed_query_alias, 'enrolment')
+        self.assertEqual(measurement.failed_sqlstate, '57014')
+        self.assertEqual(
+            measurement.failed_statement,
+            'SELECT * FROM curriculum.modules WHERE id=%s',
+        )
+        self.assertNotIn('failed_statement', measurement.fields())
+        self.assertNotIn('private-value', measurement.failed_statement)
+
+    def test_opt_in_inventory_groups_statement_without_parameters(self):
+        cursor = SimpleNamespace(rowcount=3)
+        with patch.dict('os.environ', {'LMS_DASHBOARD_QUERY_INVENTORY': '1'}):
+            measurement = ProjectionPerformance('overview', kind='commercial', learner_id=12)
+        for value in ('private-value', 'another-private-value'):
+            measurement.execute_for('enrolment', lambda *_: None,
+                'SELECT id FROM curriculum.modules WHERE learner_id=%s',
+                [value], False, {'cursor': cursor})
+
+        inventory = measurement.fields()['query_inventory']
+        self.assertEqual(len(inventory), 1)
+        self.assertEqual(inventory[0]['count'], 2)
+        self.assertEqual(inventory[0]['returned_rows'], 6)
+        self.assertEqual(inventory[0]['alias'], 'enrolment')
+        self.assertIn('test_projection_performance_no_db.py', inventory[0]['caller'])
+        self.assertNotIn('private-value', inventory[0]['statement'])

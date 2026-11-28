@@ -58,7 +58,7 @@ COMPONENT_SUMMARY_COLUMNS = [
     "id", "free_module_id", "type", "display_order",
 ]
 COMPONENT_DETAIL_COLUMNS = [
-    *COMPONENT_SUMMARY_COLUMNS, "title", "description", "settings_json",
+    *COMPONENT_SUMMARY_COLUMNS, "title", "description", "expected_otjh", "settings_json",
 ]
 
 
