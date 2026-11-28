@@ -192,8 +192,15 @@ def build_plan(source, target):
             raise ValueError('Source progress has conflicting course/component ownership.')
         if record['status'] not in ('active', 'inactive'):
             raise ValueError('Unknown source progress state.')
+        # A verified historical reading may retain its original viewed state
+        # alongside an explicit completion outcome. Copy both facts unchanged;
+        # never infer completion from a view or invent its missing timestamp.
+        historical_reading = (component.get('type') == 'reading'
+                              and record['activity_state'] == 'reading_viewed'
+                              and record['is_completed'] is True)
         if (record['activity_state'] not in ('not_started', 'reading_viewed', 'completed')
-                or record['is_completed'] != (record['activity_state'] == 'completed')):
+                or (record['is_completed'] != (record['activity_state'] == 'completed')
+                    and not historical_reading)):
             raise ValueError('Conflicting source activity completion state.')
         inserts['learner_free_course_progress'].append({**{k: record[k] for k in
             ('free_course_ref', 'component_ref', 'completed_at', 'status', 'deleted_at',

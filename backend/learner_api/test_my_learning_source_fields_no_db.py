@@ -15,7 +15,7 @@ from django.test import RequestFactory, SimpleTestCase
 
 from . import canonical_learning as canonical
 from . import my_learning as learning
-from .models import EnrolmentUser
+from .models import EnrolmentUser, LearnerProfile
 from .placement_links import placement_ids
 from .test_orm_placement_fields_no_db import CompilingGet
 
@@ -138,18 +138,28 @@ class PlacementTests(SimpleTestCase):
         row = loaded_row()
         self.assertTrue({'programme_id', 'cohort_id', 'group_id'}.isdisjoint(row.get_deferred_fields()))
 
-    def test_valid_ids_resolve_without_a_profile_lookup(self):
+    def test_placement_uses_canonical_profile_even_when_registration_ids_are_loaded(self):
         with patch('learner_api.placement_links.LearnerProfile.objects') as profiles:
-            self.assertEqual(placement_ids(loaded_row()),
-                             {'programme_id': 'PROG-1', 'cohort_id': 'COH-1', 'group_id': 'GRP-1'})
-        profiles.using.assert_not_called()
+            query = profiles.using.return_value.select_related.return_value.only.return_value
+            query.get.return_value = SimpleNamespace(programme_id='PROG-2', cohort_id='COH-2', group_id='GRP-2')
+            source = loaded_row()
+            expected = {'programme_id': 'PROG-2', 'cohort_id': 'COH-2', 'group_id': 'GRP-2'}
+            self.assertEqual(placement_ids(source), expected)
+            self.assertEqual(placement_ids(source), expected)
+        profiles.using.assert_called_once_with('enrolment')
+        query.get.assert_called_once_with(enrolment_id=PK)
 
-    def test_null_ids_use_only_an_agreeing_linked_profile(self):
-        for rows, expected in (([('PROG-1', 'COH-2', 'GRP-2')], ('COH-2', 'GRP-2')), ([], ('', ''))):
-            with self.subTest(rows=rows), patch('learner_api.placement_links.LearnerProfile.objects') as profiles:
-                profiles.using.return_value.filter.return_value.values_list.return_value.__getitem__.return_value = rows
+    def test_null_registration_ids_use_explicit_profile_bridge_or_empty_placement(self):
+        for exists, expected in ((True, ('COH-2', 'GRP-2')), (False, ('', ''))):
+            with self.subTest(exists=exists), patch('learner_api.placement_links.LearnerProfile.objects') as profiles:
+                query = profiles.using.return_value.select_related.return_value.only.return_value
+                if exists:
+                    query.get.return_value = SimpleNamespace(programme_id='PROG-2', cohort_id='COH-2', group_id='GRP-2')
+                else:
+                    query.get.side_effect = LearnerProfile.DoesNotExist
                 ids = placement_ids(loaded_row(cohort_id=None, group_id=None))
             self.assertEqual((ids['cohort_id'], ids['group_id']), expected)
+            query.get.assert_called_once_with(enrolment_id=PK)
 
     def test_response_cohort_and_group_names_still_come_from_the_properties(self):
         with patch('learner_api.models._learner_placement_names', return_value=('Programme', 'Cohort A', 'Group 1')):
