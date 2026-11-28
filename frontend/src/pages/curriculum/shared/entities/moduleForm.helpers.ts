@@ -51,6 +51,7 @@ export interface ModuleFormTarget extends CoursePricing {
   weekBoundaryMode?: 'calendar' | null;
   sessionHolidays?: CurriculumModule['sessionHolidays'];
   calendarPolicy?: CurriculumModule['calendarPolicy'];
+  holidayCalendar?: CurriculumModule['holidayCalendar'];
   deliveryWeeks?: number;
   weekDays?: string;
   startTime?: string;
@@ -98,6 +99,7 @@ export function moduleFormTarget(module: CurriculumModule | undefined | null): M
     weekBoundaryMode: module.weekBoundaryMode,
     sessionHolidays: module.sessionHolidays,
     calendarPolicy: module.calendarPolicy,
+    holidayCalendar: module.holidayCalendar,
     deliveryWeeks: module.deliveryWeeks,
     weekDays: module.weekDays,
     startTime: module.startTime,

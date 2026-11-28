@@ -160,7 +160,7 @@ def main():
                     'curriculum_api.parallel_attendance_register.reconcile_parallel_attendance',
                     'engagement_api.feedback_delivery.reconcile_feedback_after_attendance_commit'):
                     stack.enter_context(patch(target))
-                stack.enter_context(patch('curriculum_api.shared_session_register.shared_register_rows', return_value=[]))
+                stack.enter_context(patch('curriculum_api.attendance.infrastructure.shared_register.shared_register_rows', return_value=[]))
                 teams.ensure_teams_attendance_reporting_columns('isolated')
                 for _ in range(2):
                     self.assertEqual(teams.sync_verified_teams_attendance_reporting(module_refs=['M1']), 1)

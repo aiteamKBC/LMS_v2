@@ -1,0 +1,569 @@
+{
+  "status": "PARTIAL - private closure acceptance decision pending",
+  "old": {
+    "study_setup_errors": 23,
+    "test_bodies_executed": 0,
+    "migration_not_run": 1
+  },
+  "new": {
+    "backend_executed": 683,
+    "backend_pass": 682,
+    "backend_fail": 1,
+    "backend_error": 0,
+    "backend_skipped": 0,
+    "study_pass": 22,
+    "study_fail": 1,
+    "study_error": 0,
+    "study_skipped": 0,
+    "study_not_run": 1,
+    "study_bodies_executed": 23
+  },
+  "root_cause": "Historical provisioning was blocked; historical fixture relied on removed JSON/denormalized columns and omitted current authoring, authentication, normalized calendar and Teams claim dependencies.",
+  "schema_initialization": {
+    "statements": [
+      "CREATE SCHEMA curriculum",
+      "CREATE SCHEMA \"Learner\"",
+      "CREATE SCHEMA login",
+      "CREATE SCHEMA enrolment",
+      "CREATE TABLE curriculum.calendar_countries(country_code varchar(2) PRIMARY KEY,\n           country_name text NOT NULL,is_supported boolean NOT NULL,default_weekend_days text[] NOT NULL)",
+      "CREATE TABLE curriculum.programmes(programme_id varchar(255) PRIMARY KEY,name text NOT NULL,\n           sub text,standard text,level text,owner text,created_by text,color text,description text,\n           structure_type text,status text NOT NULL DEFAULT 'active',standard_ref text,standard_version text,\n           created_at timestamp DEFAULT now(),updated_at timestamp DEFAULT now())",
+      "create table if not exists \"curriculum\".\"modules\" (\n                module_catalogue_id varchar(128) primary key,\n                programme_id varchar(255),\n                title text not null,\n                description text,\n                quality_score integer not null default 0,\n                created_at timestamp not null default current_timestamp,\n                updated_at timestamp not null default current_timestamp,\n                sessions_number integer not null default 0,\n                start_date date,\n                end_date date,\n                cohort_id varchar(255),\n                group_id varchar(255),\n                color varchar(32),\n                session_week_day varchar(255),\n                session_start_time varchar(32),\n                session_end_time varchar(32),\n                schedule_mode varchar(16) not null default 'group',\n                week_starts_on varchar(9),\n                week_boundary_mode varchar(16),\n                source_type varchar(64),\n                source_id varchar(255),\n                cover_image_url text,\n                weekly_schedule jsonb,\n                session_overrides jsonb not null default '{}',\n                learner_roster_mode varchar(32) not null default 'inherited',\n                teams_shared_source_module_id varchar(128),\n                ksb_remap_report text,\n                status varchar(32) not null default 'active',\n                tutor_id varchar(128),\nweeks_number integer, \n    calendar_country_code varchar(2) REFERENCES curriculum.calendar_countries(country_code),\n    observe_public_holidays boolean,\n    weekend_days_mode varchar(10) NOT NULL DEFAULT 'inherit' CHECK(weekend_days_mode IN ('inherit','override')),\n    weekend_days text[] NOT NULL DEFAULT ARRAY[]::text[] CHECK(cardinality(weekend_days)<=7 AND\n        weekend_days <@ ARRAY['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']::text[])\n)",
+      "create table if not exists \"curriculum\".\"module_teams_shares\" (\n                module_catalogue_id varchar(128) primary key,\n                source_module_catalogue_id varchar(128) not null,\n                created_at timestamp not null default current_timestamp,\n                updated_at timestamp not null default current_timestamp,\n                foreign key (module_catalogue_id)\n                    references \"curriculum\".\"modules\" (module_catalogue_id)\n                    on delete cascade,\n                foreign key (source_module_catalogue_id)\n                    references \"curriculum\".\"modules\" (module_catalogue_id)\n                    on delete restrict\n            )",
+      "create index if not exists curriculum_module_teams_shares_source_idx on \"curriculum\".\"module_teams_shares\" (source_module_catalogue_id)",
+      "create table if not exists \"curriculum\".\"weeks\" (\n                id varchar(128) primary key,\n                module_catalogue_id varchar(128) not null,\n                week_number integer not null default 1,\n                title text not null default '',\n                summary text,\n                learning_outcomes jsonb,\n                display_order integer not null default 0,\n                created_at timestamp not null default current_timestamp,\n                updated_at timestamp not null default current_timestamp,\n                copied_from_id varchar(128),\n                holiday_note_enabled boolean not null default false,\n                holiday_note text not null default '',\n                status varchar(32) not null default 'active'\n            )",
+      "create table if not exists \"curriculum\".\"components\" (\n                id varchar(128) primary key,\n                week_id varchar(128) not null,\n                module_catalogue_id varchar(128) not null,\n                type varchar(64) not null,\n                title text not null default '',\n                description text,\n                expected_otjh numeric(8,2) not null default 2,\n                points integer not null default 0,\n                reflection_required boolean not null default false,\n                workplace_evidence_required boolean not null default false,\n                tutor_validation_required boolean not null default false,\n                display_order integer not null default 0,\n                settings_json jsonb,\n                created_at timestamp not null default current_timestamp,\n                updated_at timestamp not null default current_timestamp,\n                live_sessions_link text,\n                copied_from_id varchar(128),\n                \"Reflection_Question\" text,\n                coach_validation_required boolean not null default true,\n                status varchar(32) not null default 'active'\n            )",
+      "create table if not exists \"curriculum\".\"ksb_standard_definitions\" (\n                id bigserial primary key,\n                standard_ref text not null,\n                standard_version text not null default '',\n                standard_title text,\n                status text,\n                date_updated text,\n                ksb_code text not null,\n                ksb_type text not null default '',\n                ksb_description text not null default '',\n                created_at timestamp default current_timestamp,\n                updated_at timestamp default current_timestamp\n            )",
+      "create table if not exists \"curriculum\".\"ksb_component_mappings\" (\n                id varchar(128) primary key,\n                component_id varchar(128),\n                template_component_id varchar(128),\n                classification varchar(32) not null default 'secondary',\n                created_at timestamp not null default current_timestamp,\n                updated_at timestamp not null default current_timestamp,\n                weight numeric(5,2) not null default 0,\n                source_type varchar(32),\n                source_id varchar(255),\n                weight_class varchar(32) not null default 'soft'\n                    check (weight_class in ('hard', 'soft', 'possible')),\n                standard_ksb_id bigint,\n                status varchar(32) not null default 'active'\n            )",
+      "create table if not exists \"curriculum\".\"module_completion_criteria\" (\n                module_catalogue_id varchar(128) primary key,\n                quizzes_completed_required boolean not null default false,\n                checkpoints_completed_required boolean not null default false,\n                average_score_required_enabled boolean not null default false,\n                average_score_required integer not null default 70,\n                total_score_required_enabled boolean not null default false,\n                total_score_required integer not null default 100,\n                additional_notes text,\n                created_at timestamp not null default current_timestamp,\n                updated_at timestamp not null default current_timestamp\n            )",
+      "create table if not exists \"curriculum\".\"module_details\" (\n                module_catalogue_id varchar(128) primary key,\n                background text,\n                epa_requirements jsonb,\n                professional_qualification_outcomes jsonb,\n                intent text,\n                learner_benefit text,\n                employer_benefit text,\n                sequence_purpose text,\n                created_at timestamp not null default current_timestamp,\n                updated_at timestamp not null default current_timestamp,\n                \"ai_material\" jsonb\n            )",
+      "create table if not exists \"curriculum\".\"cohorts\" (\n                cohort_id varchar(128) primary key,\n                cohort_name varchar(500) not null default '',\n                programme_id varchar(255),\n                start_date date,\n                end_date date,\n                duration_months integer not null default 0,\n                color varchar(32),\n                status varchar(32) not null default 'planned',\n                \n                \n                \n                \n                \n                \n                notes text,\n                source_type varchar(64) not null default 'training_plan',\n                created_at timestamp not null default current_timestamp,\n                updated_at timestamp not null default current_timestamp,\n                \n                \n                \n                \n                epa_months integer,\n                apprenticeship_end_date date,\n                apprenticeship_end_override date,\n\n    calendar_country_code varchar(2) REFERENCES curriculum.calendar_countries(country_code),\n    observe_public_holidays boolean,\n    weekend_days_mode varchar(10) NOT NULL DEFAULT 'inherit' CHECK(weekend_days_mode IN ('inherit','override')),\n    weekend_days text[] NOT NULL DEFAULT ARRAY[]::text[] CHECK(cardinality(weekend_days)<=7 AND\n        weekend_days <@ ARRAY['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']::text[])\n)",
+      "create table if not exists \"curriculum\".\"groups\" (\n                group_id varchar(128) primary key,\n                group_name varchar(500) not null default '',\n                cohort_id varchar(128) not null default '',\n                programme_id varchar(255) not null default '',\n                notes text,\n                created_at timestamp not null default current_timestamp,\n                updated_at timestamp not null default current_timestamp,\n                color varchar(32),\n                session_week_day varchar(255),\n                session_start_time varchar(32),\n                session_end_time varchar(32),\n                status varchar(32) not null default 'active'\n            )",
+      "create table if not exists \"curriculum\".\"tutors\" (\n                    id varchar(128) primary key,\n                    name varchar(255) not null,\n                    email varchar(320) not null default '',\n                    phone varchar(64) not null default '',\n                    created_at timestamp not null default current_timestamp,\n                    updated_at timestamp not null default current_timestamp,\n                    status varchar(32) not null default 'active'\n                )",
+      "create table if not exists \"curriculum\".\"coaches\" (\n                    id varchar(128) primary key,\n                    name varchar(255) not null,\n                    email varchar(320) not null default '',\n                    \n                    created_at timestamp not null default current_timestamp,\n                    updated_at timestamp not null default current_timestamp,\n                    status varchar(32) not null default 'active'\n                )",
+      "create table if not exists \"curriculum\".\"group_coaches\" (\n                group_id varchar(128) not null,\n                coach_id varchar(128) not null,\n                created_at timestamp not null default current_timestamp,\n                primary key (group_id, coach_id)\n            )",
+      "create index if not exists curriculum_groups_programme_idx on \"curriculum\".\"groups\" (programme_id)",
+      "create index if not exists curriculum_groups_cohort_idx on \"curriculum\".\"groups\" (cohort_id)",
+      "create index if not exists curriculum_groups_programme_cohort_idx on \"curriculum\".\"groups\" (programme_id, cohort_id)",
+      "create index if not exists curriculum_modules_title_idx on \"curriculum\".\"modules\" (title)",
+      "create index if not exists curriculum_modules_programme_idx on \"curriculum\".\"modules\" (programme_id, module_catalogue_id)",
+      "create index if not exists curriculum_modules_cohort_idx on \"curriculum\".\"modules\" (cohort_id, module_catalogue_id)",
+      "create index if not exists curriculum_modules_group_idx on \"curriculum\".\"modules\" (group_id, module_catalogue_id)",
+      "create index if not exists curriculum_weeks_module_idx on \"curriculum\".\"weeks\" (module_catalogue_id)",
+      "create index if not exists curriculum_weeks_module_order_idx on \"curriculum\".\"weeks\" (module_catalogue_id, display_order, id)",
+      "create index if not exists curriculum_components_module_idx on \"curriculum\".\"components\" (module_catalogue_id)",
+      "create index if not exists curriculum_components_week_idx on \"curriculum\".\"components\" (week_id)",
+      "create index if not exists curriculum_components_module_week_order_idx on \"curriculum\".\"components\" (module_catalogue_id, week_id, display_order, id)",
+      "create index if not exists curriculum_components_updated_idx on \"curriculum\".\"components\" (updated_at desc)",
+      "create index if not exists curriculum_ksb_mapping_component_idx on \"curriculum\".\"ksb_component_mappings\" (component_id)",
+      "create unique index if not exists curriculum_ksb_mapping_component_standard_idx on \"curriculum\".\"ksb_component_mappings\" (component_id, standard_ksb_id)",
+      "create table if not exists \"curriculum\".\"live_sessions\" (\n                id varchar(128) primary key,\n                module_catalogue_id varchar(128),\n                module_draft_id varchar(255) not null default '',\n                module_title text not null default '',\n                provider varchar(64) not null default 'Microsoft Teams',\n                graph_event_id varchar(512),\n                join_url text not null default '',\n                web_link text not null default '',\n                meeting_options_url text not null default '',\n                organizer_email varchar(320) not null,\n                attendees jsonb,\n                presenters jsonb,\n                co_organizers jsonb,\n                start_datetime timestamp,\n                timezone varchar(128) not null default '',\n                duration_minutes integer not null default 60,\n                repeat_pattern varchar(32) not null default 'none',\n                repeat_occurrences integer not null default 1,\n                lobby_bypass varchar(64) not null default 'invited',\n                recording varchar(64) not null default 'none',\n                spoken_language varchar(32) not null default 'en-GB',\n                meeting_type varchar(64) not null default 'live-session',\n                request_responses boolean not null default true,\n                allow_time_proposals boolean not null default true,\n                hide_attendees boolean not null default false,\n                status varchar(32) not null default 'active',\n                warnings jsonb,\n                calendar_series jsonb,\n                created_at timestamp not null default current_timestamp,\n                updated_at timestamp not null default current_timestamp,\n                foreign key (module_catalogue_id)\n                    references \"curriculum\".\"modules\" (module_catalogue_id)\n                    on delete cascade,\nonline_meeting_id text NOT NULL DEFAULT '', join_meeting_code text NOT NULL DEFAULT '', join_passcode text NOT NULL DEFAULT '', dial_in_join_url text NOT NULL DEFAULT '')",
+      "create index if not exists curriculum_live_sessions_module_idx on \"curriculum\".\"live_sessions\" (module_catalogue_id)",
+      "create index if not exists curriculum_live_sessions_draft_idx on \"curriculum\".\"live_sessions\" (module_draft_id)",
+      "create index if not exists curriculum_live_sessions_graph_event_idx on \"curriculum\".\"live_sessions\" (graph_event_id)",
+      "create unique index if not exists curriculum_one_active_teams_calendar_per_module on \"curriculum\".\"live_sessions\" (module_catalogue_id) where status = 'active' and module_catalogue_id is not null and module_catalogue_id <> ''",
+      "create unique index if not exists curriculum_one_active_teams_calendar_per_draft on \"curriculum\".\"live_sessions\" (module_draft_id) where status = 'active' and module_draft_id <> ''",
+      "create table if not exists \"curriculum\".\"live_session_occurrences\" (\n                id varchar(128) primary key, live_session_id varchar(128) not null,\n                session_number integer not null, graph_event_id varchar(512) not null default '',\n                scheduled_start timestamp not null, scheduled_end timestamp not null,\n                actual_start timestamp, actual_end timestamp, join_url text not null default '',\n                online_meeting_id text not null default '',\n                attendance_report_id varchar(512) not null default '', participant_count integer not null default 0,\n                status varchar(32) not null default 'scheduled', artifacts_synced_at timestamp,\n                last_sync_error text not null default '', created_at timestamp not null default current_timestamp,\n                updated_at timestamp not null default current_timestamp,\n                foreign key (live_session_id) references \"curriculum\".\"live_sessions\" (id) on delete cascade,\n                unique (live_session_id, session_number)\n            )",
+      "create table if not exists \"curriculum\".\"live_session_attendance\" (\n                id varchar(128) primary key, occurrence_id varchar(128) not null,\n                graph_record_id varchar(512) not null default '', email varchar(320) not null default '',\n                display_name varchar(500) not null default '', role varchar(64) not null default '',\n                total_attendance_seconds integer not null default 0, intervals jsonb, raw_data jsonb,\n                created_at timestamp not null default current_timestamp, updated_at timestamp not null default current_timestamp,\n                foreign key (occurrence_id) references \"curriculum\".\"live_session_occurrences\" (id) on delete cascade\n            )",
+      "create table if not exists \"curriculum\".\"live_session_artifacts\" (\n                id varchar(128) primary key, occurrence_id varchar(128) not null,\n                artifact_type varchar(32) not null, graph_artifact_id text not null,\n                call_id text not null default '', content_correlation_id text not null default '',\n                content_url text not null default '', created_datetime timestamp, end_datetime timestamp,\n                metadata jsonb, created_at timestamp not null default current_timestamp,\n                updated_at timestamp not null default current_timestamp,\n                foreign key (occurrence_id) references \"curriculum\".\"live_session_occurrences\" (id) on delete cascade,\n                unique (occurrence_id, artifact_type, graph_artifact_id)\n            )",
+      "create table if not exists \"curriculum\".\"live_session_recording_events\" (\n                id varchar(128) primary key, live_session_id varchar(128) not null,\n                occurrence_id varchar(128) not null default '', artifact_id varchar(128) not null,\n                preview_session_id varchar(128) not null, event_type varchar(64) not null,\n                viewer_id varchar(255) not null default '', viewer_email varchar(320) not null default '',\n                viewer_name varchar(500) not null default '', viewer_role varchar(128) not null default '',\n                browser_session_id varchar(128) not null default '', client_event_id varchar(128) not null default '',\n                event_time timestamp not null default current_timestamp, video_time_seconds double precision not null default 0,\n                previous_video_time_seconds double precision, duration_seconds double precision,\n                watched_seconds_delta double precision not null default 0, playback_rate double precision not null default 1,\n                volume double precision, muted boolean, skipped boolean not null default false,\n                skip_from_seconds double precision, skip_to_seconds double precision, skip_delta_seconds double precision,\n                viewport_width integer, viewport_height integer, user_agent text not null default '',\n                page_url text not null default '', referrer text not null default '', metadata jsonb,\n                created_at timestamp not null default current_timestamp,\n                foreign key (live_session_id) references \"curriculum\".\"live_sessions\" (id) on delete cascade,\n                foreign key (artifact_id) references \"curriculum\".\"live_session_artifacts\" (id) on delete cascade on update cascade\n            )",
+      "create table if not exists \"curriculum\".\"live_session_join_launches\" (\n                id varchar(128) primary key, live_session_id varchar(128) not null,\n                occurrence_id varchar(128) not null, launched_at timestamp not null default current_timestamp,\n                attendance_report_id varchar(512) not null default '', viewer_id varchar(255) not null default '',\n                viewer_email varchar(320) not null default '', viewer_name varchar(500) not null default '',\n                user_agent text not null default '', referrer text not null default '', metadata jsonb,\n                created_at timestamp not null default current_timestamp,\n                updated_at timestamp not null default current_timestamp,\n                foreign key (live_session_id) references \"curriculum\".\"live_sessions\" (id) on delete cascade,\n                foreign key (occurrence_id) references \"curriculum\".\"live_session_occurrences\" (id) on delete cascade\n            )",
+      "create index if not exists curriculum_live_occurrence_series_idx on \"curriculum\".\"live_session_occurrences\" (live_session_id)",
+      "create index if not exists curriculum_live_occurrence_start_idx on \"curriculum\".\"live_session_occurrences\" (scheduled_start)",
+      "create index if not exists curriculum_live_attendance_occurrence_idx on \"curriculum\".\"live_session_attendance\" (occurrence_id)",
+      "create index if not exists curriculum_live_artifact_occurrence_idx on \"curriculum\".\"live_session_artifacts\" (occurrence_id)",
+      "create index if not exists curriculum_recording_events_artifact_idx on \"curriculum\".\"live_session_recording_events\" (artifact_id)",
+      "create index if not exists curriculum_recording_events_preview_idx on \"curriculum\".\"live_session_recording_events\" (preview_session_id)",
+      "create index if not exists curriculum_recording_events_viewer_idx on \"curriculum\".\"live_session_recording_events\" (viewer_email, viewer_id)",
+      "create index if not exists curriculum_recording_events_time_idx on \"curriculum\".\"live_session_recording_events\" (event_time)",
+      "create index if not exists curriculum_join_launch_occurrence_time_idx on \"curriculum\".\"live_session_join_launches\" (occurrence_id, launched_at)",
+      "create index if not exists curriculum_join_launch_report_idx on \"curriculum\".\"live_session_join_launches\" (attendance_report_id)",
+      "CREATE TABLE curriculum.country_holiday_calendars(\n        id varchar(16) PRIMARY KEY, country varchar(2) NOT NULL,\n        year integer NOT NULL CHECK(year BETWEEN 1900 AND 2200),\n        holidays jsonb NOT NULL DEFAULT '[]'::jsonb CHECK(jsonb_typeof(holidays)='array'),\n        fetched_at timestamptz, last_error text NOT NULL DEFAULT '',\n        provider varchar(40) NOT NULL DEFAULT 'calendarific', last_attempt_at timestamptz,\n        sync_status varchar(20) NOT NULL DEFAULT 'synced' CHECK(sync_status IN ('pending','synced','failed')),\n        UNIQUE(country,year), UNIQUE(id,country),\n        FOREIGN KEY(country) REFERENCES curriculum.calendar_countries(country_code) ON UPDATE RESTRICT ON DELETE RESTRICT)",
+      "CREATE TABLE curriculum.calendar_holidays(\n        id text PRIMARY KEY,source_kind text NOT NULL,source_record_id text NOT NULL,\n        label text NOT NULL,start_date date NOT NULL,end_date date NOT NULL,category text NOT NULL DEFAULT '',\n        color text,notes text,is_archived boolean NOT NULL DEFAULT false,is_system_marker boolean NOT NULL DEFAULT false,\n        division text,bunting boolean,fetched_at timestamptz,created_at timestamptz,updated_at timestamptz,\n        country_code varchar(2),country_calendar_id varchar(128),\n        UNIQUE(source_kind,source_record_id),CHECK(start_date<=end_date),\n        CHECK(source_kind IN ('local','england_official','country_official')),\n        CHECK((source_kind='country_official' AND country_code IS NOT NULL AND country_calendar_id IS NOT NULL)\n           OR (source_kind='england_official' AND country_code='GB' AND country_calendar_id IS NULL)\n           OR (source_kind='local' AND country_calendar_id IS NULL)),\n        FOREIGN KEY(country_code) REFERENCES curriculum.calendar_countries(country_code) ON UPDATE RESTRICT ON DELETE RESTRICT,\n        FOREIGN KEY(country_calendar_id,country_code) REFERENCES curriculum.country_holiday_calendars(id,country)\n          ON UPDATE RESTRICT ON DELETE RESTRICT)",
+      "CREATE TABLE curriculum.cohort_calendar_holidays(\n        id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,cohort_id varchar NOT NULL,\n        calendar_holiday_id text NOT NULL,decision varchar(10) NOT NULL DEFAULT 'include' CHECK(decision IN ('include','exclude')),\n        UNIQUE(cohort_id,calendar_holiday_id),\n        FOREIGN KEY(cohort_id) REFERENCES curriculum.cohorts(cohort_id) ON DELETE RESTRICT,\n        FOREIGN KEY(calendar_holiday_id) REFERENCES curriculum.calendar_holidays(id) ON DELETE RESTRICT)",
+      "CREATE TABLE curriculum.module_calendar_holidays(\n        id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,module_catalogue_id varchar NOT NULL,\n        calendar_holiday_id text NOT NULL,decision varchar(10) NOT NULL DEFAULT 'include' CHECK(decision IN ('include','exclude')),\n        created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now(),\n        UNIQUE(module_catalogue_id,calendar_holiday_id),\n        FOREIGN KEY(module_catalogue_id) REFERENCES curriculum.modules(module_catalogue_id) ON DELETE RESTRICT,\n        FOREIGN KEY(calendar_holiday_id) REFERENCES curriculum.calendar_holidays(id) ON DELETE RESTRICT)",
+      "CREATE TABLE curriculum.teams_calendar_create_claims (\n           module_key varchar(300) PRIMARY KEY,token varchar(64) NOT NULL,\n           status varchar(16) NOT NULL CHECK(status IN ('creating','done','uncertain')),\n           outcome_status integer,outcome_code varchar(80) NOT NULL DEFAULT '',\n           live_session_id varchar(128) NOT NULL DEFAULT '',\n           claimed_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,\n           lease_until timestamptz NOT NULL,finished_at timestamptz)",
+      "CREATE TABLE curriculum.cache_epoch(id integer PRIMARY KEY,epoch bigint NOT NULL DEFAULT 0)",
+      "CREATE TABLE curriculum.week_templates(id varchar(128) PRIMARY KEY,title text,status text)",
+      "CREATE TABLE curriculum.week_template_components(id varchar(128) PRIMARY KEY,week_template_id varchar(128),type text,title text)",
+      "CREATE TABLE \"Learner\".learners(id bigint PRIMARY KEY,aptem_id bigint)",
+      "CREATE TABLE \"Learner\".learner_progress_entries(id bigint PRIMARY KEY,\n           learner_id bigint REFERENCES \"Learner\".learners(id),reporting_month varchar(7),\n           curriculum_component_ref text,component_ref text,deleted_at timestamptz)",
+      "CREATE TABLE \"Learner\".learner_journal_rows(id bigint PRIMARY KEY,\n           learner_id bigint REFERENCES \"Learner\".learners(id),\n           progress_id bigint REFERENCES \"Learner\".learner_progress_entries(id),\n           month varchar(7),activity_id text,deleted_at timestamptz)",
+      "CREATE TABLE \"Learner\".ksb_learner_activity_mappings(\n           learner_id bigint REFERENCES \"Learner\".learners(id),source_kind text,\n           activity_id text,source_preference text)",
+      "CREATE TABLE \"enrolment\".\"Staff_users\" (\"id\" integer NOT NULL PRIMARY KEY GENERATED BY DEFAULT AS IDENTITY, \"uuid\" uuid NOT NULL UNIQUE, \"Username\" text NULL, \"Email\" text NULL, \"Phone_number\" text NULL, \"Type\" text NULL, \" Status\" text NULL, \"Position\" text NULL, \"Access\" text NULL, \"Access_extra\" text NULL, \"Title\" text NULL, \"Preferred_name\" text NULL, \"Gender\" text NULL, \"Date_of_birth\" text NULL, \"Orgnization\" text NULL, \"Case_owner\" text NULL, \"Learning_provider\" text NULL, \"Reference_number\" text NULL, \"Invite_to_platform\" boolean NULL, \"Allow_access_to_checkpoint\" boolean NULL, \"Allow_access_to_console\" boolean NULL, \"Allow_access_to_classic\" boolean NULL, \"Created_at\" timestamp with time zone NOT NULL, \"Updated_at\" timestamp with time zone NOT NULL);",
+      "CREATE TABLE \"login\".\"Login_accounts\" (\"id\" bigint NOT NULL PRIMARY KEY GENERATED BY DEFAULT AS IDENTITY, \"Subject_type\" text NOT NULL, \"Subject_id\" bigint NOT NULL, \"Email\" text NOT NULL, \"Display_name\" text NULL, \"Role\" text NOT NULL, \"Password_hash\" text NOT NULL, \"Password_set_at\" timestamp with time zone NULL, \"Is_active\" boolean NOT NULL, \"Failed_attempts\" integer NOT NULL, \"Locked_until\" timestamp with time zone NULL, \"Last_login_at\" timestamp with time zone NULL, \"Last_login_ip\" text NULL, \"Created_at\" timestamp with time zone NOT NULL, \"Updated_at\" timestamp with time zone NOT NULL);",
+      "CREATE TABLE \"login\".\"Login_sessions\" (\"id\" bigint NOT NULL PRIMARY KEY GENERATED BY DEFAULT AS IDENTITY, \"Account_id\" bigint NOT NULL, \"Token_hash\" varchar(64) NOT NULL UNIQUE, \"Expires_at\" timestamp with time zone NOT NULL, \"Revoked_at\" timestamp with time zone NULL, \"Ip_address\" text NULL, \"User_agent\" text NULL, \"Created_at\" timestamp with time zone NOT NULL, \"Last_seen_at\" timestamp with time zone NULL, \"Remember\" boolean NOT NULL,\nCONSTRAINT \"Login_sessions_Account_id_009db2ea_fk_Login_accounts_id\" FOREIGN KEY (\"Account_id\") REFERENCES \"login\".\"Login_accounts\" (\"id\") DEFERRABLE INITIALLY DEFERRED);",
+      "CREATE TABLE \"login\".\"Login_audit\" (\"id\" bigint NOT NULL PRIMARY KEY GENERATED BY DEFAULT AS IDENTITY, \"Event\" text NOT NULL, \"Email\" text NULL, \"Account_id\" bigint NULL, \"Succeeded\" boolean NOT NULL, \"Reason\" text NULL, \"Ip_address\" text NULL, \"User_agent\" text NULL, \"Created_at\" timestamp with time zone NOT NULL);"
+    ],
+    "counts": {
+      "SCHEMA": 4,
+      "TABLE": 37,
+      "INDEX": 28,
+      "UNIQUE INDEX": 3
+    },
+    "no_alter_or_migration_in_study": true,
+    "empty_learner_dependency_tables": true,
+    "limits": "Minimal synthetic non-calendar dependencies; not a complete production schema mirror. Existing non-Study regression fixtures remain unchanged."
+  },
+  "isolation": {
+    "postgres_name": "lms-calendar-3a-pg-f070fddb6a",
+    "postgres_id": "058af51c0b0d451aa71eb4dbaec615ec3e68b3063f35874a6cee9b7b691ef4e0",
+    "application_name": "lms-calendar-3a-app-f070fddb6a",
+    "network_none": true,
+    "shared_postgres_namespace": true,
+    "host_mounts": [],
+    "published_ports": [],
+    "external_urls": false,
+    "preexisting_volumes": false,
+    "source_bundle_sanitized": true,
+    "identity_verified_before_ddl": true,
+    "database": "phase1f",
+    "role": "postgres",
+    "host": "127.0.0.1",
+    "port": 5432,
+    "aliases": [
+      "default",
+      "enrolment"
+    ],
+    "own_containers_removed": [
+      "lms-calendar-3a-app-2028813ff1",
+      "lms-calendar-3a-app-516a543818",
+      "lms-calendar-3a-app-856a57e2e7",
+      "lms-calendar-3a-app-95abcb9c31",
+      "lms-calendar-3a-app-d760b7eb57",
+      "lms-calendar-3a-app-da1a6ede62",
+      "lms-calendar-3a-app-e7f94e151d",
+      "lms-calendar-3a-app-f070fddb6a",
+      "lms-calendar-3a-pg-2028813ff1",
+      "lms-calendar-3a-pg-516a543818",
+      "lms-calendar-3a-pg-856a57e2e7",
+      "lms-calendar-3a-pg-95abcb9c31",
+      "lms-calendar-3a-pg-d760b7eb57",
+      "lms-calendar-3a-pg-da1a6ede62",
+      "lms-calendar-3a-pg-e7f94e151d",
+      "lms-calendar-3a-pg-f070fddb6a"
+    ],
+    "existing_networks_unchanged": true
+  },
+  "changed_code_files": [
+    "backend/phase1f_tests/image/calendar_3b_runtime.py",
+    "backend/phase1f_tests/image/calendar_3d21_runtime.py",
+    "backend/phase1f_tests/image/check_calendar_3d2_source.py",
+    "backend/phase1f_tests/image/run_calendar_3a.py",
+    "backend/phase1f_tests/image/run_calendar_3d2.py",
+    "backend/curriculum_api/catalogue/tests/tests_study_weeks.py",
+    "backend/curriculum_api/catalogue/tests/study_weeks_fixture.py"
+  ],
+  "code_sha256": {
+    "backend/phase1f_tests/image/calendar_3b_runtime.py": "4bf9ad26b1d33810dec0c7deb1bbed6b2e43c8be13426f39352e07c39800d0ea",
+    "backend/phase1f_tests/image/calendar_3d21_runtime.py": "ee408d6a72dc4bd241a030053bcd41bb4e41f5480cdabee3228bfb94c212a53f",
+    "backend/phase1f_tests/image/check_calendar_3d2_source.py": "6d638622defc78bc66923ca269ee542bc6530c8a81e9edfae21e0c41aea8832a",
+    "backend/phase1f_tests/image/run_calendar_3a.py": "b50bdeae0e3bbc59857f5b535178fa2cfb42dd5e1be890c7da2e56b477800035",
+    "backend/phase1f_tests/image/run_calendar_3d2.py": "8a92326ca7fb0246720fa399037385eb81afab9ca5e500263b7b0cce9fe26f40",
+    "backend/curriculum_api/catalogue/tests/tests_study_weeks.py": "f6c599141a12fddbd7921dd28715e74f34146cf56c905d446aab77b996654c12",
+    "backend/curriculum_api/catalogue/tests/study_weeks_fixture.py": "ee067f2445221c8671e7e76dca5444597e09fd00a269de699bca5ca9b46464c8"
+  },
+  "artifacts": [
+    "backend/phase1f_tests/image/calendar_3d22_backend_final.log",
+    "backend/phase1f_tests/image/calendar_3d22_baseline.json",
+    "backend/phase1f_tests/image/calendar_3d22_manifest.json",
+    "backend/phase1f_tests/image/calendar_3d22_representative.log",
+    "backend/phase1f_tests/image/calendar_3d22_representative_2.log",
+    "backend/phase1f_tests/image/calendar_3d22_representative_3.log",
+    "backend/phase1f_tests/image/calendar_3d22_representative_4.log",
+    "backend/phase1f_tests/image/calendar_3d22_representative_5.log",
+    "backend/phase1f_tests/image/calendar_3d22_source_check.log",
+    "backend/phase1f_tests/image/calendar_3d22_source_check_final.log",
+    "backend/phase1f_tests/image/calendar_3d22_source_verification.json",
+    "backend/phase1f_tests/image/calendar_3d22_study_diagnosis.log",
+    "backend/phase1f_tests/image/calendar_3d22_study_second.log",
+    "backend/phase1f_tests/image/calendar_3d22_verification_summary.json"
+  ],
+  "study_cases": [
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_chosen_day_is_not_overwritten_with_first_live_session",
+      "status": "PASS",
+      "duration_seconds": 0.317572,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_chosen_day_is_not_overwritten_with_first_live_session",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_holiday_week_keeps_materials_and_refuses_new_manual_live_component",
+      "status": "PASS",
+      "duration_seconds": 0.327989,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_holiday_week_keeps_materials_and_refuses_new_manual_live_component",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_legacy_and_calendar_holidays_keep_other_content_and_multiple_live_weeks",
+      "status": "PASS",
+      "duration_seconds": 1.421144,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_legacy_and_calendar_holidays_keep_other_content_and_multiple_live_weeks",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_single_component_creation_cannot_bypass_a_holiday_week",
+      "status": "PASS",
+      "duration_seconds": 0.233569,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_single_component_creation_cannot_bypass_a_holiday_week",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_teams_rejects_a_non_holiday_day_inside_a_closed_week_before_graph",
+      "status": "PASS",
+      "duration_seconds": 0.787111,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_teams_rejects_a_non_holiday_day_inside_a_closed_week_before_graph",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_saving_a_closure_preserves_existing_component_and_recording_ids",
+      "status": "FAIL",
+      "duration_seconds": 0.308129,
+      "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/calendar_3a_runtime.py\", line 70, in record_body\n    result = original_call(self, method)\nAssertionError: 400 != 200 : b'{\"error\": \"Module authoring payload is invalid.\", \"fields\": [\"calendarPolicy\"], \"validationErrors\": [{\"path\": \"calendarPolicy\", \"message\": \"Saving private calendar closures is unavailable until their storage is approved.\"}]}'\n",
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_saving_a_closure_preserves_existing_component_and_recording_ids",
+        "entered": true,
+        "returned_normally": false
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_programme_workspace_edit_retains_the_explicit_week_layout",
+      "status": "PASS",
+      "duration_seconds": 0.288872,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_programme_workspace_edit_retains_the_explicit_week_layout",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_learner_materials_use_selected_study_windows_even_without_live_sessions",
+      "status": "PASS",
+      "duration_seconds": 0.314769,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_learner_materials_use_selected_study_windows_even_without_live_sessions",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_learner_training_slots_keep_week_identity_across_a_holiday_gap",
+      "status": "PASS",
+      "duration_seconds": 0.203581,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_learner_training_slots_keep_week_identity_across_a_holiday_gap",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_new_group_layout_still_inherits_changed_group_clocks",
+      "status": "PASS",
+      "duration_seconds": 0.238216,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_new_group_layout_still_inherits_changed_group_clocks",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_an_entirely_closed_module_does_not_fall_back_to_weekly_live_sessions",
+      "status": "PASS",
+      "duration_seconds": 0.182256,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_an_entirely_closed_module_does_not_fall_back_to_weekly_live_sessions",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_preview_matches_group_creation_and_does_not_call_microsoft",
+      "status": "PASS",
+      "duration_seconds": 0.106566,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_preview_matches_group_creation_and_does_not_call_microsoft",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_legacy_module_keeps_first_session_weeks_on_unrelated_save",
+      "status": "PASS",
+      "duration_seconds": 0.262229,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_legacy_module_keeps_first_session_weeks_on_unrelated_save",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_unassigned_creation_retains_the_choice_for_later_placement",
+      "status": "PASS",
+      "duration_seconds": 0.145659,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_unassigned_creation_retains_the_choice_for_later_placement",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_existing_legacy_module_cannot_be_silently_converted",
+      "status": "PASS",
+      "duration_seconds": 0.22097,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_existing_legacy_module_cannot_be_silently_converted",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_invalid_study_week_requests_are_reported_before_writing",
+      "status": "PASS",
+      "duration_seconds": 0.2841,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_invalid_study_week_requests_are_reported_before_writing",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_mock_teams_create_and_update_keep_the_holiday_week_out_of_per_day_series",
+      "status": "PASS",
+      "duration_seconds": 0.482494,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_mock_teams_create_and_update_keep_the_holiday_week_out_of_per_day_series",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_mock_teams_create_and_update_keep_the_holiday_week_out_of_a_shared_series",
+      "status": "PASS",
+      "duration_seconds": 0.402311,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_mock_teams_create_and_update_keep_the_holiday_week_out_of_a_shared_series",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_per_day_cleanup_failure_keeps_invitations_pending_and_retries_same_masters",
+      "status": "PASS",
+      "duration_seconds": 0.508713,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_per_day_cleanup_failure_keeps_invitations_pending_and_retries_same_masters",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_shared_cleanup_failure_keeps_invitations_pending_and_retries_same_master",
+      "status": "PASS",
+      "duration_seconds": 0.480954,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_shared_cleanup_failure_keeps_invitations_pending_and_retries_same_master",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_one_to_seven_days_one_two_and_sixteen_weeks_keep_every_link_on_create_and_update",
+      "status": "PASS",
+      "duration_seconds": 20.721328,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_one_to_seven_days_one_two_and_sixteen_weeks_keep_every_link_on_create_and_update",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_closed_single_week_cannot_create_an_automatic_empty_teams_series",
+      "status": "PASS",
+      "duration_seconds": 0.225054,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_closed_single_week_cannot_create_an_automatic_empty_teams_series",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_saturday_teaching_requires_an_explicit_calendar_override_and_keeps_its_link",
+      "status": "PASS",
+      "duration_seconds": 0.432066,
+      "body": {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_saturday_teaching_requires_an_explicit_calendar_override_and_keeps_its_link",
+        "entered": true,
+        "returned_normally": true
+      }
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_migration_refreshes_existing_read_views_and_preserves_legacy_rows",
+      "status": "NOT RUN",
+      "reason": "Outside approved scope: ALTER TABLE and migration execution",
+      "body": {
+        "entered": false,
+        "returned_normally": false
+      }
+    }
+  ],
+  "all_24_original_method_asts_unchanged": true,
+  "previous_ten_all_pass": true,
+  "integration_cache_30_all_pass": true,
+  "prior_backend_660_all_pass": true,
+  "query_count_evidence": {
+    "lines": [
+      "3D2 learner calendar total read queries for 1/10/100: [6, 6, 6]",
+      "3D2 coach calendar SQL reads for 1/10/100 (four mocked business fetches excluded): [6, 6, 6]"
+    ],
+    "snapshot_queries_per_size": 1,
+    "test_id": "learner_api.calendar_integration_3d2_postgresql.LearnerCalendarIntegration3D2.test_batched_context_1_10_100_has_constant_queries",
+    "coach_excludes_four_mocked_business_fetches": true
+  },
+  "frontend": {
+    "evidence": "REUSED, not rerun",
+    "calendar_pass": 62,
+    "mocked_teams_pass": 166,
+    "bundle_sha256": "f191a3acf19d114c65483bb74e7a8935c7d49d4f3f1023089799a0f3db7339a2",
+    "commands": [
+      {
+        "command": [
+          "npx",
+          "--no-install",
+          "vitest",
+          "run",
+          "src/pages/curriculum/shared/entities/__tests__/deliveryCalendar.test.tsx",
+          "src/pages/curriculum/shared/entities/__tests__/calendarIntegration3d1.test.tsx",
+          "src/pages/curriculum/shared/entities/__tests__/moduleHolidayDecisions.test.tsx",
+          "src/pages/curriculum/shared/entities/__tests__/calendarCountries.test.tsx",
+          "src/pages/curriculum/shared/entities/__tests__/calendarSaveSafety.test.tsx",
+          "src/lib/__tests__/countryCalendars.test.ts",
+          "src/pages/curriculum/shared/entities/__tests__/moduleCalendarWarnings.test.tsx",
+          "--maxWorkers=1"
+        ],
+        "exit_code": 0,
+        "duration_seconds": 22.047
+      },
+      {
+        "command": [
+          "npm",
+          "run",
+          "test:teams"
+        ],
+        "exit_code": 0,
+        "duration_seconds": 48.901
+      },
+      {
+        "command": [
+          "npm",
+          "run",
+          "type-check"
+        ],
+        "exit_code": 0,
+        "duration_seconds": 243.048
+      },
+      {
+        "command": [
+          "npm",
+          "run",
+          "build"
+        ],
+        "exit_code": 0,
+        "duration_seconds": 112.331
+      },
+      {
+        "command": [
+          "npx",
+          "--no-install",
+          "eslint",
+          "src/pages/curriculum/shared/entities/DeliveryCalendarEditor.tsx",
+          "src/lib/curriculumApi.ts",
+          "src/pages/curriculum/shared/entities/deliveryCalendar.ts",
+          "src/pages/curriculum/shared/entities/moduleForm.helpers.ts",
+          "src/pages/curriculum/module-builder/page.tsx",
+          "src/pages/curriculum/shared/entities/moduleForm.tsx",
+          "src/pages/curriculum/shared/entities/calendarSaveSafety.ts",
+          "src/pages/curriculum/shared/entities/forms.tsx",
+          "--max-warnings",
+          "0"
+        ],
+        "exit_code": 0,
+        "duration_seconds": 17.422
+      }
+    ]
+  },
+  "verification": {
+    "changed_files": [
+      "backend/phase1f_tests/image/calendar_3b_runtime.py",
+      "backend/phase1f_tests/image/calendar_3d21_runtime.py",
+      "backend/phase1f_tests/image/check_calendar_3d2_source.py",
+      "backend/phase1f_tests/image/run_calendar_3a.py",
+      "backend/phase1f_tests/image/run_calendar_3d2.py",
+      "backend/curriculum_api/catalogue/tests/tests_study_weeks.py"
+    ],
+    "new_fixture": "backend/curriculum_api/catalogue/tests/study_weeks_fixture.py",
+    "production_unchanged": true,
+    "graphs": {
+      "top_level": {
+        "modules": 1909,
+        "cycles": 1,
+        "largest": 1,
+        "response_cache_in_cycle": false
+      },
+      "including_deferred": {
+        "modules": 1909,
+        "cycles": 9,
+        "largest": 450,
+        "response_cache_in_cycle": false
+      }
+    },
+    "graph_edges_unchanged": true,
+    "frontend_bundle_sha256": "f191a3acf19d114c65483bb74e7a8935c7d49d4f3f1023089799a0f3db7339a2",
+    "frontend_evidence_reused": true,
+    "snapshots_preserved": 69,
+    "branch_head_index_env_preserved": true,
+    "diff_check_exit": 0,
+    "diff_check": ""
+  },
+  "timing": {
+    "study_seconds": 29.059528,
+    "full_run_seconds": 145.739725,
+    "started_utc": "2026-11-27T16:57:33.967537+00:00",
+    "finished_utc": "2026-11-27T16:59:59.707262+00:00"
+  },
+  "commands": [
+    "python -B -I backend/phase1f_tests/image/run_calendar_3d2.py --group tests_study_weeks --case curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_chosen_day_is_not_overwritten_with_first_live_session",
+    "python -B -I backend/phase1f_tests/image/run_calendar_3d2.py --group tests_study_weeks",
+    "python -B -I backend/phase1f_tests/image/run_calendar_3d2.py",
+    "python -B -I backend/phase1f_tests/image/check_calendar_3d2_source.py --study-closure",
+    "git diff --check"
+  ],
+  "limitations": [
+    "Private closure test actually FAILS: PATCH calendarPolicy.manualHolidays receives intended HTTP 400, historical assertion expects 200. Pending owner acceptance choice; no production regression asserted.",
+    "Migration-specific test NOT RUN; no migrations executed.",
+    "StudyWeeks asynchronous overview cache warming logs missing enrolment.Created_users in the minimal fixture. Its success is not verified by these assertions; the separate 30 integration/cache tests all pass.",
+    "Teams integrity audit table is absent in StudyWeeks fixture; reconciliation audit write coverage is unavailable.",
+    "Graph mock does not supply dial-in lookup shape; meeting ID/passcode enrichment logs list index out of range. Join/occurrence scheduling assertions pass, dial-in enrichment is not verified.",
+    "Two unidentified historical SQL adapter checks remain a verification gap.",
+    "No full HTTP/endpoint equivalence, private closure persistence, automatic international withdrawal or live provider verification claimed."
+  ],
+  "external_database_connections": 0,
+  "real_database_mutations": 0,
+  "production_files_changed": 0,
+  "migrations_executed": 0,
+  "batch_3d2_closed": false,
+  "batch_3d3_started": false
+}

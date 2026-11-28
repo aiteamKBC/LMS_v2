@@ -9,6 +9,7 @@ from django.test import RequestFactory, SimpleTestCase
 from curriculum_api.views import module_session_plan_for_count
 from curriculum_api.weekly_schedule import normalise_weekly_schedule
 from .weekly_calendar import normalise_projected_calendar
+from .calendar_3d2_test_support import prepared_modules
 
 
 class WeeklyJsonNullTests(SimpleTestCase):
@@ -44,7 +45,8 @@ class WeeklyJsonNullTests(SimpleTestCase):
                  patch('learner_api.canonical_learning.curriculum_module_ids_for', return_value=['OLD']), \
                  patch('learner_api.canonical_learning.weekly_hour_records', return_value=[]), \
                  patch('learner_api.training_plan_dashboard.rows', side_effect=[modules, authored, [], [], []]), \
-                 patch('learner_api.weekly_calendar.cohort_holidays', return_value={}):
+                 patch('learner_api.weekly_calendar.prepare_weekly_calendars',
+                       side_effect=prepared_modules):
                 clock.now.return_value = datetime(2026, 10, 8, 12, tzinfo=timezone.utc)
                 result = read_weekly_learning(SimpleNamespace(source=source, profile=profile), module_id=requested)
             self.assertEqual({week['moduleId'] for week in result['weeks']}, {'CURRENT', 'OLD'})
@@ -60,7 +62,7 @@ class WeeklyJsonNullTests(SimpleTestCase):
     }
 
     def plan(self, **values):
-        return module_session_plan_for_count(normalise_projected_calendar({**self.module, **values}), 2, holidays=[])
+        return module_session_plan_for_count(prepared_modules([{**self.module, **values}])[0], 2, holidays=[])
 
     def test_sql_and_json_null_match_canonical_thursday_fallback(self):
         expected = module_session_plan_for_count(self.module, 2, holidays=[])
@@ -138,7 +140,7 @@ class WeeklyJsonNullTests(SimpleTestCase):
                  patch('learner_api.canonical_learning.curriculum_module_ids_for', return_value=[]), \
                  patch('learner_api.canonical_learning.weekly_hour_records', return_value=[]), \
                  patch('learner_api.training_plan_dashboard.rows', side_effect=[modules, authored, [], [], []]), \
-                 patch('learner_api.weekly_calendar.cohort_holidays', return_value={}):
+                 patch('learner_api.weekly_calendar.prepare_weekly_calendars', side_effect=prepared_modules):
                 result = read_weekly_learning(context, module_id=mid)
             self.assertEqual({row['moduleId'] for row in result['weeks']}, set(ids))
             self.assertEqual(len(result['weeks']), 4)

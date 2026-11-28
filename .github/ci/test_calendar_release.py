@@ -47,12 +47,33 @@ class ReleaseTests(unittest.TestCase):
         patch.object(release, 'STATE', self.state).start()
         patch.dict(os.environ, {'COMMIT': COMMIT, 'ECR_REPOSITORY': 'repository', 'ECS_CLUSTER': 'cluster',
                                 'CALENDAR_EXPECTED_ENDPOINT': 'ep-example', 'CALENDAR_EXPECTED_DATABASE': 'neondb',
-                                'CALENDAR_SCHEMA_REQUIRED': 'true'}, clear=False).start()
+                                'CALENDAR_SCHEMA_REQUIRED': 'true', 'ARCHITECTURE_RELEASE': 'false'}, clear=False).start()
         self.write_candidate()
 
     def write_candidate(self):
         (self.state / 'candidate.json').write_text(json.dumps({'commit': COMMIT, 'digest': DIGEST,
                                                               'image': IMAGE, 'candidate_tag': 'candidate-unique'}))
+
+    def test_architecture_preflight_blocks_before_any_external_operation(self):
+        with patch.dict(os.environ, {'ARCHITECTURE_RELEASE': 'true'}), \
+                patch.object(release, 'aws') as aws, patch.object(release, 'run_one_off') as run:
+            for operation in (release.operational_preflight, lambda: release.schema_gate(True),
+                              lambda: release.schema_gate(False), release.verified_candidate):
+                with self.subTest(operation=operation), self.assertRaisesRegex(release.ReleaseError, 'Architecture deployment BLOCKED'):
+                    operation()
+            aws.assert_not_called()
+            run.assert_not_called()
+        self.assertFalse((self.state / 'schema-proof.json').exists())
+
+    def test_missing_release_classification_cannot_start_a_legacy_gate(self):
+        with patch.dict(os.environ, {}, clear=True), \
+                self.assertRaisesRegex(release.ReleaseError, 'classification is unresolved'):
+            release.operational_preflight()
+
+    def test_invalid_release_classification_is_not_a_legacy_fallback(self):
+        with patch.dict(os.environ, {'ARCHITECTURE_RELEASE': 'unknown'}), \
+                self.assertRaisesRegex(release.ReleaseError, 'classification is unresolved'):
+            release.operational_preflight()
 
     def test_candidate_is_pinned_by_digest_without_tagging_live(self):
         with patch.object(release, 'aws', return_value={'imageDetails': [{'imageDigest': DIGEST}]}) as aws:

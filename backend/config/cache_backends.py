@@ -18,6 +18,7 @@ error, and picks the shared view back up as soon as Redis returns.
 
 import logging
 import time
+import threading
 
 from django.core.cache.backends.locmem import LocMemCache
 from django.core.cache.backends.redis import RedisCache
@@ -52,6 +53,12 @@ PROXIED = (
 class ResilientRedisCache(RedisCache):
     """A Redis cache that falls back to this process while Redis is down."""
 
+    # Django creates cache backend instances per thread/context. A cooldown on
+    # an instance alone makes every new request thread retry the same dead
+    # server. Share only reachability, never cached authentication/data values.
+    _circuits = {}
+    _circuits_lock = threading.Lock()
+
     def __init__(self, server, params):
         super().__init__(server, params)
         options = (params or {}).get('OPTIONS') or {}
@@ -60,7 +67,26 @@ class ResilientRedisCache(RedisCache):
         # short enough that a restart is picked up without a deploy.
         self._retry_after = float(options.get('DEGRADED_RETRY_SECONDS', 30))
         self._fallback = LocMemCache('resilient-redis-fallback', params or {})
-        self._degraded_until = 0.0
+        locations = tuple(self._servers)
+        circuit_key = (locations, self.key_prefix, self.version)
+        with self._circuits_lock:
+            self._circuit = self._circuits.setdefault(circuit_key, {'normal': 0.0, 'strict': 0.0})
+
+    @property
+    def _degraded_until(self):
+        return self._circuit['normal']
+
+    @_degraded_until.setter
+    def _degraded_until(self, value):
+        self._circuit['normal'] = value
+
+    @property
+    def _strict_degraded_until(self):
+        return self._circuit['strict']
+
+    @_strict_degraded_until.setter
+    def _strict_degraded_until(self, value):
+        self._circuit['strict'] = value
 
     def _enter_degraded(self, exc):
         first = self._degraded_until <= time.monotonic()

@@ -12,8 +12,8 @@ from datetime import datetime, time, timedelta
 from django.db import DatabaseError, connections, router, transaction
 from django.utils import timezone
 
-from .bulk_attendance_identity import aptem_ids_by_profile, profiles_by_aptem_ids
-from .bulk_attendance_live_policy import build_live_records
+from curriculum_api.attendance.infrastructure.profile_identity import aptem_ids_by_profile, profiles_by_aptem_ids
+from curriculum_api.attendance.domain.live_history import build_live_records
 from .models import LiveSession, LiveSessionLearnerAttendance, LiveSessionOccurrence, ModuleAuthoringModule
 from .session_results_policy import instant
 

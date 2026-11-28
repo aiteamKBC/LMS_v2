@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 from django.test import SimpleTestCase
 
 from .builder_activity_dates import read_builder_activity_dates
+from .calendar_3d2_test_support import prepared_modules
 
 
 class BuilderActivityDatesTests(SimpleTestCase):
@@ -17,11 +18,12 @@ class BuilderActivityDatesTests(SimpleTestCase):
             [(component_id, 'MOD-1', week_id, title, kind, settings)
              for component_id, week_id, title, kind, settings in components],
         ]
-        with patch('curriculum_api.views.cohort_selected_holidays_by_cohort',
-                   return_value={'COHORT-1': holidays or []}) as read_holidays, \
+        with patch('learner_api.weekly_calendar.prepare_weekly_calendars',
+                   side_effect=lambda rows:prepared_modules(rows, holidays or [])) as read_holidays, \
              patch('curriculum_api.views.ensure_module_authoring_tables') as ensure_tables:
             result = read_builder_activity_dates(self.cursor, ['MOD-1'])
-        read_holidays.assert_called_once_with(['COHORT-1'])
+        read_holidays.assert_called_once()
+        self.assertEqual([r['module_catalogue_id'] for r in read_holidays.call_args.args[0]], ['MOD-1'])
         ensure_tables.assert_not_called()
         return result
 
@@ -148,7 +150,7 @@ class BuilderActivityDatesTests(SimpleTestCase):
                      for component_id, week_id, title, kind, settings in components]
         # A component of a module the Builder does not list (e.g. deleted) is ignored.
         preloaded.append(('OTHER', 'MOD-DELETED', 'W1', 'Other', 'reading', {}))
-        with patch('curriculum_api.views.cohort_selected_holidays_by_cohort', return_value={'COHORT-1': []}):
+        with patch('learner_api.weekly_calendar.prepare_weekly_calendars', side_effect=prepared_modules):
             result = read_builder_activity_dates(cursor, ['MOD-1'], components=preloaded)
         self.assertEqual(result, expected)
         self.assertEqual(cursor.execute.call_count, 2)

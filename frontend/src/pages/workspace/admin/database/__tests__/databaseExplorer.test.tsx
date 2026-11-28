@@ -52,6 +52,18 @@ describe('Database catalogue acceptance', () => {
       for (const role of ['staff', 'employer', 'learner'] as const) expect(mayAccessRoute(path, { role })).toBe(false);
     }
   });
+
+  it('describes canonical holiday decisions without promising private closure storage', () => {
+    const calendar = schemaGroups.find(group => group.id === 'week-templates-calendar')!;
+    for (const name of ['cohort_calendar_holidays', 'module_calendar_holidays']) {
+      const description = calendar.tables.find(table => table.name === name)!.description;
+      expect(description).toMatch(/include and exclude decisions/);
+      expect(description).toMatch(/existing holidays in the shared calendar catalogue/);
+      expect(description).not.toMatch(/closures/);
+    }
+    expect(calendar.tables.find(table => table.name === 'country_holiday_calendars')!.description)
+      .toMatch(/provider snapshot.*country and year.*pending, synced or failed/);
+  });
 });
 
 describe('Database Explorer', () => {

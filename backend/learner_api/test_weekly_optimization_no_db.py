@@ -9,6 +9,7 @@ from django.test import SimpleTestCase
 from . import canonical_learning, weekly_hours
 from .canonical_hours import extra_activity_hour_records
 from .current_learning import current_records
+from .calendar_3d2_test_support import prepared_modules
 
 
 def payload_size_report():
@@ -80,10 +81,11 @@ class WeeklyHoursProjectionTests(SimpleTestCase):
                     return attendance(sql, params)
             if not any(fragment in sql for fragment in (
                 'FROM "Learner".learner_progress_entries progress',
-                'WITH owners(profile_id,learner_kind)',
                 'FROM "Learner".learning_reflection_submissions',
             )):
                 self.fail('Unexpected weekly hours query')
+            self.assertNotIn("activity_type='extra_activity'", sql)
+            self.assertEqual(params[0], owner['id'])
             return ledger(sql, params)
         return query, ledger, attendance
 
@@ -104,10 +106,10 @@ class WeeklyHoursProjectionTests(SimpleTestCase):
                                     actual_seconds=1200, accepted=True, actual_basis='staff:module-progress')]
                     with patch('learner_api.current_learning.query', return_value=[]):
                         expected = canonical_learning.progress_records_with_completion(records, current_records(owner, records))
-                    read, ledger, attendance = self.query_with_attendance(owner, [records, []])
+                    read, ledger, attendance = self.query_with_attendance(owner, [records])
                     with patch.object(canonical_learning, 'query', side_effect=read) as query:
                         actual = canonical_learning.weekly_hour_records(owner)
-                    self.assertEqual(ledger.call_count, 2)
+                    self.assertEqual(ledger.call_count, 1)
                     self.assertEqual(attendance.call_count, 3)
                     modules = [{'id': mid, 'title': mid} for mid in ('module-alpha', 'module-beta')]
                     self.assertEqual(weekly_hours.module_activity_hours(actual, modules),
@@ -131,10 +133,10 @@ class WeeklyHoursProjectionTests(SimpleTestCase):
         owner = {'id': 17, 'enrolment_id': 201, 'learner_type': 'commercial'}
         with patch('learner_api.current_learning.query', return_value=markings):
             expected = canonical_learning.progress_records_with_completion(records, current_records(owner, records))
-        read, ledger, attendance = self.query_with_attendance(owner, [records, markings, []])
+        read, ledger, attendance = self.query_with_attendance(owner, [records, markings])
         with patch.object(canonical_learning, 'query', side_effect=read) as query:
             actual = canonical_learning.weekly_hour_records(owner)
-        self.assertEqual(ledger.call_count, 3)
+        self.assertEqual(ledger.call_count, 2)
         self.assertEqual(attendance.call_count, 3)
         modules = [{'id': 'M1', 'title': 'Module'}]
         self.assertEqual(weekly_hours.module_activity_hours(actual, modules),
@@ -151,52 +153,85 @@ class WeeklyHoursProjectionTests(SimpleTestCase):
 
     def test_hours_without_pending_assignments_read_only_standalone_extras(self):
         owner = {'id': 17, 'enrolment_id': 201, 'learner_type': 'commercial'}
-        read, ledger, attendance = self.query_with_attendance(owner, [[], []])
+        read, ledger, attendance = self.query_with_attendance(owner, [[]])
         with patch.object(canonical_learning, 'query', side_effect=read) as query:
             self.assertEqual(canonical_learning.weekly_hour_records(owner), [])
-        # Preserve the two-query ledger budget; attendance adds three scoped reads.
-        self.assertEqual(ledger.call_count, 2)
+        # Native extras already belong to Progress; no reflection supplement.
+        self.assertEqual(ledger.call_count, 1)
         self.assertEqual(attendance.call_count, 3)
-        self.assertIn("s.activity_type='extra_activity'", ledger.call_args_list[1].args[0])
-        self.assertEqual(ledger.call_args_list[1].args[1], [17, 'commercial'])
-        self.assertEqual(query.call_count, 5)
+        self.assertIn('FROM "Learner".learner_progress_entries progress', ledger.call_args.args[0])
+        self.assertEqual(ledger.call_args.args[1], [17, 17])
+        self.assertEqual(query.call_count, 4)
         for call, table, expected in zip(attendance.call_args_list,
                 ('learner_monthly_signatures', 'SELECT learner_id,report_month FROM "Learner".learner_monthly_targets', 'live_session_learner_attendance'),
                 ([17], [17, 17, 17], [17])):
             self.assertIn(table, call.args[0])
             self.assertEqual(call.args[1], expected)
     def test_extra_hours_cte_types_normalized_owner_ids_without_weakening_ownership(self):
+        # Retain the historical case ID: the retired CTE must never run again.
         owners = [
-            {'id': 17, 'enrolment_id': 201, 'learner_type': 'commercial'},
+            {'id': '17', 'enrolment_id': 201, 'learner_type': 'commercial'},
             {'id': 18, 'enrolment_id': 202, 'learner_type': 'apprenticeship'},
         ]
         with patch.object(canonical_learning, 'query', return_value=[]) as query:
             self.assertEqual(extra_activity_hour_records(owners), {17: [], 18: []})
-        sql, params = query.call_args.args
-        self.assertEqual(sql.count('CAST(%s AS bigint)'), 2)
-        self.assertIn('s.learner_id=owners.profile_id', sql)
-        self.assertIn('s.learner_kind=owners.learner_kind', sql)
-        self.assertEqual(params, [17, 'commercial', 18, 'apprenticeship'])
-        self.assertTrue(all(isinstance(params[index], int) for index in (0, 2)))
+            self.assertEqual(extra_activity_hour_records([]), {})
+        query.assert_not_called()
+        # The actual owner-scoped Progress read retains profile/enrolment separation.
+        for original in owners:
+            owner = {**original, 'id': int(original['id'])}
+            read, ledger, _ = self.query_with_attendance(owner, [[]])
+            with patch.object(canonical_learning, 'query', side_effect=read):
+                self.assertEqual(canonical_learning.weekly_hour_records(owner), [])
+            sql, params = ledger.call_args.args
+            self.assertIn('progress.learner_id=%s', sql)
+            self.assertIn('s.learner_id=progress.learner_id AND s.learner_id=%s', sql)
+            self.assertEqual(params, [owner['id'], owner['id']])
+            self.assertNotIn(owner['enrolment_id'], params)
 
     def test_standalone_reviewed_extra_matches_full_hour_projection(self):
         owner = {'id': 17, 'enrolment_id': 201, 'learner_type': 'commercial'}
-        extra = dict(profile_id=17, id='extra', activity_type='extra_activity', status='accepted',
-                     actual_time_hours='1', activity_month='2026-09',
-                     submitted_at='2026-10-23T13:00:00Z', ksb_codes=[])
+        extra = dict(learner_id=17, id=71, kind='extra_activity', component_type='extra_activity',
+                     component_link_source='none', source_system='extra_activities', accepted=True,
+                     actual_seconds=3600, actual_basis='extra_activity:coach_approved',
+                     submitted_at=datetime(2026, 10, 23, 13, tzinfo=timezone.utc))
+        stored = {**extra, 'reporting_month': '2026-09'}
+        obsolete = dict(id='retired', activity_type='extra_activity', status='accepted',
+                        actual_time_hours='1', activity_month='2026-09')
         with patch('learner_api.current_learning.subject_attempt_rows', return_value=[]), \
-             patch('learner_api.current_learning.query', return_value=[extra]):
-            expected = canonical_learning.progress_records_with_completion([], current_records(owner, []))
-        read, ledger, attendance = self.query_with_attendance(owner, [[], [extra]])
+             patch('learner_api.current_learning.query', return_value=[obsolete]):
+            current = current_records(owner, [stored])
+            expected = canonical_learning.progress_records_with_completion([stored], current)
+            self.assertEqual(canonical_learning.progress_records_with_completion([], current_records(owner, [])), [])
+        read, ledger, attendance = self.query_with_attendance(owner, [[extra]])
         with patch('learner_api.current_learning.subject_attempt_rows', return_value=[]), \
              patch.object(canonical_learning, 'query', side_effect=read):
             result = canonical_learning.weekly_hour_records(owner)
-        self.assertEqual(ledger.call_count, 2)
+        self.assertEqual(ledger.call_count, 1)
         self.assertEqual(attendance.call_count, 3)
-        self.assertEqual(result, expected)
+        self.assertEqual(len(result), 1)
+        self.assertEqual([item['id'] for item in result], [71])
         self.assertEqual(result[0]['actual_seconds'], 3600)
-        self.assertEqual(result[0]['reporting_month'], '2026-09')
-        self.assertEqual(result[0]['expected_otjh'], 0)
+        self.assertTrue(result[0]['accepted'])
+        self.assertEqual(sum(item['actual_seconds'] for item in result),
+                         sum(item['actual_seconds'] for item in expected))
+        # Monthly allocation is owned by the full ledger, not the narrow weekly SELECT.
+        monthly = [allocation for item in expected for allocation in canonical_learning.allocations(item)]
+        self.assertEqual([(item['reporting_month'], item['actual_seconds']) for item in monthly], [('2026-09', 3600)])
+        self.assertEqual(stored['reporting_month'], '2026-09')
+        self.assertTrue(canonical_learning.counts_as_actual(result[0]))
+        # An existing credit that has been returned keeps its stored seconds
+        # for history, but acceptance alone controls whether totals include it.
+        for decision in ('draft', 'pending', 'returned'):
+            unapproved = {**extra, 'accepted': False, 'activity_status': decision}
+            read, _, _ = self.query_with_attendance(owner, [[unapproved]])
+            with patch.object(canonical_learning, 'query', side_effect=read):
+                rows = canonical_learning.weekly_hour_records(owner)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]['actual_seconds'], 3600)
+            self.assertFalse(canonical_learning.counts_as_actual(rows[0]))
+            self.assertEqual(sum(row['actual_seconds'] for row in rows
+                                 if canonical_learning.counts_as_actual(row)), 0)
 
     def test_indexed_activity_hours_preserve_ambiguous_quiz_attribution(self):
         components = [{'id': 'A', 'quiz_id': 4}, {'id': 'B', 'quiz_id': 4}, {'id': 'C', 'quiz_id': 5}]
@@ -234,41 +269,33 @@ class WeeklyCalendarTests(SimpleTestCase):
         self.assertEqual(len(plan['slots'][0]['holidays']), 2)
 
     def test_strict_holiday_resolution_does_not_turn_failure_into_empty_calendar(self):
-        from .weekly_calendar import cohort_holidays
-        with patch('curriculum_api.views.fetch_all', side_effect=DatabaseError('offline')), \
-             patch('curriculum_api.views.table_exists', return_value=True), \
-             patch('curriculum_api.views.authored_holiday_table_name', return_value='curriculum.holidays'):
+        from .weekly_calendar import prepare_weekly_calendars
+        with patch('curriculum_api.delivery_calendar.read_module_calendar_context', side_effect=DatabaseError('offline')):
             with self.assertRaises(DatabaseError):
-                cohort_holidays(['C1'])
+                prepare_weekly_calendars([{'id':'M1','cohort_id':'C1'}])
 
     def test_cohort_exclusions_and_empty_calendar_are_distinct_from_failure(self):
-        from .weekly_calendar import cohort_holidays
-        holidays = [{'id': 'H1', 'label': 'Excluded', 'start_date': date(2026, 10, 19)},
-                    {'id': 'H2', 'label': 'Retained', 'start_date': date(2026, 10, 26)}]
-        cohort = {'cohort_id': 'C1', 'start_date': date(2026, 10, 1), 'excluded_holiday_ids': ['H1']}
-        envelopes = [{'source': 'cohort', 'payload': cohort},
-                     *[{'source': 'authored', 'payload': row} for row in holidays],
-                     {'source': 'authored', 'payload': {'id': 'H3', 'label': 'Archived',
-                         'start_date': date(2026, 10, 26), 'status': 'archived'}}]
-        with patch('curriculum_api.views.fetch_all', return_value=envelopes) as read, \
-             patch('curriculum_api.views.table_exists', return_value=True), \
-             patch('curriculum_api.views.authored_holiday_table_name', return_value='curriculum.holidays'):
-            result = cohort_holidays(['C1'])
-            read.assert_called_once()
-            self.assertIn('UNION ALL', read.call_args.args[0])
-        self.assertEqual([row['id'] for row in result['C1']], ['H2'])
-        self.assertEqual(cohort_holidays([]), {})
+        from .weekly_calendar import prepare_weekly_calendars
+        # Canonical exclusions/archival are exercised against PostgreSQL in 3D.2.
+        # Here the read boundary retains an explicit empty result and identity.
+        expected=prepared_modules([{'id':'M1','cohort_id':'C1'}])
+        with patch('curriculum_api.delivery_calendar.read_module_calendar_context',return_value=expected) as read:
+            self.assertEqual(prepare_weekly_calendars([{'id':'M1','cohort_id':'C1'}]),expected)
+            self.assertEqual(read.call_args.args[0][0]['module_catalogue_id'],'M1')
+        self.assertEqual(prepare_weekly_calendars([]), [])
 
     def test_module_closures_and_reading_overrides_are_passed_to_scheduler(self):
         from . import training_plan_dashboard as schedule
         module = {'id': 'M1', 'cohort_id': 'C1', 'session_holidays': [{'date': '2026-10-19'}],
                   'session_overrides': {'1': {'type': 'reading-week'}}, 'weeks_number': 2}
         result = {'M1': {}}
-        with patch('curriculum_api.views.module_stored_session_count', return_value=2), \
-             patch('curriculum_api.views.module_session_plan_for_count', return_value={'slots': []}) as plan:
-            schedule.attach_curriculum_slots([module], result, {}, strict=True, holiday_loader=lambda ids: {'C1': []})
-        self.assertIs(plan.call_args.args[0], module)
-        self.assertEqual(plan.call_args.kwargs['holidays'], [])
+        with patch('curriculum_api.delivery_calendar.module_stored_session_count', return_value=2), \
+             patch('curriculum_api.delivery_calendar.module_session_plan_for_count', return_value={'slots': []}) as plan:
+            schedule.attach_curriculum_slots([module], result, {}, strict=True, calendar_loader=prepared_modules)
+        self.assertEqual(plan.call_args.args[0]['session_overrides'], module['session_overrides'])
+        self.assertEqual(plan.call_args.args[0]['session_holidays'], module['session_holidays'])
+        self.assertEqual(plan.call_args.args[0]['module_catalogue_id'],'M1')
+        self.assertIsNone(plan.call_args.kwargs['holidays'])
 
 
 class WeeklyAttendanceTests(SimpleTestCase):

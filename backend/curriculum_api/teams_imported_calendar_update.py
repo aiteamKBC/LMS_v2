@@ -215,6 +215,7 @@ def verify_master(master, join_url):
 
 def load_local(live_id, *, lock=False):
     from . import views as v
+    from .delivery_calendar import calendar_review_material
 
     series, rows, snapshot = load_calendar_state(live_id, lock=lock)
     if text(series.get('meeting_type')) != 'linked-external' or series.get('status') != 'active':
@@ -260,6 +261,7 @@ def load_local(live_id, *, lock=False):
         raise Blocked('invalid_main_session_plan', 'Review between one and 52 distinct dated main-calendar sessions.')
     version = digest({'series': {key: series.get(key) for key in ('id', 'status', 'meeting_type', 'join_url', 'online_meeting_id')},
                       'moduleId': module['module_catalogue_id'], 'targets': targets,
+                      'calendar': calendar_review_material(module),
                       'rows': [{key: row.get(key) for key in ('id', 'session_number', 'status', 'scheduled_start', 'scheduled_end', 'join_url', 'online_meeting_id')} for row in rows]})
     return series, rows, snapshot, module, targets, version, zone_name
 
@@ -606,6 +608,7 @@ def persist_verified(live_id, operation_id, events):
 
 
 def execute(live_id, operation_id, actor, access, *, send=False):
+    from .delivery_calendar import CalendarUnavailable
     _series, _rows, snapshot = load_calendar_state(live_id)
     operation = snapshot.get(KEY) or {}
     if operation.get('kind') == 'meeting-edit':
@@ -645,6 +648,16 @@ def execute(live_id, operation_id, actor, access, *, send=False):
             phase = 'verification'
             events = verify_readback(client, operation)
         return persist_verified(live_id, operation_id, events)
+    except CalendarUnavailable:
+        with transaction.atomic():
+            _, _, latest_snapshot = load_calendar_state(live_id, lock=True)
+            latest = latest_snapshot.get(KEY) or {}
+            if latest.get('id') == operation_id and latest.get('status') not in {'done', 'failed'}:
+                latest['attempted'] = bool(latest.get('attempted') or operation.get('attempted'))
+                latest.update(status='uncertain' if latest['attempted'] else 'failed',
+                              code='calendar_unavailable', message='The delivery calendar is unavailable. Check status; attempted updates will not be resent.')
+                store_snapshot(live_id, latest_snapshot)
+        raise
     except GraphRefusal as exc:
         definitive = send and not patch_accepted and phase in {'preflight', 'patch'} and 400 <= exc.status_code < 500 and exc.status_code not in (408, 429)
         state = set_state(live_id, operation_id, status='failed' if definitive else 'uncertain',
@@ -671,6 +684,7 @@ def execute(live_id, operation_id, actor, access, *, send=False):
 @require_role('admin', 'staff')
 @require_POST
 def imported_calendar_update(request, live_session_id, stage):
+    from .delivery_calendar import CalendarUnavailable
     try:
         payload = json.loads(request.body or b'{}')
         if not isinstance(payload, dict):
@@ -703,6 +717,8 @@ def imported_calendar_update(request, live_session_id, stage):
             wanted = text(payload.get('operationId')) or text(operation.get('id'))
             result = execute(live_session_id, wanted, actor, access, send=False)
         return JsonResponse(result)
+    except CalendarUnavailable as exc:
+        return JsonResponse({'status': 'blocked', 'code': 'calendar_unavailable', 'message': str(exc)}, status=503)
     except signing.BadSignature:
         return JsonResponse({'status': 'blocked', 'code': 'review_expired', 'message': 'This review expired or changed. Open a fresh review.'}, status=400)
     except CalendarConnectionError as exc:

@@ -1,4 +1,7 @@
 import { DeliveryCalendarEditor } from './DeliveryCalendarEditor';
+import { calendarPreset, calendarSessionClashes, englandCalendarHolidays } from './deliveryCalendar';
+import { useCalendarCountries } from './useCalendarCountries';
+import { privateClosureSaveError, PRIVATE_CLOSURE_SAVE_MESSAGE } from './calendarSaveSafety';
 import type { DeliveryCalendarPolicy } from '@/lib/curriculumApi';
 // ============================================================================
 // The create/edit forms for Programmes, Cohorts and Groups.
@@ -309,8 +312,10 @@ export function CohortFormDrawer({
   // England bank holiday in this period applies" rule this replaces.
   const [excludedHolidayIds, setExcludedHolidayIds] = useState<string[]>([]);
   const [calendarPolicy, setCalendarPolicy] = useState<DeliveryCalendarPolicy | null>(null);
+  const calendarReference = useCalendarCountries();
   const [calendarRows, setCalendarRows] = useState<CurriculumHoliday[]>([]);
   const [calendarReady, setCalendarReady] = useState(true);
+  const [calendarDraft, setCalendarDraft] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<CurriculumCohortEndDatePreview | null>(null);
@@ -333,7 +338,7 @@ export function CohortFormDrawer({
     excludedHolidayIds: [...excludedHolidayIds].sort(),
     calendarPolicy,
   };
-  const dirty = !sameFormValues(liveValues, baseline.current);
+  const dirty = calendarDraft || !sameFormValues(liveValues, baseline.current);
   // Read by the merge below at the moment a colleague's save arrives, rather
   // than put in the seeding effect's dependencies where it would re-run the
   // whole thing on every keystroke.
@@ -378,7 +383,11 @@ export function CohortFormDrawer({
         apprenticeshipEndOverride: record.apprenticeshipEndOverride || '',
         color: record.color || '#6d28d9',
         excludedHolidayIds: [...new Set((record.excludedHolidayIds || []).map(normaliseKey).filter(Boolean))].sort(),
-        calendarPolicy: record.calendarPolicy || null,
+        // Normalized Cohort choices are returned alongside the policy, not
+        // inside its settings columns. Keep that selection when editing it.
+        calendarPolicy: record.calendarPolicy ? { ...record.calendarPolicy,
+          excludedHolidayIds: (record.excludedHolidayIds ?? record.calendarPolicy.excludedHolidayIds).map(String),
+        } : null,
       };
       if (verdict === 'seed') baseline.current = initial;
       // `take` decides each field: the stored value when this reader has not
@@ -463,11 +472,16 @@ export function CohortFormDrawer({
   const apprenticeshipEndDate = apprenticeshipEndOverride || preview?.apprenticeshipEndDate || '';
   const showPracticalEndReset = practicalEndIsManual && Boolean(calculatedPracticalEnd) && calculatedPracticalEnd !== practicalEndDate;
 
-  // Not a refusal -- a weekend start is still saved -- just the same heads-up the
-  // module drawer gives: Saturday and Sunday are holidays in England, so a cohort
-  // starting on one has no delivery on its own first day. Ticked holidays are not
-  // checked here on purpose: they move module sessions, never the cohort's dates.
-  const startDateNotice = useMemo(() => weekendDateNotice(startDate), [startDate]);
+  // A warning only: rest days come from the effective configuration, while the
+  // cohort's contract dates remain independent of holiday selection.
+  const startDateNotice = useMemo(() => {
+    const policy = calendarPolicy || (calendarReference.countries.some(row => row.code === 'GB' && row.isSupported)
+      ? calendarPreset(calendarReference.countries) : null);
+    if (!policy) return '';
+    if (policy.country === 'GB' && policy.weekendDays.length === 2
+      && policy.weekendDays.includes('Saturday') && policy.weekendDays.includes('Sunday')) return weekendDateNotice(startDate);
+    return calendarSessionClashes([startDate], policy, [])[0]?.reason || '';
+  }, [startDate, calendarPolicy, calendarReference.countries]);
 
   // Changing what feeds the calculation hands the practical end date back to it.
   const changeStartDate = (value: string) => { setStartDate(value); setPracticalEndIsManual(false); };
@@ -495,7 +509,7 @@ export function CohortFormDrawer({
   // and the save agree on.
   const periodHolidays = useMemo(() => {
     if (!periodStart || !periodEnd) return [] as CurriculumHoliday[];
-    return (calendarPolicy ? calendarRows : holidays)
+    return (calendarPolicy ? calendarRows : englandCalendarHolidays(holidays))
       .filter(holiday => {
         const holidayStart = cleanText(holiday.startDate);
         const holidayEnd = cleanText(holiday.endDate) || holidayStart;
@@ -548,6 +562,8 @@ export function CohortFormDrawer({
 
   const submit = async () => {
     const renameOnly = Boolean(cohort && isNameOnlyEdit(liveValues, baseline.current));
+    const closureError = privateClosureSaveError(calendarPolicy);
+    if (calendarDraft || closureError) { setError(closureError || PRIVATE_CLOSURE_SAVE_MESSAGE); return; }
     if (!calendarReady) { setError('Load the delivery calendar before saving.'); return; }
     if (!name.trim()) { setError('Give the cohort a name.'); return; }
     if (!renameOnly && !programmeId) { setError('Choose the programme this cohort belongs to.'); return; }
@@ -572,8 +588,8 @@ export function CohortFormDrawer({
         apprenticeshipEndOverride: apprenticeshipEndOverride || null,
         color,
         holidayIds,
-        excludedHolidayIds,
-        calendarPolicy,
+        excludedHolidayIds: calendarPolicy ? calendarPolicy.excludedHolidayIds : excludedHolidayIds,
+        calendarPolicy: calendarPolicy ? { ...calendarPolicy, excludedHolidayIds: [] } : null,
       };
       // What the list should show straight away. A create gets the stored row
       // back from the endpoint; an edit merges the payload over the record the
@@ -767,9 +783,12 @@ export function CohortFormDrawer({
         <ColorControl value={color} onChange={setColor} />
       </FormField>
 
-      <DeliveryCalendarEditor value={calendarPolicy} onChange={setCalendarPolicy} legacyHolidays={holidays}
+      <DeliveryCalendarEditor value={calendarPolicy} onChange={value => {
+        setCalendarPolicy(value);
+        if (value) setExcludedHolidayIds(value.excludedHolidayIds);
+      }} legacyHolidays={holidays}
         inheritedExcludedIds={excludedHolidayIds} startDate={periodStart} endDate={periodEnd}
-        onHolidaysChange={setCalendarRows} onReadyChange={setCalendarReady} />
+        onHolidaysChange={setCalendarRows} onReadyChange={setCalendarReady} onDraftChange={setCalendarDraft} />
 
       {!calendarPolicy && <FormField
         as="group"

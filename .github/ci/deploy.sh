@@ -36,28 +36,32 @@ services() {
 }
 
 restart_all() {
-  for s in $(services); do
+  local names failed=0
+  names=$(services) || return 1
+  [ -n "$names" ] || { echo 'No deployment services resolved' >&2; return 1; }
+  for s in $names; do
     aws ecs update-service --cluster "$ECS_CLUSTER" --service "$s" \
-      --force-new-deployment --query 'service.serviceName' --output text
+      --force-new-deployment --query 'service.serviceName' --output text || failed=1
   done
+  return "$failed"
 }
 
 wait_stable() {
   # The waiter checks every 15 s for 10 min; allow two rounds
   aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services $(services) \
-    || aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services $(services)
+    || aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services $(services) || return 1
   aws ecs describe-services --cluster "$ECS_CLUSTER" --services $(services) \
-    --query 'services[].[serviceName,runningCount,deployments[0].rolloutState]' --output table
+    --query 'services[].[serviceName,runningCount,deployments[0].rolloutState]' --output table || return 1
   local failed
   failed=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services $(services) \
-    --query "services[?deployments[0].rolloutState=='FAILED'].serviceName" --output text)
+    --query "services[?deployments[0].rolloutState=='FAILED'].serviceName" --output text) || return 1
   [ -z "$failed" ] || { echo "::error::Rollout failed for: $failed"; return 1; }
 }
 
 invalidate() {
   local id
   id=$(aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" \
-         --paths '/*' --query Invalidation.Id --output text)
+         --paths '/*' --query Invalidation.Id --output text) || return 1
   aws cloudfront wait invalidation-completed --distribution-id "$DISTRIBUTION" --id "$id"
 }
 
@@ -86,10 +90,17 @@ case "${1:?sub-command}" in
       --image-ids imageDigest="$digest" --query 'images[0].imageManifest' --output text)
     [ -n "$manifest" ] && [ "$manifest" != None ] || { echo 'Candidate manifest missing' >&2; exit 1; }
     # Capture the previous live image before any live-tag mutation.
-    if [ -z "$(manifest_of last-good)" ]; then
-      current=$(manifest_of "$IMAGE_TAG")
-      [ -n "$current" ] || { echo 'No previous image available for rollback' >&2; exit 1; }
+    current=$(manifest_of "$IMAGE_TAG")
+    [ -n "$current" ] || { echo 'No previous image available for rollback' >&2; exit 1; }
+    # Persist the exact pre-promotion image. Never overwrite this receipt on a
+    # repeated attempt, and never resolve a mutable tag during rollback.
+    ( set -o noclobber; printf '%s\n' "$current" > "$STATE/previous-image-manifest.json" )
+    previous=$(manifest_of last-good)
+    if [ -z "$previous" ]; then
       tag_manifest last-good "$current"
+    elif [ "$previous" != "$current" ]; then
+      echo 'Live image differs from last-good; reconcile the matching release before promotion' >&2
+      exit 1
     fi
     tag_manifest "$COMMIT" "$manifest"
     # Record intent before the network write: an ambiguous put-image failure
@@ -108,14 +119,18 @@ case "${1:?sub-command}" in
     ;;
 
   frontend)
-    # Keep the live page so a rollback can restore it; old bundles are never
-    # deleted, so that page keeps working
-    aws s3 cp "s3://$BUCKET/index.html" "$STATE/previous-index.html" --only-show-errors || true
+    # Capture the complete static release, including non-hashed public assets.
+    # A failed/incomplete backup must stop before any live mutation. The bucket
+    # must be the dedicated frontend bucket and runner capacity verified by ops.
+    aws s3 sync "s3://$BUCKET" "$STATE/previous-frontend" --only-show-errors
+    [ -s "$STATE/previous-frontend/index.html" ] || { echo 'Frontend rollback backup missing' >&2; exit 1; }
+    [ -s out/index.html ] || { echo 'Frontend candidate entry point missing' >&2; exit 1; }
+    # Mark intent BEFORE the first upload: a partially failed sync needs rollback.
+    echo "upload-started" > "$STATE/frontend"
     aws s3 sync out "s3://$BUCKET" --only-show-errors \
       --exclude "*.html" --cache-control "public,max-age=31536000,immutable"
     aws s3 sync out "s3://$BUCKET" --only-show-errors \
       --exclude "*" --include "*.html" --cache-control "no-cache"
-    echo "uploaded" > "$STATE/frontend"
     invalidate
     ;;
 
@@ -172,22 +187,35 @@ PY
     ;;
 
   rollback)
+    rollback_failed=0
     if [ -f "$STATE/pushed" ]; then
-      good=$(manifest_of last-good)
-      if [ -z "$good" ]; then
-        echo "::error::No last-good image to roll back to"; exit 1
+      if [ ! -s "$STATE/previous-image-manifest.json" ]; then
+        echo "::error::Captured previous image missing; manual recovery required"; rollback_failed=1
+      elif good=$(cat "$STATE/previous-image-manifest.json") \
+        && tag_manifest "$IMAGE_TAG" "$good" && restart_all && wait_stable; then
+        echo "::warning::Backend and service workers rolled back to the captured previous image"
+      else
+        echo "::error::Backend/service rollback incomplete; manual recovery required"
+        rollback_failed=1
       fi
-      tag_manifest "$IMAGE_TAG" "$good"
-      restart_all
-      wait_stable
-      echo "::warning::Backend rolled back to the last-good image"
     fi
-    if [ -f "$STATE/frontend" ] && [ -s "$STATE/previous-index.html" ]; then
-      aws s3 cp "$STATE/previous-index.html" "s3://$BUCKET/index.html" \
-        --cache-control "no-cache" --only-show-errors
-      invalidate
-      echo "::warning::Frontend page restored to the previous version"
+    if [ -f "$STATE/frontend" ]; then
+      if [ ! -s "$STATE/previous-frontend/index.html" ]; then
+        echo 'Frontend rollback backup missing' >&2; rollback_failed=1
+      # Force-copy assets before HTML, even when size matches a newer object.
+      # Retain new unused assets; never delete remote objects during recovery.
+      elif aws s3 cp "$STATE/previous-frontend" "s3://$BUCKET" --recursive --only-show-errors \
+          --exclude "*.html" --cache-control "public,max-age=31536000,immutable" \
+        && aws s3 cp "$STATE/previous-frontend" "s3://$BUCKET" --recursive --only-show-errors \
+          --exclude "*" --include "*.html" --cache-control "no-cache" \
+        && invalidate; then
+        echo "::warning::Complete frontend release restored to the previous version"
+      else
+        echo "::error::Frontend rollback incomplete; manual recovery required"
+        rollback_failed=1
+      fi
     fi
+    exit "$rollback_failed"
     ;;
 
   *)

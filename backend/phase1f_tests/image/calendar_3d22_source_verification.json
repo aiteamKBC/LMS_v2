@@ -1,0 +1,33 @@
+{
+  "changed_files": [
+    "backend/phase1f_tests/image/calendar_3b_runtime.py",
+    "backend/phase1f_tests/image/calendar_3d21_runtime.py",
+    "backend/phase1f_tests/image/check_calendar_3d2_source.py",
+    "backend/phase1f_tests/image/run_calendar_3a.py",
+    "backend/phase1f_tests/image/run_calendar_3d2.py",
+    "backend/curriculum_api/catalogue/tests/tests_study_weeks.py"
+  ],
+  "new_fixture": "backend/curriculum_api/catalogue/tests/study_weeks_fixture.py",
+  "production_unchanged": true,
+  "graphs": {
+    "top_level": {
+      "modules": 1909,
+      "cycles": 1,
+      "largest": 1,
+      "response_cache_in_cycle": false
+    },
+    "including_deferred": {
+      "modules": 1909,
+      "cycles": 9,
+      "largest": 450,
+      "response_cache_in_cycle": false
+    }
+  },
+  "graph_edges_unchanged": true,
+  "frontend_bundle_sha256": "f191a3acf19d114c65483bb74e7a8935c7d49d4f3f1023089799a0f3db7339a2",
+  "frontend_evidence_reused": true,
+  "snapshots_preserved": 69,
+  "branch_head_index_env_preserved": true,
+  "diff_check_exit": 0,
+  "diff_check": ""
+}

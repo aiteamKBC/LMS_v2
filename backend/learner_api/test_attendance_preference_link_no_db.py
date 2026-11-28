@@ -14,7 +14,7 @@ from django.test import RequestFactory, SimpleTestCase
 from django.utils import timezone
 
 from curriculum_api import bulk_attendance_learners as directory
-from curriculum_api import bulk_attendance_kbc_source as directory_source
+from curriculum_api.attendance.infrastructure import kbc_source as directory_source
 from . import attendance_mode as mode
 
 

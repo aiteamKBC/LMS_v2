@@ -1,0 +1,146 @@
+{
+  "production_changes": [
+    {
+      "path": "backend/curriculum_api/catalogue/application/session_calendar.py",
+      "added": 11,
+      "removed": 4,
+      "sha256": "6df63dfaad5c3188144f0c9d1bf6823f749cc20b9987502758a9f2ac02b38c70"
+    },
+    {
+      "path": "backend/curriculum_api/catalogue/application/session_plans.py",
+      "added": 11,
+      "removed": 5,
+      "sha256": "6bb5242794af52ecc568a12f6838feab77b79199ce9906e8606803500fa98588"
+    },
+    {
+      "path": "backend/curriculum_api/catalogue/application/delivery_schedules.py",
+      "added": 5,
+      "removed": 1,
+      "sha256": "93d72fdd972e5e249031133582216723ead92d8e693ec73ec4c4f93497740220"
+    },
+    {
+      "path": "backend/curriculum_api/catalogue/infrastructure/tutor_availability_composition.py",
+      "added": 2,
+      "removed": 0,
+      "sha256": "f07d399872e2310d74d8fa60aa3a251a99e900caa64cb4307b23bcbcf0143c47"
+    },
+    {
+      "path": "backend/curriculum_api/delivery_calendar.py",
+      "added": 1,
+      "removed": 0,
+      "sha256": "a837c0407c5784915752f9b80899767b52c6289836bb9d371b1708c0e58ac549"
+    },
+    {
+      "path": "frontend/src/pages/curriculum/shared/entities/DeliveryCalendarEditor.tsx",
+      "added": 4,
+      "removed": 3,
+      "sha256": "5300a9fb386ca4e51a33aa62c91c56eb083c0b63df81335c16e2049e65272237"
+    },
+    {
+      "path": "frontend/src/pages/curriculum/shared/entities/deliveryCalendar.ts",
+      "added": 8,
+      "removed": 1,
+      "sha256": "25af0d9dbfa534c3289f8ecba97170750d1ad3064c24ac1321bfd2bdce6b09c7"
+    },
+    {
+      "path": "frontend/src/pages/curriculum/shared/entities/forms.tsx",
+      "added": 14,
+      "removed": 6,
+      "sha256": "5725758bfa2c77a2db6a9bc45c968830558f6c478fea29ecab71b2734ecb0492"
+    },
+    {
+      "path": "frontend/src/pages/curriculum/shared/entities/moduleForm.tsx",
+      "added": 3,
+      "removed": 3,
+      "sha256": "f969e200e6132da68a9f88d0a8cdc4ddf75df6894d0e08499df29e20b0ce3753"
+    }
+  ],
+  "top_level_cycles_before": 1,
+  "top_level_cycles_after": 1,
+  "new_top_level_cycles": [],
+  "production_count": 9,
+  "test_runner_files": [
+    {
+      "path": "backend/curriculum_api/catalogue/tests/calendar_integration_3d1_postgresql.py",
+      "sha256": "ad3ce2657c0da171cac3cab46f058cbbe4cc489f4550e3d5707e965ebff1a9d9"
+    },
+    {
+      "path": "backend/curriculum_api/catalogue/tests/parity/test_calendar_composition_standalone.py",
+      "sha256": "a590d9aa656d3875460a4161115555f9aa9535d190b12b980209a571f1ca8840"
+    },
+    {
+      "path": "backend/curriculum_api/catalogue/tests/test_delivery_calendar_no_db.py",
+      "sha256": "7f24f86f6cbc05d288b3c3e65772ff04ca86e1560d565983dd9b5fcba5709cdd"
+    },
+    {
+      "path": "frontend/src/pages/curriculum/shared/entities/__tests__/calendarIntegration3d1.test.tsx",
+      "sha256": "b16e62f77dda6e2845cdb263d820d9655c7cb3a6a1a7ec132db79994ec0d135d"
+    },
+    {
+      "path": "backend/phase1f_tests/image/run_calendar_3d1.py",
+      "sha256": "953d30206c8e73f1deb9cf6c6575bca5d7f9fe36f5bd47c3f890cbac0ecec8fc"
+    },
+    {
+      "path": "backend/phase1f_tests/image/run_calendar_3d1_frontend.py",
+      "sha256": "a61042cade2103dbe46061c57ed113b648eed8b47ee718549296252d4046d3d1"
+    }
+  ],
+  "commands": [
+    "python -B backend/phase1f_tests/image/run_calendar_3d1.py",
+    "python -B backend/phase1f_tests/image/run_calendar_3d1_frontend.py",
+    "git diff --check"
+  ],
+  "backend": {
+    "total": 494,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "baseline": 482,
+    "added": 12,
+    "mocked_teams_included": 110
+  },
+  "frontend": {
+    "calendar": 62,
+    "calendar_added": 10,
+    "mocked_teams": 166,
+    "failed": 0,
+    "skipped": 0
+  },
+  "total_distinct_cases": 722,
+  "syntax": "PASS",
+  "git_diff_check": "PASS",
+  "head_unchanged": true,
+  "index_unchanged": true,
+  "env_unchanged": true,
+  "snapshots_unchanged": 69,
+  "query_counts": [
+    {
+      "modules": 1,
+      "operation_queries_with_group_rows_supplied": 7,
+      "calendar_queries": 6,
+      "snapshot_queries": 1
+    },
+    {
+      "modules": 10,
+      "operation_queries_with_group_rows_supplied": 6,
+      "calendar_queries": 6,
+      "snapshot_queries": 1
+    },
+    {
+      "modules": 100,
+      "operation_queries_with_group_rows_supplied": 6,
+      "calendar_queries": 6,
+      "snapshot_queries": 1
+    }
+  ],
+  "query_count_scope": "Actual tutor_conflict_context with synthetic Module rows and supplied empty Group rows. Six calendar statements include module settings, countries, cohort settings, coherent definitions/snapshots, module decisions and cohort decisions. The first run adds one table-existence query. Module enumeration and Group acquisition are excluded; not complete endpoint counts or production benchmarks.",
+  "source_guard_changes": "Only exact new tutor hydration/import and facade export are reversed before comparison with unchanged historical sources.",
+  "historical_fixture_correction": "CountryProviderTests.response now includes synthetic country.id=SA for both records, required by the unchanged 3C.5 validator. Test, provider and domain fingerprints matched task-start before this test-only correction; assertions retained.",
+  "network_note": "The first preliminary run recorded a changed default bridge identity; none/host identities remained stable. No network management commands were issued. The final full backend run and frontend run recorded all network identities unchanged; runtime isolation checks passed before startup.",
+  "deferred": [
+    "Batch 3D.2 Learner/Coach integration",
+    "Private closure persistence",
+    "Provider-omission withdrawal",
+    "Two unidentified historical SQL-adapter checks"
+  ]
+}
