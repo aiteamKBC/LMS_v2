@@ -50,8 +50,15 @@ _LEARNER_PATH = re.compile(r'^/learner_api/(?:[^/]+/)+?(?P<kind>[a-z_-]+)/(?P<pk
 
 
 def ttl_seconds(default=0):
+    configured = os.environ.get('LEARNER_RESPONSE_CACHE_SECONDS')
+    # Reader defaults are runtime accelerators.  Keeping them enabled across a
+    # Django test process leaks one test's response into another test that uses
+    # the same synthetic URL/viewer.  Explicit cache tests opt in through the
+    # environment and continue to exercise the complete cache path.
+    if configured is None and 'test' in sys.argv:
+        return 0
     try:
-        return max(0, int(os.environ.get('LEARNER_RESPONSE_CACHE_SECONDS', str(default))))
+        return max(0, int(configured if configured is not None else default))
     except ValueError:
         return 0
 

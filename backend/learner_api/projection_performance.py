@@ -3,6 +3,8 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from contextvars import ContextVar
 from functools import wraps
 from ipaddress import ip_address
+import hashlib
+import inspect
 import logging
 import os
 import sys
@@ -31,17 +33,79 @@ class ProjectionPerformance:
         self.stages = {}
         self.current_stage = 'source'
         self.failed_stage = None
+        # Kept out of the normal performance payload.  These fields are used
+        # only by a caught DatabaseError so the runtime log can identify the
+        # exact statement without recording its parameters.
+        self.failed_query_alias = None
+        self.failed_statement = None
+        self.failed_sqlstate = None
+        # Expensive statement/caller inventory is opt-in for the isolated,
+        # read-only local measurement process only. Normal requests keep the
+        # previous aggregate-only collector.
+        self.collect_inventory = os.environ.get('LMS_DASHBOARD_QUERY_INVENTORY') == '1'
+        self.query_inventory = {}
+
+    def _inventory_identity(self, alias, sql):
+        statement = ' '.join(str(sql).split())
+        fingerprint = hashlib.sha256(statement.encode('utf-8')).hexdigest()[:16]
+        caller = 'unknown'
+        backend_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for frame in inspect.stack(context=0)[2:]:
+            filename = os.path.abspath(frame.filename)
+            if (filename.startswith(backend_root)
+                    and os.sep + '.venv' + os.sep not in filename
+                    and filename != os.path.abspath(__file__)):
+                caller = f'{os.path.relpath(filename, backend_root)}:{frame.lineno}:{frame.function}'
+                break
+        key = (alias, fingerprint, caller, self.current_stage)
+        return key, statement, fingerprint, caller
 
     def execute_for(self, alias, execute, sql, params, many, context):
         started = perf_counter()
+        inventory = self._inventory_identity(alias, sql) if self.collect_inventory else None
+        returned_rows = None
         try:
-            return execute(sql, params, many, context)
+            result = execute(sql, params, many, context)
+            cursor = context.get('cursor') if isinstance(context, dict) else None
+            candidate = getattr(cursor, 'rowcount', None)
+            returned_rows = candidate if isinstance(candidate, int) and candidate >= 0 else None
+            return result
+        except Exception as error:
+            if self.failed_statement is None:
+                self.failed_query_alias = alias
+                self.failed_statement = ' '.join(str(sql).split())
+                candidate = error
+                while candidate is not None and self.failed_sqlstate is None:
+                    self.failed_sqlstate = (
+                        getattr(candidate, 'sqlstate', None)
+                        or getattr(candidate, 'pgcode', None)
+                        or getattr(getattr(candidate, 'diag', None), 'sqlstate', None)
+                    )
+                    candidate = getattr(candidate, '__cause__', None)
+            raise
         finally:
             elapsed = perf_counter() - started
             self.query_count += 1
             self.db_seconds += elapsed
             self.query_count_by_alias[alias] = self.query_count_by_alias.get(alias, 0) + 1
             self.db_seconds_by_alias[alias] = self.db_seconds_by_alias.get(alias, 0.0) + elapsed
+            if inventory is not None:
+                key, statement, fingerprint, caller = inventory
+                row = self.query_inventory.setdefault(key, {
+                    'fingerprint': fingerprint, 'alias': alias,
+                    'caller': caller, 'stage': self.current_stage,
+                    # SQL parameters are intentionally excluded. Static SQL is
+                    # bounded so a diagnostic log cannot grow without limit.
+                    'statement': statement[:2000], 'count': 0,
+                    'cumulative_seconds': 0.0, 'returned_rows': 0,
+                    'returned_rows_unknown': 0,
+                })
+                row['count'] += 1
+                row['cumulative_seconds'] += elapsed
+                if returned_rows is None:
+                    row['returned_rows_unknown'] += 1
+                else:
+                    row['returned_rows'] += returned_rows
 
     def execute(self, execute, sql, params, many, context):
         """Backwards-compatible wrapper used by focused unit tests."""
@@ -67,7 +131,7 @@ class ProjectionPerformance:
             self.current_stage = previous
 
     def fields(self):
-        return {
+        fields = {
             'projection': self.projection,
             'kind': self.kind,
             'learner_id': self.learner_id,
@@ -84,6 +148,13 @@ class ProjectionPerformance:
                 name: round(seconds * 1000, 2) for name, seconds in self.stages.items()
             },
         }
+        if self.collect_inventory:
+            fields['query_inventory'] = [{
+                **{key: value for key, value in row.items() if key != 'cumulative_seconds'},
+                'cumulative_ms': round(row['cumulative_seconds'] * 1000, 3),
+            } for row in sorted(self.query_inventory.values(),
+                key=lambda item: (-item['cumulative_seconds'], item['fingerprint'], item['caller']))]
+        return fields
 
     def emit(self, *, status='ok'):
         log.info('learner_projection_perf %s', {**self.fields(), 'status': status})

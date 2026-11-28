@@ -277,15 +277,17 @@ def merge_submissions(records, submissions):
 def attempts_relation_exists():
     """Whether the Aptem attempts table exists; a found table is remembered.
 
-    Schema does not change under a running process. An absent answer is
-    asked again, so a table provisioned later is still picked up.
+    Schema does not change under a running process, so either answer is stable
+    until the worker is restarted after a deployment or migration.
     """
-    if getattr(attempts_relation_exists, 'present', False):
-        return True
+    if hasattr(attempts_relation_exists, 'present'):
+        return attempts_relation_exists.present
     present = bool(query('SELECT to_regclass(%s) AS name',
                          ['"Learner".subject_activity_attempts'])[0]['name'])
-    if present:
-        attempts_relation_exists.present = True
+    # Runtime readers never provision schema. Cache both answers for this
+    # process; a deployment/migration restarts workers before the schema can
+    # change, so repeated per-request to_regclass probes add no compatibility.
+    attempts_relation_exists.present = present
     return present
 
 

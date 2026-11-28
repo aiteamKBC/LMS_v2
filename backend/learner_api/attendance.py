@@ -414,7 +414,24 @@ def combined_attendance_rows(source, *, credit_projection=False, register_schedu
     learner workspace immediately after it is saved.
     """
     rows = [] if teams_only else kbc_attendance_rows(source)
-    live_register = _live_register_rows(source)
+    # A selected-session projection (Monthly and focused module reads) must not
+    # hydrate the learner's entire historical register.  The canonical
+    # schedule has already resolved replacement/source occurrence identities;
+    # keep only that exact population while preserving the ordinary unscoped
+    # attendance workspace.
+    register_occurrences = None
+    if register_schedule is not None:
+        register_occurrences = {
+            str(row.get('attendance_source_occurrence_id') or row.get('occurrence_id')
+                or row.get('session_id') or '').strip()
+            for row in register_schedule
+        }
+        register_occurrences.discard('')
+    live_register = _live_register_rows(
+        source,
+        **({'occurrence_ids': register_occurrences}
+           if register_occurrences is not None else {}),
+    )
     # The shared Teams reader groups reconnects by occurrence and email and
     # excludes sessions without a finished attendance report. IDs here refer
     # to LearnerProfile, so use the verified email and check enrolment linkage.

@@ -400,10 +400,11 @@ class CombinedAttendanceTests(SimpleTestCase):
         teams = [self.row(session_id='occ-1', occurrence_id='occ-1'),
                  self.row(session_id='occ-2', occurrence_id='occ-2')]
         schedule = [{'session_id': 'occ-1'}]
-        with patch('learner_api.attendance._live_register_rows', return_value=[saved]), \
+        with patch('learner_api.attendance._live_register_rows', return_value=[saved]) as register, \
              patch('learner_api.attendance.fetch_verified_teams_attendance_rows', return_value=teams) as fetch:
             rows = combined_attendance_rows(source, credit_projection=True,
                                             register_schedule=schedule)
+        register.assert_called_once_with(source, occurrence_ids={'occ-1'})
         fetch.assert_called_once_with(learner_emails=[source.email],
                                       include_group_metadata=False,
                                       register_schedule=schedule)
