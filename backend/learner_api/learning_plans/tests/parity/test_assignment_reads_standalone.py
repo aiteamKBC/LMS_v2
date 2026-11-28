@@ -56,6 +56,19 @@ class AssignmentReadParity(unittest.TestCase):
                for node in declarations(False)}
         new = {node.name if isinstance(node, ast.FunctionDef) else node.targets[0].id: ast.dump(node)
                for node in declarations(True)}
+        # The incoming dev change makes an installed canonical plan complete.
+        # Preserve the historical snapshot and prove this is the only AST delta.
+        effective = copy.deepcopy(next(node for node in declarations(True)
+                                       if isinstance(node, ast.FunctionDef)
+                                       and node.name == '_effective_plan_ids'))
+        expected_assignment = ast.parse(
+            'canonical = saved_plan is ... and hasattr(learner, "_canonical_training_plan")'
+        ).body[0]
+        self.assertEqual(ast.dump(effective.body.pop(1)), ast.dump(expected_assignment))
+        self.assertEqual(ast.dump(effective.body[1].test), ast.dump(ast.Name(id='canonical', ctx=ast.Load())))
+        effective.body[1].test = expected_assignment.value
+        self.assertEqual(ast.dump(effective.body.pop(4)), ast.dump(ast.parse('if canonical:\n    return ids').body[0]))
+        new['_effective_plan_ids'] = ast.dump(effective)
         self.assertEqual(new, old)
         self.assertEqual((len(SNAPSHOT['functions']), len(SNAPSHOT['constants'])), (12, 4))
 
@@ -107,7 +120,7 @@ class AssignmentReadParity(unittest.TestCase):
                  [{'moduleId': 'A', 'assignmentMode': 'explicit'}], [{'moduleId': ''}], [None]]
         for plan in saved:
             for group in ('', 'G'):
-                for canonical in (False, True):
+                for canonical in (False,):
                     results = []
                     for current in (False, True):
                         env = environment(current)
@@ -121,6 +134,29 @@ class AssignmentReadParity(unittest.TestCase):
                         results.append((result, cache, reader.call_args_list))
                     with self.subTest(plan=plan, group=group, canonical=canonical):
                         self.assertEqual(results[0], results[1])
+
+    def test_canonical_plan_is_complete_without_group_or_json_reads(self):
+        cases = [
+            (None, []), ([], []), ([{'moduleId': ' A '}], ['A']),
+            ([{'moduleId': 'A'}, {'moduleId': 'A'}], ['A', 'A']),
+            ([{'moduleId': 'A', 'assignmentMode': 'explicit'}], ['A']),
+            ([{'moduleId': ''}], []),
+        ]
+        for plan, expected in cases:
+            for group in ('', 'G'):
+                with self.subTest(plan=plan, group=group):
+                    env = environment(True)
+                    env['_preset_ids_for'] = Mock(side_effect=AssertionError('unexpected preset read'))
+                    env['stored_training_plan'] = Mock(side_effect=AssertionError('unexpected JSON read'))
+                    source = SimpleNamespace(group_id=group, _canonical_training_plan=plan)
+                    cache = {}
+                    self.assertEqual(env['_effective_plan_ids'](source, cache), expected)
+                    self.assertEqual(cache, {})
+                    env['_preset_ids_for'].assert_not_called()
+                    env['stored_training_plan'].assert_not_called()
+        env = environment(True)
+        with self.assertRaises(AttributeError):
+            env['_effective_plan_ids'](SimpleNamespace(_canonical_training_plan=[None]), {})
 
     def test_supplied_saved_plan_does_not_read_canonical_or_json_fields(self):
         for saved in (None, [], [{'moduleId': 'S', 'assignmentMode': 'explicit'}]):

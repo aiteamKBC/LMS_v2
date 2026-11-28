@@ -114,3 +114,66 @@ class ComponentBuilderWeightTests(SimpleTestCase):
         self.assertEqual(raised.exception.errors, [
             {'path': 'ksbMappings.1.weight', 'message': 'S2: weight must be greater than zero.'},
         ])
+
+
+class ComponentMappingIdentityTests(SimpleTestCase):
+    """Incoming dev identity preservation through the extracted real owner."""
+
+    def invoke(self, rows, mappings, *, module='M', component='C', cache=None):
+        from curriculum_api.catalogue.infrastructure import component_composition as owner
+
+        def payload(module_id, mapping, **options):
+            return dict(mapping, module_catalogue_id=module_id,
+                        component_id=options['component_id'])
+
+        with mock.patch.object(owner, 'authoring_fetch_all', return_value=rows) as read, \
+                mock.patch.object(owner, 'authoring_mapping_payload', side_effect=payload):
+            result = owner.normalise_component_ksb_mappings(
+                module, mappings, component_id=component, source_cache=cache)
+        return result, read
+
+    def test_existing_id_is_shared_by_json_and_projection_and_duplicates_stay_removed(self):
+        mapping = dict(id='NEW', ksb_code=' k1 ', source_type='standard', source_id='ST', weight=10)
+        rows = [dict(mapping, id='EXISTING', component_id='C', ksb_code='K1')]
+        (items, projected), read = self.invoke(rows, [mapping, None, dict(mapping)])
+        self.assertEqual([row['id'] for row in items], ['EXISTING'])
+        self.assertEqual([row['id'] for row in projected], ['EXISTING'])
+        self.assertEqual(mapping['id'], 'NEW')
+        read.assert_called_once()
+        self.assertEqual(read.call_args.args[1:], ('module_catalogue_id = %s', ['M']))
+        self.assertEqual(read.call_args.kwargs['columns'],
+                         ['id', 'component_id', 'ksb_code', 'source_type', 'source_id'])
+
+    def test_shared_cache_covers_components_but_never_another_module(self):
+        mapping = dict(id='NEW', ksb_code='K1', source_type='standard', source_id='ST', weight=10)
+        rows = [dict(mapping, id='FIRST', component_id='C'),
+                dict(mapping, id='SECOND', component_id='C2')]
+        cache = {}
+        self.invoke(rows, [mapping], cache=cache)
+        (items, _), read = self.invoke([], [mapping], component='C2', cache=cache)
+        self.assertEqual(items[0]['id'], 'SECOND')
+        read.assert_not_called()
+        (items, _), read = self.invoke([], [mapping], module='OTHER', cache=cache)
+        self.assertEqual(items[0]['id'], 'NEW')
+        read.assert_called_once()
+
+    def test_different_source_or_component_and_blank_stored_ids_do_not_steal_identity(self):
+        mapping = dict(id='NEW', ksb_code='K1', source_type='standard', source_id='ST', weight=10)
+        for row in [dict(mapping, id='OTHER', source_id='OTHER', component_id='C'),
+                    dict(mapping, id='OTHER', component_id='OTHER'),
+                    dict(mapping, id='', component_id='C')]:
+            with self.subTest(row=row):
+                (items, projected), _ = self.invoke([row], [mapping])
+                self.assertEqual(items[0]['id'], 'NEW')
+                self.assertEqual(projected[0]['id'], 'NEW')
+
+    def test_module_level_mappings_do_not_read_component_identity(self):
+        mapping = dict(id='NEW', ksb_code='K1', source_type='standard', source_id='ST', weight=10)
+        (items, _), read = self.invoke([], [mapping], component=None)
+        self.assertEqual(items[0]['id'], 'NEW')
+        read.assert_not_called()
+
+    def test_empty_or_invalid_mappings_do_not_read_component_identity(self):
+        result, read = self.invoke([], [None, {}, dict(id='NEW', ksb_code='')])
+        self.assertEqual(result, ([], []))
+        read.assert_not_called()

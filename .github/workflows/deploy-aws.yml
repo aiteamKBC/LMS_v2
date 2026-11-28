@@ -367,10 +367,14 @@ jobs:
     name: Calendar deployment guards
     uses: ./.github/workflows/calendar-deployment-checks.yml
 
+  recording-checks:
+    name: Recording regression guards
+    uses: ./.github/workflows/recording-checks.yml
+
   # ------------------------------------------------------------------ deploy
   deploy:
     name: Deploy to AWS
-    needs: [changes, backend, backend-tests, frontend, frontend-tests, security, teams, release-guards, architecture-acceptance]
+    needs: [changes, backend, backend-tests, frontend, frontend-tests, security, teams, release-guards, architecture-acceptance, recording-checks]
     # Runs when the changed parts passed; parts that didn't change are skipped
     if: >-
       !cancelled()
@@ -383,6 +387,7 @@ jobs:
       && needs.security.result == 'success'
       && needs.teams.result == 'success'
       && needs.release-guards.result == 'success'
+      && needs.recording-checks.result == 'success'
       && !contains(needs.*.result, 'failure')
       && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest

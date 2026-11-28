@@ -299,7 +299,9 @@ class WorkflowContractTests(unittest.TestCase):
         commands = ['deploy.sh push-candidate', 'calendar_release.py schema', 'deploy.sh promote', 'deploy.sh roll']
         positions = [workflow.index(command) for command in commands]
         self.assertEqual(positions, sorted(positions))
-        self.assertIn('frontend-tests, security, teams, release-guards, architecture-acceptance]', workflow)
+        # Preserve both Architecture acceptance and incoming recording guards.
+        self.assertIn('frontend-tests, security, teams, release-guards, architecture-acceptance, recording-checks]', workflow)
+        self.assertIn('uses: ./.github/workflows/recording-checks.yml', workflow)
 
     def deploy_allowed(self, results, *, architecture='true', backend='true', frontend='true'):
         workflow = (ROOT / '.github/workflows/deploy-aws.yml').read_text()
@@ -307,6 +309,7 @@ class WorkflowContractTests(unittest.TestCase):
         required = re.search(r'needs: \[([^]]+)\]', deploy).group(1).split(', ')
         self.assertIn('frontend-tests', required)
         self.assertIn('architecture-acceptance', required)
+        self.assertIn('recording-checks', required)
         expression = deploy.split('    if: >-\n', 1)[1].split('    runs-on:', 1)[0]
         states = {name: results.get(name, 'success') for name in required}
         expression = expression.replace('!cancelled()', 'True').replace('github.ref', repr('refs/heads/main'))
@@ -320,7 +323,7 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_failed_or_skipped_required_verification_blocks_release(self):
         self.assertTrue(self.deploy_allowed({}))
-        for name in ('backend', 'backend-tests', 'frontend', 'frontend-tests', 'architecture-acceptance', 'security', 'teams', 'release-guards'):
+        for name in ('backend', 'backend-tests', 'frontend', 'frontend-tests', 'architecture-acceptance', 'security', 'teams', 'release-guards', 'recording-checks'):
             for outcome in ('failure', 'skipped', 'cancelled'):
                 with self.subTest(job=name, outcome=outcome):
                     self.assertFalse(self.deploy_allowed({name: outcome}))

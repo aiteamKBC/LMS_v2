@@ -77,6 +77,7 @@ def normalise_component_ksb_mappings(
     clean_str=_default_clean_str,
     component_ksb_mapping_json_item,
     coverage_normalise_code,
+    read_component_mapping_ids=None,
 ):
     json_items = []
     projection_payloads = []
@@ -103,6 +104,11 @@ def normalise_component_ksb_mappings(
         if not key[1] or key in seen:
             continue
         seen.add(key)
+        if component_id and read_component_mapping_ids is not None:
+            cache_key = ('_component_mapping_ids', clean_str(module_catalogue_id))
+            if cache_key not in source_cache:
+                source_cache[cache_key] = read_component_mapping_ids(module_catalogue_id)
+            payload['id'] = source_cache[cache_key].get(key, payload['id'])
         json_items.append(component_ksb_mapping_json_item(payload))
         projection_payloads.append(payload)
     return json_items, projection_payloads

@@ -6,6 +6,8 @@ No import of the legacy views module.
 from curriculum_api import archive_state
 from curriculum_api.catalogue.domain.archive_policy import active_mapping_rows
 from curriculum_api.catalogue.domain.archive_policy import active_week_rows
+from curriculum_api.catalogue.domain.component_policy import component_mapping_identity
+from curriculum_api.catalogue.domain.values import clean_str
 from curriculum_api.catalogue.domain.content_values import active_component_rows
 from curriculum_api.catalogue.domain.read_contracts import COMPONENT_CONTENT_SETTING_KEYS
 from curriculum_api.catalogue.domain.read_contracts import COMPONENT_DB_OMITTED_KEYS_COLUMN
@@ -145,6 +147,19 @@ def authoring_mapping_payload(module_catalogue_id, mapping, week_id=None, compon
     )
 
 
+def _read_component_mapping_ids(module_catalogue_id):
+    return {
+        component_mapping_identity(row.get('component_id'), row): clean_str(row.get('id'))
+        for row in authoring_fetch_all(
+            AUTHORING_KSB_MAPPINGS_TABLE,
+            'module_catalogue_id = %s',
+            [module_catalogue_id],
+            columns=['id', 'component_id', 'ksb_code', 'source_type', 'source_id'],
+        )
+        if clean_str(row.get('component_id')) and clean_str(row.get('id'))
+    }
+
+
 def normalise_component_ksb_mappings(module_catalogue_id, mappings, week_id=None, component_id=None, module_row=None, source_cache=None, enforce_unique=False):
     from curriculum_api.catalogue.application.content_preparation import normalise_component_ksb_mappings as implementation
     return implementation(
@@ -158,4 +173,5 @@ def normalise_component_ksb_mappings(module_catalogue_id, mappings, week_id=None
         authoring_mapping_payload=authoring_mapping_payload,
         component_ksb_mapping_json_item=component_ksb_mapping_json_item,
         coverage_normalise_code=coverage_normalise_code,
+        read_component_mapping_ids=_read_component_mapping_ids,
     )

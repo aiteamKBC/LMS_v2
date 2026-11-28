@@ -280,7 +280,8 @@ class HierarchyPreparationParity(SimpleTestCase):
 
     def test_ksb_preparation_preserves_dedup_source_cache_and_uniqueness(self):
         mapping = {'id': 'MAP', 'code': ' k1 ', 'sourceType': 'standard', 'sourceId': 'ST', 'type': 'main', 'weight': 5}
-        with composition_fixture(views, 'canonical_authoring_id', side_effect=lambda prefix, value='': value or prefix + '-SYNTHETIC'), \
+        with composition_fixture(views, 'authoring_fetch_all', return_value=[]), \
+             composition_fixture(views, 'canonical_authoring_id', side_effect=lambda prefix, value='': value or prefix + '-SYNTHETIC'), \
              composition_fixture(views, 'ensure_authoring_mapping_unique') as unique, \
              composition_fixture(views, 'infer_mapping_source_from_module', return_value=('standard', 'ST')) as source:
             self.compare('authoring_mapping_payload', 'M', mapping, component_id='C', watched=(unique, source))
