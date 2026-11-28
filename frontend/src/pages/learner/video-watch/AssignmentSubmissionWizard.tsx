@@ -26,6 +26,7 @@ import { AssignmentAiCheckContext } from './AssignmentAiCheckContext';
 import { useAssignmentStepCheck } from './useAssignmentStepCheck';
 import { MonthlyAnswerField, MonthlyAssignmentSteps } from './MonthlyAssignmentSteps';
 import { AssignmentAttachment } from '../monthly-submission/AssignmentAttachment';
+import { AssignmentAnswerUpload } from './AssignmentAnswerUpload';
 import { readingFiles } from './readingDownloads';
 import { assignmentTimeHours } from "./AssignmentTimeEntries.helpers";
 import { HistoricalAssignmentCards } from './HistoricalAssignmentCards';
@@ -216,7 +217,7 @@ export function AssignmentSubmissionForm({
     },
   );
   lockedRef.current = locked;
-  const evidenceNames = [...new Set([...monthly.evidence.filter(item => !item.url).map(item => item.name), ...(monthly.uploadedPresentation ? [monthly.uploadedPresentation.name] : [])])];
+  const evidenceNames = [...new Set([...monthly.evidence.filter(item => !item.url).map(item => item.name), ...(monthly.answerFile ? [monthly.answerFile.name] : []), ...(monthly.uploadedPresentation ? [monthly.uploadedPresentation.name] : [])])];
   const cleanQuestionHtml = useMemo(
     () => {
       // Older briefs can contain rich text in the plain-text API field.
@@ -603,8 +604,12 @@ export function AssignmentSubmissionForm({
           {historicalContent ? <HistoricalAssignmentCards content={orderedHistoricalContent!} step={step} files={evidenceFiles} onPreviewFile={file => { setPreviewOpen(true); void openEvidence(file); }} /> : step === 0 && (
             <div className="space-y-5">
               {!onShowInstructions && questionAttachments.map(file => <AssignmentAttachment key={file.url} url={file.url} fileName={file.fileName} title={file.label || title} defaultExpanded pdfTools />)}
-              <MonthlyAnswerField qualityTarget="answer" title={title} label="Your answer (at least 120 words; one point per line)" value={answers.assignmentAnswer} onChange={value => setAnswer('assignmentAnswer', value)} disabled={readOnly || submittingRef.current} rows={10} minimumWords={120} onePointPerLine generation={{ enabled: learningGeneration.canGenerate, busy: learningGeneration.generating, onGenerate: () => { if (!(answers.whatYouLearned || monthly.understood || monthly.gainedSkills) || window.confirm('Replace the three learning statements with new drafts from your answer?')) void learningGeneration.generate(); } }} />
-              <p className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-6 text-blue-900">Write at least 120 words, then click Generate learning statements to draft the three fields below. Review and edit the generated text before submitting.</p>
+              <MonthlyAnswerField qualityTarget="answer" title={title} label={personalStudy ? 'Your answer (at least 120 words; one point per line)' : 'Your answer (at least 120 words; one point per line), or upload a file below'} value={answers.assignmentAnswer} onChange={value => setAnswer('assignmentAnswer', value)} disabled={readOnly || submittingRef.current} rows={10} minimumWords={120} onePointPerLine generation={{ enabled: learningGeneration.canGenerate, busy: learningGeneration.generating, onGenerate: () => { if (!(answers.whatYouLearned || monthly.understood || monthly.gainedSkills) || window.confirm('Replace the three learning statements with new drafts from your answer?')) void learningGeneration.generate(); } }} />
+              {!personalStudy && <AssignmentAnswerUpload kind={kind} learnerId={learnerId} componentId={componentId} details={evidenceDetails}
+                selected={monthly.answerFile} disabled={readOnly || submittingRef.current}
+                onSelected={file => changeMonthly(current => ({ ...current, answerFile: file }))}
+                onEvidenceChanged={onEvidenceChanged} />}
+              <p className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-6 text-blue-900">{personalStudy ? 'Write at least 120 words, then click Generate learning statements to draft the three fields below. Review and edit the generated text before submitting.' : 'If you write an answer, use at least 120 words to generate draft learning statements. If you upload a file, you can continue to Evidence now, then write the three learning statements before final submission.'}</p>
               {learningGeneration.status && <div
                 className={`mt-4 flex items-start gap-3 rounded-xl border p-4 sm:p-5 ${learningGeneration.phase === 'error' ? 'border-amber-300 bg-amber-50 text-amber-950' : learningGeneration.phase === 'success' ? 'border-emerald-300 bg-emerald-50 text-emerald-950' : 'border-blue-300 bg-blue-50 text-blue-950'}`}
                 role={learningGeneration.phase === 'error' ? 'alert' : 'status'}
@@ -626,6 +631,7 @@ export function AssignmentSubmissionForm({
               evidenceUploader={historicalReadOnly ? <button type="button" className="text-sm font-semibold text-primary-700" onClick={() => setPreviewOpen(true)}>View original files and assessment reports in Preview</button> : <AssignmentEvidence kind={kind} learnerId={learnerId} componentId={componentId} trainingPlanDetails={evidenceDetails} onUploaded={onEvidenceChanged} readOnly={readOnly}
                 onRemoved={fileId => changeMonthly(current => ({ ...current,
                   evidence: current.evidence.filter(item => item.id !== fileId),
+                  ...(current.answerFile?.id === fileId ? { answerFile: undefined } : {}),
                   claims: current.claims.map(claim => ({ ...claim, evidenceIds: claim.evidenceIds.filter(id => id !== fileId) })),
                   ...(current.uploadedPresentation?.id === fileId ? {
                     uploadedPresentation: undefined, presentationReviewed: false, presentationToken: '',
@@ -732,7 +738,10 @@ export function AssignmentSubmissionForm({
               </div>
             ) : (
               <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 sm:p-6">
-                {historicalContent ? <HistoricalAssignmentCards content={orderedHistoricalContent!} files={evidenceFiles} onPreviewFile={file => void openEvidence(file)} /> : <>{[
+                {historicalContent ? <HistoricalAssignmentCards content={orderedHistoricalContent!} files={evidenceFiles} onPreviewFile={file => void openEvidence(file)} /> : <>{monthly.answerFile && <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm">
+                  <strong>Assignment answer file: {monthly.answerFile.name}</strong>
+                  <button type="button" className="font-semibold text-primary-700 underline" onClick={() => void openEvidence(evidenceFiles.find(file => file.id === monthly.answerFile?.id) || { id: monthly.answerFile!.id, filename: monthly.answerFile!.name, contentType: '', sizeBytes: 0, status: 'approved', scanResult: null, sectionRef: componentId, uploadedAt: null, trainingPlanDetails: null })}>Preview answer file</button>
+                </section>}{[
                   ['1. Assignment answer', answers.assignmentAnswer],
                   ['2. What You Learned / Achieved KSBs', answers.whatYouLearned],
                   ['3. Business Impact', answers.businessImpact],

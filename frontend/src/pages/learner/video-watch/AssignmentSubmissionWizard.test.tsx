@@ -15,6 +15,10 @@ vi.mock('@/api/reflectionSubmission', () => ({
   loadLearningReflectionSubmission: vi.fn(), saveLearningReflectionSubmission: vi.fn(),
 }));
 vi.mock('@/components/feature/AssignmentEvidence', () => ({ AssignmentEvidence: ({ onRemoved }: { onRemoved?: (id: string) => void }) => <div>Evidence uploader<button onClick={() => onRemoved?.('new-file')}>Delete mistaken upload</button></div> }));
+vi.mock('./AssignmentAnswerUpload', () => ({ AssignmentAnswerUpload: ({ onSelected, selected }: { onSelected: (file: { id: string; name: string }) => void; selected?: { name: string } }) => <div>
+  <button type="button" onClick={() => onSelected({ id: 'answer-1', name: 'Work.pdf' })}>Upload answer file</button>
+  {selected && <span>Selected answer: {selected.name}</span>}
+</div> }));
 vi.mock('@/api/learnerDetail', () => ({ fetchLearnerDetail: vi.fn().mockResolvedValue({ ksbs: [], activityFeed: [] }) }));
 vi.mock('@/api/learnerCalendar', () => ({ fetchLearnerCalendarEvents: vi.fn().mockResolvedValue({ events: [], bookingCalendar: { coveredYears: [2026], bankHolidays: [] } }), bookLearnerCalendarSession: vi.fn(), fetchLearnerMeetingArtifacts: vi.fn().mockResolvedValue({ artifacts: [] }), learnerMeetingArtifactContentUrl: vi.fn() }));
 vi.mock('@/api/assignmentTopics', () => ({ loadAssignmentTopicStates: vi.fn().mockResolvedValue([]) }));
@@ -80,6 +84,20 @@ it.each(['commercial', 'apprenticeship'] as const)('submits %s assignment hours 
     monthlyAssignment: { timeEntries: [{ topic: 'Research', hours: '8', date: '2026-10-15' }] },
   });
   expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+});
+
+it.each(['commercial', 'apprenticeship'] as const)('lets %s continue after saving an answer file without learning statements', async kind => {
+  vi.mocked(checkMonthlyAssignment).mockResolvedValue(['answer', 'learning', 'evidence', 'ksbs', 'planned', 'declarations', 'hours', 'reflection', 'benefit', 'impact', 'action', 'meeting', 'presentation']
+    .map(key => ({ key, label: `Complete ${key}`, passed: key !== 'learning' })));
+  render(<AssignmentSubmissionWizard {...props} kind={kind} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Upload answer file' }));
+  expect(screen.getByText('Selected answer: Work.pdf')).toBeVisible();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  await screen.findByText('Step 2 of 8 — Evidence & cross-referencing');
+  expect(saveLearningReflectionSubmission).toHaveBeenCalledWith(expect.objectContaining({
+    assignmentAnswer: '', monthlyAssignment: expect.objectContaining({ answerFile: { id: 'answer-1', name: 'Work.pdf' } }),
+  }));
 });
 
 it('submits saved manual assignment time without a detailed time table or confirmation', async () => {

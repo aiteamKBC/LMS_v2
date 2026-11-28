@@ -65,6 +65,10 @@ class MonthlySectionsTests(SimpleTestCase):
         self.assertEqual(formats["KSB claims"], "ksbs")
         self.assertEqual(formats["Confirmations"], "checks")
 
+    def test_answer_upload_is_named_in_the_coach_assignment_tab(self):
+        entries = parts.monthly_sections(monthly_row(answerFile={'id': 'answer-1', 'name': 'Work.pdf'}))['assignment'][0]['entries']
+        self.assertIn({'label': 'Uploaded assignment answer', 'text': 'Work.pdf', 'format': 'value'}, entries)
+
     def test_steps_stay_in_their_own_tab(self):
         sections = parts.monthly_sections(monthly_row())
         assignment = " ".join(e["text"] for s in sections["assignment"] for e in s["entries"])
