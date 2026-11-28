@@ -63,13 +63,37 @@ class Command(BaseCommand):
         requested_ids = list(dict.fromkeys(value.strip() for value in options.get('live_session_ids', []) if value.strip()))
         scope_params = [requested_ids] if requested_ids else []
         if options['scheduled']:
+            # An already discovered recording must not depend on another Graph
+            # series pass (or that series' attempt limit) to finish publication.
+            try:
+                from curriculum_api.recording_retry import run_pending as retry_recordings
+                checked = retry_recordings(limit=options['limit'], kinds=('live_session',), series_ids=requested_ids)
+                if checked:
+                    self.stdout.write(f'Checked {checked} saved live recording transfers.')
+            except Exception as recording_failure:
+                logger.warning('Saved live recording transfers need retry (%s).', type(recording_failure).__name__)
             if not requested_ids:
+                try:
+                    from coach_api.recordings_bunny import run_pending as run_coaching
+                    checked = run_coaching(limit=options['limit'])
+                    if checked:
+                        self.stdout.write(f'Checked {checked} coaching recording transfers.')
+                except Exception as coach_failure:
+                    logger.warning('Coaching recording transfers need retry (%s).', type(coach_failure).__name__)
                 try:
                     from curriculum_api.bunny_module_collections import run_pending_collections
                     run_pending_collections(limit=options['limit'])
                 except Exception as collection_failure:
                     logging.getLogger(__name__).warning('Module live collections need retry (%s).',
                                                         type(collection_failure).__name__)
+                try:
+                    from curriculum_api.live_recording_migration import run_pending_migrations
+                    migrated = run_pending_migrations(limit=options['limit'])
+                    if migrated:
+                        self.stdout.write(f'Checked {migrated} live recording migrations.')
+                except Exception as migration_failure:
+                    logging.getLogger(__name__).warning('Live recording migrations need retry (%s).',
+                                                        type(migration_failure).__name__)
             scheduled_scope = ' AND o.live_session_id=ANY(%s)' if requested_ids else ''
             with connections['default'].cursor() as cursor:
                 # A series can exhaust its attempts before its next lecture. Reopen
@@ -158,6 +182,13 @@ class Command(BaseCommand):
                 if not error:
                     phase = 'feedback'
                     sync_post_lecture_feedback(series_id)
+                # Attachment failures retain their own retry without suppressing
+                # recording publication or the existing attendance feedback.
+                phase = 'attachments'
+                from curriculum_api.session_attachment_import import sync_series_attachments
+                attachment_errors = sync_series_attachments(series_id)
+                if attachment_errors:
+                    error = '; '.join([value for value in [error, *attachment_errors] if value])
             except Exception as failure:
                 status = getattr(failure, 'status_code', None) or getattr(getattr(failure, 'response', None), 'status_code', None)
                 status_label = f', HTTP {status}' if type(status) is int and 400 <= status < 600 else ''

@@ -2,7 +2,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CoachCalendarEvent } from './calendarEvents';
 import { CoachNextReviewBookingDialog } from './CoachNextReviewBookingDialog';
-import { installDialogTestSupport } from './__tests__/importedBookingFixtures';
+
+function installDialogTestSupport() {
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
+}
 
 const schedule = vi.hoisted(() => vi.fn());
 vi.mock('./calendarEvents', async importOriginal => ({
