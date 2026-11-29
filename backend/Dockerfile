@@ -45,6 +45,11 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 COPY . .
 
+# Ephemeral tutor-video tasks use these local models; API/coach code does not
+# load them. Hash verification prevents mutable upstream model replacements.
+RUN python download_tutor_video_models.py
+ENV TUTOR_VIDEO_MODEL_DIR=/opt/tutor-video/models
+
 # Run as an unprivileged user
 # and give it the folders the app writes to on local disk: media/ (quiz
 # packages, SCORM extraction, other uploads) and private_media/ (signature

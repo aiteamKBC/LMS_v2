@@ -47,6 +47,8 @@ def tags_of(video):
 
 def matches_source(video, scope):
     tags = tags_of(video)
+    if tags.get('lms.tutor_video_version'):
+        return False  # Prepared media is never an original-source candidate.
     if tags.get('lms.occurrence_id') and tags.get('kbc_lms_occurrence_id') and tags['lms.occurrence_id'] != tags['kbc_lms_occurrence_id']:
         raise VideoImportError('The recording has conflicting session owners; review is required.')
     occurrence = str(scope.get('occurrence_id') or '')
@@ -85,6 +87,8 @@ def select_existing_recording(videos, scope):
         if not isinstance(video, dict):
             raise VideoImportError('The LiveSessions inventory is unreadable.')
         tags = tags_of(video)
+        if tags.get('lms.tutor_video_version'):
+            continue
         occurrences = {value for value in (tags.get('lms.occurrence_id'), tags.get('kbc_lms_occurrence_id')) if value}
         if str(scope.get('occurrence_id') or '') not in occurrences:
             continue
