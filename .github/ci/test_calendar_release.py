@@ -38,6 +38,17 @@ def service(name='day'):
                                                             'assignPublicIp': 'DISABLED'}}}
 
 
+class AWSResponseTests(unittest.TestCase):
+    def test_successful_iam_write_can_have_an_empty_response(self):
+        with patch.object(release.subprocess, 'run', return_value=Mock(returncode=0, stdout='', stderr='')):
+            self.assertEqual(release.aws('iam', 'put-role-policy', '--role-name', 'example'), {})
+
+    def test_nonempty_invalid_json_is_still_rejected(self):
+        with patch.object(release.subprocess, 'run', return_value=Mock(returncode=0, stdout='not-json', stderr='')):
+            with self.assertRaisesRegex(release.ReleaseError, 'invalid JSON'):
+                release.aws('ecs', 'describe-tasks')
+
+
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
