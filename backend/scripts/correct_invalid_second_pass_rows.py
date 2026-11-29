@@ -51,17 +51,19 @@ def main() -> None:
         with conn.cursor() as cur:
             cur.execute("SET LOCAL statement_timeout=60000")
             cur.execute("SET LOCAL lock_timeout=10000")
-            rows = cur.execute('''SELECT p.id,p.learner_id,p.aptem_id,p.source_activity_id,p.actual_seconds
+            rows = cur.execute('''SELECT p.id,p.learner_id,l.aptem_id,p.source_activity_id,p.actual_seconds
                 FROM "Learner".learner_progress_entries p
-                WHERE p.sync_run_id=1684 AND p.deleted_at IS NULL FOR UPDATE''').fetchall()
+                JOIN "Learner".learners l ON l.id=p.learner_id
+                WHERE p.sync_run_id=1684 AND p.deleted_at IS NULL FOR UPDATE OF p''').fetchall()
             if {(int(r["aptem_id"]), str(r["source_activity_id"])) for r in rows} != {
                 (1303, "evidence:39817"), (1132, "evidence:39888")
             }:
                 raise ValueError("Run 1684 active rows do not match the two approved correction targets.")
             parent_ids = [int(r["id"]) for r in rows]
-            source_rows = cur.execute('''SELECT id,aptem_id,source_activity_id,actual_seconds
-                FROM "Learner".learner_activity_sources
-                WHERE sync_run_id=1684 AND deleted_at IS NULL FOR UPDATE''').fetchall()
+            source_rows = cur.execute('''SELECT s.id,l.aptem_id,s.source_activity_id,s.actual_seconds
+                FROM "Learner".learner_activity_sources s
+                JOIN "Learner".learners l ON l.id=s.learner_id
+                WHERE s.sync_run_id=1684 AND s.deleted_at IS NULL FOR UPDATE OF s''').fetchall()
             if {(int(r["aptem_id"]), str(r["source_activity_id"])) for r in source_rows} != {
                 (1303, "evidence:39817"), (1132, "evidence:39888")
             }:

@@ -257,7 +257,7 @@ def apply_report(cur, report, expected_database, expected_fingerprint):
                 "learner_id": owner["id"], "entry_order": int(max_order) + 1,
                 "kind": "assignment", "component_ref": f"evidence:{eid}",
                 "component_title": ev["component_name"] or ev["evidence_name"], "component_type": "assignment",
-                "enrolment_id": owner["enrolment_id"], "programme_id": owner["programme_id"], "aptem_id": APTEM_ID,
+                "programme_id": owner["programme_id"],
                 "source_system": "aptem", "source_activity_id": f"evidence:{eid}",
                 "canonical_activity_key": f"aptem:{APTEM_ID}:evidence:{eid}", "activity_status": "Accepted", "accepted": True,
                 "actual_seconds": plan["expected_seconds"], "actual_basis": BASIS,
@@ -299,7 +299,7 @@ def apply_report(cur, report, expected_database, expected_fingerprint):
                           WHERE id=%s''', [parent_id, plan["expected_seconds"], BASIS, first, last, first, last, segs[0]["month"], Jsonb(ev_payload), Jsonb(ev["ksb_codes"] or []), run_id, source_id])
         else:
             insert_row(cur, "learner_activity_sources", {
-                "learner_id": owner["id"], "enrolment_id": owner["enrolment_id"], "programme_id": owner["programme_id"], "aptem_id": APTEM_ID,
+                "learner_id": owner["id"], "programme_id": owner["programme_id"],
                 "source_system": "aptem", "source_activity_id": f"evidence:{eid}", "canonical_progress_id": parent_id,
                 "canonical_activity_key": f"aptem:{APTEM_ID}:evidence:{eid}", "activity_type": "assignment", "title": ev["component_name"] or ev["evidence_name"],
                 "activity_status": "Accepted", "completed": True, "accepted": True, "actual_seconds": plan["expected_seconds"], "actual_basis": BASIS,

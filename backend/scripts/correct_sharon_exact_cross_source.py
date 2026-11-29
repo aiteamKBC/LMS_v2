@@ -62,22 +62,23 @@ def plan(cur) -> dict[str, Any]:
     rows = cur.execute(
         r'''
         WITH run AS (
-          SELECT s.id source_id,s.aptem_id,s.sync_run_id,s.canonical_progress_id,
+          SELECT s.id source_id,s.learner_id,l.aptem_id,s.sync_run_id,s.canonical_progress_id,
                  s.actual_seconds source_seconds,s.source_activity_id,
                  e.evidence_id,e.component_name,e.evidence_name,
                  p.actual_seconds progress_seconds,p.accepted progress_accepted,
                  p.activity_status progress_status,p.source_system progress_source,
                  count(*) OVER (PARTITION BY s.canonical_progress_id) parent_source_count
           FROM "Learner".learner_activity_sources s
+          JOIN "Learner".learners l ON l.id=s.learner_id
           JOIN fetching_evidence.evidence_items e ON e.evidence_id=substring(s.source_activity_id FROM 10)::bigint
           LEFT JOIN "Learner".learner_progress_entries p ON p.id=s.canonical_progress_id
-          WHERE s.aptem_id=ANY(%s) AND s.source_system='aptem' AND s.deleted_at IS NULL
+          WHERE l.aptem_id=ANY(%s) AND s.source_system='aptem' AND s.deleted_at IS NULL
             AND s.accepted AND s.actual_seconds>0
         ), journal AS (
           SELECT r.source_id,count(*) journal_rows,sum(j.actual_hours)::numeric journal_hours,
                  array_agg(j.id ORDER BY j.id) journal_ids
           FROM run r JOIN "Learner".learner_journal_rows j
-            ON j.aptem_id=r.aptem_id AND j.accepted AND j.deleted_at IS NULL
+            ON j.learner_id=r.learner_id AND j.accepted AND j.deleted_at IS NULL
            AND (j.source_ref LIKE '%%evidence:'||r.evidence_id::text||'%%'
                 OR j.source_ref LIKE '%%ev:'||r.evidence_id::text||'%%')
           GROUP BY r.source_id

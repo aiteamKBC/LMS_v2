@@ -244,15 +244,15 @@ def apply(cur, state: dict[str, Any], plan: dict[str, Any], fingerprint: str) ->
             '''INSERT INTO "Learner".learner_progress_entries
                (learner_id,entry_order,kind,component_ref,component_title,component_type,
                 feed_kind,feed_action,feed_title,programme_ref,time_tracking_source,
-                time_tracking_calculation,enrolment_id,programme_id,aptem_id,source_system,
+                time_tracking_calculation,programme_id,source_system,
                 source_activity_id,canonical_activity_key,activity_status,accepted,actual_seconds,
                 actual_basis,reporting_started_at,reporting_ended_at,reporting_month,
                 reporting_timestamp_label,source_payload,sync_run_id)
                VALUES (%s,%s,'attendance',%s,%s,'attendance','attendance','Accepted',%s,%s,
-                       'aptem','aptem:accepted-evidence-spent-minutes-minus-overlap',%s,%s,%s,
+                       'aptem','aptem:accepted-evidence-spent-minutes-minus-overlap',%s,
                        'aptem',%s,%s,'Accepted',true,%s,%s,%s,%s,%s,%s,%s,%s)
                RETURNING id''',
-            [owner["id"], next_order, f"evidence:{item['evidence_id']}", e["component_name"] or e["evidence_name"], e["component_name"] or e["evidence_name"], owner["programme_id"], owner["enrolment_id"], owner["programme_id"], owner["aptem_id"], f"evidence:{item['evidence_id']}", key, item["counted_seconds"], "aptem:accepted-evidence-spent-minutes-minus-overlap", item["segments"][0]["start"], item["segments"][-1]["end"], item["segments"][0]["start"].strftime("%Y-%m"), "non-overlap segments; Aptem 150m", Jsonb(raw), run_id],
+            [owner["id"], next_order, f"evidence:{item['evidence_id']}", e["component_name"] or e["evidence_name"], e["component_name"] or e["evidence_name"], owner["programme_id"], owner["programme_id"], f"evidence:{item['evidence_id']}", key, item["counted_seconds"], "aptem:accepted-evidence-spent-minutes-minus-overlap", item["segments"][0]["start"], item["segments"][-1]["end"], item["segments"][0]["start"].strftime("%Y-%m"), "non-overlap segments; Aptem 150m", Jsonb(raw), run_id],
         ).fetchone()["id"]
         for order, segment in enumerate(item["segments"], start=1):
             cur.execute(
@@ -264,15 +264,15 @@ def apply(cur, state: dict[str, Any], plan: dict[str, Any], fingerprint: str) ->
             )
         cur.execute(
             '''INSERT INTO "Learner".learner_activity_sources
-               (learner_id,enrolment_id,programme_id,aptem_id,source_system,
+               (learner_id,programme_id,source_system,
                 source_activity_id,canonical_activity_key,activity_type,title,
                 activity_status,completed,accepted,actual_seconds,actual_basis,
                 source_started_at,source_ended_at,reporting_started_at,reporting_ended_at,
                 reporting_month,ksb_codes,source_payload,sync_run_id,canonical_progress_id,
                 source_fingerprint)
-               VALUES (%s,%s,%s,%s,'aptem',%s,%s,'attendance',%s,'Accepted',true,true,%s,%s,
+               VALUES (%s,%s,'aptem',%s,%s,'attendance',%s,'Accepted',true,true,%s,%s,
                        %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
-            [owner["id"], owner["enrolment_id"], owner["programme_id"], owner["aptem_id"], f"evidence:{item['evidence_id']}", key, e["component_name"] or e["evidence_name"], item["counted_seconds"], "aptem:accepted-evidence-spent-minutes-minus-overlap", item["start"], item["end"], item["segments"][0]["start"], item["segments"][-1]["end"], item["segments"][0]["start"].strftime("%Y-%m"), Jsonb(e["ksb_codes"] or []), Jsonb(raw), run_id, progress_id, digest(e)],
+            [owner["id"], owner["programme_id"], f"evidence:{item['evidence_id']}", key, e["component_name"] or e["evidence_name"], item["counted_seconds"], "aptem:accepted-evidence-spent-minutes-minus-overlap", item["start"], item["end"], item["segments"][0]["start"], item["segments"][-1]["end"], item["segments"][0]["start"].strftime("%Y-%m"), Jsonb(e["ksb_codes"] or []), Jsonb(raw), run_id, progress_id, digest(e)],
         )
     result = {"journal_duration_repairs": plan["journal_duration_repairs"], "attendance_repairs": plan["attendance_repairs"], "total_added_seconds": sum(item["after_seconds"] - item["before_seconds"] for item in plan["journal_duration_repairs"]) + sum(item["counted_seconds"] for item in plan["attendance_repairs"]), "verification": "passed"}
     cur.execute('UPDATE "Learner".activity_sync_runs SET status=%s,finished_at=now(),updated_at=now(),result_counts=%s WHERE id=%s', ["completed", Jsonb(json_safe(result)), run_id])

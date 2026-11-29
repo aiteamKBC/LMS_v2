@@ -193,7 +193,7 @@ def repair_one(eid: int, expected_database: str, expected_fingerprint: str | Non
                 parent_id = insert_row(cur, "learner_progress_entries", {
                     "learner_id": int(owner["id"]), "entry_order": next_order, "kind": "additional_job_activity",
                     "component_ref": f"evidence:{eid}", "component_title": title, "component_type": "aptem_additional",
-                    "enrolment_id": owner.get("enrolment_id"), "programme_id": owner.get("programme_id"), "aptem_id": int(owner["aptem_id"]),
+                    "programme_id": owner.get("programme_id"),
                     "source_system": "aptem", "source_activity_id": f"evidence:{eid}", "source_attempt_key": f"evidence:{eid}",
                     "canonical_activity_key": f"aptem:{owner['aptem_id']}:evidence:{eid}", "activity_status": "Accepted", "accepted": True,
                     "actual_seconds": sum(int(s["seconds"]) for s in segments), "actual_basis": BASIS,

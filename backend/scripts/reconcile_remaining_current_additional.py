@@ -293,7 +293,7 @@ def insert_one_learner(plan: dict[str, Any], aid: int) -> dict[str, Any]:
                 parent_id = previous.insert_row(cur, "learner_progress_entries", {
                     "learner_id": int(owner["id"]), "entry_order": next_order, "kind": "additional_job_activity",
                     "component_ref": f"evidence:{int(item['eid'])}", "component_title": title, "component_type": "aptem_additional",
-                    "enrolment_id": owner.get("enrolment_id"), "programme_id": owner.get("programme_id"), "aptem_id": aid,
+                    "programme_id": owner.get("programme_id"),
                     "source_system": "aptem", "source_activity_id": f"evidence:{int(item['eid'])}", "source_attempt_key": f"evidence:{int(item['eid'])}",
                     "canonical_activity_key": f"aptem:{aid}:evidence:{int(item['eid'])}", "activity_status": "Accepted", "accepted": True,
                     "actual_seconds": seconds, "actual_basis": BASIS,
@@ -305,13 +305,13 @@ def insert_one_learner(plan: dict[str, Any], aid: int) -> dict[str, Any]:
                 parent_payload = evidence_payload(evidence, segments, parent_id)
                 cur.execute('UPDATE "Learner".learner_progress_entries SET source_payload=%s WHERE id=%s', [Jsonb(parent_payload), parent_id])
                 cur.execute('''INSERT INTO "Learner".learner_activity_sources
-                    (learner_id,enrolment_id,programme_id,aptem_id,source_system,source_activity_id,source_attempt_key,
+                    (learner_id,programme_id,source_system,source_activity_id,source_attempt_key,
                      curriculum_component_id,canonical_activity_key,activity_type,title,activity_status,completed,accepted,
                      actual_seconds,actual_basis,source_started_at,source_ended_at,reporting_started_at,reporting_ended_at,
                      reporting_month,ksb_codes,source_payload,sync_run_id,canonical_progress_id,source_fingerprint)
-                    VALUES (%s,%s,%s,%s,'aptem',%s,%s,%s,%s,'additional_job_activity',%s,'Accepted',TRUE,TRUE,
+                    VALUES (%s,%s,'aptem',%s,%s,%s,%s,'additional_job_activity',%s,'Accepted',TRUE,TRUE,
                             %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''', [
-                    int(owner["id"]), owner.get("enrolment_id"), owner.get("programme_id"), aid,
+                    int(owner["id"]), owner.get("programme_id"),
                     f"evidence:{int(item['eid'])}", f"evidence:{int(item['eid'])}", evidence.get("component_id"),
                     f"aptem:{aid}:evidence:{int(item['eid'])}", title, seconds, BASIS,
                     datetime.fromisoformat(segments[0]["start"]), datetime.fromisoformat(segments[-1]["end"]),

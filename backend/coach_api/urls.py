@@ -41,6 +41,7 @@ from .migrated_summary_upload import migrated_review_summary_upload
 from .migrated_progress_views import migrated_review_progress
 from .dashboard_view import coach_dashboard, coach_dashboard_section
 from .dashboard_activity_plan import coach_dashboard_activity_plan, coach_dashboard_activity_plans
+from .activity_plan_stream import activity_plan_stream
 from .case_file import case_file_section, case_file_ksb_detail, case_file_learning_module
 from .views import (
     coach_attendance,
@@ -88,6 +89,7 @@ from .views import (
 
 
 urlpatterns = [
+    path('coach/dashboard/activity-plan-events', activity_plan_stream, name='coach-activity-plan-events'),
     path('coach/extra-activities', extra_activities.activities, name='coach-extra-activities'),
     path('coach/extra-activities/<uuid:activity_id>', extra_activities.activity_detail,
          name='coach-extra-activity-detail'),
