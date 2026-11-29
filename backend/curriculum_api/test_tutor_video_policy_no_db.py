@@ -8,9 +8,9 @@ from curriculum_api.tutor_video_policy import applies, binding, elect, lecturer_
 
 def people(duration=1200):
     return [
-        {'id': 'teacher-one', 'name': 'Teacher One', 'role': 'presenter', 'intervals': [(0, duration)]},
-        {'id': 'teacher-two', 'name': 'Teacher Two', 'role': 'coorganizer', 'intervals': [(0, duration)]},
-        {'id': 'student', 'name': 'Learner Example', 'role': 'attendee', 'intervals': [(0, duration)]},
+        {'id': 'teacher-one', 'name': 'Teacher One', 'role': 'presenter', 'trusted_staff': True, 'intervals': [(0, duration)]},
+        {'id': 'teacher-two', 'name': 'Teacher Two', 'role': 'coorganizer', 'trusted_staff': True, 'intervals': [(0, duration)]},
+        {'id': 'student', 'name': 'Learner Example', 'role': 'attendee', 'trusted_staff': False, 'intervals': [(0, duration)]},
     ]
 
 
@@ -46,13 +46,26 @@ class TutorVideoPolicyTests(unittest.TestCase):
         self.assertIsNone(winner)
         self.assertEqual(reason, 'no_eligible_sustained_speaker')
 
-    def test_everyone_presenter_is_not_a_student_identity_boundary(self):
+    def test_everyone_presenter_still_requires_a_trusted_teaching_account(self):
         roster = people()
         for row in roster:
             row['role'] = 'presenter'
         winner, _, reason = elect(roster, speech('Teacher One', 0, 1200), 0, 1200)
+        self.assertEqual((winner, reason), ('teacher-one', ''))
+        winner, _, _ = elect(roster, speech('Learner Example', 0, 1200), 0, 1200)
         self.assertIsNone(winner)
-        self.assertEqual(reason, 'roles_do_not_distinguish_attendees')
+
+    def test_missing_staff_identity_is_screen_only_even_with_presenter_roles(self):
+        roster = people()
+        for row in roster:
+            row.pop('trusted_staff')
+        self.assertEqual(elect(roster, speech('Teacher One', 0, 1200), 0, 1200)[2], 'teaching_identity_unverified')
+
+    def test_verified_cover_coach_can_teach_while_joined_as_attendee(self):
+        roster = people()
+        roster[1]['role'] = 'attendee'
+        winner, _, reason = elect(roster, speech('Teacher Two', 0, 1200), 0, 1200)
+        self.assertEqual((winner, reason), ('teacher-two', ''))
 
     def test_duplicate_display_names_do_not_seed_camera_identity(self):
         roster = people()

@@ -6,6 +6,7 @@ from .bunny_stream import VideoImportError
 from .session_graph import collection
 from .session_media_policy import artifact_metadata, recording_transcript_links
 from .tutor_video_policy import instant
+from .tutor_video_vision import PrivacyReview
 
 
 def current_recording(asset):
@@ -24,12 +25,12 @@ def current_recording(asset):
         [asset.component_id, asset.scope['occurrence_id'], asset.target_id, asset.scope['module_id'],
          asset.scope['programme_id'], asset.scope['cohort_id'], asset.scope['group_id']])
     if len(rows) != 1:
-        raise VideoImportError('This tutor recording is no longer linked to its active occurrence.')
+        raise PrivacyReview('recording_occurrence_no_longer_active')
     row = rows[0]
     from .session_bunny import source_identity
     occurrence = {'join_url': row.get('occurrence_join_url'), 'online_meeting_id': row.get('occurrence_meeting_id')}
     if source_identity(row, occurrence, row) != asset.source_at_start or asset.source_url != asset.source_at_start:
-        raise VideoImportError('The Microsoft recording identity changed during video preparation.')
+        raise PrivacyReview('recording_source_identity_changed')
     row['id'] = asset.component_id
     return row
 
@@ -82,9 +83,12 @@ def participants(source, recording, *, graph_get, graph_base):
         if not key or not name:
             continue
         current = people.setdefault(key, {'id': key, 'name': name, 'role': str(row.get('role') or '').lower(),
+                                         'email': str(row.get('emailAddress') or '').strip().casefold(),
                                          'intervals': [], 'service_account': 'application' in str(identity.get('@odata.type', '')).lower()})
         if current['name'] != name or current['role'] != str(row.get('role') or '').lower():
             current['service_account'] = True  # Conflicting identity evidence is ineligible.
+        if current['email'] != str(row.get('emailAddress') or '').strip().casefold():
+            current['service_account'] = True
         for interval in row.get('attendanceIntervals') or []:
             joined, left = instant(interval.get('joinDateTime')), instant(interval.get('leaveDateTime'))
             if joined and left and left > joined:
@@ -104,4 +108,9 @@ def evidence(asset, recording):
         # Missing Graph permissions/telemetry must reduce the camera evidence,
         # never cause a raw-video fallback or persist a private provider error.
         roster, reason = [], 'attendance_unavailable'
-    return {'people': roster, 'cues': cues, 'reason': reason}
+    from .tutor_video_staff import trusted_teaching_addresses
+    addresses, staff_reason = trusted_teaching_addresses()
+    for person in roster:
+        person['trusted_staff'] = bool(person.get('email') and person['email'] in addresses)
+    return {'people': roster, 'cues': cues, 'reason': reason or staff_reason,
+            'staff_verified': not staff_reason}
