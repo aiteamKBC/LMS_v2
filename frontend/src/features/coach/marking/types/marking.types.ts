@@ -32,8 +32,11 @@ export interface MonthlySections {
 export interface MarkingSubmission {
   version?: number;
   id: string;
+  learnerId?: string;
   learner: string;
+  initials?: string;
   programme: string;
+  group?: string;
   activityType: string;
   activityTitle: string;
   module: string;
@@ -47,6 +50,7 @@ export interface MarkingSubmission {
   coachFeedback: string | null;
   reviewedBy: string | null;
   submittedDisplay: string;
+  submittedAt?: string | null;
   elapsedDays: number;
   isOverdue: boolean;
 }
