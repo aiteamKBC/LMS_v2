@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -20,11 +21,23 @@ MAX_EXPANDED_BYTES = 100 * 1024 * 1024
 MAX_TEXT_CHARS = 100_000
 MAX_PDF_PAGES = 100
 MAX_OCR_PIXELS = 8_000_000
+# Image-only pages take about 3 seconds each to recognise. Past this budget the
+# learner gets a clear message instead of waiting until the gateway times out.
+OCR_TIME_BUDGET_SECONDS = 60
+
+WORD_NS = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+FALLBACK_TAG = '{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback'
+# Bullet characters Word and PDF exports use, including Symbol-font private-use ones.
+BULLET_GLYPHS = '•▪●◦‣⁃∙■□➢✓✔'
+PAGE_NUMBER = re.compile(r'(?i)(page\s*)?\d{1,3}(\s*(of|/)\s*\d{1,3})?')
+LIGATURES = {'ﬀ': 'ff', 'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬃ': 'ffi', 'ﬄ': 'ffl'}
 
 
 def _format_pdf_text(text):
     """Join visual line wraps while keeping visible paragraph and list breaks."""
     lines = [re.sub(r'[ \t\u00a0]+', ' ', line).strip() for line in text.splitlines()]
+    # Drop page numbers before joining wrapped lines, or they end up mid-sentence.
+    lines = [line for line in lines if not PAGE_NUMBER.fullmatch(line)]
     widths = sorted(len(line) for line in lines if line)
     printed_width = widths[(len(widths) * 3) // 4] if widths else 0
 
@@ -46,7 +59,7 @@ def _format_pdf_text(text):
             result.append(line)
             previous_line = line
             continue
-        list_item = bool(re.match(r'^(?:[-•*]|\d+[.)])\s+', line))
+        list_item = bool(re.match(rf'^(?:[{BULLET_GLYPHS}]\s*|(?:[-*–]|\d+[.)])\s+)', line))
         paragraph_end = previous_line.endswith(('.', '!', '?')) and len(previous_line) < printed_width * 0.7
         if list_item or heading(line) or heading(previous_line) or previous_line.endswith(':') or paragraph_end:
             result.append(line)
@@ -101,6 +114,26 @@ def _convert_doc_to_docx(data):
             raise AnswerTextError('The DOC file could not be converted for reading.') from exc
 
 
+def ocr_engine_for_answers():
+    """Local OCR tuned for typed English assignment scans.
+
+    The tiny detection and recognition models read about 2.8 times faster than
+    the default small ones (about 0.9 s against 2.5 s a page) and scored 98% on a
+    noisy, tilted test scan. The angle classifier is off: scans are upright
+    pages, and in testing it flipped correct lines and made accuracy worse.
+    The Dockerfile downloads these same models at build time, because the
+    container user cannot write to site-packages at run time; keep both in step.
+    """
+    from rapidocr import ModelType, RapidOCR
+
+    return RapidOCR(params={
+        'Global.use_cls': False,
+        'Global.log_level': 'warning',
+        'Det.model_type': ModelType.TINY,
+        'Rec.model_type': ModelType.TINY,
+    })
+
+
 def _ocr_pdf_page(document, page_number, engine):
     """Recognise one image-only page without sending learner work to a service."""
     import pymupdf
@@ -115,6 +148,99 @@ def _ocr_pdf_page(document, page_number, engine):
         raise AnswerTextError('A scanned PDF page is too large to read safely.')
     result = engine(pixmap.tobytes('png'))
     return '\n'.join(result.txts or ())
+
+
+def _outside_fallback(element):
+    """Word stores each text box twice (modern and legacy copies); read one copy."""
+    parent = element.getparent()
+    while parent is not None:
+        if parent.tag == FALLBACK_TAG:
+            return False
+        parent = parent.getparent()
+    return True
+
+
+def _table_lines(table):
+    """One line per row; a short label column reads as 'Label: answer'."""
+    lines = []
+    for row in table.rows:
+        cells = []
+        for cell in row.cells:
+            text = re.sub(r'\s*\n\s*', ' ', cell.text).strip()
+            # A merged cell repeats its text once for every grid column it spans.
+            if text and (not cells or cells[-1] != text):
+                cells.append(text)
+        if len(cells) == 2 and len(cells[0]) <= 60:
+            lines.append(f'{cells[0].rstrip(":").strip()}: {cells[1]}')
+        elif cells:
+            lines.append(' – '.join(cells))
+    return lines
+
+
+def _word_blocks(document):
+    """Paragraphs, tables and text boxes in the order they appear in the document."""
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+
+    blocks = []
+    numbered_item = 0
+
+    def walk(container):
+        nonlocal numbered_item
+        for child in container.iterchildren():
+            if child.tag == f'{WORD_NS}tbl':
+                numbered_item = 0
+                lines = _table_lines(Table(child, document))
+                if lines:
+                    blocks.append('\n'.join(lines))
+            elif child.tag == f'{WORD_NS}p':
+                paragraph = Paragraph(child, document)
+                content = paragraph.text.strip()
+                if content:
+                    style = paragraph.style.name.lower() if paragraph.style else ''
+                    if style.startswith('list number'):
+                        numbered_item += 1
+                        content = f'{numbered_item}. {content}'
+                    elif style.startswith('list '):
+                        numbered_item = 0
+                        content = f'- {content}'
+                    else:
+                        numbered_item = 0
+                    is_item = bool(re.match(rf'^(?:[{BULLET_GLYPHS}]|- |\d+\. )', content))
+                    # A list (and the line introducing it) stays together without blank lines.
+                    if is_item and blocks and (blocks[-1].endswith(':') or re.match(
+                            rf'^(?:[{BULLET_GLYPHS}]|- |\d+\. )', blocks[-1].rsplit('\n', 1)[-1])):
+                        blocks[-1] = f'{blocks[-1]}\n{content}'
+                    else:
+                        blocks.append(content)
+                # Text boxes sit inside a paragraph's drawing, outside its own text.
+                for box in child.iter(f'{WORD_NS}txbxContent'):
+                    if _outside_fallback(box):
+                        walk(box)
+            elif child.tag == f'{WORD_NS}sdt':
+                content = child.find(f'{WORD_NS}sdtContent')
+                if content is not None:
+                    walk(content)
+
+    walk(document.element.body)
+    return blocks
+
+
+def tidy_answer_text(text):
+    """Make extracted text read cleanly in the answer box, one point per line."""
+    for ligature, letters in LIGATURES.items():
+        text = text.replace(ligature, letters)
+    text = text.replace('\x00', '').replace('­', '').replace('\r\n', '\n').replace('\r', '\n')
+    lines = []
+    for line in text.split('\n'):
+        line = re.sub(r'[ \t  ​]+', ' ', line).strip()
+        # Bullet glyphs become one plain marker; a dash counts only when a space follows.
+        line = re.sub(rf'^(?:[{BULLET_GLYPHS}]\s*|[*–—-]\s+)(?=\S)', '- ', line)
+        # Page numbers only interrupt the answer.
+        if PAGE_NUMBER.fullmatch(line):
+            continue
+        lines.append(line)
+    return re.sub(r'\n{3,}', '\n\n', '\n'.join(lines)).strip()
 
 
 def extract_answer_text(data, filename):
@@ -133,6 +259,7 @@ def extract_answer_text(data, filename):
             total = 0
             ocr_document = None
             ocr_engine = None
+            ocr_started = None
             try:
                 for page_number, page in enumerate(reader.pages):
                     content = page.get_contents()
@@ -140,12 +267,18 @@ def extract_answer_text(data, filename):
                         raise AnswerTextError('A PDF page is too large to read safely.')
                     part = page.extract_text() or ''
                     if len(part.split()) < 10:
+                        if ocr_started is None:
+                            ocr_started = time.monotonic()
+                        elif time.monotonic() - ocr_started > OCR_TIME_BUDGET_SECONDS:
+                            raise AnswerTextError(
+                                f'This PDF is scanned, and reading all {len(reader.pages)} pages would take too long. '
+                                'Upload a PDF with selectable text (for example, save your Word document as a PDF), '
+                                'or type your answer.')
                         if ocr_document is None:
                             import pymupdf
-                            from rapidocr import RapidOCR
 
                             ocr_document = pymupdf.open(stream=data, filetype='pdf')
-                            ocr_engine = RapidOCR()
+                            ocr_engine = ocr_engine_for_answers()
                         scanned = _ocr_pdf_page(ocr_document, page_number, ocr_engine)
                         if len(scanned.split()) > len(part.split()):
                             part = scanned
@@ -165,27 +298,7 @@ def extract_answer_text(data, filename):
                     raise AnswerTextError('The Word file is too large to read safely.')
             from docx import Document
 
-            document = Document(io.BytesIO(data))
-            parts = []
-            numbered_item = 0
-            for paragraph in document.paragraphs:
-                content = paragraph.text.strip()
-                if not content:
-                    continue
-                style = paragraph.style.name.lower() if paragraph.style else ''
-                if style.startswith('list number'):
-                    numbered_item += 1
-                    content = f'{numbered_item}. {content}'
-                elif style.startswith('list '):
-                    numbered_item = 0
-                    content = f'- {content}'
-                else:
-                    numbered_item = 0
-                parts.append(content)
-            answer = '\n\n'.join(parts)
-            for table in document.tables:
-                rows = [' | '.join(cell.text.strip() for cell in row.cells) for row in table.rows]
-                answer = '\n\n'.join(part for part in (answer, '\n'.join(rows)) if part)
+            answer = '\n\n'.join(_word_blocks(Document(io.BytesIO(data))))
             if len(answer) > MAX_TEXT_CHARS:
                 raise AnswerTextError('The answer text is too long for learning statement generation.')
         else:
@@ -198,7 +311,7 @@ def extract_answer_text(data, filename):
         raise AnswerTextError(message, 503) from exc
     except Exception as exc:
         raise AnswerTextError('The answer file could not be read. Try another file or write the statements yourself.') from exc
-    answer = answer.replace('\x00', '').strip()
+    answer = tidy_answer_text(answer)
     if not answer:
         if suffix == '.pdf':
             raise AnswerTextError('No readable text was found, even after scanning the PDF pages. Try a clearer file or write the statements yourself.')

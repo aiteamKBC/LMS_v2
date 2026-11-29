@@ -160,7 +160,9 @@ export function AssignmentSubmissionForm({
   }, [step, qualityTarget]);
   const [savedTopicQuestion, setSavedTopicQuestion] = useState<string | null>(null);
   const [answers, setAnswers] = useState<AssignmentAnswers>(EMPTY_ANSWERS);
-  const [autoGenerateFileId, setAutoGenerateFileId] = useState<string | null>(null);
+  // Set only when the new file may fill the answer: there was nothing to lose,
+  // or the learner agreed to replace their answer and statements.
+  const [autoGenerate, setAutoGenerate] = useState<{ fileId: string; replace: boolean } | null>(null);
   // The Training Plan month seeds a new assignment; a saved draft always wins.
   const [defaultMonth] = useState(() => initialMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(initialMonth) ? initialMonth : londonDate().slice(0, 7));
   const [monthly, setMonthly] = useState<MonthlyAssignment>(() => emptyMonthlyAssignment(ksbMappings.map(m => m.code), defaultMonth));
@@ -231,10 +233,22 @@ export function AssignmentSubmissionForm({
     }
   };
   useEffect(() => {
-    if (!autoGenerateFileId || monthly.answerFile?.id !== autoGenerateFileId || !learningGeneration.canGenerate) return;
-    setAutoGenerateFileId(null);
-    void learningGeneration.generate(true);
-  }, [autoGenerateFileId, monthly.answerFile?.id, learningGeneration]);
+    if (!autoGenerate || monthly.answerFile?.id !== autoGenerate.fileId || !learningGeneration.canGenerate) return;
+    setAutoGenerate(null);
+    void learningGeneration.generate(true, autoGenerate.replace);
+  }, [autoGenerate, monthly.answerFile?.id, learningGeneration]);
+  const selectAnswerFile = (file?: MonthlyAssignment['answerFile']) => {
+    changeMonthly(current => ({ ...current, answerFile: file }));
+    if (!file) { setAutoGenerate(null); return; }
+    const hasWork = Boolean(answers.assignmentAnswer.trim() || answers.whatYouLearned.trim()
+      || monthly.understood.trim() || monthly.gainedSkills.trim());
+    if (!hasWork) { setAutoGenerate({ fileId: file.id, replace: false }); return; }
+    const replace = window.confirm(
+      'Use this file for your answer?\n\n'
+      + 'OK: replace your current answer and learning statements with the file’s text and new drafts.\n'
+      + 'Cancel: keep what you have written. The file stays attached to your answer.');
+    setAutoGenerate(replace ? { fileId: file.id, replace: true } : null);
+  };
   lockedRef.current = locked;
   const evidenceNames = [...new Set([...monthly.evidence.filter(item => !item.url).map(item => item.name), ...(monthly.answerFile ? [monthly.answerFile.name] : []), ...(monthly.uploadedPresentation ? [monthly.uploadedPresentation.name] : [])])];
   const cleanQuestionHtml = useMemo(
@@ -625,10 +639,7 @@ export function AssignmentSubmissionForm({
               {!onShowInstructions && questionAttachments.map(file => <AssignmentAttachment key={file.url} url={file.url} fileName={file.fileName} title={file.label || title} defaultExpanded pdfTools />)}
               {!personalStudy && <AssignmentAnswerUpload kind={kind} learnerId={learnerId} componentId={componentId} details={evidenceDetails}
                 selected={monthly.answerFile} disabled={readOnly || submittingRef.current}
-                onSelected={file => {
-                  changeMonthly(current => ({ ...current, answerFile: file }));
-                  setAutoGenerateFileId(file?.id || null);
-                }}
+                onSelected={selectAnswerFile}
                 onEvidenceChanged={onEvidenceChanged} />}
               <MonthlyAnswerField qualityTarget="answer" title={title} label="Your answer (at least 120 words; one point per line)" value={answers.assignmentAnswer} onChange={value => setAnswer('assignmentAnswer', value)} disabled={readOnly || submittingRef.current} rows={10} minimumWords={120} onePointPerLine generation={{ enabled: learningGeneration.canGenerate, busy: learningGeneration.generating, onGenerate: regenerateLearningStatements }} />
               <p className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-6 text-blue-900">{personalStudy ? 'Write at least 120 words, then click Generate learning statements to draft the three fields below. Review and edit the generated text before submitting.' : 'After upload, readable file text appears in your answer and learning statements are drafted automatically when the file has at least 120 readable words. You can continue to Evidence while they generate. Review and edit every statement before final submission.'}</p>

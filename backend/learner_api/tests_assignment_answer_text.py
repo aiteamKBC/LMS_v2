@@ -9,7 +9,7 @@ import pymupdf
 from reportlab.pdfgen import canvas
 
 from .assignment_answer_text import (
-    AnswerTextError, _convert_doc_to_docx, _format_pdf_text, extract_answer_text,
+    AnswerTextError, _convert_doc_to_docx, _format_pdf_text, extract_answer_text, tidy_answer_text,
     read_assignment_answer_file,
 )
 
@@ -77,8 +77,8 @@ class AssignmentAnswerTextTests(SimpleTestCase):
         document.save(result)
         answer = extract_answer_text(result.getvalue(), 'answer.docx')
         self.assertIn('Assignment findings\n\nThe first explanation', answer)
-        self.assertIn('\n\n- I checked the evidence.', answer)
-        self.assertIn('\n\n1. First numbered step.\n\n2. Second numbered step.', answer)
+        # Paragraphs keep a blank line between them; list items sit on consecutive lines.
+        self.assertIn('\n\n- I checked the evidence.\n1. First numbered step.\n2. Second numbered step.', answer)
 
     def test_doc_is_converted_before_python_docx_reads_it(self):
         with patch('learner_api.assignment_answer_text._convert_doc_to_docx', return_value=word_file()) as convert:
@@ -163,3 +163,98 @@ class AssignmentAnswerTextTests(SimpleTestCase):
                 with self.assertRaisesRegex(AnswerTextError, 'unavailable'):
                     read_assignment_answer_file('apprenticeship', 'learner-1', 'activity-1', 'file-1')
         download.assert_not_called()
+
+
+def word_text_box_file(text):
+    """A Word file whose answer sits in a text box, as many templates do."""
+    document = Document()
+    document.add_paragraph('Assignment title')
+    paragraph = document.add_paragraph()
+    run_xml = (
+        '<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+        'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+        'xmlns:v="urn:schemas-microsoft-com:vml">'
+        '<mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><w:txbxContent><w:p><w:r>'
+        f'<w:t>{text}</w:t></w:r></w:p></w:txbxContent></w:drawing></mc:Choice>'
+        '<mc:Fallback><w:pict><v:textbox><w:txbxContent><w:p><w:r>'
+        f'<w:t>{text}</w:t></w:r></w:p></w:txbxContent></v:textbox></w:pict></mc:Fallback>'
+        '</mc:AlternateContent></w:r>')
+    from lxml import etree
+    paragraph._p.append(etree.fromstring(run_xml))
+    result = io.BytesIO()
+    document.save(result)
+    return result.getvalue()
+
+
+class AnswerLayoutTests(SimpleTestCase):
+    def test_text_box_content_is_read_once(self):
+        answer = extract_answer_text(word_text_box_file('Answer written inside a text box.'), 'answer.docx')
+        self.assertEqual(answer, 'Assignment title\n\nAnswer written inside a text box.')
+
+    def test_tables_stay_in_document_order_as_labelled_lines(self):
+        document = Document()
+        document.add_paragraph('Introduction.')
+        table = document.add_table(rows=2, cols=2)
+        for row, (label, value) in enumerate([('Question 1:', 'Risk owners track actions.'), ('Question 2', 'Schedules show dependencies.')]):
+            table.cell(row, 0).text = label
+            table.cell(row, 1).text = value
+        document.add_paragraph('Conclusion.')
+        result = io.BytesIO()
+        document.save(result)
+        self.assertEqual(extract_answer_text(result.getvalue(), 'answer.docx'),
+                         'Introduction.\n\nQuestion 1: Risk owners track actions.\n'
+                         'Question 2: Schedules show dependencies.\n\nConclusion.')
+
+    def test_list_items_stay_together_under_their_lead_in(self):
+        document = Document()
+        document.add_paragraph('Key actions:')
+        for item in ('Reviewed the register', 'Briefed the sponsor'):
+            document.add_paragraph(item, style='List Bullet')
+        document.add_paragraph('•\tChecked the critical path')
+        result = io.BytesIO()
+        document.save(result)
+        self.assertEqual(extract_answer_text(result.getvalue(), 'answer.docx'),
+                         'Key actions:\n- Reviewed the register\n- Briefed the sponsor\n- Checked the critical path')
+
+    def test_tidy_text_repairs_ligatures_bullets_and_page_numbers(self):
+        self.assertEqual(
+            tidy_answer_text('Eﬃcient ﬁx\n•First\n Second\nPage 2 of 9\n-5 degrees\n\n\n\nEnd'),
+            'Efficient fix\n- First\n- Second\n-5 degrees\n\nEnd')
+
+    def test_pdf_page_numbers_do_not_join_the_last_sentence(self):
+        self.assertEqual(_format_pdf_text('The team met weekly.\nPage 1 of 2'), 'The team met weekly.')
+
+    def test_long_scanned_pdf_stops_with_a_clear_message(self):
+        result = io.BytesIO()
+        pdf = canvas.Canvas(result)
+        for _ in range(30):
+            pdf.showPage()
+        pdf.save()
+        clock = iter(range(0, 1000, 25))
+        with patch('learner_api.assignment_answer_text._ocr_pdf_page', return_value='') as ocr, \
+             patch('learner_api.assignment_answer_text.time.monotonic', side_effect=lambda: next(clock)):
+            with self.assertRaisesRegex(AnswerTextError, 'reading all 30 pages would take too long'):
+                extract_answer_text(result.getvalue(), 'scan.pdf')
+        self.assertLess(ocr.call_count, 30)
+
+
+class StatementClientTimeoutTests(SimpleTestCase):
+    @override_settings(OPENAI_API_KEY='test-key')
+    def test_ai_client_has_a_bounded_wait(self):
+        from . import reflection_ai
+        with patch('openai.OpenAI') as client:
+            reflection_ai._openai_client()
+        self.assertEqual(client.call_args.kwargs, {'api_key': 'test-key', 'timeout': 75, 'max_retries': 0})
+
+
+class AnswerOcrSettingsTests(SimpleTestCase):
+    def test_scans_use_the_fast_tiny_models_without_the_angle_classifier(self):
+        from rapidocr import ModelType
+        from .assignment_answer_text import ocr_engine_for_answers
+        with patch('rapidocr.RapidOCR') as engine:
+            ocr_engine_for_answers()
+        params = engine.call_args.kwargs['params']
+        self.assertFalse(params['Global.use_cls'])
+        self.assertEqual((params['Det.model_type'], params['Rec.model_type']), (ModelType.TINY, ModelType.TINY))
+        dockerfile = (Path(__file__).resolve().parents[1] / 'Dockerfile').read_text(encoding='utf-8')
+        self.assertIn("'Det.model_type': ModelType.TINY, 'Rec.model_type': ModelType.TINY", dockerfile)

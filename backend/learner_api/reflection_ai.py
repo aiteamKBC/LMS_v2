@@ -6,7 +6,7 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from .assignment_answer_text import AnswerTextError, read_assignment_answer_file
+from .assignment_answer_text import MAX_TEXT_CHARS, AnswerTextError, read_assignment_answer_file
 
 
 logger = logging.getLogger(__name__)
@@ -42,6 +42,9 @@ def _generate_learning_statements(request):
             return _error('The uploaded answer needs at least 120 readable words to generate learning statements.', 400, 'invalid_answer', answer)
     else:
         answer = str(payload.get('text') or '').strip()
+        if len(answer) > MAX_TEXT_CHARS:
+            return _error('Your answer is too long to draft statements from (over 100,000 characters). '
+                          'Shorten it, or write the statements yourself.', 413, 'text_too_long')
         if len(answer.split()) < 120:
             return _error('Write at least 120 words before generating learning statements.', 400, 'invalid_answer')
     if not settings.OPENAI_API_KEY:
@@ -76,12 +79,23 @@ def _generate_learning_statements(request):
         if not isinstance(result, dict) or any(not isinstance(result.get(k), str) for k in fields):
             raise ValueError('Invalid model output')
         result = {k: result[k].strip() for k in fields}
+        # The same sentence in two fields is not two statements: keep the first.
+        seen = set()
+        for key in fields:
+            normalised = ' '.join(result[key].lower().split())
+            if normalised in seen:
+                result[key] = ''
+            elif normalised:
+                seen.add(normalised)
         if not any(result.values()):
             return _error('No learning statements could be drafted from this answer. Add concrete details about what you learned, understood and practised, then try again.',
                           422, 'insufficient_learning_detail', answer if answer_file_id is not None else None)
         if _moderation_flagged(client, '\n'.join(result.values())):
             return _error('Generated statements could not be used. Please write them yourself.', 422, 'inappropriate_content', answer if answer_file_id is not None else None)
-        return JsonResponse({**result, **({'answerText': answer} if answer_file_id is not None else {})})
+        # Each statement must reach 20 words at submission; say so now rather than then.
+        short_fields = [key for key in fields if result[key] and len(result[key].split()) < 20]
+        return JsonResponse({**result, 'shortFields': short_fields,
+                             **({'answerText': answer} if answer_file_id is not None else {})})
     except Exception:
         logger.exception('Learning statement generation failed')
         return _error('Could not generate learning statements. You can write them yourself or retry.', 502, 'generation_failed', answer if answer_file_id is not None else None)
@@ -137,7 +151,9 @@ def _openai_client():
         from openai import OpenAI
     except ImportError:
         return None
-    return OpenAI(api_key=settings.OPENAI_API_KEY)
+    # Bounded so a slow AI reply ends with a clear retry message, well inside the
+    # hosting gateway's limit, instead of the library default of 10 minutes.
+    return OpenAI(api_key=settings.OPENAI_API_KEY, timeout=75, max_retries=0)
 
 
 @csrf_exempt

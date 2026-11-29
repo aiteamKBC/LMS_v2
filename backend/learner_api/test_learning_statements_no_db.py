@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from learner_api.assignment_answer_text import AnswerTextError
+from learner_api.assignment_answer_text import MAX_TEXT_CHARS, AnswerTextError
 
 
 class LearningStatementAnswerTests(unittest.TestCase):
@@ -19,9 +19,9 @@ class LearningStatementAnswerTests(unittest.TestCase):
             and node.name in {"_generate_learning_statements", "_error"}
         ], type_ignores=[])
         self.statements = {
-            "whatYouLearned": "Supported knowledge statement.",
-            "understood": "Supported understanding statement.",
-            "gainedSkills": "Supported skills statement.",
+            "whatYouLearned": "Supported knowledge statement. The learner answer supports this with concrete detail about the project, the risk register and the weekly reviews with the sponsor.",
+            "understood": "Supported understanding statement. The learner answer supports this with concrete detail about the project, the risk register and the weekly reviews with the sponsor.",
+            "gainedSkills": "Supported skills statement. The learner answer supports this with concrete detail about the project, the risk register and the weekly reviews with the sponsor.",
         }
         self.client = Mock()
         self.client.responses.create.return_value.output_text = json.dumps(self.statements)
@@ -36,6 +36,7 @@ class LearningStatementAnswerTests(unittest.TestCase):
             "_openai_client": self.openai_client,
             "_moderation_flagged": self.moderation,
             "AnswerTextError": AnswerTextError,
+            "MAX_TEXT_CHARS": MAX_TEXT_CHARS,
             "read_assignment_answer_file": self.read_file,
         }
         exec(compile(handlers, str(source), "exec"), scope)
@@ -110,26 +111,44 @@ class LearningStatementAnswerTests(unittest.TestCase):
         answer = " \n" + "word\tword\nword " * 40
         response = self.request(answer)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data, self.statements)
+        self.assertEqual(response.data, {**self.statements, 'shortFields': []})
         sent = self.client.responses.create.call_args.kwargs["input"][1]["content"]
         self.assertEqual(sent, answer.strip())
 
     def test_long_answers_reach_generation_in_full(self):
-        for answer in ("word " * 4000 + "x", "learning " * 12000):
+        for answer in ("word " * 4000 + "x", "learning " * 11000):
             with self.subTest(characters=len(answer)):
                 response = self.request(answer)
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.data, self.statements)
+                self.assertEqual(response.data, {**self.statements, 'shortFields': []})
                 sent = self.client.responses.create.call_args.kwargs["input"][1]["content"]
                 self.assertEqual(sent, answer.strip())
                 self.moderation.assert_any_call(self.client, answer.strip())
 
     def test_long_answers_still_require_moderation(self):
         self.moderation.return_value = True
-        response = self.request("learning " * 12000)
+        response = self.request("learning " * 11000)
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.data["code"], "inappropriate_content")
         self.client.responses.create.assert_not_called()
+
+    def test_answers_over_the_limit_are_refused_before_any_ai_call(self):
+        response = self.request("word " * 20001)
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.data["code"], "text_too_long")
+        self.moderation.assert_not_called()
+        self.client.responses.create.assert_not_called()
+
+    def test_short_statements_are_flagged_and_repeated_ones_cleared(self):
+        self.client.responses.create.return_value.output_text = json.dumps({
+            "whatYouLearned": "I learned that risks matter.",
+            "understood": "I learned  that risks MATTER.",
+            "gainedSkills": self.statements["gainedSkills"],
+        })
+        response = self.request("word " * 130)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["understood"], "")
+        self.assertEqual(response.data["shortFields"], ["whatYouLearned"])
 
 
 if __name__ == "__main__":

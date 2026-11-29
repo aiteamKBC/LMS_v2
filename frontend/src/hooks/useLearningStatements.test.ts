@@ -180,3 +180,84 @@ it('applies supported fields while retaining empty results and edits made during
   });
   expect(apply).toHaveBeenCalledWith({ gainedSkills: 'Supported skills' });
 });
+
+const noStatements = { whatYouLearned: '', understood: '', gainedSkills: '' };
+
+it('shows a plain message when the server returns an HTML error page', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 504, text: async () => '<html>504 Gateway Time-out</html>' }));
+  const { result } = renderHook(() => useLearningStatements('word '.repeat(130), '1', 'apprenticeship', 'A', true, noStatements, vi.fn()));
+  await act(async () => { await result.current.generate(); });
+  expect(result.current.phase).toBe('error');
+  expect(result.current.status).toBe('This is taking longer than expected. Try again in a moment, or write the learning statements yourself.');
+  expect(result.current.status).not.toMatch(/JSON|Unexpected token/);
+});
+
+it('keeps generating when the learner edits the answer, then explains why the drafts were not added', async () => {
+  let respond!: (value: unknown) => void;
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(() => new Promise(resolve => { respond = resolve; })));
+  const apply = vi.fn();
+  let answer = 'word '.repeat(130);
+  const { result, rerender } = renderHook(() => useLearningStatements(answer, '1', 'apprenticeship', 'A', true, noStatements, apply));
+  let pending!: Promise<void>;
+  act(() => { pending = result.current.generate(); });
+  answer += 'one more word';
+  rerender();
+  expect(result.current.generating).toBe(true);
+  await act(async () => {
+    respond({ ok: true, text: async () => JSON.stringify({ whatYouLearned: 'I learned a', understood: 'I understood b', gainedSkills: 'I gained skills in c' }) });
+    await pending;
+  });
+  expect(apply).not.toHaveBeenCalled();
+  expect(result.current.phase).toBe('error');
+  expect(result.current.status).toMatch(/answer changed while the statements were being drafted/);
+});
+
+it('stops waiting after the time limit with a clear message', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', vi.fn().mockImplementation((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+    init.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+  })));
+  const { result } = renderHook(() => useLearningStatements('word '.repeat(130), '1', 'apprenticeship', 'A', true, noStatements, vi.fn()));
+  let pending!: Promise<void>;
+  act(() => { pending = result.current.generate(); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(150_000); await pending; });
+  expect(result.current.generating).toBe(false);
+  expect(result.current.status).toBe('This is taking too long. Try again in a moment, or write the learning statements yourself.');
+});
+
+it('explains a lost connection instead of showing the browser error', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+  const { result } = renderHook(() => useLearningStatements('word '.repeat(130), '1', 'apprenticeship', 'A', true, noStatements, vi.fn()));
+  await act(async () => { await result.current.generate(); });
+  expect(result.current.status).toMatch(/Could not reach the server/);
+});
+
+it('replaces existing statements only when the learner chose to use the new file', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify({
+    whatYouLearned: 'New file knowledge', understood: 'New file understanding', gainedSkills: 'New file skills', answerText: 'New file text' }) }));
+  const old = { whatYouLearned: 'Old knowledge', understood: 'Old understanding', gainedSkills: '' };
+  const keep = vi.fn(); const replace = vi.fn();
+  const kept = renderHook(() => useLearningStatements('Old file text', '1', 'apprenticeship', 'A', true, old, keep, { id: 'f2', name: 'b.docx' }, vi.fn()));
+  await act(async () => { await kept.result.current.generate(true); });
+  expect(keep).toHaveBeenCalledWith({ gainedSkills: 'New file skills' });
+  const replaced = renderHook(() => useLearningStatements('Old file text', '1', 'apprenticeship', 'A', true, old, replace, { id: 'f2', name: 'b.docx' }, vi.fn()));
+  await act(async () => { await replaced.result.current.generate(true, true); });
+  expect(replace).toHaveBeenCalledWith({ whatYouLearned: 'New file knowledge', understood: 'New file understanding', gainedSkills: 'New file skills' });
+});
+
+it('names drafted statements that are under 20 words', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify({
+    whatYouLearned: 'I learned a little.', understood: 'I understood b', gainedSkills: 'I gained skills in c', shortFields: ['whatYouLearned', 'gainedSkills'] }) }));
+  const { result } = renderHook(() => useLearningStatements('word '.repeat(130), '1', 'apprenticeship', 'A', true, noStatements, vi.fn()));
+  await act(async () => { await result.current.generate(); });
+  expect(result.current.phase).toBe('error');
+  expect(result.current.status).toBe('Learning statements drafted, but “I learned…” and “I gained skills in…” are under 20 words. Add detail from your own experience to reach 20 words before submitting.');
+});
+
+it('does not send an answer over the length limit', async () => {
+  const fetch = vi.fn(); vi.stubGlobal('fetch', fetch);
+  const { result } = renderHook(() => useLearningStatements('word '.repeat(20_001), '1', 'apprenticeship', 'A', true, noStatements, vi.fn()));
+  await act(async () => { await result.current.generate(); });
+  expect(fetch).not.toHaveBeenCalled();
+  expect(result.current.status).toMatch(/too long to draft statements from \(over 100,000 characters\)/);
+});

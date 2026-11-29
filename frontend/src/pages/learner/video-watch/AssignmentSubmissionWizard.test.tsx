@@ -708,3 +708,24 @@ it('discards in-flight quality results if submission data changes before the res
   expect(screen.queryByText('Old check 0')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Submit assignment' })).toBeDisabled();
 });
+
+it.each([
+  [false, 'My own typed answer.', 0],
+  [true, 'Readable content from the uploaded assignment.', 1],
+])('asks before an uploaded file replaces a typed answer (confirmed: %s)', async (confirmed, expectedAnswer, requests) => {
+  const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+    answerText: 'Readable content from the uploaded assignment.',
+    whatYouLearned: 'Draft knowledge', understood: 'Draft understanding', gainedSkills: 'Draft skills',
+  }) });
+  vi.stubGlobal('fetch', fetch);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(confirmed);
+  render(<AssignmentSubmissionWizard {...props} />);
+  const answer = await screen.findByRole('textbox', { name: /Your answer/ });
+  fireEvent.change(answer, { target: { value: 'My own typed answer.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Upload answer file' }));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Use this file for your answer?'));
+  expect(screen.getByText('Selected answer: Work.pdf')).toBeVisible();
+  await waitFor(() => expect(answer).toHaveValue(expectedAnswer));
+  expect(fetch.mock.calls.filter(([url]) => String(url).includes('learning-statements'))).toHaveLength(requests);
+  confirm.mockRestore();
+});
