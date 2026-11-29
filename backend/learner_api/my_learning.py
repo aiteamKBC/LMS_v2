@@ -406,7 +406,8 @@ def course_facts(owner, records, courses):
             continue
         is_started = str(record.get('activity_status') or '').strip().lower().replace('-', '_') in {'started','in_progress','submitted','failed','completed','passed'}
         is_done = not record.get('hours_only') and canonical.counts_as_completed(record, include_source_evidence='completed' in record)
-        is_actual = canonical.counts_as_actual(record)
+        is_actual = (not canonical.is_free_course_record(record)
+                     and canonical.counts_as_actual(record))
         actual_hours = canonical.recorded_seconds(record) / 3600 if is_actual else 0
         record_id = str(record['id'])
         counted = set()
@@ -926,7 +927,8 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False):
         if not journal_enabled():
             targets = canonical.targets_for(owner)
             planned = sum(targets.values()) if targets else None
-        actual = round(sum(canonical.recorded_seconds(r) for r in records if canonical.counts_as_actual(r))/3600, 4)
+        actual = round(sum(canonical.recorded_seconds(r) for r in canonical.main_programme_records(records)
+                           if canonical.counts_as_actual(r))/3600, 4)
     with projection_stage('upcoming'):
         upcoming = upcoming_links(source, kind, ids, native, metadata, {c['id'] for c in cards}, limit=4)
     return dict(learner=dict(id=str(source.pk),kind=kind,name=owner['name'],programme=owner.get('programme') or '',cohort=str(source.cohort or ''),group=str(source.group or '')),

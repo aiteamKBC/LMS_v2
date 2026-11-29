@@ -84,8 +84,7 @@ def saved_signature(learner_id):
     in, offered back so the enrolment wizard does not ask them to sign again.
     Missing columns (the SQL file not applied yet) and any read failure mean
     "no saved signature": the learner can always sign by hand. The savepoint
-    keeps a failed probe from poisoning a surrounding transaction, as in
-    monthly_reports._saved_signature.
+    keeps a failed probe from poisoning a surrounding transaction.
     """
     from zoneinfo import ZoneInfo
 

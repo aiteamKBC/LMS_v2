@@ -102,6 +102,17 @@ class JournalSourceTests(unittest.TestCase):
         finally:
             sources._current.reset(token)
 
+    def test_provisional_rows_are_not_role_routed(self):
+        relation = '"Learner".monthly_log_provisional_rows'
+        sql = f'SELECT * FROM {relation} WHERE learner_id=%s'
+        self.assertNotIn('monthly_log_provisional_rows', sources.TABLES)
+        self.assertEqual(sources.retained_journal_sql(sql), sql)
+        token = sources._current.set(True)
+        try:
+            self.assertEqual(sources.retained_journal_sql(sql), sql)
+        finally:
+            sources._current.reset(token)
+
     def test_home_card_uses_supplied_canonical_metrics_for_every_source(self):
         from datetime import date
         self.enterContext(patch('learner_api.module_progress.canonical_module_progress',

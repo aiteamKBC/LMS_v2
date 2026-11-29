@@ -91,7 +91,7 @@ def requires_started_programme(path, method='GET'):
     if path in DRAFTING_PATHS or path == SUBMISSIONS_PATH or _EVIDENCE_DRAFTING.match(path):
         return False
     return method not in {'GET', 'HEAD', 'OPTIONS'} and path.startswith((
-        '/learner_api/reflection/', '/learner_api/evidence/', '/learner_api/monthly-reports/',
+        '/learner_api/reflection/', '/learner_api/evidence/',
     ))
 
 

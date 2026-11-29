@@ -39,6 +39,23 @@ def is_legacy_record(record):
     return str(record.get('source_system') or '').strip().casefold() == 'old_lms'
 
 
+def is_free_course_record(record):
+    """Recognise historical Free Course rows without consulting their archive."""
+    return bool(record.get('free_course_ref') or record.get('free_component_ref'))
+
+
+def main_programme_records(records):
+    """Shared main-learning boundary; Free Course state has its own aggregate."""
+    return [record for record in records if not is_free_course_record(record)]
+
+
+def main_programme_progress_sql(alias='progress'):
+    """SQL equivalent of :func:`main_programme_records` for bounded aggregates."""
+    if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', alias):
+        raise ValueError('Unsafe progress alias.')
+    return f'{alias}.free_course_ref IS NULL AND {alias}.free_component_ref IS NULL'
+
+
 def counts_as_actual(record):
     """Count accepted progress rows, independently of their source lineage."""
     return record.get('accepted') is True
@@ -227,7 +244,8 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
             'submitted_at', 'declared_completed_at', 'started_at', 'time_tracking_source', 'claimed_seconds',
             'verified_seconds', 'expected_otjh', 'source_system', 'component_link_source',
             'actual_seconds', 'accepted', 'reporting_started_at', 'reporting_ended_at',
-            'reporting_month', 'achieved_score', 'total_score', 'activity_status'))
+            'reporting_month', 'achieved_score', 'total_score', 'activity_status',
+            'free_course_ref', 'free_component_ref'))
         if catalogue_summary:
             # Narrow evidence before materialising/serialising the canonical
             # CTE row, rather than putting its full body in to_jsonb(p) first.
@@ -400,7 +418,8 @@ def weekly_hour_records(owner):
     fields = ('id', 'learner_id', 'kind', 'module_ref', 'module_title', 'component_ref',
               'component_type', 'quiz_ref', 'passed', 'reported_time', 'submitted_at', 'declared_completed_at',
               'started_at', 'time_tracking_source', 'claimed_seconds', 'verified_seconds',
-              'source_system', 'component_link_source', 'actual_seconds', 'accepted')
+              'source_system', 'component_link_source', 'actual_seconds', 'accepted',
+              'free_course_ref', 'free_component_ref')
     records = query('''SELECT ''' + ','.join('progress.' + field for field in fields) + ''',
         to_jsonb(progress)->>'actual_basis' AS actual_basis,
         CASE WHEN jsonb_typeof(progress.source_payload)='object' THEN
@@ -411,6 +430,7 @@ def weekly_hour_records(owner):
           THEN '[{}]'::jsonb ELSE '[]'::jsonb END AS segments
         FROM "Learner".learner_progress_entries progress
         WHERE progress.learner_id=%s AND progress.deleted_at IS NULL
+          AND ''' + main_programme_progress_sql('progress') + '''
           ORDER BY progress.reporting_month,progress.reporting_started_at NULLS LAST,progress.id''', [owner['id'], owner['id']])
     records = [{**record, 'segments': decoded(record.get('segments'), [])} for record in records]
     pending = sorted({str(record['component_ref']) for record in records
@@ -600,13 +620,13 @@ def assignment_activity_date(entry):
 
 
 def rows_for(owner, records=None):
-    records = list(records if records is not None else entries_for(owner))
+    records = main_programme_records(records if records is not None else entries_for(owner))
     recovered_titles = {}
     if any(record.get('component_type') == 'old_lms_recovered' for record in records):
         from .recovered_activity_content import titles
         recovered_titles = titles(owner, records)
     result = []
-    record_set = list(records if records is not None else entries_for(owner))
+    record_set = records
     # Reconciled completion-only attempt rows have no progress document of
     # their own, so they do not carry the marker. One marked canonical row is
     # sufficient to show this Monthly Logs snapshot preloaded its documents.
@@ -726,7 +746,7 @@ def curriculum_module_ids_for(owner):
 def otjh_activities(records):
     """Project the complete accepted SSOT ledger for the OTJ activity log."""
     result = []
-    for record in records:
+    for record in main_programme_records(records):
         if not counts_as_actual(record):
             continue
         parts = allocations(record)
@@ -1425,13 +1445,17 @@ def metrics_from_records(records, monthly_targets, *, include_ksb_points=False):
     # A configured review allowance contributes hours, not a taught activity
     # or a KSB achievement. Keep programme completion denominators unchanged.
     records = list(records)
-    counted = [item for item in records if item.get('kind') != 'migrated_review' and not item.get('hours_only')]
-    accepted = [item for item in records if item.get('accepted') is True]
+    main_records = main_programme_records(records)
+    counted = [item for item in main_records if item.get('kind') != 'migrated_review' and not item.get('hours_only')]
+    accepted = [item for item in main_records if item.get('accepted') is True]
     completed = [item for item in counted if counts_as_completed(
         item, include_source_evidence='completed' in item)]
     ratio = point_ratio
+    # FC-05 gives Free Course KSB evidence its own relation and projection.
+    # Programme KSB metrics use the same hard boundary as hours/completion.
+    ksb_counted = counted
     codes = {}
-    for item in counted:
+    for item in ksb_counted:
         for code in set(item.get('ksbs') or []):
             counts = codes.setdefault(code, [0, 0])
             counts[0] += item.get('ksb_evidence_accepted', item.get('accepted')) is True
@@ -1464,7 +1488,7 @@ def metrics_from_records(records, monthly_targets, *, include_ksb_points=False):
              'completedAt': (item.get('submitted_at') or item.get('reporting_ended_at'))
                  if item.get('ksb_evidence_accepted', item.get('accepted')) is True else None,
              'componentId': item.get('component_ref') or None}
-            for item in counted for code in sorted(set(item.get('ksbs') or []))
+            for item in ksb_counted for code in sorted(set(item.get('ksbs') or []))
         ]
     return result
 
@@ -1544,12 +1568,13 @@ def otjh_summary_bulk(learner_ids):
     records = {profile_id: [] for profile_id in profile_ids}
     # Aggregate before transfer: full caseloads can contain many historical rows.
     # Mirror number(): ignore non-finite values and clamp negative seconds to 0.
-    for item in query('''SELECT learner_id,
+    for item in query('''SELECT p.learner_id,
         SUM(CASE WHEN actual_seconds::text IN ('NaN','Infinity','-Infinity')
                  THEN 0 ELSE GREATEST(COALESCE(actual_seconds,0),0) END) AS actual_seconds
-        FROM "Learner".learner_progress_entries
-        WHERE learner_id=ANY(%s) AND deleted_at IS NULL AND accepted IS TRUE
-        GROUP BY learner_id''', [profile_ids]):
+        FROM "Learner".learner_progress_entries p
+        WHERE p.learner_id=ANY(%s) AND p.deleted_at IS NULL AND p.accepted IS TRUE
+          AND ''' + main_programme_progress_sql('p') + '''
+        GROUP BY p.learner_id''', [profile_ids]):
         records[int(item['learner_id'])].append({**item, 'accepted': True})
     pending_by_owner = pending_hour_records(owners.values())
     for profile_id, pending in pending_by_owner.items():
@@ -1642,6 +1667,7 @@ def metrics_bulk(learner_ids, *, learner_workspace=False, include_ksb_points=Fal
         p.source_system,p.component_link_source,p.actual_seconds,p.accepted,
         p.reporting_started_at,p.reporting_ended_at,p.reporting_month,
         p.achieved_score,p.total_score,p.activity_status,
+        p.free_course_ref,p.free_component_ref,
         CASE WHEN jsonb_typeof(p.source_payload)='object'
              THEN jsonb_build_object('retakeTimeChoice',p.source_payload->'retakeTimeChoice','original_source_ref',p.source_payload->>'original_source_ref')
              ELSE '{}'::jsonb END AS source_payload
@@ -1662,7 +1688,7 @@ def metrics_bulk(learner_ids, *, learner_workspace=False, include_ksb_points=Fal
     if progress_ids:
         definition_columns = ",k.standard_ksb_id::text AS ksb_definition_id,k.ksb_code AS definition_code" if include_ksb_points else ''
         for item in query(f'''WITH canonical AS MATERIALIZED (
-            SELECT p.id,p.learner_id
+            SELECT p.id,p.learner_id,p.free_course_ref,p.free_component_ref
             FROM "Learner".learner_progress_entries p
             WHERE p.learner_id=ANY(%s) AND p.id=ANY(%s) AND p.deleted_at IS NULL
         ) SELECT k.progress_id,k.ksb_code{definition_columns}

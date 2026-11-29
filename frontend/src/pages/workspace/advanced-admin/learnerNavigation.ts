@@ -1,7 +1,7 @@
 import type { SidebarNavItem } from '@/components/feature/Sidebar';
 import type { RecordTab } from './ReviewSections';
 
-export type LearnerSection = 'learning' | Exclude<RecordTab, 'evidence' | 'monthly'>;
+export type LearnerSection = 'learning' | Exclude<RecordTab, 'evidence'>;
 
 export const sections: Record<LearnerSection, { title: string; description: string; icon: string }> = {
   learning: { title: 'Learning & progress', description: 'Courses, activities and completion', icon: 'ri-book-open-line' },

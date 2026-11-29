@@ -194,7 +194,7 @@ def run(config):
 
         def test_overview_metrics_ksbs_scope_owner_and_progress_before_relationship(self):
             sql = f'''WITH canonical AS MATERIALIZED (
-                SELECT p.id,p.learner_id
+                SELECT p.id,p.learner_id,p.free_course_ref,p.free_component_ref
                 FROM "Learner".learner_progress_entries p
                 WHERE p.learner_id=ANY(%s) AND p.id=ANY(%s) AND p.deleted_at IS NULL
             ) SELECT k.progress_id,k.ksb_code,

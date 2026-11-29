@@ -1,9 +1,9 @@
 
-"""Native free-course assignment and completion records.
+"""Native Free Course assignment and completion records.
 
-The completion table retains activity state and completion dates. The progress
-ledger remains the authority for attempts, evidence and actual hours; writing
-this index never awards hours a second time.
+The dedicated progress table is the completion authority. Actual is projected
+from those completed identities and authored component hours; main programme
+progress is never a Free Course runtime dependency.
 """
 
 from django.db import connections, transaction

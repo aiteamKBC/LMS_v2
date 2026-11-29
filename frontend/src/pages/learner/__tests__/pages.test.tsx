@@ -141,7 +141,6 @@ function payload(url: string): unknown {
     total_months: 0, completed_months: 0, read_only: false, csrf_token: 'csrf',
   };
   if (url.includes('/absence-reports/')) return { count: 0, results: [], missedSessions: [] };
-  if (url.includes('/monthly-reports/')) return { reports: [], savedSignature: '', savedSignatureName: '' };
   if (url.includes('/all-students-schema/')) return { students: [] };
   if (url.includes('/evidence/') && url.includes('/historical/')) return { items: [] };
   if (url.includes('/evidence/')) return { results: [] };

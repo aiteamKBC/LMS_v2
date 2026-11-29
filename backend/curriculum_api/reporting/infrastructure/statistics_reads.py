@@ -65,7 +65,8 @@ def latest_progress_weights(
     # the same ledger twice. Keep outcome and latest-attempt rules unchanged.
     sql = f'''
         with canonical as materialized (
-            select p.id, p.learner_id, p.submitted_at, p.component_ref
+            select p.id, p.learner_id, p.submitted_at, p.component_ref,
+                   p.free_course_ref, p.free_component_ref
             from "Learner"."learner_progress_entries" p
             where ({outcome}) and p.learner_id = any(%s) and p.deleted_at is null
         )

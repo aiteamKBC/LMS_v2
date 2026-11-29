@@ -25,7 +25,7 @@ FREE_COMPONENTS_TABLE = "free_programme_components"
 COURSE_COLUMNS = (
     "id", "course_name", "description", "display_order", "component_count",
     "total_otjh", "created_at", "updated_at", "cover_image_url", "week_count",
-    "course_type", "is_for_sale", "price", "currency",
+    "course_type", "is_for_sale", "price", "currency", "status",
 )
 WEEK_COLUMNS = (
     "id", "course_id", "display_order", "component_count", "total_otjh",

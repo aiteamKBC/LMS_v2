@@ -1,6 +1,5 @@
 """A coach can act for the learners on their own caseload, like an administrator."""
 import json
-from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -63,24 +62,6 @@ class CoachLearnerActionTests(SimpleTestCase):
         self.assertEqual(permissions.learner_self_only(kwarg='pk')(save)(self.factory.post('/'), pk=56).status_code, 403)
         save.assert_not_called()
         self.owns.assert_not_called()
-
-    def test_monthly_report_is_signed_in_the_coachs_name(self):
-        from learner_api import monthly_reports as reports
-        request = self.factory.post('/', data=json.dumps({
-            'monthKey': '2026-08', 'learnedSummary': 'Reviewed this month.',
-            'signature': 'data:image/png;base64,coach', 'signedName': 'Learner', 'saveSignature': True,
-        }), content_type='application/json')
-        with patch.object(reports, 'connections') as connections, \
-             patch.object(reports.transaction, 'atomic', return_value=nullcontext()), \
-             patch.object(reports, '_row_to_report', return_value={'saved': True}):
-            cursor = connections.__getitem__.return_value.cursor.return_value.__enter__.return_value
-            response = reports.monthly_reports(request, kind='commercial', pk=56)
-        self.assertEqual(response.status_code, 201)
-        # Only the report is written, never the learner's reusable signature.
-        cursor.execute.assert_called_once()
-        self.assertEqual(cursor.execute.call_args.args[1][-1], 'A Coach')
-        self.assertEqual(self.audit.call_args.args, ('coach_learner_action',))
-
 
 class CoachOwnsLearnerTests(SimpleTestCase):
     def owns(self, staff, profile_exists=True, account=COACH, learner_id=56):

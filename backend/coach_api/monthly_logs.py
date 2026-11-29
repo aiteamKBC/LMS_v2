@@ -44,7 +44,8 @@ def year_activities(owner):
     # included in that projection, so do not supplement it again.
     if int(owner['id']) in full_hour_projection_ids([owner]):
         months = {}
-        for entry in canonical.entries_for(owner, lineage_only=True):
+        for entry in canonical.main_programme_records(
+                canonical.entries_for(owner, lineage_only=True)):
             for record in canonical.allocations(entry):
                 month = record.get('reporting_month')
                 row = months.setdefault(month, {'month': month, 'activities': 0, 'accepted_hours': 0,
@@ -71,8 +72,9 @@ def year_activities(owner):
           FILTER (WHERE nullif(reporting_month,'') IS NULL) AS unallocated_activities
         FROM (SELECT id,component_title,actual_seconds,accepted,
             {STORED_REPORTING_MONTH_SQL} AS reporting_month
-            FROM "Learner".learner_progress_entries
-            WHERE learner_id=%s AND deleted_at IS NULL) p
+            FROM "Learner".learner_progress_entries progress
+            WHERE learner_id=%s AND deleted_at IS NULL
+              AND {canonical.main_programme_progress_sql('progress')}) p
         GROUP BY reporting_month''', [owner['id']])
     # The PostgreSQL JSON text loader also handles aggregates. Decode before
     # iterating, preserving undated activities and their stored hours.

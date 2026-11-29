@@ -3,21 +3,26 @@
 No application database is connected. Uses installed PostgreSQL binaries; no
 packages, environment files, migrations or external integrations are changed.
 """
-import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+import time
 import unittest
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier
 
 import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from curriculum_api.source_activity_ksbs import add_mapping, relation, KsbVersionConflict
+from curriculum_api.source_activity_ksbs import (
+    KsbVersionConflict,
+    add_mapping,
+    relation,
+)
 
 
 def run(config):
@@ -127,10 +132,9 @@ def run(config):
             self.assertEqual([i['code'] for i in self.read()],['B8','K1','Z9'])
 
         def test_outer_transaction_rollback_restores_both_tables(self):
-            with self.assertRaisesRegex(RuntimeError, 'outer failure'):
-                with self.db.transaction():
-                    self.write(definition=3)
-                    raise RuntimeError('outer failure')
+            with self.assertRaisesRegex(RuntimeError, 'outer failure'), self.db.transaction():
+                self.write(definition=3)
+                raise RuntimeError('outer failure')
             self.assertEqual(len(self.read()),3)
             self.assertEqual(self.db.execute('SELECT version FROM curriculum.source_activity_ksbs WHERE activity_id=10').fetchone()[0],1)
 
@@ -186,10 +190,7 @@ def run(config):
 def main():
     binaries = Path(os.environ.get('POSTGRES_BIN', 'C:/Program Files/PostgreSQL/18/bin')).resolve()
     if not all((binaries / name).is_file() for name in ('initdb.exe', 'pg_ctl.exe')):
-        raise RuntimeError(
-            'A local PostgreSQL bin directory is required. Set POSTGRES_BIN; '
-            'no package install or existing server fallback is attempted.'
-        )
+        return docker_main()
     root = Path(tempfile.mkdtemp(prefix='lms_ksb_closure_')).resolve()
     directory = root / 'data'
     with socket.socket() as listener:
@@ -198,7 +199,8 @@ def main():
     def control(*args):
         with (root/'control.log').open('a') as log:
             return subprocess.run([str(binaries/'pg_ctl.exe'),'-D',str(directory),*args],
-                stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,timeout=30).returncode
+                check=False, stdin=subprocess.DEVNULL,stdout=log,
+                stderr=subprocess.STDOUT,timeout=30).returncode
     started = False
     try:
         subprocess.run([str(binaries/'initdb.exe'),'-D',str(directory),'-U','postgres','--auth=trust',
@@ -206,7 +208,8 @@ def main():
         started = True
         if control('-l',str(root/'postgres.log'),'-o',f'-h 127.0.0.1 -p {port}','-w','-t','20','start'):
             raise RuntimeError('Isolated PostgreSQL startup failed.')
-        config = dict(host='127.0.0.1',port=port,user='postgres',dbname='postgres',connect_timeout=5)
+        config = {'host': '127.0.0.1', 'port': port, 'user': 'postgres',
+                  'dbname': 'postgres', 'connect_timeout': 5}
         with psycopg.connect(**config) as db:
             host,actual_port,data,branch = db.execute("SELECT host(inet_server_addr()),inet_server_port(),current_setting('data_directory'),current_setting('neon.branch_id',true)").fetchone()
             assert host=='127.0.0.1' and actual_port==port and not branch and Path(data).resolve()==directory
@@ -217,6 +220,65 @@ def main():
             raise RuntimeError(f'Could not stop disposable cluster: {root}')
         # Retain the stopped synthetic cluster/logs for reproducibility; no deletion.
         print('Stopped isolated test artifacts:',root)
+
+
+def docker_main():
+    """Use a disposable loopback-only PostgreSQL container when binaries are absent."""
+    if subprocess.run(
+        ['docker', 'version'], check=False, stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ).returncode:
+        raise RuntimeError(
+            'POSTGRES_BIN does not contain initdb/pg_ctl and Docker is unavailable.'
+        )
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        port = listener.getsockname()[1]
+    name = f'lms-ksb-{uuid.uuid4().hex[:12]}'
+    started = False
+    try:
+        subprocess.run([
+            'docker', 'run', '--detach', '--rm', '--name', name,
+            '--publish', f'127.0.0.1:{port}:5432',
+            '--env', 'POSTGRES_HOST_AUTH_METHOD=trust',
+            '--health-cmd', 'pg_isready -U postgres -d postgres',
+            '--health-interval', '1s', '--health-timeout', '3s',
+            '--health-retries', '30', 'postgres:16',
+        ], check=True, capture_output=True, text=True, timeout=60)
+        started = True
+        published = subprocess.run(
+            ['docker', 'port', name, '5432/tcp'], check=True,
+            capture_output=True, text=True, timeout=10,
+        ).stdout.strip()
+        assert published == f'127.0.0.1:{port}'
+        config = {'host': '127.0.0.1', 'port': port, 'user': 'postgres',
+                  'dbname': 'postgres', 'connect_timeout': 5}
+        deadline = time.monotonic() + 45
+        while True:
+            try:
+                with psycopg.connect(**config) as db:
+                    host, actual_port, branch, version = db.execute(
+                        "SELECT host(inet_server_addr()),inet_server_port(),"
+                        "current_setting('neon.branch_id',true),current_setting('server_version')"
+                    ).fetchone()
+                    assert host and actual_port == 5432 and not branch
+                    assert version.startswith('16.')
+                    assert db.execute(
+                        "SELECT count(*) FROM pg_namespace WHERE nspname IN ('curriculum','Learner')"
+                    ).fetchone()[0] == 0
+                break
+            except psycopg.OperationalError:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('Disposable Docker PostgreSQL did not become ready.')
+                time.sleep(0.5)
+        print(f'POSTGRES_BIN unavailable; verified disposable PostgreSQL 16 on 127.0.0.1:{port}.')
+        return int(not run(config))
+    finally:
+        if started:
+            subprocess.run(
+                ['docker', 'rm', '--force', name], check=True,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+            )
 
 
 if __name__ == '__main__':

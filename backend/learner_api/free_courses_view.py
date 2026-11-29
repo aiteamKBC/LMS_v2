@@ -36,6 +36,7 @@ from .free_course_selectors import VALID_LEARNER_KINDS, assigned_course_ids, can
 from .mappers import _s
 from .models import FREE_PROGRESS_ACTIVE, LearnerFreeCourseProgress, LearnerProfile
 from .free_course_progress import ACTIVITY_STATES, save_activity_state, save_completion
+from .free_course_ksbs import achievements_by_course, empty_achievement
 from .free_course_hours import accepted_activity_seconds
 from . import free_course_attempts
 from .quizzes import _fetch_quiz, _grade_question, _scrub_answer_key
@@ -47,7 +48,7 @@ INACTIVE_COURSE_STATUSES = {"inactive", "archived"}
 
 COURSE_COLUMNS = [
     "id", "course_name", "description", "cover_image_url", "display_order",
-    "week_count", "component_count",
+    "week_count", "component_count", "status",
 ]
 WEEK_COLUMNS = [
     "id", "course_id", "week_number", "title", "summary",
@@ -246,7 +247,9 @@ def _scoped_rows(assigned_ids, *, include_component_settings=True):
     return courses_by_id, week_rows, component_rows
 
 
-def _course_detail(course_id, course_row, week_rows, component_rows, completed_refs, activity_states=None, accepted_seconds=None, activity_times=None):
+def _course_detail(course_id, course_row, week_rows, component_rows, completed_refs,
+                   activity_states=None, accepted_seconds=None, activity_times=None,
+                   ksb_achievement=None):
     """Build one on-demand course tree in canonical curriculum order."""
     activities_by_week = {}
     for row in component_rows:
@@ -288,6 +291,7 @@ def _course_detail(course_id, course_row, week_rows, component_rows, completed_r
         "description": clean_str(course_row.get("description")),
         "coverImageUrl": clean_str(course_row.get("cover_image_url")),
         "weeks": weeks,
+        "ksbAchievement": ksb_achievement or empty_achievement(),
         **({"acceptedActualSeconds": sum(
             activity.get("acceptedActualSeconds", 0)
             for week in weeks for activity in week["activities"])} if accepted_seconds else {}),
@@ -333,6 +337,7 @@ def free_courses(request, kind, pk):
         completed_refs = _completed_refs(source.pk, assigned_ids)
         accepted_seconds = accepted_activity_seconds(source.pk, assigned_ids)
         saved_times = free_course_attempts.activity_times(source.pk, assigned_ids)
+        ksb_achievements = achievements_by_course(source.pk, assigned_ids)
     except DatabaseError:
         return _error("Could not read the learner's free course progress.", 503)
 
@@ -382,6 +387,7 @@ def free_courses(request, kind, pk):
             "activityCount": activity_count,
             "completedActivities": completed_count,
             "progressPercentage": round((completed_count / activity_count) * 100) if activity_count else 0,
+            "ksbAchievement": ksb_achievements.get(course_id, empty_achievement()),
             **({"lastActivityAt": course_times[course_id]} if course_id in course_times else {}),
             **({"acceptedActualSeconds": accepted_totals[course_id]} if course_id in accepted_totals else {}),
         })
@@ -423,11 +429,16 @@ def free_course_detail(request, kind, pk, course_id):
         activity_states = _activity_states(source.pk, [course_id])
         accepted_seconds = accepted_activity_seconds(source.pk, [course_id])
         saved_times = free_course_attempts.activity_times(source.pk, [course_id])
+        ksb_achievements = achievements_by_course(source.pk, [course_id])
     except DatabaseError:
         return _error("Could not read the learner's free course progress.", 503)
 
     response = JsonResponse({
-        "freeCourse": _course_detail(course_id, course, week_rows, component_rows, completed_refs, activity_states, accepted_seconds, saved_times),
+        "freeCourse": _course_detail(
+            course_id, course, week_rows, component_rows, completed_refs,
+            activity_states, accepted_seconds, saved_times,
+            ksb_achievements.get(course_id, empty_achievement()),
+        ),
     })
     response["Cache-Control"] = "private, no-store"
     return response
@@ -500,7 +511,10 @@ def complete_free_course_activity(request, kind, pk):
         return _error("Activity not found.", 404)
 
     try:
-        with free_course_attempts.active_learner_write(source.pk):
+        with free_course_attempts.active_learner_write(source.pk) as cursor:
+            free_course_attempts.require_active_component(
+                cursor, source.pk, free_course_ref, component_id,
+            )
             recorded = (_record_completion(source.pk, component_id, free_course_ref)
                         if activity_state == 'completed' else save_activity_state(
                             source.pk, component_id, free_course_ref, activity_state))

@@ -6,9 +6,42 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from . import repository as repo
+from .service import ServiceError
 
 
 class JournalKsbTests(SimpleTestCase):
+    def test_provisional_rows_use_the_authoritative_learner_relation(self):
+        self.assertEqual(repo.PROVISIONAL_ROWS, '"Learner".monthly_log_provisional_rows')
+
+    def test_provisional_rows_use_canonical_owner_and_validate_aptem_provenance(self):
+        def read(sql, params):
+            if 'to_regclass' in sql:
+                return [{'table_name': repo.PROVISIONAL_ROWS}]
+            if 'FROM "Learner".learners' in sql:
+                self.assertEqual(params, [4605])
+                return [{'id': 91, 'aptem_id': 4605}]
+            self.assertIn('WHERE learner_id=%s AND aptem_id=%s', sql)
+            self.assertEqual(params, [91, 4605, '2026-05'])
+            return [{'source_ref': 'la:1:2', 'payload': {}, 'provisional_fields': []}]
+
+        with patch.object(repo, 'source_query', side_effect=read):
+            rows = repo.provisional_rows({'aptem_id': 4605}, '2026-05')
+        self.assertEqual(rows[0]['source_ref'], 'la:1:2')
+
+    def test_provisional_rows_reject_missing_or_mismatched_canonical_identity(self):
+        for owner, profile in (([], None),
+                               ([{'id': 91, 'aptem_id': 4605}], {'id': 92, 'aptem_id': 4605})):
+            with self.subTest(owner=owner, profile=profile):
+                def read(sql, _params, owner_rows=owner):
+                    if 'to_regclass' in sql:
+                        return [{'table_name': repo.PROVISIONAL_ROWS}]
+                    if 'FROM "Learner".learners' in sql:
+                        return owner_rows
+                    return []
+                learner = {'aptem_id': 4605, '_canonical_profile': profile}
+                with patch.object(repo, 'source_query', side_effect=read), self.assertRaises(ServiceError):
+                    repo.provisional_rows(learner, '2026-05')
+
     def row(self, **overrides):
         return {
             'id': 180988, 'category': 'reading+quiz', 'source_ref': 'la:101477:126339',

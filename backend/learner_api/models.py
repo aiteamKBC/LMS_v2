@@ -912,7 +912,8 @@ class LearnerProfile(models.Model):
                     WHERE learner_id=%s AND id IN ({placeholders}) AND {extract} IS NOT NULL''', [self.pk, *persisted])
                 time_choices = {ident: (mode, before) for ident, mode, before in cursor.fetchall()}
         for entry in entries:
-            if entry.kind == "activity_event" or entry.deleted_at is not None:
+            if (entry.kind == "activity_event" or entry.deleted_at is not None
+                    or entry.free_course_ref or entry.free_component_ref):
                 continue
             record = {
                 "kind": entry.kind,
@@ -1279,8 +1280,9 @@ class LearnerFreeCourseProgress(models.Model):
     NEVER enter OTJH totals, the KSB snapshot or the programme's overall
     progress. Ownership is the canonical ``Learner.learners`` row; the URL's
     enrolment id must be resolved before this model is queried.
-    Migration 0026 translates legacy enrolment IDs. Attempts and actual hours
-    remain in learner_progress_entries; this index never awards hours independently.
+    Migration 0026 translates legacy enrolment IDs. Attempts remain in the
+    canonical attempts relation. Actual is derived from completed rows here and
+    authored component allocations, never from main programme progress.
     """
     learner = models.ForeignKey(
         LearnerProfile,
@@ -1305,6 +1307,52 @@ class LearnerFreeCourseProgress(models.Model):
         managed = False
         db_table = 'Learner"."learner_free_course_progress'
         unique_together = (("learner", "component_ref"),)
+
+
+class LearnerFreeCourseProgressKsb(models.Model):
+    """Independent KSB evidence owned by dedicated Free Course progress."""
+
+    id = models.BigAutoField(primary_key=True)
+    free_course_progress = models.ForeignKey(
+        LearnerFreeCourseProgress,
+        db_column="free_course_progress_id",
+        on_delete=models.PROTECT,
+        related_name="ksb_evidence",
+    )
+    evidence_key = models.TextField()
+    evidence_origin = models.CharField(max_length=16)
+    ksb_code = models.CharField(max_length=100)
+    ksb_description = models.TextField(blank=True, default="")
+    standard_ksb = models.ForeignKey(
+        KsbDefinition,
+        db_column="standard_ksb_id",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="free_course_progress_links",
+    )
+    classification = models.CharField(max_length=32, blank=True, default="")
+    weight = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    weight_class = models.CharField(max_length=32, blank=True, default="")
+    source_type = models.CharField(max_length=32, blank=True, default="")
+    source_id = models.TextField(blank=True, default="")
+    mapping_status = models.CharField(max_length=16)
+    is_excluded = models.BooleanField(default=False)
+    exclusion_reason = models.TextField(null=True, blank=True)
+    exclusion_metadata = SafeJSONField(null=True, blank=True)
+    legacy_definition_snapshot = SafeJSONField(null=True, blank=True)
+    evidence_accepted = models.BooleanField(default=False)
+    free_course_mapping_id = models.TextField(null=True, blank=True)
+    legacy_progress_id = models.BigIntegerField(null=True, blank=True)
+    legacy_position = models.IntegerField(null=True, blank=True)
+    lineage_metadata = SafeJSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = 'Learner"."ksb_learner_free_course_progress'
+        ordering = ("free_course_progress_id", "id")
 
 
 class LearnerProgressQuerySet(VersionBumpQuerySetMixin, AuditedQuerySet):

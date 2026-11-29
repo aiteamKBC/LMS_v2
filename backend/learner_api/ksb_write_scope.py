@@ -11,6 +11,7 @@ def _scope_rows(cursor, component_ids):
         LEFT JOIN "Learner".ksb_learner_activity_mappings m
           ON m.learner_id=p.learner_id AND m.source_kind='learner_activity' AND m.activity_id=j.activity_id
         WHERE p.deleted_at IS NULL
+          AND p.free_course_ref IS NULL AND p.free_component_ref IS NULL
           AND coalesce(nullif(p.curriculum_component_ref,''),nullif(p.component_ref,''))=ANY(%s)
         ORDER BY p.id,j.id''', [list(component_ids)])
     return cursor.fetchall()

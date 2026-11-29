@@ -1,11 +1,12 @@
 """Achievement parity and bounded work; all data sources are synthetic."""
-from curriculum_api.catalogue.tests.parity.composition_test_support import composition_fixture
 from contextlib import ExitStack, nullcontext
-from unittest.mock import patch
 
 from django.test import RequestFactory, SimpleTestCase
 
 from curriculum_api import views
+from curriculum_api.catalogue.tests.parity.composition_test_support import (
+    composition_fixture,
+)
 from curriculum_api.ksb_achievement import achievement_definitions
 from curriculum_api.ksb_coverage import build_coverage, normalise_required_definition
 
@@ -150,6 +151,7 @@ class AchievementReadTests(SimpleTestCase):
 class AchievementInputsFingerprintTests(SimpleTestCase):
     def test_a_failed_read_never_matches_so_the_entry_is_rebuilt(self):
         from unittest.mock import MagicMock
+
         from django.db import DatabaseError
         connection = MagicMock()
         connection.cursor.side_effect = DatabaseError('down')
@@ -181,7 +183,20 @@ class AchievementInputsFingerprintTests(SimpleTestCase):
         # The programme's learners by id, plus the ids its last build read.
         self.assertEqual(params, ['P1', [7, 12]])
         for table in ('"Learner".learners', '"Learner".learner_progress_entries',
-                      '"Learner".learner_progress_ksbs', '"Learner".learner_progress_ksb_exclusions'):
+                      '"Learner".ksb_learner_progress', 'curriculum.ksb_standard_definitions'):
             self.assertIn(table, sql)
         # Order-independent: a sum of row hashes, never a sorted aggregate.
         self.assertNotIn('order by', sql.lower())
+
+    def test_fingerprint_excludes_free_course_progress(self):
+        from unittest.mock import MagicMock
+        cursor = MagicMock()
+        cursor.fetchone.return_value = ('493:1', '10:2', '20:3', '0:0')
+        connection = MagicMock()
+        connection.cursor.return_value.__enter__.return_value = cursor
+        with composition_fixture(views, 'connection', connection), \
+             composition_fixture(views, 'component_source_inputs_fingerprint', return_value=('standards',)):
+            views.achievement_inputs_fingerprint('P1', 'fc05')
+        sql = cursor.execute.call_args.args[0].lower()
+        self.assertIn('p.free_course_ref is null', sql)
+        self.assertIn('p.free_component_ref is null', sql)

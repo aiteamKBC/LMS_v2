@@ -29,7 +29,6 @@ TABLES = {
     'evidence_replacements': '"Learner".evidence_replacements',
     'manual_activity_hours_revision': '"Learner".manual_activity_hours_revision',
     'manual_month_finalization_events': '"Learner".manual_month_finalization_events',
-    'monthly_log_provisional_rows': '"Learner".monthly_log_provisional_rows',
     'reading_quiz_pairs': 'curriculum.source_reading_quiz_pairs',
 }
 

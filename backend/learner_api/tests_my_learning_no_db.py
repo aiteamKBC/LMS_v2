@@ -871,7 +871,8 @@ def fixture_responses(*, standalone=False, kind='commercial'):
     definitions=[{'id':i,'source_course_id':3,'source_course_ref':'50','source_course_title':'Previous course','source_activity_id':kind+':'+str(i),
         'source_activity_title':'Previous '+kind+' '+str(i),'source_activity_type':'quiz' if kind=='quiz' else 'reading','source_payload':{},'position':i}
         for i,kind in ((1,'material'),(2,'material'),(3,'quiz'),(4,'material'))]
-    records=[{'id':1,'accepted':True,'actual_seconds':3600,'kind':'component','component_ref':'C1','component_title':'Example reading','module_ref':'M1','ksbs':[]},
+    records=[{'id':1,'accepted':True,'actual_seconds':3600,'kind':'component','component_ref':'C1','component_title':'Example reading','module_ref':'M1','ksbs':[],
+              **({'free_course_ref':'FREE-1','free_component_ref':'C1'} if standalone else {})},
         {'id':2,'accepted':True,'actual_seconds':3600,'kind':'component','module_ref':'50','ksbs':[],'sources':[{'source_system':'old_lms','source_course_ref':'50','source_activity_id':'material:1'}]},
         {'id':3,'accepted':True,'actual_seconds':3600,'kind':'quiz','passed':True,'module_ref':'50','ksbs':[],'sources':[{'source_system':'old_lms','source_course_ref':'50','source_activity_id':'quiz:3'}]}]
     meta=metadata();meta['covers']={'current:M1':'https://assets.example.test/cover.png'}
@@ -911,7 +912,7 @@ def fixture_responses(*, standalone=False, kind='commercial'):
 
 
 class MyLearningSharedFixtureTests(SimpleTestCase):
-    def test_free_courses_leave_my_courses_but_keep_content_access_and_actual_hours(self):
+    def test_free_courses_leave_my_courses_and_main_actual_but_keep_content_access(self):
         for kind in ('commercial', 'apprenticeship'):
             with self.subTest(kind=kind):
                 result = fixture_responses(standalone=True, kind=kind)
@@ -919,8 +920,7 @@ class MyLearningSharedFixtureTests(SimpleTestCase):
                 self.assertEqual({card['id'] for card in catalogue['modules']}, {'current:M2', 'legacy:50'})
                 self.assertEqual(catalogue['summary']['current'], dict(subjects=1, total=1, completed=0, percent=0))
                 self.assertEqual(catalogue['summary']['subjectCount'], 2)
-                # Includes the accepted hour in standalone M1, plus two historic hours.
-                self.assertEqual(catalogue['otjh'], {'actual': 3, 'planned': 20})
+                self.assertEqual(catalogue['otjh'], {'actual': 2, 'planned': 20})
                 self.assertEqual({c['moduleId'] for c in result['module']['detail']['components']}, {'M1'})
                 self.assertEqual(result['module']['detail']['componentProgress'][0]['componentId'], 'C1')
 

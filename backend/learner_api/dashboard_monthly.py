@@ -261,7 +261,8 @@ def read_monthly(source, kind, owner, profile, request, *, canonical_contract=Fa
         from .overview_week import read_week
         # Only monthly OTJH is read here: skip the plan subjects and KSB lookups.
         fallback = read_week(source, monthly_hours_only=True).get(month)
-    actual_records = [a for r in records for a in canonical.allocations(r) if a.get('reporting_month') == month]
+    actual_records = [a for r in canonical.main_programme_records(records)
+                      for a in canonical.allocations(r) if a.get('reporting_month') == month]
     signed = canonical.query('''SELECT 1 FROM "Learner".learner_monthly_signatures
         WHERE learner_id=%s AND report_month=%s AND review_confirmed IS TRUE LIMIT 1''', [owner['id'], month]) if month <= current and month not in targets and not actual_records else []
     attendance_actual = sum(canonical.number(r['actual_hours']) for r in recorded_attendance if r['reporting_month'] == month)
