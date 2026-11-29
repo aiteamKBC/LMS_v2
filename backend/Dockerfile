@@ -31,6 +31,12 @@ COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install -r requirements.txt
 
+# RapidOCR downloads its models into site-packages on first use, which the
+# unprivileged app user below cannot write to. Fetch the models used for
+# scanned assignment answers now (same settings as
+# learner_api.assignment_answer_text.ocr_engine_for_answers).
+RUN python -c "from rapidocr import ModelType, RapidOCR; RapidOCR(params={'Global.use_cls': False, 'Det.model_type': ModelType.TINY, 'Rec.model_type': ModelType.TINY})"
+
 # Uvicorn for the container only (the VPS keeps Daphne from requirements.txt).
 # Unlike Daphne it runs several worker processes on one port; [standard] adds
 # WebSocket support for chat.
@@ -38,6 +44,11 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     pip install "uvicorn[standard]==0.34.0"
 
 COPY . .
+
+# Ephemeral tutor-video tasks use these local models; API/coach code does not
+# load them. Hash verification prevents mutable upstream model replacements.
+RUN python download_tutor_video_models.py
+ENV TUTOR_VIDEO_MODEL_DIR=/opt/tutor-video/models
 
 # Run as an unprivileged user
 # and give it the folders the app writes to on local disk: media/ (quiz

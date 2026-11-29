@@ -1,0 +1,275 @@
+"""Tutors-only privacy processing before any raw Bunny transfer.
+
+Small durable control rows use the existing import journal with a non-runnable
+status. The CPU task owns a separate job lease; normal session synchronization
+does not wait for FFmpeg and never writes over the job's receipt.
+"""
+from datetime import timedelta
+from functools import lru_cache
+import hashlib
+import os
+import uuid
+
+from django.db import transaction
+from django.utils import timezone
+
+from .bunny_stream import BunnyStream, VideoImportError
+from .models import CurriculumVideoImport
+from .tutor_video_policy import VERSION, applies, binding
+
+POLICY_ID = uuid.uuid5(uuid.NAMESPACE_URL, 'lms:tutor-video-policy:v1')
+POLICY_KIND = 'tutor_config'
+JOB_KIND = 'tutor_video_job'
+MEDIA_KIND = 'tutor_media'
+JOURNAL_STATUS = 'reserved'
+TERMINAL = ('uploaded', 'review_required')
+
+
+def configuration():
+    row = CurriculumVideoImport.objects.filter(pk=POLICY_ID, target_kind=POLICY_KIND).first()
+    if row is not None and not isinstance(row.scope, dict):
+        raise VideoImportError('The saved tutor processing policy is unreadable; no original was uploaded.')
+    return dict(row.scope) if row is not None else None
+
+
+@lru_cache(maxsize=4)
+def _ecs(region):
+    import boto3
+    from botocore.config import Config
+    return boto3.Session(region_name=region).client('ecs', config=Config(
+        connect_timeout=10, read_timeout=30,
+        retries={'mode': 'standard', 'total_max_attempts': 3}))
+
+
+def _job(asset, config):
+    digest = binding(asset)
+    identifier = uuid.uuid5(uuid.NAMESPACE_URL, 'tutor-video-job:' + digest)
+    job, _ = CurriculumVideoImport.objects.get_or_create(pk=identifier, defaults={
+        'target_kind': JOB_KIND, 'target_id': str(asset.pk), 'component_id': asset.component_id,
+        'fingerprint': hashlib.sha256(('tutor-video-job:' + digest).encode()).hexdigest(),
+        'library_id': asset.library_id, 'collection_id': asset.collection_id,
+        'status': JOURNAL_STATUS, 'title': 'Tutor video preparation',
+        'scope': {'version': VERSION, 'binding': digest, 'state': 'waiting', 'attempt': 0,
+                  'cluster': config['cluster'], 'region': config['region'],
+                  'task_definition': config['task_definition'], 'network': config['network']}})
+    if (job.target_kind != JOB_KIND or job.target_id != str(asset.pk)
+            or job.scope.get('binding') != digest or job.scope.get('version') != VERSION):
+        raise VideoImportError('The tutor video job no longer matches this recording destination.')
+    return job
+
+
+def media_for(asset):
+    """A private upload journal that the parent's normal polling never saves.
+
+    The ordinary video worker saves its entire scope on release. Keeping POST
+    creation intent here prevents that save from erasing an in-flight claim.
+    """
+    digest = binding(asset)
+    identifier = uuid.uuid5(uuid.NAMESPACE_URL, 'tutor-video-media:' + digest)
+    media, _ = CurriculumVideoImport.objects.get_or_create(pk=identifier, defaults={
+        'target_kind': MEDIA_KIND, 'target_id': str(asset.pk), 'component_id': asset.component_id,
+        'fingerprint': hashlib.sha256(('tutor-video-media:' + digest).encode()).hexdigest(),
+        'library_id': asset.library_id, 'collection_id': asset.collection_id,
+        'title': asset.title, 'status': JOURNAL_STATUS,
+        'scope': {'tutor_video_version': VERSION, 'tutor_video_binding': digest}})
+    if (media.target_kind != MEDIA_KIND or media.target_id != str(asset.pk)
+            or media.library_id != asset.library_id or media.collection_id != asset.collection_id
+            or media.scope.get('tutor_video_binding') != digest):
+        raise VideoImportError('The prepared media journal belongs to another recording destination.')
+    return media
+
+
+def dispatch(asset, config):
+    job = _job(asset, config)
+    with transaction.atomic():
+        # Serialize admissions, not encoding. Unrelated imports keep their leases.
+        CurriculumVideoImport.objects.select_for_update().get(pk=POLICY_ID, target_kind=POLICY_KIND)
+        job = CurriculumVideoImport.objects.select_for_update().get(pk=job.pk)
+        state = job.scope.get('state')
+        if state in TERMINAL:
+            return job
+        if state == 'running' and job.lease_until and job.lease_until > timezone.now():
+            return job
+        if state == 'launching' and job.scope.get('task_arn'):
+            response = _ecs(job.scope['region']).describe_tasks(
+                cluster=job.scope['cluster'], tasks=[job.scope['task_arn']])
+            tasks = response.get('tasks', [])
+            if response.get('failures') or len(tasks) != 1:
+                raise VideoImportError('The previous tutor video task needs confirmation before retry.')
+            if tasks[0].get('lastStatus') != 'STOPPED':
+                return job
+            # Image-pull/startup errors can stop a task before run_job claims it.
+            state = 'failed'
+        if state in ('running', 'failed'):
+            # A retry waits for ECS to prove the earlier process has stopped.
+            if job.scope.get('task_arn'):
+                response = _ecs(job.scope['region']).describe_tasks(
+                    cluster=job.scope['cluster'], tasks=[job.scope['task_arn']])
+                tasks = response.get('tasks', [])
+                if response.get('failures') or len(tasks) != 1:
+                    raise VideoImportError('The previous tutor video task needs confirmation before retry.')
+                if tasks[0].get('lastStatus') != 'STOPPED':
+                    return job
+            if job.scope.get('attempt', 0) >= 3:
+                job.scope = {**job.scope, 'state': 'review_required', 'reason': 'processing_retries_exhausted'}
+                job.save(update_fields=['scope', 'updated_at'])
+                return job
+            state = 'waiting'
+        if state == 'waiting':
+            active = CurriculumVideoImport.objects.filter(target_kind=JOB_KIND, status=JOURNAL_STATUS,
+                scope__state__in=['launching', 'running']).exclude(pk=job.pk).count()
+            if active >= max(1, min(int(config.get('max_running', 1)), 4)):
+                return job
+            attempt = job.scope.get('attempt', 0) + 1
+            token = hashlib.sha256(f'{job.pk}:{attempt}'.encode()).hexdigest()
+            job.scope = {**job.scope, 'state': 'launching', 'attempt': attempt, 'client_token': token,
+                         'started_at': timezone.now().isoformat(), 'runner_token': '', 'task_arn': ''}
+            job.lease_until = timezone.now() + timedelta(minutes=10)
+            job.save(update_fields=['scope', 'lease_until', 'updated_at'])
+        elif state != 'launching':
+            raise VideoImportError('The tutor recording is awaiting a supported processing state.')
+    # Reusing the persisted clientToken recovers an accepted RunTask whose
+    # response was lost; a network timeout cannot launch a second encoding job.
+    try:
+        response = _ecs(job.scope['region']).run_task(
+            cluster=job.scope['cluster'], taskDefinition=job.scope['task_definition'],
+            launchType='FARGATE', platformVersion='LATEST', count=1,
+            clientToken=job.scope['client_token'],
+            networkConfiguration=job.scope['network'],
+            overrides={'containerOverrides': [{'name': 'worker', 'command': [
+                'python', '-u', 'manage.py', 'process_tutor_video', '--job-id', str(job.pk)]}]},
+            startedBy='tutor-video', enableExecuteCommand=False)
+    except Exception:
+        raise VideoImportError('AWS tutor video dispatch could not be confirmed; the original was not sent to Bunny.') from None
+    tasks = response.get('tasks', [])
+    if response.get('failures') and not tasks:
+        with transaction.atomic():
+            current = CurriculumVideoImport.objects.select_for_update().get(pk=job.pk)
+            if current.scope.get('client_token') == job.scope['client_token'] and current.scope.get('state') == 'launching':
+                current.scope = {**current.scope, 'state': 'failed', 'task_arn': '', 'reason': 'dispatch_rejected'}
+                current.lease_until = None
+                current.save(update_fields=['scope', 'lease_until', 'updated_at'])
+    if response.get('failures') or len(tasks) != 1 or not tasks[0].get('taskArn'):
+        raise VideoImportError('AWS could not start tutor video preparation; the original was not sent to Bunny.')
+    with transaction.atomic():
+        current = CurriculumVideoImport.objects.select_for_update().get(pk=job.pk)
+        if current.scope.get('client_token') == job.scope['client_token']:
+            current.scope = {**current.scope, 'task_arn': tasks[0]['taskArn']}
+            current.save(update_fields=['scope', 'updated_at'])
+        return current
+
+
+def transfer_if_required(asset, artifact, source):
+    """Return True if this new tutor recording is owned by the privacy flow."""
+    if asset.target_kind != 'live_session':
+        return False
+    config = configuration()
+    sticky = asset.scope.get('tutor_video_version') == VERSION
+    try:
+        needed = sticky or applies(asset, config)
+    except ValueError:
+        raise VideoImportError('Tutor video policy needs review; no original was uploaded.') from None
+    if not needed:
+        return False
+    if source != asset.source_url or source != asset.source_at_start:
+        raise VideoImportError('The tutor video source changed before preparation.')
+    if not config or config.get('enabled') is not True:
+        raise VideoImportError('Tutor video preparation is paused; no original was uploaded.')
+    client = BunnyStream(asset.library_id)
+    from .bunny_module_collections import recording_collection
+    recording_collection(asset, client)
+    expected = binding(asset)
+    if not sticky:
+        if asset.video_id or any(asset.scope.get(key) for key in (
+                'direct_fetch_requested_at', 'bunny_fetch_requested_at', 'shared_recording_owner_id')):
+            raise VideoImportError('An earlier uploader already owns this tutor recording. Privacy review is required.')
+        asset.scope = {**asset.scope, 'tutor_video_version': VERSION, 'tutor_video_binding': expected}
+        asset.save(update_fields=['scope', 'updated_at'])
+    elif asset.scope.get('tutor_video_binding') != expected:
+        raise VideoImportError('The tutor video destination changed. Review is required.')
+    job = (dispatch(asset, config) if os.environ.get('TUTOR_VIDEO_DISPATCH_ENABLED', '').lower() == 'true'
+           else _job(asset, config))
+    state = job.scope.get('state')
+    if state == 'review_required':
+        raise VideoImportError('This recording requires video privacy review. The original was not sent to Bunny.')
+    if state != 'uploaded':
+        asset.status = 'processing'
+        return True
+    receipt = job.scope.get('receipt', {})
+    media = media_for(asset)
+    if (receipt.get('version') != VERSION or receipt.get('binding') != expected
+            or not media.video_id or receipt.get('video_id') != media.video_id
+            or asset.video_id not in ('', media.video_id) or receipt.get('library_id') != asset.library_id
+            or receipt.get('collection_id') != asset.collection_id
+            or not re_full_sha(receipt.get('output_sha256')) or not receipt.get('decode_verified')):
+        raise VideoImportError('The prepared tutor video receipt could not be verified.')
+    asset.video_id = media.video_id
+    video = client.video(asset.video_id)
+    from .live_recording_routing import tags_of
+    tags = tags_of(video)
+    if (video.get('guid') != asset.video_id or video.get('collectionId') != asset.collection_id
+            or video.get('status') in (5, 6)
+            or tags.get('lms.tutor_video_version') != VERSION
+            or tags.get('lms.tutor_video_binding') != expected
+            or tags.get('lms.tutor_video_output_sha256') != receipt.get('output_sha256')):
+        raise VideoImportError('The prepared tutor video needs review at Bunny.')
+    asset.scope = {**asset.scope, 'tutor_video_receipt': receipt}
+    asset.save(update_fields=['scope', 'video_id', 'updated_at'])
+    asset.status = 'ready' if video.get('status') == 4 else 'processing'
+    if asset.status == 'ready':
+        from .live_recording_migration import verify_live_playback
+        verify_live_playback(asset, client)
+    return True
+
+
+def re_full_sha(value):
+    return isinstance(value, str) and len(value) == 64 and all(c in '0123456789abcdef' for c in value)
+
+
+def update_job(job_id, token, state, **values):
+    with transaction.atomic():
+        job = CurriculumVideoImport.objects.select_for_update().get(pk=job_id, target_kind=JOB_KIND)
+        if job.scope.get('runner_token') != token or job.scope.get('state') != 'running':
+            raise VideoImportError('The tutor video task no longer owns this processing job.')
+        job.scope = {**job.scope, **values, 'state': state, 'heartbeat': timezone.now().isoformat()}
+        job.lease_until = timezone.now() + timedelta(minutes=10) if state == 'running' else None
+        job.save(update_fields=['scope', 'lease_until', 'updated_at'])
+        return job
+
+
+def run_job(job_id):
+    token = uuid.uuid4().hex
+    started = timezone.now()
+    with transaction.atomic():
+        job = CurriculumVideoImport.objects.select_for_update().get(pk=job_id, target_kind=JOB_KIND)
+        if job.scope.get('state') != 'launching':
+            return  # Another task already owns or completed this exact job.
+        asset = CurriculumVideoImport.objects.get(pk=job.target_id, target_kind__in=['live_session', 'tutor_smoke'])
+        if asset.target_kind == 'tutor_smoke' and asset.scope.get('tutor_video_smoke') is not True:
+            raise VideoImportError('The smoke task has no explicit test boundary.')
+        if binding(asset) != job.scope.get('binding') or asset.scope.get('tutor_video_version') != VERSION:
+            raise VideoImportError('The tutor video job is no longer linked to this recording.')
+        job.scope = {**job.scope, 'state': 'running', 'runner_token': token}
+        job.lease_until = timezone.now() + timedelta(minutes=10)
+        job.save(update_fields=['scope', 'lease_until', 'updated_at'])
+    last_heartbeat = timezone.now()
+
+    def heartbeat():
+        nonlocal last_heartbeat
+        if (timezone.now() - last_heartbeat).total_seconds() >= 30:
+            update_job(job.pk, token, 'running')
+            last_heartbeat = timezone.now()
+        if (timezone.now() - started).total_seconds() > 6 * 3600:
+            raise VideoImportError('Tutor video processing exceeded its supported time budget.')
+
+    try:
+        from .tutor_video_pipeline import prepare_and_upload
+        receipt = prepare_and_upload(asset, heartbeat=heartbeat, previous=job.scope.get('prepared_receipt'),
+            remember=lambda receipt: update_job(job.pk, token, 'running', prepared_receipt=receipt))
+        update_job(job.pk, token, 'uploaded', receipt=receipt)
+    except Exception as failure:
+        # Never persist provider messages, signed URLs, names, or transcript text.
+        reason = getattr(failure, 'review_code', '')
+        update_job(job.pk, token, 'review_required' if reason else 'failed',
+                   reason=reason or type(failure).__name__)
+        raise VideoImportError('Tutor video preparation did not complete. No original was uploaded.') from None

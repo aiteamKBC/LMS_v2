@@ -96,6 +96,7 @@ def part_sections(full_submission, part):
         content[2] = [
             _entry("Assignment question", full.get("assignmentQuestion")),
             _entry("Assignment answer", full.get("assignmentAnswer")),
+            _entry("Uploaded assignment answer", _mapping(monthly.get("answerFile")).get("name"), "value"),
             _entry("I learned…", full.get("whatYouLearned")),
             _entry("I understood…", monthly.get("understood")),
             _entry("I gained skills in…", monthly.get("gainedSkills")),
