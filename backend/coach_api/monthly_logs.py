@@ -111,8 +111,10 @@ def project_year(learner, year):
                    for item in row.get('unallocated_activities') or []}
     targets = canonical.targets_for(owner)
     signs = query('''SELECT report_month AS month,
-        bool_or(signer_role='learner') AS learner_signed,
-        bool_or(signer_role='coach') AS coach_signed
+        bool_or(signer_role='learner' AND source_system='lms'
+          AND source_ref LIKE 'lms-monthly:%%') AS learner_signed,
+        bool_or(signer_role='coach' AND source_system='lms'
+          AND source_ref LIKE 'lms-monthly:%%') AS coach_signed
         FROM "Learner".learner_monthly_signatures
         WHERE learner_id=%s AND review_confirmed IS TRUE GROUP BY report_month''', [owner['id']])
     activity_by_month = {row['month']: row for row in activities if row['month']}

@@ -17,6 +17,7 @@ class SignedActivityTimeMonthsTests(SimpleTestCase):
         self.addCleanup(self.db.close)
         self.db.executescript('''
             ATTACH DATABASE ':memory:' AS Learner;
+            ATTACH DATABASE ':memory:' AS Audit;
             CREATE TABLE Learner.learner_monthly_targets(
                 id integer primary key,learner_id,report_month,programme_profile_id,
                 programme_id,month_status,updated_at);
@@ -24,6 +25,7 @@ class SignedActivityTimeMonthsTests(SimpleTestCase):
                 learner_id,report_month,review_confirmed,signer_role,signer_name,
                 signature_data,signed_at,snapshot_digest,reviewed_rows);
             CREATE TABLE Learner.monthly_audit_signoffs(learner_id,report_month,review_confirmed);
+            CREATE TABLE Audit.monthly_audit_signoffs(learner_id,report_month,review_confirmed);
             CREATE TABLE Learner.manual_month_finalization_events(id,learner_id,report_month,event_type);
             CREATE TABLE Learner.learner_progress_entries(id,learner_id,claimed_seconds,source_payload);
             INSERT INTO Learner.learner_progress_entries VALUES(1,70,7200,'{"original":"keep"}');

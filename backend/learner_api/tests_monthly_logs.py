@@ -396,7 +396,7 @@ class MonthlyLogsTests(SimpleTestCase):
         actuals.assert_called_once_with(683, '2026-09')
         insert = next(call for call in query.call_args_list if 'INSERT INTO' in call.args[0])
         self.assertIn('source_learner_id,programme_key', insert.args[0])
-        self.assertIn('ON CONFLICT (source_learner_id,programme_key,report_month,signer_role)', insert.args[0])
+        self.assertIn('ON CONFLICT DO NOTHING', insert.args[0])
         self.assertEqual(insert.args[1][-2:], ['7', 'lms:7'])
 
     def test_canonical_monthly_log_signing_uses_the_same_table_scope(self):
@@ -414,13 +414,14 @@ class MonthlyLogsTests(SimpleTestCase):
              patch.object(logs.canonical, 'profile', return_value=owner), \
              patch.object(logs.transaction, 'atomic', return_value=nullcontext()), \
              patch('learner_api.monthly_actual_cache.require_actuals_for_signing') as actuals, \
-             patch.object(logs.old_repo, 'query', return_value=[]) as query:
+             patch.object(logs.old_repo, 'query', side_effect=lambda sql, params:
+                          [{'id': 42}] if 'RETURNING id' in sql else []) as query:
             response = unwrap(logs.sign)(request, 7, '2026-09')
 
         self.assertEqual(response.status_code, 200)
         actuals.assert_called_once_with(683, '2026-09')
         insert = next(call for call in query.call_args_list if 'INSERT INTO' in call.args[0])
-        self.assertIn('ON CONFLICT (source_learner_id,programme_key,report_month,signer_role)', insert.args[0])
+        self.assertIn('ON CONFLICT DO NOTHING RETURNING id', insert.args[0])
         self.assertEqual(insert.args[1][-2:], ['7', 'lms:7'])
         self.assertFalse(any('monthly_log_locks' in call.args[0] for call in query.call_args_list))
 
@@ -590,7 +591,10 @@ class MonthlyLogsTests(SimpleTestCase):
         with patch.object(logs, 'scope', return_value=(self.learner, 'learner')), \
              patch.object(logs.storage, 'sanitize', return_value=b'clean'), \
              patch.object(logs.transaction, 'atomic', return_value=nullcontext()), \
-             patch.object(logs.old_repo, 'query', return_value=[]) as query, \
+             patch.object(logs.old_repo, 'query', return_value=[{
+                 'id': 1, 'signature_url': 'data:image/png;base64,ZmFrZQ==',
+                 'snapshot_digest': 'old',
+             }]) as query, \
              patch.object(logs, 'detail_data', return_value=report):
             response = unwrap(logs.sign)(request, 7, '2026-09')
         self.assertEqual(json.loads(response.content)['student_signature']['url'], 'saved')
@@ -712,12 +716,22 @@ class MonthlyLogLockBatchTests(SimpleTestCase):
                 7, ['2026-08', '2026-09'], canonical_owner={'id': 70},
             )
         query.assert_called_once()
-        self.assertEqual(states['2026-08']['month_status'], 'partially_signed')
+        self.assertEqual(states['2026-08']['month_status'], 'open')
         self.assertFalse(states['2026-08']['locked'])
-        self.assertEqual(states['2026-09']['month_status'], 'locked')
-        self.assertTrue(states['2026-09']['locked'])
+        self.assertEqual(states['2026-09']['month_status'], 'partially_signed')
+        self.assertFalse(states['2026-09']['locked'])
         self.assertIsNone(states['2026-09']['locked_at'])
         self.assertIn('learner_monthly_targets', query.call_args.args[0])
+        self.assertIn("source_system='lms'", query.call_args.args[0])
+        self.assertIn("source_ref LIKE 'lms-monthly:%%'", query.call_args.args[0])
+
+    def test_targetless_eligible_signatures_still_supply_compatibility_status(self):
+        with patch.object(logs.old_repo, 'query', return_value=[{
+            'report_month': '2026-08', 'month_status': None,
+            'learner_signed': False, 'coach_signed': True,
+        }]):
+            states = logs.lock_states(7, ['2026-08'], canonical_owner={'id': 70})
+        self.assertEqual(states['2026-08']['month_status'], 'partially_signed')
 
     def test_canonical_signatures_do_not_write_a_parallel_lock_table(self):
         with patch.object(logs.canonical, 'enabled', return_value=True), \
