@@ -12,6 +12,7 @@ class Command(BaseCommand):
         parser.add_argument('--source-import-id', required=True)
         parser.add_argument('--start', type=float, default=1800)
         parser.add_argument('--duration', type=float, default=600)
+        parser.add_argument('--task-definition', help='Reviewed revision of the existing processor family, for pre-activation testing.')
 
     def handle(self, *args, **options):
         from curriculum_api.models import CurriculumVideoImport
@@ -20,6 +21,13 @@ class Command(BaseCommand):
         config = configuration()
         if not config or not config.get('task_definition'):
             raise CommandError('Prepare the private processor task configuration first.')
+        candidate = options.get('task_definition')
+        if candidate:
+            family, separator, revision = str(candidate).rpartition(':')
+            if (not separator or not revision.isdigit()
+                    or family != config['task_definition'].rsplit(':', 1)[0]):
+                raise CommandError('The TEST processor must use the existing account, region and task family.')
+            config = {**config, 'task_definition': candidate}
         if not (0 <= options['start'] <= 21600 and 1 <= options['duration'] <= 600):
             raise CommandError('Smoke tests are restricted to a sample of at most ten minutes.')
         original = CurriculumVideoImport.objects.get(pk=options['source_import_id'], target_kind='live_session')

@@ -49,6 +49,8 @@ def main():
             'curriculum_api.test_tutor_video_policy_no_db',
             'curriculum_api.test_tutor_video_jobs',
             'curriculum_api.test_tutor_video_evidence',
+            'curriculum_api.test_tutor_video_staff',
+            'curriculum_api.test_tutor_video_recovery',
             'curriculum_api.test_tutor_video_vision',
             'curriculum_api.test_session_captions',
             'curriculum_api.test_session_worker_preflight',

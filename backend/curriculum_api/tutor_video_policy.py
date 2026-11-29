@@ -10,6 +10,7 @@ import math
 import unicodedata
 
 VERSION = 'tutor-video-v1'
+ELECTION_REVISION = 'trusted-staff-2'
 WEIGHTS = {'speech': 50, 'long_speech': 25, 'role': 20, 'attendance': 5}
 MIN_SCORE = 70
 MIN_MARGIN = 15
@@ -114,14 +115,13 @@ def speaker_evidence(people, cues, start, end):
                                 if min(b, d) > max(a, c)])
         scores.append({'id': key, 'name': row.get('name', ''),
             'role': str(row.get('role', '')).lower().replace('-', ''),
-            'eligible': str(row.get('role', '')).lower().replace('-', '') in ELIGIBLE_ROLES
+            'eligible': row.get('trusted_staff') is True
                         and not row.get('service_account', False) and len(by_name.get(name_key(row.get('name')), [])) == 1,
             'speech_seconds': seconds(speech), 'long_speech_seconds': long_seconds,
             'attendance_seconds': seconds(ranges(row.get('intervals', []), start, end)),
             'long_turns': long_turns})
-    if not any(row['role'] == 'attendee' for row in scores):
-        # Everyone-is-presenter meetings don't supply a student/tutor boundary.
-        return scores, 'roles_do_not_distinguish_attendees'
+    if not any(row.get('trusted_staff') is True for row in people):
+        return scores, 'teaching_identity_unverified'
     total_speech = sum(row['speech_seconds'] for row in scores)
     total_long = sum(row['long_speech_seconds'] for row in scores)
     if not total_speech:
@@ -131,7 +131,7 @@ def speaker_evidence(people, cues, start, end):
             WEIGHTS['speech'] * row['speech_seconds'] / total_speech
             + WEIGHTS['long_speech'] * row['long_speech_seconds'] / total_long if total_long else
             WEIGHTS['speech'] * row['speech_seconds'] / total_speech)
-        row['score'] += WEIGHTS['role'] * row['eligible']
+        row['score'] += WEIGHTS['role'] * (row['role'] in ELIGIBLE_ROLES)
         row['score'] += WEIGHTS['attendance'] * min(1, row['attendance_seconds'] / (end - start))
     return sorted(scores, key=lambda row: (-row['score'], row['id'])), ''
 
