@@ -61,6 +61,7 @@ from .catalogue_activity import catalogue_activity
 from curriculum_api import delivery_dashboard
 from curriculum_api.catalogue.api import free_course_authoring_views as free_course_authoring_views
 from curriculum_api.catalogue.api import free_course_quiz_views as free_course_quiz_views
+from curriculum_api.catalogue.api import free_course_catalogue_extras as free_course_catalogue_extras
 
 
 urlpatterns = [
@@ -70,6 +71,46 @@ urlpatterns = [
         'curriculum/free-courses/authoring/',
         free_course_authoring_views.catalogue,
         name='free-course-authoring-catalogue',
+    ),
+    path(
+        'curriculum/free-courses/authoring/summary/',
+        free_course_catalogue_extras.summary,
+        name='free-course-authoring-summary',
+    ),
+    path(
+        'curriculum/free-courses/<str:course_id>/archive/',
+        free_course_catalogue_extras.archive,
+        name='free-course-archive',
+    ),
+    path(
+        'curriculum/free-courses/<str:course_id>/learners/',
+        free_course_catalogue_extras.learners,
+        name='free-course-learners',
+    ),
+    path(
+        'curriculum/free-courses/<str:course_id>/learners/change/',
+        free_course_catalogue_extras.change_learners,
+        name='free-course-learners-change',
+    ),
+    path(
+        'curriculum/free-courses/<str:course_id>/learner-assignments/',
+        free_course_catalogue_extras.learner_assignments_view,
+        name='free-course-learner-assignments',
+    ),
+    path(
+        'curriculum/free-courses/<str:course_id>/learner-candidates/',
+        free_course_catalogue_extras.learner_candidates,
+        name='free-course-learner-candidates',
+    ),
+    path(
+        'curriculum/free-courses/<str:course_id>/learners/<str:enrolment_id>/progress/',
+        free_course_catalogue_extras.learner_progress,
+        name='free-course-learner-progress',
+    ),
+    path(
+        'curriculum/free-courses/<str:course_id>/restore/',
+        free_course_catalogue_extras.restore,
+        name='free-course-restore',
     ),
     path(
         'curriculum/free-courses/authoring/import-module/',

@@ -7,7 +7,7 @@ import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { AnimatedProgressCircle } from '@/components/ui/AnimatedProgressCircle';
 import { curriculumNavItems } from '@/mocks/navigation';
 import {
-  fetchCurriculumScopeLearnerKsbImpact, fetchCurriculumScopeLearnerRoster, fetchCurriculumJson,
+  fetchCurriculumScopeLearnerKsbImpact, fetchCurriculumScopeLearnerRoster, fetchCurriculumJson, fetchFreeCourseLearnerProgress,
   saveCurriculumActivityStatus,
   fetchCurriculumActivityStatusHistory, type CurriculumActivityStatusHistory,
   type CurriculumActivityCompletionTime,
@@ -212,7 +212,10 @@ export default function LearnerModuleProgressPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const openedFromModuleBuilder = (location.state as { from?: string } | null)?.from === 'module-builder';
-  const moduleId = params.get('moduleId') || params.get('module') || '';
+  // View progress on a free course opens this same page (as on main, where free
+  // courses were modules). Its data comes from the free-course tables, read only.
+  const freeCourseId = params.get('freeCourseId') || '';
+  const moduleId = freeCourseId || params.get('moduleId') || params.get('module') || '';
   const learnerId = params.get('learnerId') || params.get('learner') || '';
   const enrolmentId = params.get('enrolmentId') || '';
   const [data, setData] = useState<CurriculumScopeLearnerKsbImpactResponse | null>(null);
@@ -237,6 +240,15 @@ export default function LearnerModuleProgressPage() {
     setData(null); setRoster([]); setWeekOrder([]); setSelectedActivity(null); setCompletionActivity(null); setAttendanceActivity(null); setSaveError(''); setCollapsed(new Set());
     if (!moduleId || (!learnerId && !enrolmentId)) { setLoading(false); return; }
     const controller = new AbortController(); setLoading(true); setError(null);
+    if (freeCourseId) {
+      fetchFreeCourseLearnerProgress(freeCourseId, enrolmentId || learnerId, controller.signal).then(progress => {
+        if (controller.signal.aborted) return;
+        setData(progress); setRoster(progress.assignedLearners || []); setWeekOrder(progress.weekOrder || []);
+      }).catch(reason => {
+        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Unable to load learner progress.');
+      }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+      return () => controller.abort();
+    }
     Promise.all([
       fetchCurriculumScopeLearnerKsbImpact('module', moduleId, { learnerStatus: 'all', moduleProgress: true }, controller.signal),
       fetchCurriculumScopeLearnerRoster('module', moduleId, { learnerStatus: 'all' }, controller.signal),
@@ -254,7 +266,7 @@ export default function LearnerModuleProgressPage() {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Unable to load learner progress.');
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [learnerId, enrolmentId, moduleId, retry]);
+  }, [learnerId, enrolmentId, moduleId, freeCourseId, retry]);
   const learner = useMemo(() => resolveProgressLearner([...roster, ...(data?.assignedLearners || [])], learnerId, enrolmentId), [data, roster, learnerId, enrolmentId]);
   const profileId = learner ? String(learner.id) : '';
   const otjh = data?.otjhAchievement?.learners.find(row => String(row.learnerId) === profileId);
@@ -340,7 +352,7 @@ export default function LearnerModuleProgressPage() {
     pageTitle="Learner Module Progress" hideBreadcrumbs showBackButton={false}>
     <div className="lmp-page">
       <header className="lmp-page-heading"><div><h1>Learner Module Progress</h1><p>Review a learner’s progress for this module, including activity completion, OTH, KSBs and assessment status.</p></div>
-        <Link className="lmp-back-button" to={`/curriculum/module-builder?learners=${encodeURIComponent(moduleId)}${params.get('learnerStatus') ? `&learnerStatus=${encodeURIComponent(params.get('learnerStatus')!)}` : ''}`} onClick={event => {
+        <Link className="lmp-back-button" to={freeCourseId ? '/curriculum/module-builder?catalogue=free' : `/curriculum/module-builder?learners=${encodeURIComponent(moduleId)}${params.get('learnerStatus') ? `&learnerStatus=${encodeURIComponent(params.get('learnerStatus')!)}` : ''}`} onClick={event => {
           // Opened from the module's learner list: Back is one step in history,
           // so the catalogue returns with its filters, search and that list open.
           // Direct/new-tab visits reopen assignments & progress for this module.

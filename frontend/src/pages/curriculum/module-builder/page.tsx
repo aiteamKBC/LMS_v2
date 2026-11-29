@@ -4221,7 +4221,7 @@ function ModuleBuilderContent() {
                   <span className="rounded-full bg-background-100 px-2.5 py-1 text-[10px] font-bold text-foreground-500">{freeCoursesOnly ? (freeCourseCounts ? freeCourseCounts.shown : '—') : filtered.length} shown</span>
                   <span className={`text-[10px] font-semibold ${catalogueMode === 'active' ? 'text-emerald-700' : 'text-foreground-500'}`}>{freeCoursesOnly ? 'Free courses' : allModules ? 'All modules' : 'Active modules'}</span>
                 </div>
-                <p className="mt-1 text-[11px] text-foreground-500">Scoped modules can share titles while keeping their own programme, delivery and KSB mapping. Use Assignment state to find modules that still need a programme, cohort, group, tutor or dates.</p>
+                <p className="mt-1 text-[11px] text-foreground-500">Scoped modules can share titles while keeping their own programme, delivery and KSB mapping.{freeCoursesOnly ? '' : ' Use Assignment state to find modules that still need a programme, cohort, group, tutor or dates.'}</p>
               </div>
               <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 sm:flex-nowrap xl:shrink-0">
                 <div role="group" aria-label="Catalogue view" className="grid w-full min-w-0 grid-cols-3 gap-1 rounded-xl border border-background-200 bg-background-100 p-1 sm:flex sm:w-auto">
@@ -4282,7 +4282,7 @@ function ModuleBuilderContent() {
               </div>
             </div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 2xl:grid-cols-12">
-              <div className="relative min-w-0 sm:col-span-2 2xl:col-span-2">
+              <div className={`relative min-w-0 sm:col-span-2 ${freeCoursesOnly ? '2xl:col-span-4' : '2xl:col-span-2'}`}>
                 <AppIcon className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400 text-sm"></AppIcon>
                 <input type="text" aria-label="Search modules" value={search} onChange={event => { const value = event.target.value; changeFilter(() => setSearch(value)); }} placeholder="Search modules, tutors, cohorts..." className="h-11 w-full rounded-lg border border-foreground-200/70 bg-background-100 pl-9 pr-3 text-[13px] text-foreground-900 outline-none transition-smooth placeholder:text-foreground-400 focus:border-primary-300 focus:bg-background-50" />
               </div>
@@ -4362,7 +4362,7 @@ function ModuleBuilderContent() {
                 grey bars loses their scroll position and their place for no
                 reason. The subtitle already says a read is in flight. */}
             {freeCoursesOnly ? (
-              <div className="p-4">
+              <div>
                 <Suspense fallback={<ModuleListSkeleton />}>
                   <FreeCoursesWorkspace
                     embedded
