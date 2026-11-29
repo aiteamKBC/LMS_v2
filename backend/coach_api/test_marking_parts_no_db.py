@@ -4,6 +4,7 @@ The review page shows a report in two tabs (steps 2-4 and steps 5-8) and one
 feedback for the whole report, drafted by AI from both tabs.
 """
 import json
+from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
@@ -82,15 +83,46 @@ class MonthlySectionsTests(SimpleTestCase):
 
 
 class AiDraftTests(SimpleTestCase):
-    def test_the_one_feedback_draft_is_written_from_both_tabs(self):
-        item = {"learningReflection": "Estimating methods.", "applicationText": "x", "actualTimeHours": "2",
-                "monthlySections": parts.monthly_sections(monthly_row())}
-        submission = parts.ai_submission(item)
-        text = submission["learningReflection"]
-        self.assertIn("ASSIGNMENT, KSBs & EVIDENCE (Steps 2-4)", text)
-        self.assertIn("REFLECTION (Steps 5-8)", text)
-        self.assertIn("Step 2 — Assignment answer", text)
-        self.assertIn("Step 8 — Coaching & presentation", text)
-        self.assertLess(text.index("Step 4"), text.index("Step 5"))
-        self.assertEqual(submission["applicationText"], "")
-        self.assertEqual(submission["actualTimeHours"], "2")
+    def test_monthly_feedback_uses_both_tabs_and_uploaded_answer(self):
+        from coach_api.ai_marking import generate_monthly_feedback
+
+        item = {
+            "activityType": "assignment", "activityId": "assignment-1",
+            "learnerKind": "apprenticeship", "learnerId": "learner-1",
+            "actualTimeHours": "2", "monthlySections": parts.monthly_sections(
+                monthly_row(answerFile={"id": "answer-1", "name": "Work.pdf"})
+            ),
+        }
+        activities = [{"date": "2026-11-04", "title": "Planning", "result": "Budgeted",
+                       "time": "2 h", "source": "LMS", "ksbs": ["K7"],
+                       "reflection": "Compared estimates."}]
+        with (
+            patch("coach_api.ai_marking.collect_evidence_files", return_value=[
+                {"filename": "Work.pdf", "text": "The uploaded budget answer."}
+            ]),
+            patch("coach_api.ai_marking.load_component_ksbs", return_value=("K7", 1)),
+            patch("coach_api.ai_marking.load_epa_plan", return_value=("EPA plan", "epa.pdf")),
+            patch("coach_api.ai_marking._complete", side_effect=[
+                "Assignment draft.", "Reflection draft."
+            ]) as complete,
+        ):
+            feedback, meta = generate_monthly_feedback(item, prompt="Marking criteria.", activities=activities)
+
+        self.assertEqual(complete.call_count, 2)
+        assignment_system, assignment_user, _ = complete.call_args_list[0].args
+        reflection_system, reflection_user, _ = complete.call_args_list[1].args
+        self.assertIn("steps 2 to 4", assignment_system)
+        self.assertIn("Step 2 — Assignment answer", assignment_user)
+        self.assertIn("Step 4 — KSBs & hours claimed", assignment_user)
+        self.assertIn("Uploaded assignment answer:\nWork.pdf", assignment_user)
+        self.assertIn("The uploaded budget answer.", assignment_user)
+        self.assertNotIn("Step 5 — Full-month reflection", assignment_user)
+        self.assertIn("steps 5 to 8", reflection_system)
+        self.assertIn("Step 5 — Full-month reflection", reflection_user)
+        self.assertIn("Step 8 — Coaching & presentation", reflection_user)
+        self.assertIn("Compared estimates.", reflection_user)
+        self.assertIn("Assignment draft.", reflection_user)
+        self.assertLess(feedback.index("Assignment feedback"), feedback.index("Reflection and monthly activities feedback"))
+        self.assertIn("Assignment draft.", feedback)
+        self.assertIn("Reflection draft.", feedback)
+        self.assertEqual(meta["evidenceFiles"], [{"filename": "Work.pdf", "readable": True}])
