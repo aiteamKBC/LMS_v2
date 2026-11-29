@@ -30,6 +30,8 @@ import ProgressReviewCompletionModal from '../shared/ProgressReviewCompletionMod
 import { reviewInstancePath, reviewInstanceRouteState } from '../shared/reviewInstanceNavigation';
 import { ReviewAge } from '../shared/ReviewAge';
 import { ReviewCompletedDate, ReviewScheduledDate } from '../shared/ReviewDates';
+import { plannedMonthLabel } from '../shared/plannedMonth';
+import { LearnerReviewTimelineDialog } from '../shared/LearnerReviewTimelineDialog';
 import { ReviewIdentityNotice } from '../shared/ReviewIdentityNotice';
 import ImportedReviewBookingDialog from '../shared/ImportedReviewBookingDialog';
 import type { CoachReviewGenerationIssue } from '../shared/calendarEvents';
@@ -224,6 +226,7 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [completionEvent, setCompletionEvent] = useState<CoachCalendarEvent | null>(null);
   const [pptxModalReview, setPptxModalReview] = useState<CoachCalendarEvent | null>(null);
+  const [timelineEvent, setTimelineEvent] = useState<CoachCalendarEvent | null>(null);
   const [generatedReviewKeys, setGeneratedReviewKeys] = useState<Set<string>>(new Set());
 
   useEffect(() => {
@@ -481,6 +484,9 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
     try {
       const data = await scheduleCoachCalendarEvent(event, scheduleForm);
       updateEvent(data.event);
+      const nextEvents = sortEvents(events.map(row => eventIdentity(row) === eventIdentity(data.event)
+        ? normalizeResolvedReview(data.event) : row));
+      writeCoachSessionCache(cacheKey, { events: nextEvents, ownerName, issues });
       setScheduleModalEvent(null);
       if (data.warning) setActionNotice(data.warning);
     } catch (err) {
@@ -601,7 +607,7 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
             <SearchInput className={styles.search} value={searchTerm} suggestions={learnerSuggestions} onChange={handleSearchChange} placeholder="Search learners..." ariaLabel={`Search ${reviewLabel} by learner`} />
             <button type="button" onClick={openSchedulePicker} disabled={schedulableReviews.length === 0} className={cn(styles.control, styles.primary)}><AppIcon className="ri-add-line text-xl" />Schedule review</button>
           </div>
-          <PageTabs className={styles.tabs} items={tabItems} value={tab} onChange={(next) => changeTab(next as ReviewTab)} label={`Filter ${reviewLabel} by status`} />
+          <PageTabs className={cn(styles.tabs, !otherReviews && styles.reviewTabs)} items={tabItems} value={tab} onChange={(next) => changeTab(next as ReviewTab)} label={`Filter ${reviewLabel} by status`} />
           <div className={styles.listMeta}><div><h3>{filteredData.length} {otherReviews ? 'review' : 'progress review'}{filteredData.length === 1 ? '' : 's'}</h3><p>{tab === 'all' ? monthTabDescription : otherReviews ? OTHER_REVIEW_DESCRIPTIONS[tab] : FILTER_COPY[tab].description}</p></div>{normalizedSearchTerm ? <span className="text-[12px] font-semibold text-primary-700">Showing {filteredData.length} of {data.length}</span> : null}</div>
         </section>
         <div>
@@ -610,10 +616,10 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
           {!loading && !error && data.length > 0 && filteredData.length === 0 ? <EmptyState variant="no-matches" icon="ri-user-search-line" title="No learner matches this search." /> : null}
           {!loading && filteredData.length > 0 ? (
             <div className={styles.tableScroll} role="region" aria-label={`${otherReviews ? 'Reviews' : 'Progress reviews'} table; scroll horizontally on smaller screens`} tabIndex={0}>
-              <table className={`${styles.table} ${styles.prTable}`}>
+              <table className={`${styles.table} ${styles.prTable} ${otherReviews ? '' : styles.prTableWithPlanned}`}>
                 <caption className="sr-only">{otherReviews ? 'Reviews' : 'Progress reviews'} for {selectedMonthLabel}</caption>
-                <colgroup><col /><col /><col /><col /><col /><col /><col /></colgroup>
-                <thead><tr><th scope="col">Learner</th><th scope="col">Programme</th><th scope="col" title={otherReviews ? undefined : "Latest recorded completion across this learner's progress reviews, not just this row."} tabIndex={otherReviews ? undefined : 0}>{otherReviews ? 'Review type' : 'Last PR'}</th><th scope="col">Scheduled for (UK time)</th><th scope="col" title="When this review form was completed, not when the meeting took place." tabIndex={0}>Completed on</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+                <colgroup><col /><col /><col />{!otherReviews && <col />}<col /><col /><col /><col /></colgroup>
+                <thead><tr><th scope="col">Learner</th><th scope="col">Programme</th><th scope="col" title={otherReviews ? undefined : "Latest recorded completion across this learner's progress reviews, not just this row."} tabIndex={otherReviews ? undefined : 0}>{otherReviews ? 'Review type' : 'Last PR'}</th>{!otherReviews && <th scope="col">Planned month</th>}<th scope="col">Scheduled for (UK time)</th><th scope="col" title="When this review form was completed, not when the meeting took place." tabIndex={0}>Completed on</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
                 <tbody>{paginatedReviews.map(review => {
                   const reviewKey = eventIdentity(review);
                   const isBusy = busyEventId === reviewKey;
@@ -624,11 +630,15 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
                     <td><div className={styles.identity}><LearnerAvatar name={review.learner} tone={isAtRiskProgressReview(review) ? 'critical' : statusTone(review.status)} size="lg" /><div><strong className={styles.learnerName}>{review.learner || 'Unknown learner'}</strong><span className={styles.learnerEmail}>{review.email || (otherReviews ? 'Review' : 'Progress review')}</span></div></div></td>
                     <td>{review.programme || '--'}</td>
                     <td>{otherReviews ? (review.importedReviewType || review.reviewTypeName || review.title || 'Review') : <ReviewAge value={review.learnerId ? lastPrByLearner.get(review.learnerId) : undefined} label="PR" />}</td>
+                    {!otherReviews && <td>{plannedMonthLabel(review)}</td>}
                     <td><ReviewScheduledDate event={review} /></td>
                     <td><ReviewCompletedDate event={review} /></td>
                     <td><span className={styles.status} data-status={review.status}><AppIcon className={statusIcon} />{statusLabel(review.status)}</span><ReviewAttendanceBadge event={review} />{isAtRiskProgressReview(review) || isDueSoonEvent(review) ? <div className={styles.alerts}>{isAtRiskProgressReview(review) ? <StatusBadge tone="critical" label="Overdue" dot={false} size="sm" /> : null}{isDueSoonEvent(review) ? <StatusBadge tone="upcoming" label="Due Soon" dot={false} size="sm" /> : null}</div> : null}</td>
                     <td onClick={(clickEvent) => clickEvent.stopPropagation()}><div className={styles.actions}>
                       {actions.viewForm ? <button type="button" onClick={() => { void openCompletionForm(review); }} disabled={isBusy} className={cn(styles.control, styles.primary, styles.formButton)}>View form</button> : null}
+                      {review.learnerId ? <button type="button" onClick={() => setTimelineEvent(review)}
+                        aria-label={`View review timeline for ${review.learner || 'learner'}`}
+                        title="Review timeline" className={cn(styles.control, styles.reviewTimelineButton)}><AppIcon className="ri-history-line text-xl" /></button> : null}
                       <MeetingActionsMenu learner={review.learner || 'Unknown learner'} event={review} actions={[
                         { label: 'View details', icon: 'ri-eye-line', onSelect: () => openDetails(review) },
                         ...(!otherReviews && actions.presentation && reviewHasLearnerReference(review) ? [{ label: hasSlides ? 'View slides' : 'Create slides', icon: hasSlides ? 'ri-slideshow-2-line' : 'ri-file-ppt-line', onSelect: () => handleCreateSlides(review) }] : []),
@@ -703,6 +713,19 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
           onGenerated={() => { if (pptxModalReview) markReviewSlidesGenerated(pptxModalReview); }}
         />
       </PageContainer>
+      {timelineEvent?.learnerId ? <LearnerReviewTimelineDialog key={`${timelineEvent.learnerId}:${eventIdentity(timelineEvent)}`}
+        learnerId={String(timelineEvent.learnerId)} learnerName={timelineEvent.learner || 'Learner'}
+        initialCategory={otherReviews ? 'review' : 'progress-review'} initialEventId={eventIdentity(timelineEvent)}
+        viewingAsCoach={coach.isViewingAsCoach} onEventUpdated={(updated, notice) => {
+          if (reviewCategory(updated) === category) {
+            const present = events.some(event => eventIdentity(event) === eventIdentity(updated));
+            const nextEvents = sortEvents(present ? events.map(event => eventIdentity(event) === eventIdentity(updated) ? updated : event)
+              : [...events, updated]);
+            setEvents(nextEvents);
+            writeCoachSessionCache(cacheKey, { events: nextEvents, ownerName, issues });
+          }
+          if (notice) setActionNotice(notice);
+        }} onClose={() => setTimelineEvent(null)} /> : null}
     </WorkspaceShell>
   );
 }

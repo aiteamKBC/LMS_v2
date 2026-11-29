@@ -27,9 +27,9 @@ function dateLabel(value: string | null) {
   return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(date);
 }
 
-export default function ProgrammeReviewTimeline({ label, items, activeId, targetId, targetLabel = 'Booking next', onSelect, showStatus = false, scrollToActive = false, compact = false }: {
+export default function ProgrammeReviewTimeline({ label, items, activeId, targetId, targetLabel = 'Booking next', onSelect, showStatus = false, scrollToActive = false, compact = false, eyebrow = 'YOUR PROGRAMME JOURNEY' }: {
   label: string; items: TimelineReview[]; activeId: string | null; onSelect?: (id: string) => void;
-  targetId?: string | null; targetLabel?: string; showStatus?: boolean; scrollToActive?: boolean; compact?: boolean;
+  targetId?: string | null; targetLabel?: string; showStatus?: boolean; scrollToActive?: boolean; compact?: boolean; eyebrow?: string;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollPosition, setScrollPosition] = useState({ position: 0, max: 0 });
@@ -83,7 +83,7 @@ export default function ProgrammeReviewTimeline({ label, items, activeId, target
   if (!items.length) return null;
   return <section className={`${styles.timeline}${compact ? ` ${styles.compact}` : ''}`} aria-label={`${label} programme timeline`}>
     <div className={styles.heading}>
-      <div><p className={styles.eyebrow}>YOUR PROGRAMME JOURNEY</p><h2>{label} timeline</h2></div>
+      <div><p className={styles.eyebrow}>{eyebrow}</p><h2>{label} timeline</h2></div>
       <div className={styles.headingActions}>
         <span className={styles.count}>{items.length} {items.length === 1 ? 'meeting' : 'meetings'}</span>
         {scrollPosition.max > 1 && <div className={styles.scrollControls} role="group" aria-label="Timeline scroll controls">
