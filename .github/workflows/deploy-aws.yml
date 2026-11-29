@@ -283,7 +283,7 @@ jobs:
       - name: Unit tests
         run: |
           set -o pipefail
-          npx vitest run --reporter=dot 2>&1 | tee vitest.txt
+          npm test -- --reporter=dot --maxWorkers=2 2>&1 | tee vitest.txt
       - name: Test summary
         if: always()
         run: |

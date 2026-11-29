@@ -72,6 +72,31 @@ class EmployerPortalOverviewTests(SimpleTestCase):
         self.assertEqual(body["coach"], {"name": "Coach", "bookingUrl": None})
         self.assertEqual(response["Cache-Control"], "private, no-store")
 
+    def test_unverified_attendance_is_explicit_and_keeps_employer_ownership(self):
+        from learner_api.live_attendance_reporting import AttendanceHistoryUnavailable
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind), mock.patch.object(employer_portal, 'SOURCE_MODELS', {kind: _model(self.learner)}), \
+                    mock.patch('learner_api.employer_attendance.read_attendance',
+                               side_effect=AttendanceHistoryUnavailable('History requires review')) as read:
+                response = employer_portal.employer_portal_learner_overview(
+                    self.factory.get('/overview/attendance/'), employer_id=9,
+                    kind=kind, learner_id=101, part='attendance')
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(json.loads(response.content), {
+                    'attendance': None, 'attendanceUnavailable': 'delivery-history'})
+                self.assertEqual(response['Cache-Control'], 'private, no-store')
+                read.assert_called_once_with(self.learner, kind)
+                read.reset_mock()
+                self.learner.employer_id = 10
+                try:
+                    denied = employer_portal.employer_portal_learner_overview(
+                        self.factory.get('/overview/attendance/'), employer_id=9,
+                        kind=kind, learner_id=101, part='attendance')
+                    self.assertEqual(denied.status_code, 403)
+                    read.assert_not_called()
+                finally:
+                    self.learner.employer_id = 9
+
     def test_week_and_contract_use_the_learner_readers(self):
         with mock.patch("learner_api.overview_week.read_week", return_value={"weekStart": "2026-09-21"}) as week:
             self.assertEqual(json.loads(self.get("week").content), {"weekStart": "2026-09-21"})

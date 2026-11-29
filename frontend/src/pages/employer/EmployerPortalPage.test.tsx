@@ -8,6 +8,7 @@ import type { EmployerPortal, EmployerDashboardMetrics } from '@/api/employerPor
 import type { LearnerCalendarEvent } from '@/api/learnerCalendar';
 import EmployerPortalPage from './EmployerPortalPage';
 import { londonToday } from './employerDashboardData';
+import { dashboardOverviewFixture } from '@/test/dashboardOverviewFixture';
 
 const api = vi.hoisted(() => ({
   portal: vi.fn(), metrics: vi.fn(), reviews: vi.fn(), reviewSummary: vi.fn(), attendance: vi.fn(),
@@ -99,6 +100,31 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe('employer home dashboard', () => {
+  it('keeps the module journey visible when delivery history needs review', async () => {
+    portal.learners = portal.learners.slice(0, 1);
+    const learning = dashboardOverviewFixture();
+    learning.attendance = null;
+    learning.attendanceUnavailable = 'delivery-history';
+    learning.modules.forEach(module => { module.attendance = null; });
+    api.learning.mockResolvedValue(learning);
+    api.attendance.mockResolvedValue({ attendance: null, attendanceUnavailable: 'delivery-history' });
+
+    showPage();
+    expect(await screen.findByText('Attendance summaries are awaiting review. Learning progress is still available.')).toBeVisible();
+    expect(await screen.findByRole('article', { name: 'Module journey segment' })).toBeVisible();
+    expect(screen.getByText('A 1-module learning journey.')).toBeVisible();
+    expect(screen.queryByText(/learner record.*unavailable/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Some attendance records could not be loaded/)).not.toBeInTheDocument();
+  });
+
+  it('distinguishes unverified attendance from an empty register in the learner table', async () => {
+    api.attendance.mockResolvedValue({ attendance: null, attendanceUnavailable: 'delivery-history' });
+    showPage('/employers/8/learners');
+    await waitFor(() => expect(table().getAllByText('Attendance awaiting review')).toHaveLength(2));
+    expect(table().queryByText('No attendance records yet')).not.toBeInTheDocument();
+    expect(screen.queryByRole('progressbar', { name: 'Alex Learner attendance' })).not.toBeInTheDocument();
+  });
+
   it('keeps the Reviews performance card pending until authoritative review details arrive', async () => {
     const finish: ((value: { events: LearnerCalendarEvent[]; definitions: object }) => void)[] = [];
     api.reviews.mockImplementation(() => new Promise(resolve => { finish.push(resolve); }));
@@ -518,7 +544,7 @@ describe('employer home dashboard', () => {
     api.reviews.mockImplementation(() => new Promise(() => undefined));
     showPage('/employers/8/reviews');
     const loading = within(await screen.findByRole('article', { name: 'Alex Learner reviews' }));
-    expect(loading.getByRole('status')).toHaveAccessibleName(expect.stringContaining('Loading progress reviews'));
+    expect(loading.getByRole('status', { name: /^Loading progress reviews/ })).toHaveAccessibleName(expect.stringContaining('Loading progress reviews'));
     expect(loading.queryByText('No progress reviews planned yet.')).not.toBeInTheDocument();
   });
 

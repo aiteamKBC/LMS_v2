@@ -1194,8 +1194,12 @@ def _overview_part(part, learner, kind=None):
         return read_schedule(learner, 'contract' if part == 'contract' else 'overview')
     if part == "attendance":
         from .employer_attendance import read_attendance
+        from .live_attendance_reporting import AttendanceHistoryUnavailable
 
-        return {"attendance": read_attendance(learner, kind)}
+        try:
+            return {"attendance": read_attendance(learner, kind)}
+        except AttendanceHistoryUnavailable:
+            return {"attendance": None, "attendanceUnavailable": "delivery-history"}
 
     from old_otjh import service as old_service
     from . import monthly_log_sources, monthly_logs

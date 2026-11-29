@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase, RequestFactory
+from django.db import DatabaseError
 
 from . import (canonical_learning as canonical, dashboard_tabs, dashboard_overview,
                dashboard_training, employer_learning, employer_portal, learning_plan,
@@ -104,6 +105,32 @@ class EmployerLearningParityTests(SimpleTestCase):
         self.assertEqual(actual, baseline)
         self.assertFalse(enabled())
         return actual
+
+    def test_delivery_history_gap_keeps_learning_facts_and_marks_attendance_unknown(self):
+        from .live_attendance_reporting import AttendanceHistoryUnavailable
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind), self.fixture() as (source, owner, profile):
+                request = RequestFactory().get('/employer/')
+                healthy = employer_learning.read_dashboard(source, kind, 'overview', request)
+                with patch.object(dashboard_overview, 'saved_attendance_rows',
+                                  side_effect=AttendanceHistoryUnavailable('Verified history required')):
+                    partial = employer_learning.read_dashboard(source, kind, 'overview', request)
+                    self.assertEqual(partial['attendanceUnavailable'], 'delivery-history')
+                    self.assertIsNone(partial['attendance'])
+                    self.assertEqual(len(partial['modules']), 2)
+                    self.assertTrue(all(module['attendance'] is None for module in partial['modules']))
+                    for field in ('metrics', 'hours', 'programme', 'reviews'):
+                        self.assertEqual(partial[field], healthy[field])
+                    self.assertEqual(partial['modules'], healthy['modules'])
+                    # The learner's existing strict contract remains unchanged.
+                    with self.assertRaises(AttendanceHistoryUnavailable):
+                        dashboard_tabs.read_tab(source, kind, 'overview', request)
+
+    def test_unrelated_database_errors_still_fail_the_employer_projection(self):
+        with self.fixture() as (source, *_), patch.object(dashboard_overview, 'saved_attendance_rows',
+                                                        side_effect=DatabaseError('Storage offline')):
+            with self.assertRaises(DatabaseError):
+                employer_learning.read_dashboard(source, 'commercial', 'overview', RequestFactory().get('/'))
 
     def test_null_explicit_additive_and_explicitly_empty_assignments_match_both_learner_tabs(self):
         for plan, ids in ((None, ['M1', 'M2']), ([], []),
