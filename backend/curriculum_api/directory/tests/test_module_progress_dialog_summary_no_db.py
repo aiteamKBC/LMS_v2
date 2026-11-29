@@ -18,6 +18,7 @@ class ModuleProgressDialogSummaryTests(SimpleTestCase):
             'moduleProgressBasis': 'current_activities',
             'activityLogProgress': {'learners': [], 'completedActivities': 0, 'totalActivities': 0, 'earlierRecords': 0},
             'activityLogOtjh': {'learners': [], 'achievedTotal': 0, 'plannedTotal': 0, 'source': 'Activity Log'},
+            'moduleProgressOtjh': {'learners': [], 'achievedTotal': 7.5, 'plannedTotal': 0, 'source': 'Live attendance'},
             'learnerActivityPlan': [{'learnerId': 1, 'componentId': 'C-1'}],
             'learnerActivities': [{'learnerId': 1, 'progressId': 99}],
             'consumptionSources': {'progress': [{'progressId': 99}]},
@@ -28,6 +29,7 @@ class ModuleProgressDialogSummaryTests(SimpleTestCase):
 
         self.assertEqual(summary['view'], 'module_progress_dialog')
         self.assertEqual(summary['activityLogProgress'], payload['activityLogProgress'])
+        self.assertEqual(summary['moduleProgressOtjh'], payload['moduleProgressOtjh'])
         self.assertNotIn('learnerActivityPlan', summary)
         self.assertNotIn('learnerActivities', summary)
         self.assertNotIn('consumptionSources', summary)
