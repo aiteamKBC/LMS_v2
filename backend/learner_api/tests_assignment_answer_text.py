@@ -256,5 +256,16 @@ class AnswerOcrSettingsTests(SimpleTestCase):
         params = engine.call_args.kwargs['params']
         self.assertFalse(params['Global.use_cls'])
         self.assertEqual((params['Det.model_type'], params['Rec.model_type']), (ModelType.TINY, ModelType.TINY))
+        from verify_local_ocr import verify
+        with patch('rapidocr.RapidOCR') as build_engine:
+            build_engine.return_value.return_value.txts = ['Example Tutor']
+            verify(offline=True)
+        build_params = build_engine.call_args.kwargs['params']
+        self.assertFalse(build_params['Global.use_cls'])
+        self.assertEqual((build_params['Det.model_type'], build_params['Rec.model_type']),
+                         (params['Det.model_type'], params['Rec.model_type']))
+        # RapidOCR 3.10 is lazy: only actual inference populates the model cache.
+        build_engine.return_value.assert_called_once()
         dockerfile = (Path(__file__).resolve().parents[1] / 'Dockerfile').read_text(encoding='utf-8')
-        self.assertIn("'Det.model_type': ModelType.TINY, 'Rec.model_type': ModelType.TINY", dockerfile)
+        self.assertLess(dockerfile.index('RUN python /tmp/verify_local_ocr.py\n'), dockerfile.index('USER appuser'))
+        self.assertGreater(dockerfile.index('RUN python /tmp/verify_local_ocr.py --offline'), dockerfile.index('USER appuser'))

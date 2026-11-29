@@ -35,7 +35,8 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # unprivileged app user below cannot write to. Fetch the models used for
 # scanned assignment answers now (same settings as
 # learner_api.assignment_answer_text.ocr_engine_for_answers).
-RUN python -c "from rapidocr import ModelType, RapidOCR; RapidOCR(params={'Global.use_cls': False, 'Det.model_type': ModelType.TINY, 'Rec.model_type': ModelType.TINY})"
+COPY verify_local_ocr.py /tmp/verify_local_ocr.py
+RUN python /tmp/verify_local_ocr.py
 
 # Uvicorn for the container only (the VPS keeps Daphne from requirements.txt).
 # Unlike Daphne it runs several worker processes on one port; [standard] adds
@@ -61,6 +62,10 @@ RUN useradd --create-home --uid 10001 appuser \
     && mkdir -p /app/media /app/private_media \
     && chown -R appuser:appuser /app/media /app/private_media
 USER appuser
+
+# This must succeed with the real runtime permissions and no model downloads.
+# RapidOCR loads lazily: constructing the engine during build is insufficient.
+RUN python /tmp/verify_local_ocr.py --offline
 
 # Each API runs as its own ECS service on its own port, as on the VPS
 # (8001 curriculum_api ... 8009 login_api; see infrastructure/variables.tf).
