@@ -93,7 +93,9 @@ class CameraTracker:
         if self.ocr is None:
             from rapidocr import ModelType, RapidOCR
             self.ocr = RapidOCR(params={'Global.use_cls': False, 'Global.log_level': 'warning',
-                                       'Det.model_type': ModelType.TINY, 'Rec.model_type': ModelType.TINY})
+                'Det.model_type': ModelType.TINY, 'Rec.model_type': ModelType.TINY,
+                'EngineConfig.onnxruntime.intra_op_num_threads': 2,
+                'EngineConfig.onnxruntime.inter_op_num_threads': 1})
         canvas = np.full((len(LABELS) * 90, 660), 255, dtype=np.uint8)
         for i, rect in enumerate(self.layout['labels']):
             patch = cv.cvtColor(crop(frame, rect), cv.COLOR_BGR2GRAY)
