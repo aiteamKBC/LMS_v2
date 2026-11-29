@@ -40,7 +40,7 @@ def crop(frame, rect):
 
 
 def shared_layout(frame, layout):
-    import numpy as np
+    import cv2
     x, y, w, h = layout['screen']
     if frame.shape[0] < y + h or frame.shape[1] < x + w + 2:
         return False
@@ -50,10 +50,16 @@ def shared_layout(frame, layout):
     # black gap below the large camera is a stronger boundary check.
     gap = frame[round(frame.shape[0]*0.30):round(frame.shape[0]*0.36), x+w:]
     panel = crop(frame, layout['screen'])
-    return (float(np.mean(np.max(top, axis=2) < 40)) >= 0.97
-            and float(np.mean(np.max(bottom, axis=2) < 40)) >= 0.95
-            and float(np.mean(np.max(gap, axis=2) < 45)) >= 0.95
-            and float(np.mean(np.max(panel, axis=2) > 35)) >= 0.50)
+    def dark_fraction(region, upper):
+        if not region.size:
+            return 0.0
+        mask = cv2.inRange(region, (0, 0, 0), (upper, upper, upper))
+        return cv2.countNonZero(mask) / (region.shape[0] * region.shape[1])
+
+    # The exact full-pixel thresholds run in OpenCV's native implementation;
+    # allocating NumPy max/reduction arrays per 1080p frame dominated CPU cost.
+    return (dark_fraction(top, 39) >= 0.97 and dark_fraction(bottom, 39) >= 0.95
+            and dark_fraction(gap, 44) >= 0.95 and dark_fraction(panel, 35) <= 0.50)
 
 
 class CameraTracker:
