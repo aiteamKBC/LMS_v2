@@ -44,6 +44,8 @@ import {
   statusLabel,
 } from '@/pages/coach/shared/calendarEvents';
 import { clearDashboardLearnerPageCache, fetchCoachDashboard, fetchDashboardSection } from '../api/dashboardApi';
+import { fetchPendingMarking } from '../api/pendingMarking';
+import type { MarkingSubmission } from '@/features/coach/marking/types/marking.types';
 import { selectAtRiskPopupLearners, type DashboardPopupLearner } from '../api/dashboardSummary';
 import { getCurrentWorkWeekRange, getNextWorkWeekRange, isEventThisWeek, useDashboardBusinessDate } from '../api/dashboardWeek';
 
@@ -320,6 +322,24 @@ function groupPendingMarkingByLearner(items: EvidenceQueueLearner[]): EvidenceQu
     existing.latestPendingDate = dates[dates.length - 1] || null;
   }
   return Array.from(grouped.values());
+}
+
+function pendingQueueLearners(items: MarkingSubmission[], learners: CoachLearner[]): EvidenceQueueLearner[] {
+  const byEnrolment = new Map(learners.filter(learner => learner.enrolmentId)
+    .map(learner => [String(learner.enrolmentId), learner]));
+  return groupPendingMarkingByLearner(items.map((item, index) => {
+    const profile = byEnrolment.get(String(item.learnerId ?? ''));
+    return normalizeEvidenceQueueLearner({
+      learnerId: profile?.id ?? item.learnerId ?? item.id,
+      learner: item.learner,
+      initials: item.initials,
+      programme: item.programme,
+      group: profile?.group ?? item.group,
+      pendingEvidence: 1,
+      submittedAt: item.submittedAt,
+      isOverdue: item.isOverdue,
+    }, index);
+  }));
 }
 
 function learnerIdentityIndex(learners: CoachLearner[]) {
@@ -788,6 +808,8 @@ export default function CoachDashboard() {
   const [evidenceQueue, setEvidenceQueue] = useState<EvidenceQueueLearner[]>(() => initialDashboard?.evidenceQueue || []);
   const [reviewGenerationAvailable, setReviewGenerationAvailable] = useState(() => initialDashboard?.reviewGenerationAvailable ?? true);
   const [loading, setLoading] = useState(() => !initialDashboard);
+  const [markingLoading, setMarkingLoading] = useState(true);
+  const [markingError, setMarkingError] = useState<string | null>(null);
   const [loadWarning, setLoadWarning] = useState<string | null>(null);
   const [loadedCoachEmail, setLoadedCoachEmail] = useState<string | null>(() => initialDashboard ? authenticatedCoachEmail : null);
   const [calendarLoading, setCalendarLoading] = useState(() => !initialDashboard);
@@ -861,6 +883,8 @@ export default function CoachDashboard() {
     const controller = new AbortController();
     const cached = dashboardSessionCache.get(cacheKey);
     setLoadWarning(null);
+    setMarkingLoading(true);
+    setMarkingError(null);
     setLoading(!cached);
     setLoadedCoachEmail(cached ? authenticatedCoachEmail : null);
     setOwnerName(cached?.ownerName || authenticatedCoachName);
@@ -882,6 +906,7 @@ export default function CoachDashboard() {
     if (!authenticatedCoachEmail) {
       setLoadWarning(coach.canChooseCoach ? null : 'Coach access is required to load this dashboard.');
       setLoading(false);
+      setMarkingLoading(false);
       setLoadedCoachEmail(authenticatedCoachEmail);
       return () => controller.abort();
     }
@@ -890,15 +915,26 @@ export default function CoachDashboard() {
       try {
         const dashboard = await fetchCoachDashboard<CoachDashboardApiResponse>(controller.signal);
         if (controller.signal.aborted) return;
+        let marking: Awaited<ReturnType<typeof fetchPendingMarking>> | null = null;
+        try {
+          marking = await fetchPendingMarking(controller.signal);
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          setMarkingError(error instanceof Error ? error.message : 'Unable to load pending marking.');
+        }
+        if (controller.signal.aborted) return;
+        const dashboardLearners = (dashboard.learners || []).map(normalizeLearner);
+        const queueItems = marking ? pendingQueueLearners(marking.items, dashboardLearners) : [];
         const seenSubmissionIds = new Set<string>();
-        const queueItems = groupPendingMarkingByLearner((dashboard.marking?.items || [])
+        const caseloadEvidence = groupPendingMarkingByLearner((dashboard.marking?.items || [])
           .filter(item => {
             const id = String(item.id || '');
             if (!id || seenSubmissionIds.has(id)) return false;
             seenSubmissionIds.add(id);
             return true;
           }).map(normalizeEvidenceQueueLearner));
-        const nextLearners = mergeEvidenceQueueIntoLearners((dashboard.learners || []).map(normalizeLearner), queueItems);
+        const nextLearners = mergeEvidenceQueueIntoLearners(dashboardLearners, caseloadEvidence);
+        const nextTotals = dashboard.totals ? { ...dashboard.totals, pendingMarking: marking?.count ?? null } : undefined;
         const nextOwnerName = optionalDisplayValue(dashboard.owner?.name) || authenticatedCoachName;
         const previous = dashboardSessionCache.get(cacheKey);
         const available = dashboard.weeklyCounts?.reviewsAvailable ?? reviewScheduleAvailable(
@@ -907,14 +943,14 @@ export default function CoachDashboard() {
         dashboardSessionCache.set(cacheKey, {
           ownerName: nextOwnerName, learners: nextLearners,
           popupLearners: dashboard.popupLearners,
-          totals: dashboard.totals, popupWeekEvents: dashboard.popupWeekEvents,
+          totals: nextTotals, popupWeekEvents: dashboard.popupWeekEvents,
           calendarEvents: previous?.calendarEvents || [], calendarPreviewEvents: previous?.calendarPreviewEvents || [],
           liveSessionEvents: previous?.liveSessionEvents || [], evidenceQueue: queueItems,
           reviewGenerationAvailable: available, calendarError: previous?.calendarError || null,
         });
         setOwnerName(nextOwnerName);
         setLearners(nextLearners);
-        setTotals(dashboard.totals);
+        setTotals(nextTotals);
         setPopupWeekEvents(dashboard.popupWeekEvents);
         setPopupLearners(dashboard.popupLearners || []);
         setEvidenceQueue(queueItems);
@@ -925,6 +961,7 @@ export default function CoachDashboard() {
       } finally {
         if (!controller.signal.aborted) {
           setLoading(false);
+          setMarkingLoading(false);
           setLoadedCoachEmail(authenticatedCoachEmail);
         }
       }
@@ -1143,7 +1180,7 @@ export default function CoachDashboard() {
         <section className={styles.metrics} aria-label="Coach dashboard metrics">
           <DashboardMetric kind="caseload" label="Total learners" value={loading || loadWarning ? undefined : totalCaseload} icon="ri-group-line" onClick={() => setSelectedKpi('caseload')} />
           <DashboardMetric kind="risk" label="OTJH at risk" value={loading || loadWarning ? undefined : atRiskCount} note={loading || loadWarning || totals?.needAttention === undefined ? undefined : `${totals.needAttention} need attention`} icon="ri-alarm-warning-line" tone="critical" onClick={() => setSelectedKpi('at-risk')} />
-          <DashboardMetric kind="marking" label="Pending marking" value={loading || loadWarning ? undefined : totals?.pendingMarking ?? undefined} note="Pending submissions" icon="ri-file-list-3-line" onClick={() => setSelectedKpi('pending-marking')} />
+          <DashboardMetric kind="marking" label="Pending marking" value={loading || loadWarning || markingLoading ? undefined : totals?.pendingMarking ?? undefined} note="Pending submissions" icon="ri-file-list-3-line" onClick={() => setSelectedKpi('pending-marking')} />
           <DashboardMetric kind="pr" label="PR this week" value={loading || loadWarning ? undefined : reviewGenerationAvailable ? progressReviewsThisWeek : EMPTY_VALUE} note={reviewGenerationAvailable ? `Progress reviews · ${formatWeekRangeLabel()}` : 'Review schedule data unavailable'} icon="ri-focus-3-line" tone="caution" onClick={() => setSelectedKpi('pr-week')} />
           <DashboardMetric kind="mcm" label="MCM this week" value={loading || loadWarning ? undefined : reviewGenerationAvailable ? monthlyCoachingThisWeek : EMPTY_VALUE} note={reviewGenerationAvailable ? `Monthly coaching · ${formatWeekRangeLabel()}` : 'Review schedule data unavailable'} icon="ri-history-line" tone="caution" onClick={() => setSelectedKpi('mcm-week')} />
           <DashboardMetric kind="catchup" label="Catch-ups this week" value={loading || loadWarning ? undefined : catchUpsThisWeek} note={`Catch-up sessions · ${formatWeekRangeLabel()}`} icon="ri-calendar-event-line" tone="caution" onClick={() => setSelectedKpi('catch-ups-week')} />
@@ -1243,9 +1280,12 @@ export default function CoachDashboard() {
       {selectedKpi && (
         <KpiDetailModal
           type={selectedKpi}
-          loading={meetingKpiSelected && popupWeekEvents === undefined && meetingsLoadedKey !== cacheKey && !calendarError}
-          error={meetingKpiSelected && popupWeekEvents === undefined ? calendarError : null}
-          onRetry={() => { setMeetingsLoadedKey(null); setSectionReload(value => value + 1); }}
+          loading={selectedKpi === 'pending-marking' ? markingLoading : meetingKpiSelected && popupWeekEvents === undefined && meetingsLoadedKey !== cacheKey && !calendarError}
+          error={selectedKpi === 'pending-marking' ? markingError || loadWarning : meetingKpiSelected && popupWeekEvents === undefined ? calendarError : null}
+          onRetry={() => {
+            if (selectedKpi === 'pending-marking') setSummaryReload(value => value + 1);
+            else { setMeetingsLoadedKey(null); setSectionReload(value => value + 1); }
+          }}
           learners={visibleLearners}
           popupLearners={popupLearners}
           calendarEvents={activeCalendarEvents}
@@ -1426,7 +1466,7 @@ function KpiDetailModal({ type, loading, error, onRetry, learners, popupLearners
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h2 id="kpi-modal-title" className="font-heading text-xl font-bold tracking-tight text-foreground-900 sm:text-2xl">{current.title}</h2>
-                  <span aria-label={`${detailCount} total`} className="inline-flex h-7 min-w-7 items-center justify-center rounded-full border border-primary-200/80 bg-background-50 px-2.5 text-xs font-bold text-primary-700 shadow-sm">{detailCount}</span>
+                  <span aria-label={`${loading || error ? 'Unavailable' : detailCount} total`} className="inline-flex h-7 min-w-7 items-center justify-center rounded-full border border-primary-200/80 bg-background-50 px-2.5 text-xs font-bold text-primary-700 shadow-sm">{loading || error ? EMPTY_VALUE : detailCount}</span>
                 </div>
                 <p id="kpi-modal-description" className="mt-1.5 text-xs leading-5 text-foreground-500 sm:text-sm">{current.subtitle}</p>
               </div>
@@ -1464,8 +1504,8 @@ function KpiDetailModal({ type, loading, error, onRetry, learners, popupLearners
           isCaseload && '!px-5 !py-2 sm:!px-7',
           isPendingMarking && markingStyles.body,
         )}>
-          {loading && <div role="status" aria-label="Loading meeting details"><ScheduleSkeleton /></div>}
-          {error && <div role="alert"><p>{error}</p><button type="button" onClick={onRetry}>Retry meetings</button></div>}
+          {loading && <div role="status" aria-label={isPendingMarking ? 'Loading pending marking' : 'Loading meeting details'}><ScheduleSkeleton /></div>}
+          {error && <div role="alert"><p>{error}</p><button type="button" onClick={onRetry}>{isPendingMarking ? 'Retry marking' : 'Retry meetings'}</button></div>}
           {!loading && !error && (type === 'mcm-week' || type === 'pr-week') && (
             <CompactWeeklyMeetingDetails
               events={weeklyDetails}
@@ -1509,7 +1549,7 @@ function KpiDetailModal({ type, loading, error, onRetry, learners, popupLearners
             {!searchedLearners.length && <EmptyState icon="ri-search-line" title="No learners found" description="Try another search or status filter." />}
           </>}
 
-          {isPendingMarking && <>
+          {isPendingMarking && !loading && !error && <>
             <p className={markingStyles.resultCount} role="status">Showing {searchedMarkingLearners.length} of {evidenceQueue.length} learners</p>
             <ul className={markingStyles.list} aria-label="Learners awaiting marking">
               {searchedMarkingLearners.map(learner => {
