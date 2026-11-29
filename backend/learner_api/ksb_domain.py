@@ -84,6 +84,8 @@ def official_progress_relation(*, progress_relation=None):
           AND d.standard_ref=version.standard_ref AND d.standard_version=version.standard_version
         WHERE k.is_excluded=false AND k.mapping_status='verified'
           {deleted}
+          AND entry.free_course_ref IS NULL
+          AND entry.free_component_ref IS NULL
           AND (owner.standard_ref IS NULL OR programme.standard_ref IS NULL
                OR owner.standard_ref=programme.standard_ref))'''
 
@@ -91,7 +93,8 @@ def official_progress_relation(*, progress_relation=None):
 def point_counts_sql():
     """Existing accepted-evidence point formula over canonical eligible links."""
     return f'''WITH canonical AS (
-        SELECT p.id,p.learner_id,p.accepted,p.activity_status
+        SELECT p.id,p.learner_id,p.accepted,p.activity_status,
+            p.free_course_ref,p.free_component_ref
         FROM "Learner".learner_progress_entries p
         WHERE p.learner_id=%s AND p.deleted_at IS NULL
     ), links AS (

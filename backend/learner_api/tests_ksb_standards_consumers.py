@@ -101,3 +101,5 @@ class ReaderExclusionTests(SimpleTestCase):
         self.assertIn('LEFT JOIN ' + official_progress_relation() + ' k ON', sql)
         self.assertIn('k.is_excluded=false', sql)
         self.assertIn('WHERE l.aptem_id', sql)
+        self.assertIn('p.free_course_ref IS NULL', sql)
+        self.assertIn('p.free_component_ref IS NULL', sql)

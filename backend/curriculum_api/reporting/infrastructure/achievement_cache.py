@@ -40,6 +40,7 @@ def achievement_inputs_fingerprint(
                            p.deleted_at, p.ssot_updated_at)) as h
                     from "Learner".learner_progress_entries p
                     where p.learner_id in (select id from scoped)
+                      and p.free_course_ref is null and p.free_component_ref is null
                 )
                 select
                     (select count(*)::text || ':' || coalesce(sum(hashtext(concat_ws('|', l.id, l.full_name,

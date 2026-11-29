@@ -24,8 +24,8 @@ FREE_COMPONENTS_TABLE = "free_programme_components"
 
 COURSE_COLUMNS = (
     "id", "course_name", "description", "display_order", "component_count",
-    "created_at", "updated_at", "cover_image_url", "week_count",
-    "course_type", "is_for_sale", "price", "currency",
+    "total_otjh", "created_at", "updated_at", "cover_image_url", "week_count",
+    "course_type", "is_for_sale", "price", "currency", "status",
 )
 # curriculum.free_courses.total_otjh was dropped: a course's hours are the sum
 # of its weeks' total_otjh (each week's own sum of component expected_otjh).

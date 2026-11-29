@@ -23,7 +23,7 @@ now use canonical learner FKs. The verified attendance JOIN view is derived
 from those keys and must not be remapped independently.
 
 ``evidence_files.learner_profile_id`` is a canonical ``learners.id`` child and
-is remapped with the other child keys. Left alone: ``learner_monthly_reports``,
+is remapped with the other child keys. Left alone:
 ``learning_reflection_submissions`` and ``calendar_connections``. Those hold the
 *enrolment* id -- they are the
 ``(learner_kind, learner_id)`` pair taken from the URL. They need no change, and

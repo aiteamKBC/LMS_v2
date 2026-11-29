@@ -60,7 +60,8 @@ describe('assigned Free Courses learner flow', () => {
     vi.mocked(fetchLearnerFreeCourse).mockResolvedValue({ ...detail, acceptedActualSeconds: 137310 });
     mount();
     fireEvent.click(await screen.findByRole('button', { name: /Canonical course/ }));
-    expect(await screen.findByText(/Previously accepted time: 137,310 seconds/)).toBeVisible();
+    expect(await screen.findByText(/Free Course Actual: 137,310 seconds/)).toBeVisible();
+    expect(screen.getByText(/Tracked separately from your main programme hours/)).toBeVisible();
     expect(screen.getByText('0 of 2 completed')).toBeVisible();
     expect(markFreeCourseActivityComplete).not.toHaveBeenCalled();
   });
@@ -76,7 +77,7 @@ describe('assigned Free Courses learner flow', () => {
     });
     mount();
     fireEvent.click(await screen.findByRole('button', { name: /Canonical course/ }));
-    expect(await screen.findByText(/Previously accepted time: 68,427 seconds/)).toBeVisible();
+    expect(await screen.findByText(/Free Course Actual: 68,427 seconds/)).toBeVisible();
     expect(screen.getByText('2 of 2 completed')).toBeVisible();
     expect(markFreeCourseActivityComplete).not.toHaveBeenCalled();
   });

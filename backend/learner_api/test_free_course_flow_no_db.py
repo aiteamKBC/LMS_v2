@@ -51,6 +51,7 @@ class AssignedFreeCourseReadTests(SimpleTestCase):
         self.enterContext(patch.object(view, "_activity_states", return_value={}))
         self.enterContext(patch.object(view.free_course_attempts, "activity_times", return_value={}))
         self.enterContext(patch.object(view, "accepted_activity_seconds", return_value={}))
+        self.enterContext(patch.object(view, "achievements_by_course", return_value={}))
         self.factory = RequestFactory()
         self.enterContext(patch.dict("os.environ", {"LEARNER_API_REQUIRE_AUTH": "1"}))
 
@@ -321,7 +322,7 @@ class FreeCourseQueryShapeTests(SimpleTestCase):
         canonical = {
             view.free_course_catalogue.FREE_COURSES_TABLE: {
                 "id", "course_name", "description", "cover_image_url",
-                "display_order", "week_count", "component_count",
+                "display_order", "week_count", "component_count", "status",
             },
             view.free_course_catalogue.FREE_COURSE_WEEKS_TABLE: {
                 "id", "course_id", "week_number", "title", "summary",
@@ -657,6 +658,10 @@ class FreeCourseCompletionIsolationTests(SimpleTestCase):
         cursor.fetchone.return_value = (501,)
         self.factory = RequestFactory()
         self.enterContext(patch.dict("os.environ", {"LEARNER_API_REQUIRE_AUTH": "1"}))
+        self.enterContext(patch(
+            "learner_api.free_course_ksbs.project_configured_evidence",
+            return_value=0,
+        ))
 
     def test_completion_writes_only_the_isolated_free_course_store(self):
         progress = Mock(return_value=(SimpleNamespace(status="active"), True))

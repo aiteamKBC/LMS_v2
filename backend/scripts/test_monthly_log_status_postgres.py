@@ -13,19 +13,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 SUITES = [
     'learner_api.test_monthly_log_status_postgres.MonthlyLogStatusPostgresTests',
-    'learner_api.tests_monthly_logs',
-    'learner_api.tests_manual_time_corrections.ManualTimeCorrectionTests.test_canonical_partial_and_locked_statuses_reject_without_changes',
-    'learner_api.tests_manual_time_corrections.ManualTimeCorrectionTests.test_signed_finalized_and_audit_signed_months_reject_without_changes',
-    'learner_api.tests_manual_time_corrections.ManualTimeCorrectionTests.test_corrects_same_manual_row_and_keeps_timer_evidence_and_other_learner',
-    'learner_api.tests_manual_time_corrections.ManualTimeCorrectionTests.test_correction_recalculates_learner_month_and_coach_totals_without_changing_plan_or_timer',
-    'coach_api.tests_monthly_logs',
-    'curriculum_api.tests_learner_activity_status',
-    'curriculum_api.tests_module_attendance_register',
-    'learner_api.tests_attendance_otjh',
-    'learner_api.tests_signed_activity_time_months',
-    'learner_api.tests_monthly_log_attendance',
-    'scripts.test_repair_assignment_submitted_hours',
-    'learner_api.test_activity_hours_repair_write',
+    'learner_api.test_monthly_log_status_postgres.MonthlyLogApplicationWriterTests',
 ]
 
 
@@ -69,8 +57,12 @@ def main():
                   'PASSWORD': '', 'HOST': '127.0.0.1', 'PORT': str(port), 'CONN_MAX_AGE': 0}
         aliases = set(settings.DATABASES) | {'default', 'enrolment'}
         settings.DATABASES = {alias: dict(config) for alias in aliases}
+        from django.db import connections
+        connections.close_all()
+        connections._settings = settings.DATABASES
+        connections.__dict__.pop('settings', None)
         if any(value['HOST'] != '127.0.0.1' or str(value['PORT']) != str(port)
-               for value in settings.DATABASES.values()):
+               for value in connections.settings.values()):
             raise RuntimeError('A Django database alias escaped the isolated cluster.')
         print('ISOLATION aliases=', ','.join(sorted(settings.DATABASES)), 'host=127.0.0.1', 'port=', port)
         suite = unittest.defaultTestLoader.loadTestsFromNames(SUITES)

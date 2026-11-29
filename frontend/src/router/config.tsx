@@ -86,7 +86,6 @@ const CoachMeetingDetail = lazyRoute(() => import("../pages/coach/meeting-detail
 const CoachReviewInstancePage = lazyRoute(() => import("../pages/coach/review-instance/page"));
 const MonthlyLogsPage = lazyRoute(() => import("../features/monthly-logs/page"));
 const CoachOtjhReports = lazyRoute(() => import("../pages/coach/otjh-reports/page"));
-const CoachMonthlyReports = lazyRoute(() => import("../pages/coach/monthly-reports/page"));
 const CoachProgressReviews = lazyRoute(() => import("../pages/coach/progress-reviews/page"));
 const CoachReportsPage = lazyRoute(() => import("../pages/coach/reports/page"));
 const CoachTimetable = lazyRoute(() => import("../pages/coach/timetable/page"));
@@ -1052,10 +1051,6 @@ const routes: RouteObject[] = [
   {
     path: "/coach/otjh-reports",
     element: <CoachOtjhReports />,
-  },
-  {
-    path: "/coach/monthly-reports",
-    element: <CoachMonthlyReports />,
   },
   {
     path: "/coach/evidence-validation",

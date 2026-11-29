@@ -55,6 +55,7 @@ def full_hour_projection_ids(owners):
     result.update(int(item['learner_id']) for item in canonical.query('''
         SELECT DISTINCT learner_id FROM "Learner".learner_progress_entries
         WHERE learner_id=ANY(%s) AND deleted_at IS NULL
+          AND ''' + canonical.main_programme_progress_sql('learner_progress_entries') + '''
           AND source_payload->>'retakeTimeChoice' IN ('keep','new','correct','add','retry')''', [profile_ids]))
     relation = canonical.query('SELECT to_regclass(%s) AS name', ['"Learner".subject_activity_attempts'])
     if relation and relation[0].get('name'):
@@ -101,6 +102,7 @@ def pending_hour_records(owners):
         p.reporting_month,jsonb_build_object('retakeTimeChoice',p.source_payload->>'retakeTimeChoice') AS source_payload
         FROM "Learner".learner_progress_entries p
         WHERE p.learner_id=ANY(%s) AND p.deleted_at IS NULL
+          AND ''' + canonical.main_programme_progress_sql('p') + '''
           AND p.actual_seconds IS NULL AND coalesce(p.source_system,'')=''
           AND p.component_link_source IN ('direct','quiz_ref')
           AND NOT EXISTS (SELECT 1 FROM "Learner".learner_activity_reporting_segments s
@@ -117,6 +119,7 @@ def pending_hour_records(owners):
         jsonb_build_object('original_source_ref',source_payload->>'original_source_ref') AS source_payload
         FROM "Learner".learner_progress_entries
         WHERE learner_id=ANY(%s) AND deleted_at IS NULL
+          AND ''' + canonical.main_programme_progress_sql('learner_progress_entries') + '''
           AND (coalesce(source_system,'')<>'' OR actual_basis='staff:module-progress')''', [affected])
     assignment_owners = sorted({int(record['learner_id']) for record in pending
                                 if record.get('component_type') == 'assignment'})
