@@ -16,7 +16,7 @@ from coach_api.models import CoachAttendanceSourceAdjustment
 from learner_api.models import LearnerProfile
 from learner_api.attendance_lectures import read_native_occurrences, _aware
 from learner_api.learner_detail import SOURCE_MODELS
-from .attendance_membership import assigned_module_ids_by_profile, module_roster
+from curriculum_api.attendance.infrastructure.membership_reads import assigned_module_ids_by_profile, module_roster
 from .models import INACTIVE_STATUSES, LiveSession, LiveSessionOccurrence, ModuleAuthoringModule
 
 

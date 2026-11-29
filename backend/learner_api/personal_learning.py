@@ -25,6 +25,8 @@ from .working_rules import DeclaredCompletionError, validation_response_payload
 
 
 def endpoint(view):
+    from curriculum_api.delivery_calendar import CalendarUnavailable
+
     @csrf_exempt
     @functools.wraps(view)
     def wrapped(request, *args, **kwargs):
@@ -48,6 +50,8 @@ def endpoint(view):
             response = JsonResponse({'error': str(exc)}, status=404)
         except DeclaredCompletionError as exc:
             response = JsonResponse(validation_response_payload(exc), status=409)
+        except CalendarUnavailable as exc:
+            response = JsonResponse({'error': str(exc)}, status=503)
         except (ValueError, TypeError) as exc:
             response = JsonResponse({'error': str(exc)}, status=400)
         except DatabaseError:
@@ -70,7 +74,7 @@ def body(request):
 def module_row(module_id):
     # Direct SELECT: never invoke the authoring schema-repair helpers on a read.
     with connections['enrolment'].cursor() as cursor:
-        from curriculum_api.learning_storage import read_table
+        from curriculum_api.catalogue.infrastructure.learning_read_routes import read_table
         cursor.execute(f"SELECT row_to_json(m) FROM {read_table('modules', cursor.db)} m WHERE module_catalogue_id=%s AND deleted_at IS NULL", [module_id])
         row = cursor.fetchone()
     if not row:

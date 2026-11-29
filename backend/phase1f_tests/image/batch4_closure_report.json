@@ -1,0 +1,2597 @@
+{
+  "at_utc": "2026-11-28T09:55:12.413049+00:00",
+  "verdict": "Investigation and focused existing-consumer verification PASS; source workflow NOT IMPLEMENTED in reviewed code; nine storage tests BLOCKED; acceptance exclusion proposed, not approved.",
+  "production_changes": [],
+  "test_source_changes": [],
+  "classification": {
+    "category": "Existing storage/tests/documentation; no active application workflow in reviewed checkout and local source history",
+    "not_claimed": [
+      "Tables never populated",
+      "No historical or external writer",
+      "Feature implemented",
+      "Release ready"
+    ],
+    "evidence": [
+      {
+        "path": "backend/scripts/test_module_hours_contract_postgres.py",
+        "line": 235,
+        "finding": "Storage guarantees only: absent bulk/default application explicitly not tested."
+      },
+      {
+        "path": "frontend/src/pages/workspace/admin/database/catalogue.ts",
+        "line": 76,
+        "finding": "Four static descriptions, no operating UI/API."
+      },
+      {
+        "path": "backend/curriculum_api/module_hours_workflows.py",
+        "line": 1,
+        "finding": "Separate module configuration workflow; explicitly no source-catalogue or learner writes."
+      }
+    ],
+    "refs_reviewed": [
+      "working tree",
+      "HEAD",
+      "dev",
+      "origin/dev",
+      "locally available all-ref source history"
+    ],
+    "exact_table_prefix_history_commits": [
+      "61ab06e16",
+      "546ef8fa5",
+      "83ff616eb"
+    ],
+    "remote_freshness_verified": false
+  },
+  "metadata_search": {
+    "requested": "module-hours-alignment-20261124/schema.json",
+    "exact_recovered": false,
+    "searched_readable_roots": [
+      "D:/Desktop/LMS_v2 (including ignored project files)",
+      "D:/Desktop",
+      "C:/Users/HP/AppData/Local/Temp",
+      "C:/Users/HP/.codex/attachments"
+    ],
+    "reachable_git_objects": 70603,
+    "matching_git_object_paths": 0,
+    "matching_git_path_history": 0,
+    "project_archives_found": 0,
+    "remote_fetch": false,
+    "available_capture": "docs/database-architecture/evidence/collection_manifest.json",
+    "captured_at": "2026-10-18T20:59:50.790590+00:00",
+    "target_branch": "br-raspy-sky-abvs8lq9",
+    "historical_not_current": true,
+    "historical_artifact_checksums": [
+      {
+        "file": "collection_manifest.json",
+        "raw_matches": false,
+        "LF_to_original_CRLF_matches": true
+      },
+      {
+        "file": "columns.json",
+        "raw_matches": false,
+        "LF_to_original_CRLF_matches": true
+      },
+      {
+        "file": "constraints.json",
+        "raw_matches": false,
+        "LF_to_original_CRLF_matches": true
+      },
+      {
+        "file": "indexes.json",
+        "raw_matches": false,
+        "LF_to_original_CRLF_matches": true
+      },
+      {
+        "file": "policies.json",
+        "raw_matches": false,
+        "LF_to_original_CRLF_matches": true
+      },
+      {
+        "file": "privileges.json",
+        "raw_matches": false,
+        "LF_to_original_CRLF_matches": true
+      },
+      {
+        "file": "relations.json",
+        "raw_matches": false,
+        "LF_to_original_CRLF_matches": true
+      },
+      {
+        "file": "sequences.json",
+        "raw_matches": false,
+        "LF_to_original_CRLF_matches": true
+      },
+      {
+        "file": "triggers.json",
+        "raw_matches": false,
+        "LF_to_original_CRLF_matches": true
+      }
+    ],
+    "why_not_fixture": [
+      "Bulk summary JSON-object CHECK absent in Oct18 evidence.",
+      "Bulk-item nonnegative numeric checks absent.",
+      "Default source/group/activity identity and primary source FK plus timestamp ordering assertions absent.",
+      "Revision exact parent identity and numeric/version checks absent.",
+      "Do not manufacture these constraints from test expectations."
+    ]
+  },
+  "known_historical_metadata": {
+    "columns.json": [
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "ordinal": 1,
+        "column_name": "id",
+        "data_type": "bigint",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "d",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "ordinal": 2,
+        "column_name": "source_ref",
+        "data_type": "text",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": "default"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "ordinal": 3,
+        "column_name": "planned_hours",
+        "data_type": "numeric",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "ordinal": 4,
+        "column_name": "preview_fingerprint",
+        "data_type": "text",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": "default"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "ordinal": 5,
+        "column_name": "actor",
+        "data_type": "text",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": "default"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "ordinal": 6,
+        "column_name": "summary",
+        "data_type": "jsonb",
+        "nullable": false,
+        "default_expression": "'{}'::jsonb",
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "ordinal": 7,
+        "column_name": "created_at",
+        "data_type": "timestamp with time zone",
+        "nullable": false,
+        "default_expression": "now()",
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "ordinal": 1,
+        "column_name": "id",
+        "data_type": "bigint",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "d",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "ordinal": 2,
+        "column_name": "batch_id",
+        "data_type": "bigint",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "ordinal": 3,
+        "column_name": "row_id",
+        "data_type": "bigint",
+        "nullable": true,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "ordinal": 4,
+        "column_name": "progress_id",
+        "data_type": "bigint",
+        "nullable": true,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "ordinal": 5,
+        "column_name": "aptem_id",
+        "data_type": "bigint",
+        "nullable": true,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "ordinal": 6,
+        "column_name": "learner_name",
+        "data_type": "text",
+        "nullable": true,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": "default"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "ordinal": 7,
+        "column_name": "action",
+        "data_type": "text",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": "default"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "ordinal": 8,
+        "column_name": "reason",
+        "data_type": "text",
+        "nullable": true,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": "default"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "ordinal": 9,
+        "column_name": "month",
+        "data_type": "text",
+        "nullable": true,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": "default"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "ordinal": 10,
+        "column_name": "activity_date",
+        "data_type": "date",
+        "nullable": true,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "ordinal": 11,
+        "column_name": "previous_planned_hours",
+        "data_type": "numeric",
+        "nullable": true,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "ordinal": 12,
+        "column_name": "new_planned_hours",
+        "data_type": "numeric",
+        "nullable": true,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "ordinal": 13,
+        "column_name": "actual_hours_snapshot",
+        "data_type": "numeric",
+        "nullable": true,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "ordinal": 14,
+        "column_name": "created_at",
+        "data_type": "timestamp with time zone",
+        "nullable": false,
+        "default_expression": "now()",
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "ordinal": 15,
+        "column_name": "journal_row_id",
+        "data_type": "bigint",
+        "nullable": true,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "ordinal": 1,
+        "column_name": "id",
+        "data_type": "bigint",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "d",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "ordinal": 2,
+        "column_name": "default_id",
+        "data_type": "bigint",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "ordinal": 3,
+        "column_name": "bulk_batch_id",
+        "data_type": "bigint",
+        "nullable": true,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "ordinal": 4,
+        "column_name": "group_id",
+        "data_type": "bigint",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "ordinal": 5,
+        "column_name": "source_ref",
+        "data_type": "text",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": "default"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "ordinal": 6,
+        "column_name": "previous_planned_hours",
+        "data_type": "numeric",
+        "nullable": true,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "ordinal": 7,
+        "column_name": "new_planned_hours",
+        "data_type": "numeric",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "ordinal": 8,
+        "column_name": "version",
+        "data_type": "bigint",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "ordinal": 9,
+        "column_name": "preview_fingerprint",
+        "data_type": "text",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": "default"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "ordinal": 10,
+        "column_name": "actor",
+        "data_type": "text",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": "default"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "ordinal": 11,
+        "column_name": "created_at",
+        "data_type": "timestamp with time zone",
+        "nullable": false,
+        "default_expression": "now()",
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "ordinal": 1,
+        "column_name": "id",
+        "data_type": "bigint",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "d",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "ordinal": 2,
+        "column_name": "group_id",
+        "data_type": "bigint",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "ordinal": 3,
+        "column_name": "source_ref",
+        "data_type": "text",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": "default"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "ordinal": 4,
+        "column_name": "activity_id",
+        "data_type": "bigint",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "ordinal": 5,
+        "column_name": "activity_ids",
+        "data_type": "bigint[]",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "ordinal": 6,
+        "column_name": "planned_hours",
+        "data_type": "numeric",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "ordinal": 7,
+        "column_name": "version",
+        "data_type": "bigint",
+        "nullable": false,
+        "default_expression": "1",
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "ordinal": 8,
+        "column_name": "created_by",
+        "data_type": "text",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": "default"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "ordinal": 9,
+        "column_name": "updated_by",
+        "data_type": "text",
+        "nullable": false,
+        "default_expression": null,
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": "default"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "ordinal": 10,
+        "column_name": "created_at",
+        "data_type": "timestamp with time zone",
+        "nullable": false,
+        "default_expression": "now()",
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "ordinal": 11,
+        "column_name": "updated_at",
+        "data_type": "timestamp with time zone",
+        "nullable": false,
+        "default_expression": "now()",
+        "identity_kind": "",
+        "generated_kind": "",
+        "collation": null
+      }
+    ],
+    "constraints.json": [
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "name": "source_planned_hours_bulk_batches_actor_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL actor",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "actor"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "name": "source_planned_hours_bulk_batches_created_at_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL created_at",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "created_at"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "name": "source_planned_hours_bulk_batches_id_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL id",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "id"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "name": "source_planned_hours_bulk_batches_pkey",
+        "type": "p",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "PRIMARY KEY (id)",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "id"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "name": "source_planned_hours_bulk_batches_planned_hours_check",
+        "type": "c",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "CHECK (planned_hours >= 0::numeric)",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "planned_hours"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "name": "source_planned_hours_bulk_batches_planned_hours_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL planned_hours",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "planned_hours"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "name": "source_planned_hours_bulk_batches_preview_fingerprint_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL preview_fingerprint",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "preview_fingerprint"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "name": "source_planned_hours_bulk_batches_source_ref_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL source_ref",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "source_ref"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "name": "source_planned_hours_bulk_batches_summary_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL summary",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "summary"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "name": "source_planned_bulk_items_journal_row_fkey",
+        "type": "f",
+        "validated": false,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "FOREIGN KEY (journal_row_id) REFERENCES \"Learner\".learner_journal_rows(id) ON DELETE SET NULL NOT VALID",
+        "parent_schema": "Learner",
+        "parent_table": "learner_journal_rows",
+        "delete_action": "n",
+        "update_action": "a",
+        "columns": [
+          "journal_row_id"
+        ],
+        "parent_columns": [
+          "id"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "name": "source_planned_hours_bulk_items_action_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL action",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "action"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "name": "source_planned_hours_bulk_items_batch_id_fkey",
+        "type": "f",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "FOREIGN KEY (batch_id) REFERENCES curriculum.source_planned_hours_bulk_batches(id)",
+        "parent_schema": "curriculum",
+        "parent_table": "source_planned_hours_bulk_batches",
+        "delete_action": "a",
+        "update_action": "a",
+        "columns": [
+          "batch_id"
+        ],
+        "parent_columns": [
+          "id"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "name": "source_planned_hours_bulk_items_batch_id_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL batch_id",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "batch_id"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "name": "source_planned_hours_bulk_items_created_at_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL created_at",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "created_at"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "name": "source_planned_hours_bulk_items_id_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL id",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "id"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "name": "source_planned_hours_bulk_items_pkey",
+        "type": "p",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "PRIMARY KEY (id)",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "id"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "name": "source_planned_hours_bulk_items_progress_id_fkey",
+        "type": "f",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "FOREIGN KEY (progress_id) REFERENCES \"Learner\".learner_progress_entries(id) ON DELETE SET NULL",
+        "parent_schema": "Learner",
+        "parent_table": "learner_progress_entries",
+        "delete_action": "n",
+        "update_action": "a",
+        "columns": [
+          "progress_id"
+        ],
+        "parent_columns": [
+          "id"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "name": "source_planned_hours_default_revis_preview_fingerprint_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL preview_fingerprint",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "preview_fingerprint"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "name": "source_planned_hours_default_revisio_new_planned_hours_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL new_planned_hours",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "new_planned_hours"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "name": "source_planned_hours_default_revisions_actor_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL actor",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "actor"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "name": "source_planned_hours_default_revisions_bulk_batch_id_fkey",
+        "type": "f",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "FOREIGN KEY (bulk_batch_id) REFERENCES curriculum.source_planned_hours_bulk_batches(id)",
+        "parent_schema": "curriculum",
+        "parent_table": "source_planned_hours_bulk_batches",
+        "delete_action": "a",
+        "update_action": "a",
+        "columns": [
+          "bulk_batch_id"
+        ],
+        "parent_columns": [
+          "id"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "name": "source_planned_hours_default_revisions_created_at_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL created_at",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "created_at"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "name": "source_planned_hours_default_revisions_default_id_fkey",
+        "type": "f",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "FOREIGN KEY (default_id) REFERENCES curriculum.source_planned_hours_defaults(id)",
+        "parent_schema": "curriculum",
+        "parent_table": "source_planned_hours_defaults",
+        "delete_action": "a",
+        "update_action": "a",
+        "columns": [
+          "default_id"
+        ],
+        "parent_columns": [
+          "id"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "name": "source_planned_hours_default_revisions_default_id_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL default_id",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "default_id"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "name": "source_planned_hours_default_revisions_group_id_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL group_id",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "group_id"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "name": "source_planned_hours_default_revisions_id_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL id",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "id"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "name": "source_planned_hours_default_revisions_pkey",
+        "type": "p",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "PRIMARY KEY (id)",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "id"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "name": "source_planned_hours_default_revisions_source_ref_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL source_ref",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "source_ref"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "name": "source_planned_hours_default_revisions_version_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL version",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "version"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_activity_id_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL activity_id",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "activity_id"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_activity_ids_check",
+        "type": "c",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "CHECK (cardinality(activity_ids) >= 1)",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "activity_ids"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_activity_ids_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL activity_ids",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "activity_ids"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_created_at_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL created_at",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "created_at"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_created_by_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL created_by",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "created_by"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_group_id_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL group_id",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "group_id"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_group_id_source_ref_key",
+        "type": "u",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "UNIQUE (group_id, source_ref)",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "group_id",
+          "source_ref"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_id_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL id",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "id"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_pkey",
+        "type": "p",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "PRIMARY KEY (id)",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "id"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_planned_hours_check",
+        "type": "c",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "CHECK (planned_hours >= 0::numeric)",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "planned_hours"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_planned_hours_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL planned_hours",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "planned_hours"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_source_ref_check",
+        "type": "c",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "CHECK (source_ref ~ '^(la|rq):[0-9]+:[0-9]+(:[0-9]+)*$'::text)",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "source_ref"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_source_ref_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL source_ref",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "source_ref"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_updated_at_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL updated_at",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "updated_at"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_updated_by_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL updated_by",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "updated_by"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_version_check",
+        "type": "c",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "CHECK (version >= 1)",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "version"
+        ],
+        "parent_columns": []
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "source_planned_hours_defaults_version_not_null",
+        "type": "n",
+        "validated": true,
+        "deferrable": false,
+        "initially_deferred": false,
+        "enforced": true,
+        "definition": "NOT NULL version",
+        "parent_schema": null,
+        "parent_table": null,
+        "delete_action": " ",
+        "update_action": " ",
+        "columns": [
+          "version"
+        ],
+        "parent_columns": []
+      }
+    ],
+    "indexes.json": [
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "index_name": "source_planned_hours_bulk_batches_pkey",
+        "is_unique": true,
+        "is_primary": true,
+        "is_valid": true,
+        "is_ready": true,
+        "method": "btree",
+        "definition": "CREATE UNIQUE INDEX source_planned_hours_bulk_batches_pkey ON curriculum.source_planned_hours_bulk_batches USING btree (id)",
+        "predicate": null,
+        "expressions": null,
+        "columns": [
+          "id"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "index_name": "idx_planned_bulk_items_batch",
+        "is_unique": false,
+        "is_primary": false,
+        "is_valid": true,
+        "is_ready": true,
+        "method": "btree",
+        "definition": "CREATE INDEX idx_planned_bulk_items_batch ON curriculum.source_planned_hours_bulk_items USING btree (batch_id, id)",
+        "predicate": null,
+        "expressions": null,
+        "columns": [
+          "batch_id",
+          "id"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "index_name": "source_planned_bulk_items_batch_idx",
+        "is_unique": false,
+        "is_primary": false,
+        "is_valid": true,
+        "is_ready": true,
+        "method": "btree",
+        "definition": "CREATE INDEX source_planned_bulk_items_batch_idx ON curriculum.source_planned_hours_bulk_items USING btree (batch_id, id)",
+        "predicate": null,
+        "expressions": null,
+        "columns": [
+          "batch_id",
+          "id"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "index_name": "source_planned_bulk_items_journal_row_idx",
+        "is_unique": false,
+        "is_primary": false,
+        "is_valid": true,
+        "is_ready": true,
+        "method": "btree",
+        "definition": "CREATE INDEX source_planned_bulk_items_journal_row_idx ON curriculum.source_planned_hours_bulk_items USING btree (journal_row_id) WHERE (journal_row_id IS NOT NULL)",
+        "predicate": "(journal_row_id IS NOT NULL)",
+        "expressions": null,
+        "columns": [
+          "journal_row_id"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "index_name": "source_planned_bulk_items_progress_idx",
+        "is_unique": false,
+        "is_primary": false,
+        "is_valid": true,
+        "is_ready": true,
+        "method": "btree",
+        "definition": "CREATE INDEX source_planned_bulk_items_progress_idx ON curriculum.source_planned_hours_bulk_items USING btree (progress_id) WHERE (progress_id IS NOT NULL)",
+        "predicate": "(progress_id IS NOT NULL)",
+        "expressions": null,
+        "columns": [
+          "progress_id"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "index_name": "source_planned_hours_bulk_items_pkey",
+        "is_unique": true,
+        "is_primary": true,
+        "is_valid": true,
+        "is_ready": true,
+        "method": "btree",
+        "definition": "CREATE UNIQUE INDEX source_planned_hours_bulk_items_pkey ON curriculum.source_planned_hours_bulk_items USING btree (id)",
+        "predicate": null,
+        "expressions": null,
+        "columns": [
+          "id"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "index_name": "idx_planned_default_revisions_default",
+        "is_unique": false,
+        "is_primary": false,
+        "is_valid": true,
+        "is_ready": true,
+        "method": "btree",
+        "definition": "CREATE INDEX idx_planned_default_revisions_default ON curriculum.source_planned_hours_default_revisions USING btree (default_id, version DESC)",
+        "predicate": null,
+        "expressions": null,
+        "columns": [
+          "default_id",
+          "version"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "index_name": "source_planned_default_revisions_default_idx",
+        "is_unique": false,
+        "is_primary": false,
+        "is_valid": true,
+        "is_ready": true,
+        "method": "btree",
+        "definition": "CREATE INDEX source_planned_default_revisions_default_idx ON curriculum.source_planned_hours_default_revisions USING btree (default_id, version DESC)",
+        "predicate": null,
+        "expressions": null,
+        "columns": [
+          "default_id",
+          "version"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "index_name": "source_planned_hours_default_revisions_pkey",
+        "is_unique": true,
+        "is_primary": true,
+        "is_valid": true,
+        "is_ready": true,
+        "method": "btree",
+        "definition": "CREATE UNIQUE INDEX source_planned_hours_default_revisions_pkey ON curriculum.source_planned_hours_default_revisions USING btree (id)",
+        "predicate": null,
+        "expressions": null,
+        "columns": [
+          "id"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "index_name": "idx_planned_defaults_group",
+        "is_unique": false,
+        "is_primary": false,
+        "is_valid": true,
+        "is_ready": true,
+        "method": "btree",
+        "definition": "CREATE INDEX idx_planned_defaults_group ON curriculum.source_planned_hours_defaults USING btree (group_id, activity_id)",
+        "predicate": null,
+        "expressions": null,
+        "columns": [
+          "group_id",
+          "activity_id"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "index_name": "source_planned_hours_defaults_group_id_source_ref_key",
+        "is_unique": true,
+        "is_primary": false,
+        "is_valid": true,
+        "is_ready": true,
+        "method": "btree",
+        "definition": "CREATE UNIQUE INDEX source_planned_hours_defaults_group_id_source_ref_key ON curriculum.source_planned_hours_defaults USING btree (group_id, source_ref)",
+        "predicate": null,
+        "expressions": null,
+        "columns": [
+          "group_id",
+          "source_ref"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "index_name": "source_planned_hours_defaults_group_idx",
+        "is_unique": false,
+        "is_primary": false,
+        "is_valid": true,
+        "is_ready": true,
+        "method": "btree",
+        "definition": "CREATE INDEX source_planned_hours_defaults_group_idx ON curriculum.source_planned_hours_defaults USING btree (group_id, activity_id)",
+        "predicate": null,
+        "expressions": null,
+        "columns": [
+          "group_id",
+          "activity_id"
+        ]
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "index_name": "source_planned_hours_defaults_pkey",
+        "is_unique": true,
+        "is_primary": true,
+        "is_valid": true,
+        "is_ready": true,
+        "method": "btree",
+        "definition": "CREATE UNIQUE INDEX source_planned_hours_defaults_pkey ON curriculum.source_planned_hours_defaults USING btree (id)",
+        "predicate": null,
+        "expressions": null,
+        "columns": [
+          "id"
+        ]
+      }
+    ],
+    "triggers.json": [
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "name": "RI_ConstraintTrigger_a_10505480",
+        "enabled": "O",
+        "internal": true,
+        "definition": "CREATE CONSTRAINT TRIGGER \"RI_ConstraintTrigger_a_10505480\" AFTER DELETE ON curriculum.source_planned_hours_bulk_batches FROM curriculum.source_planned_hours_bulk_items NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION \"RI_FKey_noaction_del\"()",
+        "function_schema": "pg_catalog",
+        "function_name": "RI_FKey_noaction_del"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "name": "RI_ConstraintTrigger_a_10505481",
+        "enabled": "O",
+        "internal": true,
+        "definition": "CREATE CONSTRAINT TRIGGER \"RI_ConstraintTrigger_a_10505481\" AFTER UPDATE ON curriculum.source_planned_hours_bulk_batches FROM curriculum.source_planned_hours_bulk_items NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION \"RI_FKey_noaction_upd\"()",
+        "function_schema": "pg_catalog",
+        "function_name": "RI_FKey_noaction_upd"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "name": "RI_ConstraintTrigger_a_10505544",
+        "enabled": "O",
+        "internal": true,
+        "definition": "CREATE CONSTRAINT TRIGGER \"RI_ConstraintTrigger_a_10505544\" AFTER DELETE ON curriculum.source_planned_hours_bulk_batches FROM curriculum.source_planned_hours_default_revisions NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION \"RI_FKey_noaction_del\"()",
+        "function_schema": "pg_catalog",
+        "function_name": "RI_FKey_noaction_del"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "name": "RI_ConstraintTrigger_a_10505545",
+        "enabled": "O",
+        "internal": true,
+        "definition": "CREATE CONSTRAINT TRIGGER \"RI_ConstraintTrigger_a_10505545\" AFTER UPDATE ON curriculum.source_planned_hours_bulk_batches FROM curriculum.source_planned_hours_default_revisions NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION \"RI_FKey_noaction_upd\"()",
+        "function_schema": "pg_catalog",
+        "function_name": "RI_FKey_noaction_upd"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "name": "RI_ConstraintTrigger_c_10505482",
+        "enabled": "O",
+        "internal": true,
+        "definition": "CREATE CONSTRAINT TRIGGER \"RI_ConstraintTrigger_c_10505482\" AFTER INSERT ON curriculum.source_planned_hours_bulk_items FROM curriculum.source_planned_hours_bulk_batches NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION \"RI_FKey_check_ins\"()",
+        "function_schema": "pg_catalog",
+        "function_name": "RI_FKey_check_ins"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "name": "RI_ConstraintTrigger_c_10505483",
+        "enabled": "O",
+        "internal": true,
+        "definition": "CREATE CONSTRAINT TRIGGER \"RI_ConstraintTrigger_c_10505483\" AFTER UPDATE ON curriculum.source_planned_hours_bulk_items FROM curriculum.source_planned_hours_bulk_batches NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION \"RI_FKey_check_upd\"()",
+        "function_schema": "pg_catalog",
+        "function_name": "RI_FKey_check_upd"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "name": "RI_ConstraintTrigger_c_10505487",
+        "enabled": "O",
+        "internal": true,
+        "definition": "CREATE CONSTRAINT TRIGGER \"RI_ConstraintTrigger_c_10505487\" AFTER INSERT ON curriculum.source_planned_hours_bulk_items FROM \"Learner\".learner_progress_entries NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION \"RI_FKey_check_ins\"()",
+        "function_schema": "pg_catalog",
+        "function_name": "RI_FKey_check_ins"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "name": "RI_ConstraintTrigger_c_10505488",
+        "enabled": "O",
+        "internal": true,
+        "definition": "CREATE CONSTRAINT TRIGGER \"RI_ConstraintTrigger_c_10505488\" AFTER UPDATE ON curriculum.source_planned_hours_bulk_items FROM \"Learner\".learner_progress_entries NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION \"RI_FKey_check_upd\"()",
+        "function_schema": "pg_catalog",
+        "function_name": "RI_FKey_check_upd"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "name": "RI_ConstraintTrigger_c_10567294",
+        "enabled": "O",
+        "internal": true,
+        "definition": "CREATE CONSTRAINT TRIGGER \"RI_ConstraintTrigger_c_10567294\" AFTER INSERT ON curriculum.source_planned_hours_bulk_items FROM \"Learner\".learner_journal_rows NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION \"RI_FKey_check_ins\"()",
+        "function_schema": "pg_catalog",
+        "function_name": "RI_FKey_check_ins"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "name": "RI_ConstraintTrigger_c_10567295",
+        "enabled": "O",
+        "internal": true,
+        "definition": "CREATE CONSTRAINT TRIGGER \"RI_ConstraintTrigger_c_10567295\" AFTER UPDATE ON curriculum.source_planned_hours_bulk_items FROM \"Learner\".learner_journal_rows NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION \"RI_FKey_check_upd\"()",
+        "function_schema": "pg_catalog",
+        "function_name": "RI_FKey_check_upd"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "name": "RI_ConstraintTrigger_c_10505541",
+        "enabled": "O",
+        "internal": true,
+        "definition": "CREATE CONSTRAINT TRIGGER \"RI_ConstraintTrigger_c_10505541\" AFTER INSERT ON curriculum.source_planned_hours_default_revisions FROM curriculum.source_planned_hours_defaults NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION \"RI_FKey_check_ins\"()",
+        "function_schema": "pg_catalog",
+        "function_name": "RI_FKey_check_ins"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "name": "RI_ConstraintTrigger_c_10505542",
+        "enabled": "O",
+        "internal": true,
+        "definition": "CREATE CONSTRAINT TRIGGER \"RI_ConstraintTrigger_c_10505542\" AFTER UPDATE ON curriculum.source_planned_hours_default_revisions FROM curriculum.source_planned_hours_defaults NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION \"RI_FKey_check_upd\"()",
+        "function_schema": "pg_catalog",
+        "function_name": "RI_FKey_check_upd"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "name": "RI_ConstraintTrigger_c_10505546",
+        "enabled": "O",
+        "internal": true,
+        "definition": "CREATE CONSTRAINT TRIGGER \"RI_ConstraintTrigger_c_10505546\" AFTER INSERT ON curriculum.source_planned_hours_default_revisions FROM curriculum.source_planned_hours_bulk_batches NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION \"RI_FKey_check_ins\"()",
+        "function_schema": "pg_catalog",
+        "function_name": "RI_FKey_check_ins"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "name": "RI_ConstraintTrigger_c_10505547",
+        "enabled": "O",
+        "internal": true,
+        "definition": "CREATE CONSTRAINT TRIGGER \"RI_ConstraintTrigger_c_10505547\" AFTER UPDATE ON curriculum.source_planned_hours_default_revisions FROM curriculum.source_planned_hours_bulk_batches NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION \"RI_FKey_check_upd\"()",
+        "function_schema": "pg_catalog",
+        "function_name": "RI_FKey_check_upd"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "RI_ConstraintTrigger_a_10505539",
+        "enabled": "O",
+        "internal": true,
+        "definition": "CREATE CONSTRAINT TRIGGER \"RI_ConstraintTrigger_a_10505539\" AFTER DELETE ON curriculum.source_planned_hours_defaults FROM curriculum.source_planned_hours_default_revisions NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION \"RI_FKey_noaction_del\"()",
+        "function_schema": "pg_catalog",
+        "function_name": "RI_FKey_noaction_del"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "name": "RI_ConstraintTrigger_a_10505540",
+        "enabled": "O",
+        "internal": true,
+        "definition": "CREATE CONSTRAINT TRIGGER \"RI_ConstraintTrigger_a_10505540\" AFTER UPDATE ON curriculum.source_planned_hours_defaults FROM curriculum.source_planned_hours_default_revisions NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION \"RI_FKey_noaction_upd\"()",
+        "function_schema": "pg_catalog",
+        "function_name": "RI_FKey_noaction_upd"
+      }
+    ],
+    "relations.json": [
+      {
+        "schema": "curriculum",
+        "name": "source_planned_hours_bulk_batches",
+        "kind": "r",
+        "owner": "neondb_owner",
+        "row_security": false,
+        "force_row_security": false
+      },
+      {
+        "schema": "curriculum",
+        "name": "source_planned_hours_bulk_batches_id_seq",
+        "kind": "S",
+        "owner": "neondb_owner",
+        "row_security": false,
+        "force_row_security": false
+      },
+      {
+        "schema": "curriculum",
+        "name": "source_planned_hours_bulk_items",
+        "kind": "r",
+        "owner": "neondb_owner",
+        "row_security": false,
+        "force_row_security": false
+      },
+      {
+        "schema": "curriculum",
+        "name": "source_planned_hours_bulk_items_id_seq",
+        "kind": "S",
+        "owner": "neondb_owner",
+        "row_security": false,
+        "force_row_security": false
+      },
+      {
+        "schema": "curriculum",
+        "name": "source_planned_hours_default_revisions",
+        "kind": "r",
+        "owner": "neondb_owner",
+        "row_security": false,
+        "force_row_security": false
+      },
+      {
+        "schema": "curriculum",
+        "name": "source_planned_hours_default_revisions_id_seq",
+        "kind": "S",
+        "owner": "neondb_owner",
+        "row_security": false,
+        "force_row_security": false
+      },
+      {
+        "schema": "curriculum",
+        "name": "source_planned_hours_defaults",
+        "kind": "r",
+        "owner": "neondb_owner",
+        "row_security": false,
+        "force_row_security": false
+      },
+      {
+        "schema": "curriculum",
+        "name": "source_planned_hours_defaults_id_seq",
+        "kind": "S",
+        "owner": "neondb_owner",
+        "row_security": false,
+        "force_row_security": false
+      }
+    ],
+    "sequences.json": [
+      {
+        "schema": "curriculum",
+        "name": "source_planned_hours_bulk_batches_id_seq",
+        "owner": "neondb_owner",
+        "data_type": "bigint",
+        "start_value": 1,
+        "min_value": 1,
+        "max_value": 9223372036854775807,
+        "increment_by": 1,
+        "cycle": false,
+        "cache_size": 1
+      },
+      {
+        "schema": "curriculum",
+        "name": "source_planned_hours_bulk_items_id_seq",
+        "owner": "neondb_owner",
+        "data_type": "bigint",
+        "start_value": 1,
+        "min_value": 1,
+        "max_value": 9223372036854775807,
+        "increment_by": 1,
+        "cycle": false,
+        "cache_size": 1
+      },
+      {
+        "schema": "curriculum",
+        "name": "source_planned_hours_default_revisions_id_seq",
+        "owner": "neondb_owner",
+        "data_type": "bigint",
+        "start_value": 1,
+        "min_value": 1,
+        "max_value": 9223372036854775807,
+        "increment_by": 1,
+        "cycle": false,
+        "cache_size": 1
+      },
+      {
+        "schema": "curriculum",
+        "name": "source_planned_hours_defaults_id_seq",
+        "owner": "neondb_owner",
+        "data_type": "bigint",
+        "start_value": 1,
+        "min_value": 1,
+        "max_value": 9223372036854775807,
+        "increment_by": 1,
+        "cycle": false,
+        "cache_size": 1
+      }
+    ],
+    "policies.json": [],
+    "privileges.json": [
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "grantee": "neondb_owner",
+        "privilege_type": "DELETE",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "grantee": "neondb_owner",
+        "privilege_type": "INSERT",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "grantee": "neondb_owner",
+        "privilege_type": "REFERENCES",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "grantee": "neondb_owner",
+        "privilege_type": "SELECT",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "grantee": "neondb_owner",
+        "privilege_type": "TRIGGER",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "grantee": "neondb_owner",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_batches",
+        "grantee": "neondb_owner",
+        "privilege_type": "UPDATE",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "grantee": "neondb_owner",
+        "privilege_type": "DELETE",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "grantee": "neondb_owner",
+        "privilege_type": "INSERT",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "grantee": "neondb_owner",
+        "privilege_type": "REFERENCES",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "grantee": "neondb_owner",
+        "privilege_type": "SELECT",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "grantee": "neondb_owner",
+        "privilege_type": "TRIGGER",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "grantee": "neondb_owner",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_bulk_items",
+        "grantee": "neondb_owner",
+        "privilege_type": "UPDATE",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "grantee": "neondb_owner",
+        "privilege_type": "DELETE",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "grantee": "neondb_owner",
+        "privilege_type": "INSERT",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "grantee": "neondb_owner",
+        "privilege_type": "REFERENCES",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "grantee": "neondb_owner",
+        "privilege_type": "SELECT",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "grantee": "neondb_owner",
+        "privilege_type": "TRIGGER",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "grantee": "neondb_owner",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_default_revisions",
+        "grantee": "neondb_owner",
+        "privilege_type": "UPDATE",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "grantee": "neondb_owner",
+        "privilege_type": "DELETE",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "grantee": "neondb_owner",
+        "privilege_type": "INSERT",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "grantee": "neondb_owner",
+        "privilege_type": "REFERENCES",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "grantee": "neondb_owner",
+        "privilege_type": "SELECT",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "grantee": "neondb_owner",
+        "privilege_type": "TRIGGER",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "grantee": "neondb_owner",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": "YES"
+      },
+      {
+        "schema": "curriculum",
+        "table_name": "source_planned_hours_defaults",
+        "grantee": "neondb_owner",
+        "privilege_type": "UPDATE",
+        "is_grantable": "YES"
+      }
+    ]
+  },
+  "confirmed_rules": [
+    {
+      "topic": "Journal ownership",
+      "evidence": "backend/learner_api/journal_sources.py:100-129",
+      "rule": "Filter matching journal/source/progress learner ownership, canonical linkage and deletion states."
+    },
+    {
+      "topic": "Authorization",
+      "evidence": "backend/learner_api/journal_sources.py:82-96",
+      "rule": "Existing caller authentication precedes source projection; no source-bulk permission workflow found."
+    },
+    {
+      "topic": "Actual hours",
+      "evidence": "backend/learner_api/journal_sources.py:132-151",
+      "rule": "Allocate actual seconds once, convert to hours; do not multiply by journal/source count."
+    },
+    {
+      "topic": "Manual/history",
+      "evidence": "backend/learner_api/journal_sources.py:100-129",
+      "rule": "Sum current journal planned values and preserve later auditor edits; do not sum bulk history snapshots."
+    },
+    {
+      "topic": "Official hours",
+      "evidence": "backend/learner_api/official_hours.py:1-17,77-99",
+      "rule": "Official programme value comes from canonical learner profile; preserve NULL and zero. Four-place half-even presentation is not a new source-default input contract."
+    },
+    {
+      "topic": "Storage units",
+      "evidence": "Historical columns/constraints export",
+      "rule": "Source values are unconstrained-precision numeric hours, source group/activity keys bigint, curriculum module target uses minutes separately. Four id columns bigint GENERATED BY DEFAULT AS IDENTITY; defaults version starts1, unique(group_id,source_ref)."
+    },
+    {
+      "topic": "Historical links",
+      "evidence": "Historical constraints export",
+      "rule": "Item progress/journal FK ON DELETE SET NULL; batch/default revision links prevent deleting referenced parents. journal-row FK was NOT VALID in Oct18; not a claim about current validation."
+    }
+  ],
+  "decisions": [
+    {
+      "question": "Must a new source-default/bulk application be delivered in Architecture V1?",
+      "evidence": "Storage and tests exist; no production writer/API found.",
+      "options": [
+        "Explicitly exclude unimplemented workflow for this release",
+        "Commission feature with approved requirements"
+      ],
+      "recommended": "Exclude explicitly now; retain tables/data and blocked storage checks as separate follow-up.",
+      "data_impact": "None; no data operation or table removal.",
+      "release_blocker": "Owner must accept scope exclusion; otherwise Batch4 remains incomplete."
+    },
+    {
+      "question": "If included, who may operate on which source/group/learner, with what precision and default timing?",
+      "evidence": "bigint source keys, numeric storage; no role or assignment hook.",
+      "options": [
+        "Future assignments only",
+        "Explicitly reviewed existing and future assignments"
+      ],
+      "recommended": "Define exact roles, eligibility, units/rounding/max/null and timing before implementation; no inferred permission or backfill.",
+      "data_impact": "Potential learner target changes only under approved future workflow.",
+      "release_blocker": "Only if the new feature is included."
+    },
+    {
+      "question": "Can defaults overwrite manual edits and historical values?",
+      "evidence": "Current journal reader preserves later auditor edits.",
+      "options": [
+        "Preserve existing values",
+        "Explicit reviewed override with retained revisions"
+      ],
+      "recommended": "Preserve existing values until explicit override rules are approved.",
+      "data_impact": "Override can alter planned-hour records; old/actual hours must remain intact.",
+      "release_blocker": "Only if existing-learner writes are included."
+    },
+    {
+      "question": "What are atomicity, stale-preview handling, concurrency and replay rules?",
+      "evidence": "Version/fingerprint fields do not establish locking or idempotency.",
+      "options": [
+        "Whole-batch atomic outcome",
+        "Explicit per-item outcomes/resume"
+      ],
+      "recommended": "Approve one coherent transaction/revalidation/replay contract before adding a writer; no silent choice.",
+      "data_impact": "Defines partial-state and duplicate-write protection.",
+      "release_blocker": "Only if bulk workflow is included."
+    },
+    {
+      "question": "What audit events and retention are mandatory?",
+      "evidence": "Historical actor/old/new/revision fields exist, no runtime audit writer.",
+      "options": [
+        "Specify success/failure/no-op/replay audit policy",
+        "Retain current scope without new workflow"
+      ],
+      "recommended": "Keep history untouched; approve actor/reason/retention policy before new writes.",
+      "data_impact": "Future audit records only; do not fabricate historical events.",
+      "release_blocker": "Only if the new writer is included."
+    }
+  ],
+  "one_metadata_only_request": {
+    "status": "PREPARED ONLY; requires separate explicit approval; no connection made",
+    "purpose": "Recover authoritative current storage definitions for the nine existing SourceHoursDatabaseTests; prefer owner-supplied original capture over new access.",
+    "target": "Previously approved lms-ideal-architecture branch br-raspy-sky-abvs8lq9, project green-term-97168878, direct endpoint ep-odd-grass-ab4t9q2o, neondb; revalidate identity before any authorized connection.",
+    "tables": [
+      "curriculum.source_planned_hours_bulk_batches",
+      "curriculum.source_planned_hours_bulk_items",
+      "curriculum.source_planned_hours_defaults",
+      "curriculum.source_planned_hours_default_revisions"
+    ],
+    "columns": "All columns of these four tables (44 in Oct18 export): exact qualified type/typmod and numeric precision/scale, nullability, default/generated/identity expressions, collation and owned sequence definitions.",
+    "constraints": "All PK/UNIQUE/CHECK/FK definitions with ordered keys, enforcement/validation, deferrability and update/delete actions; explicitly resolve source_ref/group/activity consistency, numeric checks, JSON summary shape, timestamp ordering and revision identity.",
+    "referenced_keys_only": [
+      "curriculum.source_lms_group_activities(group_id,activity_id) if referenced",
+      "Learner.learner_progress_entries(id)",
+      "Learner.learner_journal_rows(id)",
+      "Any other direct FK parent: metadata name/type/key only, no rows"
+    ],
+    "indexes": "Exact unique/nonunique/expression/partial index definitions, included keys, valid/ready flags; no index changes.",
+    "ownership": "Table/sequence owners, relevant ACLs, RLS enabled/forced and policy definitions; no role/permission changes.",
+    "dependencies": "Relevant triggers and function definitions/dependencies inspected only, never executed; identify FDW/external relations and stop if unexpected.",
+    "safety": "One separately approved direct connection; verified TLS/hostname/CA, channel binding required, connect timeout5s, startup default_transaction_read_only=on, statement_timeout5s, lock_timeout2s, BEGIN READ ONLY and verify guards before catalog SELECTs. pg_catalog/information_schema metadata only; no application rows/statistics/business SELECT, no app functions, no writes/migrations/providers. ROLLBACK, IDLE and close; no retries.",
+    "schema_change_requested": false
+  },
+  "nine_storage_tests": [
+    {
+      "id": "SourceHoursDatabaseTests.test_bulk_numeric_and_json_contract",
+      "line": 262,
+      "status": "BLOCKED",
+      "executed": false
+    },
+    {
+      "id": "SourceHoursDatabaseTests.test_items_reject_broken_links_and_negative_snapshots",
+      "line": 267,
+      "status": "BLOCKED",
+      "executed": false
+    },
+    {
+      "id": "SourceHoursDatabaseTests.test_nullable_history_and_all_existing_action_labels",
+      "line": 273,
+      "status": "BLOCKED",
+      "executed": false
+    },
+    {
+      "id": "SourceHoursDatabaseTests.test_deleting_sources_retains_items_and_snapshots",
+      "line": 278,
+      "status": "BLOCKED",
+      "executed": false
+    },
+    {
+      "id": "SourceHoursDatabaseTests.test_referenced_batches_are_retained",
+      "line": 285,
+      "status": "BLOCKED",
+      "executed": false
+    },
+    {
+      "id": "SourceHoursDatabaseTests.test_default_checks_and_exact_primary_group",
+      "line": 289,
+      "status": "BLOCKED",
+      "executed": false
+    },
+    {
+      "id": "SourceHoursDatabaseTests.test_duplicate_defaults_are_rejected",
+      "line": 296,
+      "status": "BLOCKED",
+      "executed": false
+    },
+    {
+      "id": "SourceHoursDatabaseTests.test_revision_identity_and_numeric_contract",
+      "line": 301,
+      "status": "BLOCKED",
+      "executed": false
+    },
+    {
+      "id": "SourceHoursDatabaseTests.test_optional_batch_and_restricted_default_deletion",
+      "line": 307,
+      "status": "BLOCKED",
+      "executed": false
+    }
+  ],
+  "studyweeks": {
+    "original_bodies": 24,
+    "original_unchanged": true,
+    "new_methods": [
+      "test_canonical_include_preserves_authored_and_historical_identities",
+      "test_private_closure_rejection_is_atomic_and_preserves_history"
+    ],
+    "defined_now": 26,
+    "historical_executed": 22,
+    "new_executed": 2,
+    "executed_pass": 24,
+    "actual_executed_ids": [
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_chosen_day_is_not_overwritten_with_first_live_session",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_holiday_week_keeps_materials_and_refuses_new_manual_live_component",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_legacy_and_calendar_holidays_keep_other_content_and_multiple_live_weeks",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_single_component_creation_cannot_bypass_a_holiday_week",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_teams_rejects_a_non_holiday_day_inside_a_closed_week_before_graph",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_canonical_include_preserves_authored_and_historical_identities",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_private_closure_rejection_is_atomic_and_preserves_history",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_programme_workspace_edit_retains_the_explicit_week_layout",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_learner_materials_use_selected_study_windows_even_without_live_sessions",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_learner_training_slots_keep_week_identity_across_a_holiday_gap",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_new_group_layout_still_inherits_changed_group_clocks",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_an_entirely_closed_module_does_not_fall_back_to_weekly_live_sessions",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_preview_matches_group_creation_and_does_not_call_microsoft",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_legacy_module_keeps_first_session_weeks_on_unrelated_save",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_unassigned_creation_retains_the_choice_for_later_placement",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_existing_legacy_module_cannot_be_silently_converted",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_invalid_study_week_requests_are_reported_before_writing",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_mock_teams_create_and_update_keep_the_holiday_week_out_of_per_day_series",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_mock_teams_create_and_update_keep_the_holiday_week_out_of_a_shared_series",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_per_day_cleanup_failure_keeps_invitations_pending_and_retries_same_masters",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_shared_cleanup_failure_keeps_invitations_pending_and_retries_same_master",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_one_to_seven_days_one_two_and_sixteen_weeks_keep_every_link_on_create_and_update",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_closed_single_week_cannot_create_an_automatic_empty_teams_series",
+      "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_saturday_teaching_requires_an_explicit_calendar_override_and_keeps_its_link"
+    ],
+    "excluded": [
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_migration_refreshes_existing_read_views_and_preserves_legacy_rows",
+        "status": "NOT RUN",
+        "reason": "Outside approved scope: ALTER TABLE and migration execution"
+      },
+      {
+        "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_saving_a_closure_preserves_existing_component_and_recording_ids",
+        "status": "DEFERRED",
+        "reason": "Owner-approved separation: successful private closure persistence remains deferred; canonical Include and atomic rejection are tested separately"
+      }
+    ]
+  },
+  "dependency_edges": {
+    "status": "Reviewed necessary scoped read dependencies; no new module or SCC expansion; legacy public facade retained as debt.",
+    "edges": [
+      [
+        "curriculum_api.teams_calendar_actions",
+        "curriculum_api.delivery_calendar"
+      ],
+      [
+        "curriculum_api.teams_imported_calendar_update",
+        "curriculum_api.delivery_calendar"
+      ],
+      [
+        "curriculum_api.teams_imported_meeting_edit",
+        "curriculum_api.delivery_calendar"
+      ]
+    ],
+    "reasons": [
+      "Managed fingerprint must include fresh normalized calendar definitions/settings/decisions.",
+      "Imported occurrence edit review must detect the same calendar-only changes.",
+      "Imported recurrence extension review must detect definition drift even when proposed targets stay equal."
+    ],
+    "alternative_assessment": "Direct infrastructure imports couple consumers to storage; duplicating material produces competing rules. A new facade/DI layer solely for three imports is unnecessary in this closure. The existing broad facade and450component remain debt.",
+    "cycles_before_after": [
+      9,
+      9
+    ],
+    "largest_before_after": [
+      450,
+      450
+    ],
+    "scope_limit": "Static graph includes deferred import statements, not arbitrary dynamic imports."
+  },
+  "verification": {
+    "newly_executed": 19,
+    "pass": 19,
+    "fail": 0,
+    "error": 0,
+    "skipped": 0,
+    "new_unique_cases": 0,
+    "existing_unique_backend": 748,
+    "existing_unique_frontend": 297,
+    "total_unique": 1045,
+    "reused_not_rerun": 1026,
+    "prior_final_inputs_matched": 7259,
+    "prior_fingerprint_mismatches": [],
+    "snapshots_preserved": 69,
+    "focused_manifest": "batch4_closure_focused_manifest.json",
+    "test_execution": "Existing run_calendar_3d2.py executed in memory with only output manifest destination changed to batch4_closure_focused_manifest.json; exact --group test_journal_sources_no_db --group test_planned_hours_protection_no_db. No source alteration; no Teams suite or PostgreSQL storage tests run.",
+    "isolation": "Existing Docker images, PostgreSQL container entrypoint sleep only (database not initialized), app in shared network-none namespace, no mounts/ports/env/credentials, dummy Django aliases and direct PG connection guards. Existing journal tests use synthetic in-memory SQLite. Containers removed.",
+    "network_diagnostic": [
+      {
+        "before": {
+          "id": "e39d7c0050c79a6fd3037905f5a9c4c490703ca56b7ab6eb324478a3780c4792",
+          "name": "bridge",
+          "driver": "bridge",
+          "internal": false
+        },
+        "after": {
+          "id": "8392298333b0596dc9aa5cb42e8a60039158db2ee8aeb3fdebad631ad12445f3",
+          "name": "bridge",
+          "driver": "bridge",
+          "internal": false
+        }
+      }
+    ],
+    "network_limitation": "Bridge ID changed during run, cause unestablished; none/host identities and network-none guards valid. No network mutation command issued. Whole-task network identity stability not claimed."
+  },
+  "gates": [
+    {
+      "gate": "G01",
+      "requirement": "Environment/database safety",
+      "status": "PARTIAL overall; isolated checks PASS",
+      "evidence": "Guarded network-none synthetic tests, no real database access",
+      "missing": "Release alias/direct-source topology, least privilege and allowed side effects",
+      "action": "Separate target-specific staging/live approval and review"
+    },
+    {
+      "gate": "G02",
+      "requirement": "Named context owners/human approvals",
+      "status": "BLOCKED",
+      "evidence": "Existing role matrix",
+      "missing": "Named engineering/Membership/Registry/Curriculum/security/QA/operations reviewers and approvals",
+      "action": "Assign names and record scoped acceptance"
+    },
+    {
+      "gate": "G03",
+      "requirement": "Behavioral/performance baseline and budget",
+      "status": "PARTIAL; selected regression PASS",
+      "evidence": "1045 unique prior passes fingerprint-matched;19 focused passes;6query batching",
+      "missing": "Nine blocked storage cases disposition, performance budget, candidate-linked CI evidence",
+      "action": "Accept exclusions or supply missing prerequisites; approve performance scope"
+    },
+    {
+      "gate": "G04",
+      "requirement": "Dependency/side-effect closure",
+      "status": "PARTIAL overall; reviewed changes PASS",
+      "evidence": "Three edges reviewed, no SCC growth, pure domain,69snapshots",
+      "missing": "Broader auth/startup/schema/cache/outbox/provider operational disposition; existing450SCC debt",
+      "action": "Named boundary review; no whole-HTTP zero-write claim"
+    },
+    {
+      "gate": "G05",
+      "requirement": "Explicit scoped implementation authorization",
+      "status": "SATISFIED for approved code-only work only",
+      "evidence": "Current owner instructions",
+      "missing": "Source workflow scope-exclusion acceptance; no new workflow or release authorization",
+      "action": "Approve explicit scope disposition; no blanket project clearance"
+    },
+    {
+      "gate": "G06",
+      "requirement": "Actual required CI/protections and release owner",
+      "status": "BLOCKED / UNVERIFIED",
+      "evidence": "Local workflow files only",
+      "missing": "Remote required contexts, rulesets, candidate results, environment approvals and release owner",
+      "action": "Owner-authorized CI/release review, not performed here"
+    }
+  ],
+  "release_checklist": [
+    "Approve explicit Source Planned Hours scope disposition and deferred test register.",
+    "Review exact tracked/untracked candidate diff and colleague changes; no secrets/test artifacts accidentally packaged.",
+    "Record named reviewers and candidate-linked required CI; local YAML is not enforcement evidence.",
+    "Separately authorize staging target/aliases/HTTP/auth/performance effects; no provider smoke implied.",
+    "Prepare and rehearse rollback of the full current artifact, not historical single-import pilot rollback; preserve legitimate data.",
+    "Review deployment pipeline migrations and continue-on-error frontend step before any release approval.",
+    "Obtain explicit commit/PR/merge/deployment approval; no Git mutation executed."
+  ],
+  "database_change_request": "None justified; missing metadata/requirements are not proof schema changes are needed.",
+  "safety": {
+    "neon_connections": 0,
+    "real_data_reads": 0,
+    "real_schema_or_data_changes": 0,
+    "migrations": 0,
+    "providers": 0,
+    "env_changes": 0,
+    "git_mutations": 0
+  },
+  "gate_sources": [
+    "docs/architecture/PHASE_0_DECISIONS.md:106",
+    "backend/phase1f_tests/image/RELEASE_READINESS.md:155",
+    "docs/architecture/PILOT_REVIEW_AND_APPROVAL_MATRIX.md:7",
+    "backend/phase1f_tests/image/ARCHITECTURE_V1_TRACKER.md:664"
+  ]
+}

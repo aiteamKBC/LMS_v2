@@ -37,9 +37,9 @@ export const schemaGroups: SchemaGroup[] = [
   group('week-templates-calendar', 'Week Templates and Calendar', 'Reusable learning weeks, holiday calendars and scheduling choices.', 'ri-calendar-line', [
     ['calendar_countries', 'Defines supported countries and their default weekly rest days.'],
     ['calendar_holidays', 'Provides the shared catalogue of official and local holidays, including their names, dates and sources.'],
-    ['cohort_calendar_holidays', 'Records which holidays apply to each training cohort and which are excluded.'],
-    ['country_holiday_calendars', 'Keeps imported holiday calendars for each country and year and tracks their update status.'],
-    ['module_calendar_holidays', 'Records holidays and closures specific to each training module.'],
+    ['cohort_calendar_holidays', 'Records cohort-level include and exclude decisions for existing holidays in the shared calendar catalogue.'],
+    ['country_holiday_calendars', 'Keeps a provider snapshot for each country and year and records pending, synced or failed synchronization status.'],
+    ['module_calendar_holidays', 'Records module-level include and exclude decisions for existing holidays in the shared calendar catalogue.'],
     ['web_week_points', 'Organises weekly activities into named learning points for presentation to learners.'],
     ['week_template_components', 'Defines activities and learning requirements within reusable week templates.'],
     ['week_templates', 'Keeps reusable week templates with learning outcomes and activities for preparing training content.'],

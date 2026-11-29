@@ -363,6 +363,7 @@ export interface CoursePricing {
 }
 
 export interface CurriculumModule extends CoursePricing {
+  holidayCalendar?: ModuleHolidayCalendar;
   calendarPolicy?: DeliveryCalendarPolicy | null;
   /** Standalone self-study course, assigned directly to learners. */
   isFreeCourse?: boolean;
@@ -1792,7 +1793,39 @@ export function onCalendarOccurrences<T extends { status?: string }>(
  * Everything downstream measures the period and does not care which it is: a day
  * is closed or it is not.
  */
+export interface ModuleHolidayDecision {
+  calendarHolidayId: string;
+  decision: 'include' | 'exclude';
+}
+
+export interface ModuleHolidayDecisionPatch {
+  holidayDecisions?: ModuleHolidayDecision[];
+  holidayDecisionScope: string[];
+  resetHolidayDecisions?: boolean;
+}
+
+export interface ModuleHolidayOption extends CurriculumHoliday {
+  eligible: boolean;
+  editable: boolean;
+  inherited: boolean;
+  effective: boolean;
+  moduleDecision: 'include' | 'exclude' | null;
+  cohortDecision: 'include' | 'exclude' | null;
+  decisionUnavailableReason: string;
+}
+
+export interface ModuleHolidayCalendar {
+  moduleCatalogueId: string;
+  cohortId: string;
+  effectivePolicy: DeliveryCalendarPolicy;
+  holidays: ModuleHolidayOption[];
+  effectiveHolidays: ModuleHolidayOption[];
+  decisions: ModuleHolidayDecision[];
+  editableHolidayIds: string[];
+}
+
 export interface CurriculumHoliday {
+  calendarHolidayId?: string | null;
   id: string | number;
   label: string;
   startDate: string;
@@ -2501,6 +2534,7 @@ export interface CurriculumStudyWeek {
 }
 
 export interface CurriculumSessionPlanPreview {
+  holidayCalendar?: ModuleHolidayCalendar;
   weeks?: CurriculumStudyWeek[];
   calendarEndDate?: string;
   sessions: Array<{ sessionNumber: number; weekNumber?: number; date: string; day: string; startTime?: string; endTime?: string; durationMinutes?: number; skippedHolidays: string[] }>;
@@ -4319,7 +4353,7 @@ export type CurriculumProgrammeInput = Partial<Pick<CurriculumProgramme, 'name' 
    */
   requiredOtjh?: number | string | null;
 };
-export type CurriculumModuleInput = Partial<Pick<CurriculumModule, 'name' | 'weeks' | 'color' | 'notes' | 'coverImage'>> & CoursePricing & {
+export type CurriculumModuleInput = Partial<Pick<CurriculumModule, 'name' | 'weeks' | 'color' | 'notes' | 'coverImage'>> & CoursePricing & Partial<ModuleHolidayDecisionPatch> & {
   calendarPolicy?: DeliveryCalendarPolicy | null;
   programmeId?: string;
   programmeName?: string;
@@ -5090,7 +5124,7 @@ export function previewCohortEndDate(input: {
   return postJson<CurriculumCohortEndDatePreview>('/curriculum/preview/cohort-end-date/', input);
 }
 
-export function previewModuleSessionPlan(input: { calendarPolicy?: DeliveryCalendarPolicy | null; startDate?: string; endDate?: string; numberOfSessions?: number; sessionsNumber?: number; weeksNumber?: number; scheduleMode?: 'group' | 'custom'; weekStartsOn?: string | null; weekBoundaryMode?: 'calendar' | null; weeklySchedule?: CurriculumWeeklySession[]; weekDays?: string | string[]; deliveryDays?: string | string[]; holidays?: unknown[] }) {
+export function previewModuleSessionPlan(input: Partial<ModuleHolidayDecisionPatch> & { moduleCatalogueId?: string; cohortId?: string; calendarOnly?: boolean; calendarPolicy?: DeliveryCalendarPolicy | null; startDate?: string; endDate?: string; numberOfSessions?: number; sessionsNumber?: number; weeksNumber?: number; scheduleMode?: 'group' | 'custom'; weekStartsOn?: string | null; weekBoundaryMode?: 'calendar' | null; weeklySchedule?: CurriculumWeeklySession[]; weekDays?: string | string[]; deliveryDays?: string | string[]; holidays?: unknown[] }) {
   return postJson<CurriculumSessionPlanPreview>('/curriculum/preview/module-session-plan/', input);
 }
 
@@ -5798,6 +5832,14 @@ export interface DeliveryCalendarPolicy {
   manualHolidays: CurriculumHoliday[];
 }
 
+export interface CalendarCountry {
+  code: string;
+  label: string;
+  isSupported: boolean;
+  weekendDays: string[];
+  coverageLabel: string;
+}
+
 export interface CountryCalendarStatus {
   country: string;
   year: number;
@@ -5826,7 +5868,7 @@ export async function importCountryCalendar(country: string, startDate: string, 
   return { holidays: holidays.filter(row => row.startDate <= endDate && (row.endDate || row.startDate) >= startDate) };
 }
 
-export function fetchCountryCalendars(): Promise<{ calendars: CountryCalendarStatus[] }> {
+export function fetchCountryCalendars(): Promise<{ countries: CalendarCountry[]; calendars: CountryCalendarStatus[] }> {
   return fetchJson('/curriculum/country-calendars/', { skipCache: true });
 }
 

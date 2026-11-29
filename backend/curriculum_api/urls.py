@@ -5,12 +5,13 @@ from coach_api import migrated_template_views
 from system_audit import activity as system_activity
 
 from . import calendar_endpoints
-from . import activity, learner_assignments, programme_audit, quality, review_schedule, review_types, reviews, views
+from . import activity, learner_assignments, programme_audit, quality, views
+from .review_management.api import schedule as review_schedule, types as review_types, templates as reviews
 from .archive_index import curriculum_archive_index
 from .programme_ksb_stats_batch import curriculum_programmes_ksb_stats
 from .record_snapshots import curriculum_record_snapshot
-from .free_course_conversion import convert_free_course
-from . import free_course_authoring
+from curriculum_api.catalogue.api.free_course_conversion import convert_free_course
+from curriculum_api.catalogue.api import free_course_authoring as free_course_authoring
 from .module_live import curriculum_live, curriculum_module_changes
 from .module_collaboration import collaboration_configuration
 from .module_uploads import module_uploaded_files
@@ -33,16 +34,15 @@ from .teams_calendar_state import sync_calendar_state
 from .teams_people_refresh import teams_people_refresh
 from .teams_directory import search_teams_directory
 from .bulk_attendance_learners import bulk_attendance_learners
-from .bulk_attendance_kbc_history import (
+from .attendance.api.history import (
     bulk_attendance_kbc_history,
     bulk_attendance_kbc_recent,
     bulk_attendance_day_learners,
     bulk_attendance_kbc_month_records,
-    bulk_attendance_save_attendance,
-    bulk_attendance_delete_attendance,
 )
+from .bulk_attendance_kbc_history import bulk_attendance_save_attendance, bulk_attendance_delete_attendance
 from .bulk_attendance_live_day import bulk_attendance_live_day
-from .bulk_attendance_live_day_records import bulk_attendance_live_day_records, bulk_attendance_live_month_records
+from .attendance.api.live_register import bulk_attendance_live_day_records, bulk_attendance_live_month_records
 from .teams_calendar_actions import calendar_action
 from .teams_week_meeting import (
     curriculum_live_session_meeting_scope,
@@ -52,13 +52,15 @@ from .teams_week_meeting import (
 from . import recordings_library, session_results, tutor_notifications, recordings_day, recordings_calendar, recordings_external
 from .attendance_corrections import session_attendance_correction
 from .learner_activity_status import activity_status
-from .home_summary import curriculum_home_attention, curriculum_home_summary
+from .views import curriculum_home_attention, curriculum_home_summary
 from .teaching_quality import teaching_review
 from .recordings_transcript_pdf import lecture_transcript
 from .module_hours import module_target
 from . import module_hours_workflows
 from .catalogue_activity import catalogue_activity
-from . import delivery_dashboard, free_course_authoring_views, free_course_quiz_views
+from curriculum_api import delivery_dashboard
+from curriculum_api.catalogue.api import free_course_authoring_views as free_course_authoring_views
+from curriculum_api.catalogue.api import free_course_quiz_views as free_course_quiz_views
 
 
 urlpatterns = [

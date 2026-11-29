@@ -1,0 +1,35 @@
+{
+  "contract": "Approved 3C.5 atomic writer and storage-unavailable diagnostic; all other historical assertions retained",
+  "before_sha256": "3148671e3fd4a9685cfa34d39d2d8d2e42f58a237b92b164c0f78bf874bdcd40",
+  "hunks": [
+    [
+      7,
+      [
+        "from .catalogue.infrastructure.country_calendar_sync import locked_calendar, record_failure"
+      ],
+      [
+        "from .catalogue.infrastructure.country_calendar_sync import record_failure, synchronize"
+      ]
+    ],
+    [
+      22,
+      [
+        "        raise CalendarUnavailable('Apply curriculum migration 0090 before importing country calendars.')",
+        "    key = f'{country}:{year}'",
+        "    with locked_calendar(key, connection=v.connection) as existing:",
+        "        if existing and (not force) and (not cache_status(existing)['due']):",
+        "            return existing",
+        "        holidays = fetch_holidays(country, year, require_complete=True)",
+        "        with v.connection.cursor() as cursor:",
+        "            cursor.execute(f\"insert into {v.table_name(TABLE)} (id, country, year, holidays, fetched_at, last_error)\\n                values (%s, %s, %s, %s, %s, '') on conflict (id) do update set\\n                holidays=excluded.holidays, fetched_at=excluded.fetched_at, last_error='' returning *\", [key, country, year, v.json_db_value(holidays), datetime.now(timezone.utc)])",
+        "            row = v.rows_as_dicts(cursor)[0]",
+        "        transaction.on_commit(v.invalidate_curriculum_cache, using=v.connection.alias)",
+        "        return row"
+      ],
+      [
+        "        raise CalendarUnavailable('Country calendar storage is unavailable.')",
+        "    return synchronize(country, year, force=force, connection=v.connection, fetch_holidays=fetch_holidays, invalidate=v.invalidate_curriculum_cache)"
+      ]
+    ]
+  ]
+}

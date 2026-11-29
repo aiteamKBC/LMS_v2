@@ -32,7 +32,7 @@ def effective_module_register_rows(module_catalogue_id, occurrences):
     if not module_catalogue_id or not occurrences:
         return []
     # Membership comes from the normalized plan records (the roster's rule).
-    from .attendance_membership import module_roster
+    from curriculum_api.attendance.infrastructure.membership_reads import module_roster
     members = module_roster(module_catalogue_id)
     return [{
         **member, 'occurrence_id': occurrence['id'],
