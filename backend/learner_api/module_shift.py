@@ -50,6 +50,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
 from curriculum_api.canonical_read_sql import module_expected_otjh_sql
+from curriculum_api.archive_state import live_sql
 from login.permissions import learner_self_or_staff
 
 from .active_users import (
@@ -64,6 +65,7 @@ from .active_users import (
     validate_training_plan_relationships,
 )
 from .identity import learner_profile_for_source
+from .module_placement_sql import module_placement_names_sql
 from .ksb_definition_links import assigned_definition_ids, attach_definition_ids
 from .learner_progression import advance_learner
 from .learning_plan import (
@@ -91,9 +93,9 @@ from .submission_audit import SUBMISSION_AUDIT_SQL, record_submission_row
 
 logger = logging.getLogger(__name__)
 
-MODULE_COLUMNS = """
-    module_catalogue_id, title, group_name, programme_id, programme_name,
-    start_date, end_date
+MODULE_COLUMNS = f"""
+    m.module_catalogue_id, m.title, {module_placement_names_sql('m')},
+    m.programme_id, m.start_date, m.end_date
 """
 
 
@@ -101,22 +103,13 @@ def _error(message, status):
     return JsonResponse({"error": message}, status=status)
 
 
-def _id_list(value):
-    """A group's `module_ids`, which is jsonb on newer rows and text on older."""
-    if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except ValueError:
-            return []
-    return [_s(i) for i in value if _s(i)] if isinstance(value, list) else []
-
-
 def _module_row(module_id):
     rows = _rows(
         f"""
-        SELECT m.module_catalogue_id, m.title, m.group_name, m.programme_id, m.programme_name,
+        SELECT m.module_catalogue_id, m.title, m.programme_id,
                {module_expected_otjh_sql('m')} AS total_otjh,
-               m.start_date, m.end_date, m.cohort_id, m.cohort_name, m.group_id
+               m.start_date, m.end_date, m.cohort_id, m.group_id,
+               {module_placement_names_sql('m')}
         FROM curriculum.modules m
         WHERE m.module_catalogue_id = %s
         LIMIT 1
@@ -128,9 +121,13 @@ def _module_row(module_id):
 
 def _all_groups():
     return _rows(
-        """
-        SELECT group_id, group_name, cohort_id, cohort_name, programme_id, programme_name, module_ids
-        FROM curriculum.groups
+        f"""
+        SELECT g.group_id, g.group_name, g.cohort_id, c.cohort_name,
+               g.programme_id, p.name AS programme_name
+        FROM curriculum.groups g
+        LEFT JOIN curriculum.cohorts c ON c.cohort_id=g.cohort_id
+        LEFT JOIN curriculum.programmes p ON p.programme_id=g.programme_id
+        WHERE {live_sql('g')}
         """,
         [],
     )
@@ -140,10 +137,8 @@ def _cohort_of(module, groups):
     """(cohort_id, cohort_name) for a module, or (None, name) when unlinked.
 
     Tried in order of how directly the module states it: its own cohort column,
-    then the cohort of the group it names, then the cohort of any group whose
-    module list includes it.
+    then the cohort of its normalized group relationship.
     """
-    module_id = _s(module.get("module_catalogue_id"))
     cohort_id = _s(module.get("cohort_id"))
     if cohort_id:
         return cohort_id, _s(module.get("cohort_name"))
@@ -154,16 +149,14 @@ def _cohort_of(module, groups):
         if group and _s(group.get("cohort_id")):
             return _s(group.get("cohort_id")), _s(group.get("cohort_name"))
 
-    for group in groups:
-        if module_id in _id_list(group.get("module_ids")) and _s(group.get("cohort_id")):
-            return _s(group.get("cohort_id")), _s(group.get("cohort_name"))
-
     return None, ""
 
 
 def _all_cohorts():
     return _rows(
-        "SELECT cohort_id, programme_id, programme_name FROM curriculum.cohorts", []
+        """SELECT c.cohort_id,c.programme_id,p.name AS programme_name
+           FROM curriculum.cohorts c
+           LEFT JOIN curriculum.programmes p ON p.programme_id=c.programme_id""", []
     )
 
 
@@ -180,9 +173,7 @@ def _programme_of(row, groups, cohorts):
     if cohort and (cohort.get("programme_id") or cohort.get("programme_name")):
         return _s(cohort.get("programme_id")), _s(cohort.get("programme_name"))
     group_id = _s(row.get("group_id"))
-    module_id = _s(row.get("module_catalogue_id"))
     linked = [g for g in groups if group_id and _s(g.get("group_id")) == group_id]
-    linked += [g for g in groups if module_id and module_id in _id_list(g.get("module_ids"))]
     for group in linked:
         programme = _programme_of(group, [], cohorts)
         if any(programme):
@@ -198,7 +189,7 @@ def _same_programme(left, right):
 
 
 def _programme_shift_modules(programme, groups, cohorts):
-    """Collect alternatives across cohorts, preserving legacy module links."""
+    """Collect current alternatives through normalized programme relationships."""
     programme_groups = [
         g for g in groups if _same_programme(programme, _programme_of(g, [], cohorts))
     ]
@@ -209,25 +200,23 @@ def _programme_shift_modules(programme, groups, cohorts):
         )
     ]
     group_ids = [_s(g.get("group_id")) for g in programme_groups if _s(g.get("group_id"))]
-    listed_ids = sorted({i for g in programme_groups for i in _id_list(g.get("module_ids"))})
     rows = _rows(
         f"""
         SELECT {MODULE_COLUMNS},
                {module_expected_otjh_sql('m')} AS total_otjh,
-               cohort_id, cohort_name, group_id
+               m.cohort_id, m.group_id
         FROM curriculum.modules m
-        WHERE m.deleted_at IS NULL
-          AND COALESCE(is_programme_deleted, FALSE) = FALSE
+        WHERE {live_sql('m')}
           AND (
-               (programme_id = %s AND programme_id <> '')
-            OR (programme_name = %s AND programme_name <> '')
-            OR cohort_id = ANY(%s::text[])
-            OR group_id = ANY(%s::text[])
-            OR module_catalogue_id = ANY(%s::text[])
+               m.programme_id = %s
+            OR ((m.programme_id IS NULL OR btrim(m.programme_id) = '') AND (
+                   m.cohort_id = ANY(%s::text[])
+                OR m.group_id = ANY(%s::text[])
+            ))
           )
         ORDER BY start_date NULLS LAST, group_name NULLS LAST, title
         """,
-        [*programme, cohort_ids, group_ids, listed_ids],
+        [programme[0], cohort_ids, group_ids],
     )
     # An old group list must not override an explicit different programme id.
     return [

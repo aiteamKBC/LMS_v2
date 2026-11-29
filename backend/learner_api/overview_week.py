@@ -19,6 +19,7 @@ from old_otjh.service import ServiceError
 from .learner_detail import SOURCE_MODELS
 from .models import LearnerProfile
 from . import canonical_learning
+from .response_cache import cached_learner_read
 from .module_placement_sql import current_module_sql
 from . import subject_cache
 from .student_activity import CURRENT_SUBJECTS_SQL, _direct_progress_records, _direct_progress_otjh
@@ -71,6 +72,34 @@ from curriculum_api.canonical_read_sql import component_ksb_mappings_sql
 log = logging.getLogger(__name__)
 UK = ZoneInfo('Europe/London')
 ASSIGNMENT_PENDING_STATUSES = frozenset({'submitted_for_tutor_review', 'submitted', 'pending_review'})
+
+
+def direct_progress_from_canonical(records):
+    """Project Home's compatibility row from its already-owned ledger.
+
+    This is the same direct/quiz population as ``_direct_progress_records``.
+    It deliberately performs no title matching and never broadens learner
+    scope; the caller has already verified and loaded the canonical owner.
+    """
+    result = []
+    for row in records:
+        if row.get('component_link_source') not in ('direct', 'quiz_ref') or row.get('kind') == 'activity_event':
+            continue
+        expected = row.get('expected_otjh')
+        submitted = row.get('submitted_at')
+        result.append({
+            'sourceRef': f"progress:{row['id']}" if row.get('id') is not None else None,
+            'kind': row.get('kind'), 'componentId': row.get('component_ref'),
+            'quizId': row.get('quiz_ref'), 'componentTitle': row.get('component_title'),
+            'componentType': row.get('component_type'), 'moduleTitle': row.get('module_title'),
+            'weekTitle': row.get('week_title'), 'reportedTime': row.get('reported_time'),
+            'claimedSeconds': row.get('claimed_seconds'), 'verifiedSeconds': row.get('verified_seconds'),
+            'timeTrackingSource': row.get('time_tracking_source'),
+            'expectedOtjh': float(expected) if expected is not None else None,
+            'submittedAt': submitted.isoformat() if hasattr(submitted, 'isoformat') else str(submitted or ''),
+            'passed': row.get('passed'),
+        })
+    return result
 
 
 def week_bounds(now=None):
@@ -501,7 +530,7 @@ def read_week(source, now=None, *, home_kind=None, dashboard_kind=None, home_sum
         with projection_stage('identity'):
             owner = canonical_learning.require_profile(source.pk)
         source._canonical_profile = owner
-        canonical_records = canonical_learning.entries_for(owner, lineage_only=True)
+        canonical_records = canonical_learning.entries_for(owner, training_summary=True)
         early_metrics = canonical_learning.metrics(source.pk, owner=owner, records=canonical_records)
         if owned_profile is None:
             # require_profile matched exactly one row for this enrolment, so it
@@ -509,7 +538,8 @@ def read_week(source, now=None, *, home_kind=None, dashboard_kind=None, home_sum
             owned_profile = LearnerProfile(id=owner['id'], enrolment_id=source.pk, email=owner.get('email') or '')
         if owned_profile.pk == owner['id'] and owned_profile.enrolment_id == source.pk:
             source._case_file_profile = owned_profile
-    progress = (_direct_progress_records(source.pk, profile=owned_profile) if owned_profile is not None
+    progress = (direct_progress_from_canonical(canonical_records) if home_summary
+                else _direct_progress_records(source.pk, profile=owned_profile) if owned_profile is not None
                 else _direct_progress_records(source.pk))
     attendance_module_ids = None
     with projection_stage('plan_resolution'), connections['enrolment'].cursor() as cur:
@@ -601,6 +631,7 @@ def read_week(source, now=None, *, home_kind=None, dashboard_kind=None, home_sum
 @require_GET
 @learner_self_or_staff(kwarg='pk')
 @journal_sources.learner_journal_view
+@cached_learner_read('overview-week', default_ttl=30)
 @local_home_summary_trace
 def overview_week(request, kind, pk):
     model = SOURCE_MODELS.get(kind)

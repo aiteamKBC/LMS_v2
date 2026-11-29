@@ -17,18 +17,43 @@ class RecordedKsbMappingTests(SimpleTestCase):
         self.db.create_function('btrim', 1, lambda value: value.strip() if value is not None else None)
         self.db.executescript('''
             ATTACH DATABASE ':memory:' AS Learner;
+            ATTACH DATABASE ':memory:' AS curriculum;
             CREATE TABLE Learner.learner_progress_entries (
                 id INTEGER,learner_id INTEGER,component_ref TEXT,curriculum_component_ref TEXT,deleted_at TEXT);
-            CREATE TABLE Learner.learner_progress_ksbs (progress_id INTEGER,position INTEGER,ksb_code TEXT);
-            CREATE TABLE Learner.learner_progress_ksb_exclusions (progress_id INTEGER,position INTEGER,ksb_code TEXT,status TEXT);
+            CREATE TABLE Learner.learners (id INTEGER,programme_id TEXT,standard_ref TEXT,standard_version TEXT);
+            CREATE TABLE curriculum.programmes (programme_id TEXT,standard_ref TEXT,standard_version TEXT);
+            CREATE TABLE curriculum.ksb_standard_versions (standard_ref TEXT,standard_version TEXT);
+            CREATE TABLE curriculum.ksb_standard_definitions (
+                id INTEGER,ksb_code TEXT,ksb_description TEXT,standard_ref TEXT,standard_version TEXT);
+            CREATE TABLE Learner.ksb_learner_progress (
+                progress_id INTEGER,position INTEGER,ksb_code TEXT,standard_ksb_id INTEGER,
+                is_excluded BOOLEAN DEFAULT false,mapping_status TEXT DEFAULT 'verified',
+                classification TEXT,weight INTEGER,weight_class TEXT,source_type TEXT,source_id TEXT,
+                legacy_definition_snapshot TEXT,exclusion_reason TEXT,exclusion_metadata TEXT);
+            INSERT INTO curriculum.programmes VALUES ('P','S','1');
+            INSERT INTO curriculum.ksb_standard_versions VALUES ('S','1'),('S','2'),('OTHER','1');
+            INSERT INTO Learner.learners VALUES (17,'P',NULL,NULL),(18,'P','S','1');
             INSERT INTO Learner.learner_progress_entries VALUES
                 (1,17,'C1',NULL,NULL),(2,18,'C1',NULL,NULL),(3,17,'C1',NULL,'deleted'),
                 (4,17,'OLD','C2',NULL),(5,17,'UNASSIGNED',NULL,NULL),(6,17,'C1','',NULL);
-            INSERT INTO Learner.learner_progress_ksbs VALUES
-                (1,0,' K1 '),(1,1,'S2'),(1,2,'k1'),(1,3,''),(1,4,NULL),
-                (2,0,'B9'),(3,0,'K9'),(4,0,'S3'),(5,0,'B1'),(6,0,'K8'),(6,1,'K7');
-            INSERT INTO Learner.learner_progress_ksb_exclusions VALUES
-                (6,0,'K8','excluded'),(6,1,'K7','released');
+        ''')
+        # The production eligibility subquery runs unchanged, including exact
+        # registered standard/version, verified status and inline exclusions.
+        codes = [' K1 ', 'S2', 'k1', '', None, 'B9', 'K9', 'S3', 'B1', 'K8', 'K7']
+        self.db.executemany('INSERT INTO curriculum.ksb_standard_definitions VALUES (?,?,NULL,?,?)',
+                            [(index, code, 'S', '1') for index, code in enumerate(codes, 1)])
+        links = [(1,0,1),(1,1,2),(1,2,3),(1,3,4),(1,4,5),(2,0,6),(3,0,7),
+                 (4,0,8),(5,0,9),(6,0,10),(6,1,11)]
+        self.db.executemany('''INSERT INTO Learner.ksb_learner_progress
+            (progress_id,position,ksb_code,standard_ksb_id,is_excluded) VALUES (?,?,?,?,?)''',
+            [(progress, position, codes[definition-1], definition, definition == 10)
+             for progress, position, definition in links])
+        self.db.executescript('''
+            INSERT INTO curriculum.ksb_standard_definitions VALUES
+                (20,'K20',NULL,'S','2'),(21,'K21',NULL,'OTHER','1'),(22,'K22',NULL,'S','1');
+            INSERT INTO Learner.ksb_learner_progress
+                (progress_id,position,ksb_code,standard_ksb_id,mapping_status) VALUES
+                (1,20,'K20',20,'verified'),(1,21,'K21',21,'verified'),(1,22,'K22',22,'pending');
         ''')
 
     def query(self, sql, params):
@@ -38,14 +63,8 @@ class RecordedKsbMappingTests(SimpleTestCase):
         return [dict(row) for row in self.db.execute(sql, [params[0], *params[1]])]
 
     def read(self, owner, components):
-        relation = '''(SELECT k.progress_id,k.position,upper(btrim(k.ksb_code)) AS ksb_code
-            FROM canonical entry
-            JOIN Learner.learner_progress_ksbs k ON k.progress_id=entry.id
-            WHERE NOT EXISTS (SELECT 1 FROM Learner.learner_progress_ksb_exclusions x
-                WHERE x.progress_id=k.progress_id AND x.position=k.position
-                  AND x.ksb_code=upper(btrim(k.ksb_code)) AND x.status<>'released'))'''
         with patch.object(weekly.canonical_learning, 'query', side_effect=self.query), \
-             patch.object(weekly, 'official_progress_relation', return_value=relation) as official:
+             patch.object(weekly, 'official_progress_relation', wraps=weekly.official_progress_relation) as official:
             result = weekly.recorded_ksbs({'id': owner}, components)
         official.assert_called_once_with(progress_relation='canonical')
         self.assertIn('WITH canonical AS MATERIALIZED', self.last_sql)

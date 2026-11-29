@@ -545,3 +545,29 @@ it('shows the unavailable-target warning and actual activity in the report', asy
   expect(await screen.findByText(/Target hours: Unavailable/)).toBeVisible();
   expect(screen.getByRole('button', { name: /Completed reading/ })).toBeVisible();
 });
+
+it.each([
+  { monthStatus: 'open', label: 'Open' },
+  { monthStatus: 'partially_signed', label: 'Partially signed' },
+  { monthStatus: 'locked', label: 'Locked' },
+] as const)('shows the saved $monthStatus month status without an admin unlock action', async ({ monthStatus, label }) => {
+  Object.assign(account, { role: 'admin', subjectId: 99, access: 'super-admin' });
+  vi.mocked(getLogMonth).mockResolvedValue({ ...retained, locked: true, month_status: monthStatus });
+  page('/learner/monthly-logs/apprenticeship/7/2026-08');
+  expect(await screen.findByText(`Month status: ${label}`)).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Unlock monthly log/ })).not.toBeInTheDocument();
+  expect(screen.getByAltText('Learner signature')).toHaveAttribute('src', '/saved-learner.png');
+  expect(screen.getByAltText('Coach signature')).toHaveAttribute('src', '/saved-coach.png');
+  expect(signLogMonth).not.toHaveBeenCalled();
+  expect(completeLogMonth).not.toHaveBeenCalled();
+});
+
+it.each([
+  { isOpen: true, monthStatus: 'open' },
+  { isOpen: false, monthStatus: undefined },
+] as const)('does not fabricate a closed-month status for $isOpen / $monthStatus', async ({ isOpen, monthStatus }) => {
+  vi.mocked(getLogMonth).mockResolvedValue({ ...retained, is_open: isOpen, month_status: monthStatus });
+  page('/learner/monthly-logs/2026-08');
+  await screen.findByAltText('Learner signature');
+  expect(screen.queryByText(/^Month status:/)).not.toBeInTheDocument();
+});

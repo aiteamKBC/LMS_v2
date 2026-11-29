@@ -210,8 +210,14 @@ class CanonicalPlacementTests(unittest.TestCase):
         facts = types.ModuleType('curriculum_api.learner_assignment_counts_sql')
         facts.assignment_directory_facts = lambda ids: ({7: {'effective': {'M'}, 'moduleCount': 1}}, [])
         same = function('curriculum_api/learner_assignments.py', '_same_cohort', placement_ids=placement_ids)
+        row = function('curriculum_api/learner_assignments.py', '_row',
+                       plans=SimpleNamespace(_s=lambda value: str(value or '').strip()),
+                       placement_profile=placement_profile)
+        assigned = function('curriculum_api/learner_assignments.py', '_assigned',
+                            _same_cohort=same, _cohort_members=lambda target, cache: {'M': {'7'}})
         payload = function('curriculum_api/learner_assignments.py', '_payload',
-                           plans=SimpleNamespace(_s=lambda value: str(value or '').strip()), _same_cohort=same)
+                           _row=row, _plan_row_counts=lambda: {'7': 1},
+                           _assigned=assigned)
         target = dict(id='C', name='Cohort', scope='cohort', programmeId='P', programmeName='Programme', moduleIds=['M'])
         with patch.dict(sys.modules, {facts.__name__: facts}):
             result = payload(target, [source])
@@ -382,11 +388,15 @@ class CanonicalPlacementTests(unittest.TestCase):
         self.assertEqual(events, [('begin', {'using': 'enrolment'}), 'rollback'])
 
     def test_authoring_reader_preserves_name_filters_order_and_ksb_compatibility(self):
+        import re
         from curriculum_api import schema_compat
         physical = {'group_id', 'group_name', 'programme_id', 'cohort_id', 'status', 'updated_at'}
-        namespace = dict(schema_compat=schema_compat, CURRICULUM_SCHEMA='curriculum',
+        namespace = dict(re=re, schema_compat=schema_compat, CURRICULUM_SCHEMA='curriculum',
+                         AUTHORING_KSB_MAPPINGS_TABLE='ksb_component_mappings',
                          ensure_module_authoring_tables=Mock(), column_names=lambda table: physical,
-                         derived_placement_names_sql=Mock(side_effect=AssertionError('duplicate derived fields')),
+                         derived_placement_names_sql=lambda table: {
+                             'cohort_name': '(SELECT cohort_name FROM curriculum.cohorts WHERE cohort_id = groups.cohort_id) AS "cohort_name"',
+                             'programme_name': '(SELECT name FROM curriculum.programmes WHERE programme_id = groups.programme_id) AS "programme_name"'},
                          quote_ident=lambda name: '"' + name + '"',
                          archive_state=SimpleNamespace(uses_status=lambda table: True),
                          LEGACY_LIFECYCLE_READ_COLUMNS={'deleted_at'},
@@ -399,7 +409,8 @@ class CanonicalPlacementTests(unittest.TestCase):
             self.assertIn('"cohort_name"', sql)
             self.assertTrue(sql.endswith('where cohort_name = %s order by programme_name, group_name'))
             ksb = schema_compat.read_relation('ksb_mappings', {'id', 'component_id', 'standard_ksb_id', 'status'})
-            self.assertIn('standard_ksbs', ksb)
+            self.assertIn('ksb_standard_definitions', ksb)
+            self.assertIn('sk.id = t.standard_ksb_id', ksb)
             self.assertIn('ksb_code', ksb)
 
     def test_status_counters_preserve_explicit_module_memberships_and_deduplicate(self):
@@ -410,8 +421,10 @@ class CanonicalPlacementTests(unittest.TestCase):
         views = types.ModuleType('curriculum_api.views')
         views.scope_programme_identifier = lambda lineage: lineage['programmeId']
         views.normalise = lambda value: str(value or '').lower()
+        members = function('curriculum_api/learner_status_counts.py', 'members_for_lineages', defaultdict=defaultdict)
         counters = function('curriculum_api/learner_status_counts.py', 'counts_for_lineages',
-                            Counter=Counter, defaultdict=defaultdict, status_key=lambda value: value.lower())
+                            members_for_lineages=members, Counter=Counter,
+                            defaultdict=defaultdict, status_key=lambda value: value.lower())
         base = dict(programme_id='P', cohort_id='C', group_id='G', status='Active', module_ids=[])
         facts = [dict(base, id=1), dict(base, id=1), dict(base, id=2, explicit=True),
                  dict(base, id=3, programme_id='OTHER', group_id='H', module_ids=['M'], explicit=True)]

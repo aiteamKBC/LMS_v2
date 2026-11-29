@@ -117,10 +117,7 @@ def run(config):
             self.assertEqual(calendar_holidays.cohort_choices(['COHORT-1']), {
                 'COHORT-1': {'selected': ['1'], 'excluded': ['2']},
             })
-            sql = curriculum_names._CHOICES_SQL.format(
-                selected=calendar_holidays.choice_flag_sql('h', 'include', 'is_selected'),
-                excluded=calendar_holidays.choice_flag_sql('h', 'exclude', 'is_excluded'),
-            ).replace("union all select", "select", 1)
+            sql = curriculum_names._CHOICES_SQL.replace("union all select", "select", 1)
             with connections['default'].cursor() as cursor:
                 cursor.execute(sql)
                 rows = cursor.fetchall()

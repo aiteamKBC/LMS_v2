@@ -2,8 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { importCountryCalendar, previewModuleSessionPlan, previewTutorAvailabilityRoster } from '@/lib/curriculumApi';
+import { fetchCountryCalendars, importCountryCalendar, previewModuleSessionPlan, previewTutorAvailabilityRoster } from '@/lib/curriculumApi';
 import type { CurriculumCohort, CurriculumGroup, DeliveryCalendarPolicy } from '@/lib/curriculumApi';
+import { reloadCalendarCountries } from '../useCalendarCountries';
 import { calendarPreset } from '../deliveryCalendar';
 import { ModuleFormDrawer } from '../moduleForm';
 
@@ -15,9 +16,13 @@ vi.mock('@/components/feature/CurriculumSweetAlert', () => ({
 }));
 vi.mock('@/lib/curriculumApi', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/curriculumApi')>()),
-  importCountryCalendar: vi.fn(), previewModuleSessionPlan: vi.fn(), previewTutorAvailabilityRoster: vi.fn(),
+  fetchCountryCalendars: vi.fn(), importCountryCalendar: vi.fn(), previewModuleSessionPlan: vi.fn(), previewTutorAvailabilityRoster: vi.fn(),
 }));
 
+const countries = [
+  {code:'GB',label:'United Kingdom',isSupported:true,weekendDays:['Saturday','Sunday'],coverageLabel:'England'},
+  {code:'SA',label:'Saudi Arabia',isSupported:true,weekendDays:['Friday','Saturday'],coverageLabel:''},
+];
 const englandHint = 'Saturday and Sunday are weekend holidays in England — delivery on these days is unusual.';
 
 function drawer(policy: DeliveryCalendarPolicy | null = null) {
@@ -44,8 +49,10 @@ async function customDays(extraDay: 'Sat' | 'Sun') {
 }
 
 describe('module delivery-day warnings use the effective calendar', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
+    vi.mocked(fetchCountryCalendars).mockResolvedValue({countries,calendars:[]});
+    await reloadCalendarCountries();
     vi.mocked(importCountryCalendar).mockResolvedValue({ holidays: [] });
     vi.mocked(previewModuleSessionPlan).mockResolvedValue({ sessions: [], finalEndDate: '', warnings: [], skippedHolidays: [] });
     vi.mocked(previewTutorAvailabilityRoster).mockResolvedValue({ sessionDates: [], startTime: '', endTime: '', bookable: false,
@@ -65,7 +72,7 @@ describe('module delivery-day warnings use the effective calendar', () => {
   });
 
   it('uses inherited Saudi Friday/Saturday rest days for the warning and button tooltips', async () => {
-    drawer(calendarPreset('SA'));
+    drawer(calendarPreset(countries, 'SA'));
     const days = await customDays('Sat');
     expect(days.getByText(/Weekly rest days for Saudi Arabia: Friday, Saturday/)).toBeVisible();
     expect(days.queryByText(/England/)).not.toBeInTheDocument();
@@ -77,7 +84,7 @@ describe('module delivery-day warnings use the effective calendar', () => {
   });
 
   it('allows Saudi Sunday delivery without the England weekend warning', async () => {
-    drawer(calendarPreset('SA'));
+    drawer(calendarPreset(countries, 'SA'));
     const days = await customDays('Sun');
     expect(days.queryByText(/delivery on these days is unusual/i)).not.toBeInTheDocument();
     expect(days.getByRole('button', { name: 'Sun' })).not.toHaveAttribute('title');
@@ -104,7 +111,7 @@ describe('module delivery-day warnings use the effective calendar', () => {
   });
 
   it('honors module rest-day overrides, an empty list and restoring cohort inheritance', async () => {
-    drawer(calendarPreset('SA'));
+    drawer(calendarPreset(countries, 'SA'));
     const days = await customDays('Sat');
     const calendar = within(screen.getByRole('region', { name: 'Delivery calendar' }));
     await userEvent.click(calendar.getByRole('button', { name: 'Customize this module' }));

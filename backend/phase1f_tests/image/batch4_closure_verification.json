@@ -1,0 +1,92 @@
+{
+  "at_utc": "2026-11-28T09:47:53.388362+00:00",
+  "prior_final_inputs_checked": 7259,
+  "mismatches": [],
+  "reuse_source_report_sha256": "2ba1dc613305c2cd5d7d38acf5466d6605d459da2a53c95e63bc12d7ca297f53",
+  "study_selected_ids": [
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_chosen_day_is_not_overwritten_with_first_live_session",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_holiday_week_keeps_materials_and_refuses_new_manual_live_component",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_legacy_and_calendar_holidays_keep_other_content_and_multiple_live_weeks",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_single_component_creation_cannot_bypass_a_holiday_week",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_teams_rejects_a_non_holiday_day_inside_a_closed_week_before_graph",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_canonical_include_preserves_authored_and_historical_identities",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_private_closure_rejection_is_atomic_and_preserves_history",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_programme_workspace_edit_retains_the_explicit_week_layout",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_learner_materials_use_selected_study_windows_even_without_live_sessions",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_learner_training_slots_keep_week_identity_across_a_holiday_gap",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_new_group_layout_still_inherits_changed_group_clocks",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_an_entirely_closed_module_does_not_fall_back_to_weekly_live_sessions",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_preview_matches_group_creation_and_does_not_call_microsoft",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_legacy_module_keeps_first_session_weeks_on_unrelated_save",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_unassigned_creation_retains_the_choice_for_later_placement",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_existing_legacy_module_cannot_be_silently_converted",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_invalid_study_week_requests_are_reported_before_writing",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_mock_teams_create_and_update_keep_the_holiday_week_out_of_per_day_series",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_mock_teams_create_and_update_keep_the_holiday_week_out_of_a_shared_series",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_per_day_cleanup_failure_keeps_invitations_pending_and_retries_same_masters",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_shared_cleanup_failure_keeps_invitations_pending_and_retries_same_master",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_one_to_seven_days_one_two_and_sixteen_weeks_keep_every_link_on_create_and_update",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_closed_single_week_cannot_create_an_automatic_empty_teams_series",
+    "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_saturday_teaching_requires_an_explicit_calendar_override_and_keeps_its_link"
+  ],
+  "study_excluded": [
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_migration_refreshes_existing_read_views_and_preserves_legacy_rows",
+      "status": "NOT RUN",
+      "reason": "Outside approved scope: ALTER TABLE and migration execution"
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_saving_a_closure_preserves_existing_component_and_recording_ids",
+      "status": "DEFERRED",
+      "reason": "Owner-approved separation: successful private closure persistence remains deferred; canonical Include and atomic rejection are tested separately"
+    }
+  ],
+  "new_focused_results": {
+    "test_journal_sources_no_db": {
+      "run": 8,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "duration_seconds": 0.18437
+    },
+    "test_planned_hours_protection_no_db": {
+      "run": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "duration_seconds": 0.088147
+    }
+  },
+  "network_diagnostic": [
+    {
+      "before": {
+        "id": "e39d7c0050c79a6fd3037905f5a9c4c490703ca56b7ab6eb324478a3780c4792",
+        "name": "bridge",
+        "driver": "bridge",
+        "internal": false
+      },
+      "after": {
+        "id": "8392298333b0596dc9aa5cb42e8a60039158db2ee8aeb3fdebad631ad12445f3",
+        "name": "bridge",
+        "driver": "bridge",
+        "internal": false
+      }
+    }
+  ],
+  "final_preservation": {
+    "at_utc": "2026-11-28T09:58:03.203573+00:00",
+    "baseline_files_checked": 7902,
+    "changed_existing_files": [
+      "backend/phase1f_tests/image/ARCHITECTURE_V1_TRACKER.md"
+    ],
+    "missing_existing_files": [],
+    "production_or_test_source_changes": false,
+    "branch_preserved": true,
+    "head_preserved": true,
+    "index_preserved": true,
+    "env_fingerprints_preserved": true,
+    "snapshots_preserved": 69,
+    "git_diff_check": "PASS",
+    "created_containers_remaining": 0
+  }
+}

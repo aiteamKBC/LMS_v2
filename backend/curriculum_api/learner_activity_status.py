@@ -278,7 +278,7 @@ def enrich(payload, account):
             FROM {table('components', 'curriculum')} WHERE module_catalogue_id=%s
             AND type IN ('live_session','live-session','attendance','lecture')''', [payload['identifier']])}
         occurrence_rows = attendance.occurrences(query, payload['identifier'], table)
-        from .module_attendance_register import read_attendance
+        from curriculum_api.attendance.infrastructure.module_register import read_attendance
         register_attendance = read_attendance(plan, attendance_components, payload['identifier'], query, table, saved_rows=hour_rows)
     grants = _accesses_of(account) if account else frozenset()
     for row in plan:

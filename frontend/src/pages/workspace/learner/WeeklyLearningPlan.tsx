@@ -106,10 +106,7 @@ function WeeklyLearningPlanView({ kind, learnerId, canOpenActivities = true, act
   const sidebarWeek = (selection?.moduleId === resolvedModuleId && weeks.find(week => weekKey(week) === selection.key)) || initialWeek;
   const requestedNavigation = sidebarWeek ? navigationBySlot.get(sidebarWeek.slotNumber) : undefined;
   const requestedWeekId = requestedNavigation ? studentWeekId(requestedNavigation) : null;
-  const nextWeek = selection?.moduleId === resolvedModuleId ? weeks[weeks.findIndex(week => weekKey(week) === selection.key) + 1] : undefined;
-  const nextNavigation = nextWeek ? navigationBySlot.get(nextWeek.slotNumber) : undefined;
-  const adjacentWeekId = nextNavigation ? studentWeekId(nextNavigation) : null;
-  const weekRead = useWeeklyLearningWeek(kind, learnerId, resolvedModuleId, requestedWeekId, true, real, adjacentWeekId, active);
+  const weekRead = useWeeklyLearningWeek(kind, learnerId, resolvedModuleId, requestedWeekId, true, real, active);
   const canonicalDetail = weekRead.data?.selectedWeek;
   const canonicalWeek = weekRead.data ? selectedNavigation(weekRead.data) : undefined;
   const selectedWeek = canonicalWeek ? canonicalWeekRow(canonicalWeek, canonicalDetail?.liveSession) : sidebarWeek;

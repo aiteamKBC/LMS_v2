@@ -1,0 +1,1183 @@
+{
+  "groups": [
+    {
+      "key": "country_calendar_operational_postgresql",
+      "module": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql",
+      "path": "backend/curriculum_api/catalogue/tests/country_calendar_operational_postgresql.py",
+      "mode": "postgresql",
+      "memberships": [
+        "batch3c5"
+      ],
+      "test_ids": [
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_initial_import_uses_verified_columns_and_status",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_idempotent_refresh_preserves_existing_opaque_id_and_relationships",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_changed_date_keeps_source_and_canonical_id",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_new_holiday_insert_and_archived_exact_identity_reactivation",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_generated_id_collision_fails_without_transferring_relationships",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_source_owner_conflict_fails_and_keeps_other_country",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_omission_preserves_last_good_snapshot_canonical_and_links",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_missing_active_canonical_also_blocks_when_absent_from_old_snapshot",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_empty_malformed_and_failed_response_keep_last_good",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_partial_canonical_write_rolls_back_and_records_only_safe_failure",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_pending_is_local_and_cache_waits_for_outer_commit",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_outer_rollback_removes_owner_identities_and_callback",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_initial_failure_retries_and_clears_error_without_reusing_failed_timestamp",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_recorded_failure_is_not_recorded_again_by_existing_api_wrapper",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_failure_diagnostic_redacts_credentials",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_expiry_and_refresh_thresholds_remain_25_and_30_days",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_concurrent_success_and_stale_failure_preserve_new_generation",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_overlapping_attempts_fetch_fresh_state_after_lock",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_real_import_refresh_http_and_error_contracts",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_http_roles_still_refuse_learner_without_provider",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_actual_transport_annual_contract_drives_initial_import",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_actual_writer_and_batched_reader_never_mix_committed_generations",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_malformed_stored_identity_fails_explicitly_without_replacing_it",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_calendar_provider_conflict_has_no_effect"
+      ],
+      "sha256": "9f862944af288354ae45065d8621110afef65e49117906bf99514660ba85b872"
+    },
+    {
+      "key": "release_module_calendar_postgresql",
+      "module": "curriculum_api.catalogue.tests.release_module_calendar_postgresql",
+      "path": "backend/curriculum_api/catalogue/tests/release_module_calendar_postgresql.py",
+      "mode": "postgresql",
+      "process_isolation": true,
+      "memberships": [
+        "release_blockers"
+      ],
+      "test_ids": [
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_cohort_and_group_move_matches_preview_and_preserves_hidden_links",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_period_extension_makes_new_year_holiday_saveable",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_proposed_settings_reject_newly_ineligible_holiday_without_writes",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_explicit_country_overrides_new_parent_and_null_returns_to_inheritance",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_aliases_and_empty_placement_dates_match_structure_retention",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_invalid_placement_is_rejected_before_structure_writer",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_group_change_within_same_cohort_preserves_decisions",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_stale_combined_update_returns_409_without_writes",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_combined_writer_failure_rolls_back_placement_settings_and_decisions",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_country_reference_unavailable_returns_503_in_preview_and_save",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_unsupported_country_remains_400_and_missing_calendar_is_503",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_error_classification_preserves_conflict_and_client_contracts"
+      ],
+      "sha256": "b35a97af0729fa6d3a5762e7313dd99c3e11a5d5a38f3b96f149672ae8e52632"
+    }
+  ],
+  "snapshot_sha256": {
+    "backend/curriculum_api/catalogue/tests/fixtures/approved_dev_source_deltas.json": "c49c04c7fbfff11b95ea3d41132176376ad9c0741adc4fd2f3d37ee2ea13949c",
+    "backend/curriculum_api/catalogue/tests/fixtures/component_count_compatibility_fix.json": "68415489ed6fd6b93ae8004d652f67fac033e02e6a45abdb149392a9a63448df",
+    "backend/curriculum_api/catalogue/tests/fixtures/composition_merge_deltas.json": "e26678540dfb06813b6fae619636cd87ec5e453f339b1d0a8144f258bf265463",
+    "backend/curriculum_api/catalogue/tests/fixtures/dev_reconciliation_99f81.json": "35fa6f66aeab2561ebad0011dc235509cd7a05e3527b9f5ea53ef45df5cb9a18",
+    "backend/curriculum_api/catalogue/tests/fixtures/free_course_read_boundary.json": "0663fc1b307c54ca962638679a9e010fbc38921d454cbc5ec55d1494f5eea7dd",
+    "backend/curriculum_api/catalogue/tests/fixtures/free_course_workflows_boundary.json": "4de37787ece838e7256c35d5e1c1ba849b018dd3ec7d60c3ed7040b92fc942ef",
+    "backend/curriculum_api/catalogue/tests/fixtures/free_course_writer_boundary.json": "94138279cf457dcc9634ff3e68ac0b724409c052403a24abd1bf58fd08f8ce46",
+    "backend/curriculum_api/catalogue/tests/fixtures/native_ksb_preparation_fix.json": "94d779d463230171eebcf5c92f8f6d32f0d1c7d4d388779682111990a3e7c726",
+    "backend/curriculum_api/catalogue/tests/fixtures/read_consumer_imports.json": "6b2b700b569f0be31e046fed09ab42460be7900c3c10feed77c3d8e05852858a",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/attachment_preparation_snapshot.json": "e2865b7795ac7b79b3f28966b9256e22dfe0a4a0375665bbd190d693df342c3e",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/authoring_composition_snapshot.json": "5bbe727e02a4e8eea69a51c74f2d08a23766f11e733232c2189086dcc99e9cd7",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/authoring_reads_snapshot.json": "90f13bf15e797ae8ce65d2fe1c490a0d8a51d6ba907876ed70b35cd28c926137",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/authoring_storage_snapshot.json": "16abc8d6b4b78227d015af3f23417ee1e33d96390a5ab227b07777c0962499f3",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/cache_composition_snapshot.json": "1c7fe8caf0419d0dfd3df3743328fb7e51b14a6dc9a0482095ecd46985bb14b9",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/cache_lifecycle_snapshot.json": "d5a21d86b08ce535c45a527452cdb1a1b3632ceac6138e5949a3f64873ec0bbd",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/cache_ownership_snapshot.json": "8927d2779fbd23395bc3dc03e6ec79400d06ca410a176f023d0ae402e7bd374f",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/calendar_composition_snapshot.json": "5798dac770cf3f7de53ca58ea39ef66a5b217faf41a3c6b0119a6f86edb14a48",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/cohort_calendar_snapshot.json": "330b3c8392b7c024dfe8a043343ba3d6a4facec24a53090566863d700fd9d8da",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/component_catalogue_snapshot.json": "04f11dd440a1c28833155c0d988648e26adc34db4a87d6ccef69c03a45e69119",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/content_commands_snapshot.json": "92b870f6ad8b3279bd4db243f7471bd7ad9c6d04729e9b01d098448c28c849fb",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/content_composition_snapshot.json": "57ac90ba672536abaea789a247cd3fc46dbcb4d4a510faf3a9b064f85cd2e274",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/content_validation_snapshot.json": "e3f0de2fa6125af920d1b4dfdeb2a21c1fd206436599057804099398cee187bf",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/database_reads_snapshot.json": "d19c65b90140fe55813ad5a6e1088ce5163fb395ac4736e477092be7aa7a5de0",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/delivery_reads_snapshot.json": "9aebaf8b061101ad5fdfcaf253e91a24b2c5937998e4c180facee7da8ab2bf01",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/delivery_schedules_snapshot.json": "61cf8d7c80b3831402306a1c7233d8bd1b3bc5372ee6f6400f847c64bcb3b489",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/entry_composition_snapshot.json": "d490465d374f7d882425336c1e9ec3140493b2ed5028ed9c3d3d0bbf972a6f66",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/final_bindings_snapshot.json": "bb37700980b7030fa4f01c69a66c6e4eaef4c99f44113f6278b1fe3603597de5",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/hierarchy_commands_snapshot.json": "59589a6e21548c4cf1f161974099aabef1032129dacb978d060bd57540854c33",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/hierarchy_preparation_snapshot.json": "290c1b0b373562ad42a732ae9590db8693b85c0bdd77c7a5bd94b01405626517",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/holiday_boundary_snapshot.json": "42b8dba49a169a33158346aaa2c18b7a1053166f14892b58c9849e8b16e4d7fa",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/inherited_calendar_snapshot.json": "166cb14cbcbbdf9c6b18c0ed413a2149dea7de14d9b9eae7a516693441fb976b",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/lifecycle_commands_snapshot.json": "6dbdef0e9e61192b8fe47a171f1bd02d4ed363e520e7614818f8aa9bf478bf72",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/media_delivery_snapshot.json": "98957690e559d54fc5af7402e045cf4d42566da22de86369c7a79f69c284cd6b",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/module_authoring_facts_snapshot.json": "654361b56feee9afabad61b98f2e6fcc0e21c672497deb542713122f66783019",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/module_commands_snapshot.json": "5bb4a3232da1bbbd4a52ccdc8a695081f0ed86c080edf09fa81d2e120b8f566d",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/module_get_snapshot.json": "ec2e207db731c24941216352904a9d565e0b0525652b08b7b4722c90cc7c17e0",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/module_reads_snapshot.json": "da48447a3233a545919e7a4997d1b300990f64ceaf4163c21a62e2d0c13656bc",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/module_workspace_snapshot.json": "fb42e7f883784f3fba7d57bb29833e4b03500db025a315d8330af5308ac4603a",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/overview_composition_snapshot.json": "51bd8ad60bfdcb5eccce25c8061ed0d04d34b9d61d8dd74bec8dd667186ba677",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/overview_snapshot.json": "4eec569435d6acebd705fb00b8175499fd6d76fd2d48d86e005bf3958d637282",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/placement_names_snapshot.json": "9f1cdd54ac5b73b86c1f0bc1838088dc164001b7f5bb10553b95735b370097e4",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/placement_records_snapshot.json": "04a514912bbb5166167f5bb70288d0a02b9a0d71cd975114cce056497054184b",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/prebatch03_snapshot.json": "df45c28e0d47de2e705afacfd39c9eb2b2a3c56ceec04e163271b2eba1afe19c",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/programme_builder_snapshot.json": "80b01af7ea874b742fa78ce7192734340ad8b3cab61a024d18a06e87d4fc76b3",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/programme_http_snapshot.json": "5baaff3c7859a622a6c159ff54953e22445b30f73e66ed1db776e5776be85cfa",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/programme_identity_snapshot.json": "00745567d6bf2222fe6b21ba37d81594707d619304bc9eb49f271ee13cdbded5",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/programme_reads_snapshot.json": "87deb947d5576bbbbede93a324fd2a22e4665143634cf8d6e015ca47a7f20ac4",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/programme_sources_snapshot.json": "c05d027e73947dae5e1522d6e3fa71d0e497e67bd5ff01d1ec51389501d7d393",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/programme_structure_snapshot.json": "07a92c573ad1e5b81bc5c22d704cd477e9f8c61235169a8bfd167b3891ffbe14",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/projection_consumers_snapshot.json": "eb5a7650949bb6e242feae941303371ac87379c54163ce0d5e625233e6ac1257",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/read_adapters_snapshot.json": "ab1d8cd11866c5c8c15fbcf1084052e357701577e282352a59a4a9958bd9147e",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/read_dependencies_snapshot.json": "924006cefd2e6b722dcecbaeeeacde523b610925f464a8ecd5b48a45899a68c3",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/read_entry_snapshot.json": "09bf924606d576af4e91a0665f120ca9833713585e2c2d708f48bcbc9d69956c",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/read_runtime_snapshot.json": "156c24976a240500ad39f004da63b2717b1ab19cfea9e5c66882425b35132825",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/record_revisions_snapshot.json": "5db475ea6f4adcd143a708bb84c4bf07604cb7bf6d441482dc864cf55dcc97b2",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/registry_composition_snapshot.json": "a6b45490d345472910a53a6532ce5a4d064a70ff1814142889822a1e84801036",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/revisions_snapshot.json": "b1437e733692f0531d37e622f611c87aad28b5031a9438650d8c011fb76f0e94",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/row_persistence_snapshot.json": "7bc305f65a17e5c467e20c5da701bbc41dcb63cdb75c33116e0c64ec8e135f88",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/runtime_ownership_snapshot.json": "d4ec9554feb97ba028c68297a532e44aef341d0756d4b8dae92358ce74bb681a",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/schema_read_snapshot.json": "47f31c1395974e0a47c44347ab481d0a9b80cc20a61c2033cbda8f766ca0e7f7",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/session_editing_snapshot.json": "063239a4719e44529b348415227a3dfcbe65321504adcfbda29f70be61369896",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/session_enrichment_snapshot.json": "015b1bc5acfed4202d0ca45e81950d51ca3c1ccc02789eb534603bb1eeb58911",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/session_plans_snapshot.json": "4c35b4906bb10b2fb5d47b58f950f582eee23867feb764abea0c9943701ad08a",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/staff_profiles_snapshot.json": "a3e562a7ffb0a5f17c7316f68db84004af8bfba3d18cfbc2eac1311556348515",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/structure_reads_snapshot.json": "a9059023cdb271784946963dd64d2df9add8d3fdb18e362a437615a3d9c09d65",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/transport_snapshot.json": "310120cd7a5a36a90aeb4bfb4a75176fe6fac510c2337ed334ae3ea0fafb5f2a",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/tutor_availability_snapshot.json": "ca40b228d23a01bfab8a9d63a53c56460d317bbb1b309fa427871f3b74eedbb3",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/week_templates_snapshot.json": "db719187d390848234ae971932b1a8e069a002a1a90db9329d29d88eb7518766",
+    "backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/workspace_composition_snapshot.json": "53348bcae934ae55e29a02a7e81c10288c197416a6f0fdc707d6065162537acb"
+  },
+  "results": {
+    "country_calendar_operational_postgresql": {
+      "group": "country_calendar_operational_postgresql",
+      "run": 24,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "duration_seconds": 1.718004,
+      "cases": [
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_initial_import_uses_verified_columns_and_status",
+          "status": "PASS",
+          "duration_seconds": 0.038485
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_idempotent_refresh_preserves_existing_opaque_id_and_relationships",
+          "status": "PASS",
+          "duration_seconds": 0.032514
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_changed_date_keeps_source_and_canonical_id",
+          "status": "PASS",
+          "duration_seconds": 0.029364
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_new_holiday_insert_and_archived_exact_identity_reactivation",
+          "status": "PASS",
+          "duration_seconds": 0.031243
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_generated_id_collision_fails_without_transferring_relationships",
+          "status": "PASS",
+          "duration_seconds": 0.029898
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_source_owner_conflict_fails_and_keeps_other_country",
+          "status": "PASS",
+          "duration_seconds": 0.024289
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_omission_preserves_last_good_snapshot_canonical_and_links",
+          "status": "PASS",
+          "duration_seconds": 0.031566
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_missing_active_canonical_also_blocks_when_absent_from_old_snapshot",
+          "status": "PASS",
+          "duration_seconds": 0.025768
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_empty_malformed_and_failed_response_keep_last_good",
+          "status": "PASS",
+          "duration_seconds": 0.032978
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_partial_canonical_write_rolls_back_and_records_only_safe_failure",
+          "status": "PASS",
+          "duration_seconds": 0.036683
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_pending_is_local_and_cache_waits_for_outer_commit",
+          "status": "PASS",
+          "duration_seconds": 0.025148
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_outer_rollback_removes_owner_identities_and_callback",
+          "status": "PASS",
+          "duration_seconds": 0.024098
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_initial_failure_retries_and_clears_error_without_reusing_failed_timestamp",
+          "status": "PASS",
+          "duration_seconds": 0.02809
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_recorded_failure_is_not_recorded_again_by_existing_api_wrapper",
+          "status": "PASS",
+          "duration_seconds": 0.027327
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_failure_diagnostic_redacts_credentials",
+          "status": "PASS",
+          "duration_seconds": 0.023183
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_expiry_and_refresh_thresholds_remain_25_and_30_days",
+          "status": "PASS",
+          "duration_seconds": 0.044026
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_concurrent_success_and_stale_failure_preserve_new_generation",
+          "status": "PASS",
+          "duration_seconds": 0.136659
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_overlapping_attempts_fetch_fresh_state_after_lock",
+          "status": "PASS",
+          "duration_seconds": 0.13187
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_real_import_refresh_http_and_error_contracts",
+          "status": "PASS",
+          "duration_seconds": 0.826932
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_http_roles_still_refuse_learner_without_provider",
+          "status": "PASS",
+          "duration_seconds": 0.02047
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_actual_transport_annual_contract_drives_initial_import",
+          "status": "PASS",
+          "duration_seconds": 0.024856
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_actual_writer_and_batched_reader_never_mix_committed_generations",
+          "status": "PASS",
+          "duration_seconds": 0.033982
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_malformed_stored_identity_fails_explicitly_without_replacing_it",
+          "status": "PASS",
+          "duration_seconds": 0.028788
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_calendar_provider_conflict_has_no_effect",
+          "status": "PASS",
+          "duration_seconds": 0.027686
+        }
+      ]
+    },
+    "release_module_calendar_postgresql": {
+      "group": "release_module_calendar_postgresql",
+      "run": 12,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "duration_seconds": 0.347644,
+      "cases": [
+        {
+          "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_cohort_and_group_move_matches_preview_and_preserves_hidden_links",
+          "status": "PASS",
+          "duration_seconds": 0.040098
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_period_extension_makes_new_year_holiday_saveable",
+          "status": "PASS",
+          "duration_seconds": 0.023507
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_proposed_settings_reject_newly_ineligible_holiday_without_writes",
+          "status": "PASS",
+          "duration_seconds": 0.015966
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_explicit_country_overrides_new_parent_and_null_returns_to_inheritance",
+          "status": "PASS",
+          "duration_seconds": 0.04525
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_aliases_and_empty_placement_dates_match_structure_retention",
+          "status": "PASS",
+          "duration_seconds": 0.023173
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_invalid_placement_is_rejected_before_structure_writer",
+          "status": "PASS",
+          "duration_seconds": 0.044152
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_group_change_within_same_cohort_preserves_decisions",
+          "status": "PASS",
+          "duration_seconds": 0.029262
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_stale_combined_update_returns_409_without_writes",
+          "status": "PASS",
+          "duration_seconds": 0.010125
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_combined_writer_failure_rolls_back_placement_settings_and_decisions",
+          "status": "PASS",
+          "duration_seconds": 0.025506
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_country_reference_unavailable_returns_503_in_preview_and_save",
+          "status": "PASS",
+          "duration_seconds": 0.013192
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_unsupported_country_remains_400_and_missing_calendar_is_503",
+          "status": "PASS",
+          "duration_seconds": 0.037515
+        },
+        {
+          "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_error_classification_preserves_conflict_and_client_contracts",
+          "status": "PASS",
+          "duration_seconds": 0.002768
+        }
+      ]
+    }
+  },
+  "runs": [
+    {
+      "last_run_started_utc": "2026-11-28T11:33:21.457829+00:00",
+      "last_run_finished_utc": "2026-11-28T11:33:45.581946+00:00",
+      "docker_networks_before": [
+        {
+          "id": "f83dd141902e01c3f574749f787c5ae3456b05edbb12bb99fbfad12ffa20c560",
+          "name": "bridge",
+          "driver": "bridge",
+          "internal": false
+        },
+        {
+          "id": "d0b183f993c81348fd8b541bec8b2f98b862372542bf55cd2fc9ee8fd6de4230",
+          "name": "host",
+          "driver": "host",
+          "internal": false
+        },
+        {
+          "id": "55b7d0384e7b2b4bfc5aced727c394b589b68fbbbd98616bdf31e50f6a66e333",
+          "name": "none",
+          "driver": "null",
+          "internal": false
+        }
+      ],
+      "docker_networks_after": [
+        {
+          "id": "2483624c6a843330344a1bebb28ea8ca6a80cb36080811cf643b6c48e0668f8d",
+          "name": "bridge",
+          "driver": "bridge",
+          "internal": false
+        },
+        {
+          "id": "d0b183f993c81348fd8b541bec8b2f98b862372542bf55cd2fc9ee8fd6de4230",
+          "name": "host",
+          "driver": "host",
+          "internal": false
+        },
+        {
+          "id": "55b7d0384e7b2b4bfc5aced727c394b589b68fbbbd98616bdf31e50f6a66e333",
+          "name": "none",
+          "driver": "null",
+          "internal": false
+        }
+      ],
+      "network_identity_unchanged": false,
+      "groups": [
+        "module_calendar_persistence_postgresql",
+        "country_calendar_operational_postgresql",
+        "test_release_calendar_errors_no_db",
+        "release_module_calendar_postgresql"
+      ],
+      "selected_test_ids": [
+        "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_http_round_trip_and_no_structure_writer",
+        "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_unique_upsert_preserves_row_identity_and_stable_revision",
+        "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_reset_retains_hidden_archived_and_other_owner_links",
+        "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_empty_only_removes_explicit_editable_scope",
+        "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_false_reset_does_not_delete_and_missing_revision_is_refused",
+        "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_stale_revision_does_not_write_or_invalidate",
+        "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_unauthorized_roles_are_refused_before_owner_lock",
+        "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_existing_owner_reservation_refusal_preserves_decisions",
+        "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_actual_field_reservation_blocks_decisions_and_mixed_save",
+        "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_response_revision_is_captured_before_commit_callbacks",
+        "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_unavailable_response_revision_rolls_back_decisions",
+        "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_commit_callback_not_published_inside_transaction_or_rollback",
+        "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_mixed_structural_failure_rolls_back_everything",
+        "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_mixed_success_commits_structure_and_choices_without_calendar_rewrite",
+        "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_two_writers_same_revision_accept_exactly_one",
+        "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_direct_store_requires_transaction",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_initial_import_uses_verified_columns_and_status",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_idempotent_refresh_preserves_existing_opaque_id_and_relationships",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_changed_date_keeps_source_and_canonical_id",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_new_holiday_insert_and_archived_exact_identity_reactivation",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_generated_id_collision_fails_without_transferring_relationships",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_source_owner_conflict_fails_and_keeps_other_country",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_omission_preserves_last_good_snapshot_canonical_and_links",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_missing_active_canonical_also_blocks_when_absent_from_old_snapshot",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_empty_malformed_and_failed_response_keep_last_good",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_partial_canonical_write_rolls_back_and_records_only_safe_failure",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_pending_is_local_and_cache_waits_for_outer_commit",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_outer_rollback_removes_owner_identities_and_callback",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_initial_failure_retries_and_clears_error_without_reusing_failed_timestamp",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_recorded_failure_is_not_recorded_again_by_existing_api_wrapper",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_failure_diagnostic_redacts_credentials",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_expiry_and_refresh_thresholds_remain_25_and_30_days",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_concurrent_success_and_stale_failure_preserve_new_generation",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_overlapping_attempts_fetch_fresh_state_after_lock",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_real_import_refresh_http_and_error_contracts",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_http_roles_still_refuse_learner_without_provider",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_actual_transport_annual_contract_drives_initial_import",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_actual_writer_and_batched_reader_never_mix_committed_generations",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_malformed_stored_identity_fails_explicitly_without_replacing_it",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_calendar_provider_conflict_has_no_effect",
+        "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_invalid_country_and_year_are_400_before_sync",
+        "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_reference_unavailable_is_503_before_any_sync",
+        "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_single_calendar_precondition_unavailable_is_503_without_failure_write",
+        "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_recorded_attempt_keeps_existing_207_envelope",
+        "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_mixed_sync_preserves_success_and_reference_failure_as_207",
+        "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_import_invalid_country_stays_400",
+        "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_import_reference_and_calendar_unavailable_are_503",
+        "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_role_guard_rejects_before_reference_or_provider",
+        "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_supported_but_unsaved_country_still_returns_404",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_cohort_and_group_move_matches_preview_and_preserves_hidden_links",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_period_extension_makes_new_year_holiday_saveable",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_proposed_settings_reject_newly_ineligible_holiday_without_writes",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_explicit_country_overrides_new_parent_and_null_returns_to_inheritance",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_aliases_and_empty_placement_dates_match_structure_retention",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_invalid_placement_is_rejected_before_structure_writer",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_group_change_within_same_cohort_preserves_decisions",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_stale_combined_update_returns_409_without_writes",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_combined_writer_failure_rolls_back_placement_settings_and_decisions",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_country_reference_unavailable_returns_503_in_preview_and_save",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_unsupported_country_remains_400_and_missing_calendar_is_503",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_error_classification_preserves_conflict_and_client_contracts"
+      ],
+      "results": {
+        "module_calendar_persistence_postgresql": {
+          "group": "module_calendar_persistence_postgresql",
+          "run": 16,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "duration_seconds": 0.382377,
+          "cases": [
+            {
+              "id": "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_http_round_trip_and_no_structure_writer",
+              "status": "PASS",
+              "duration_seconds": 0.093961
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_unique_upsert_preserves_row_identity_and_stable_revision",
+              "status": "PASS",
+              "duration_seconds": 0.035287
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_reset_retains_hidden_archived_and_other_owner_links",
+              "status": "PASS",
+              "duration_seconds": 0.012979
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_empty_only_removes_explicit_editable_scope",
+              "status": "PASS",
+              "duration_seconds": 0.021318
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_false_reset_does_not_delete_and_missing_revision_is_refused",
+              "status": "PASS",
+              "duration_seconds": 0.023866
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_stale_revision_does_not_write_or_invalidate",
+              "status": "PASS",
+              "duration_seconds": 0.005144
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_unauthorized_roles_are_refused_before_owner_lock",
+              "status": "PASS",
+              "duration_seconds": 0.001929
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_existing_owner_reservation_refusal_preserves_decisions",
+              "status": "PASS",
+              "duration_seconds": 0.009091
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_actual_field_reservation_blocks_decisions_and_mixed_save",
+              "status": "PASS",
+              "duration_seconds": 0.032794
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_response_revision_is_captured_before_commit_callbacks",
+              "status": "PASS",
+              "duration_seconds": 0.012773
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_unavailable_response_revision_rolls_back_decisions",
+              "status": "PASS",
+              "duration_seconds": 0.010597
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_commit_callback_not_published_inside_transaction_or_rollback",
+              "status": "PASS",
+              "duration_seconds": 0.022759
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_mixed_structural_failure_rolls_back_everything",
+              "status": "PASS",
+              "duration_seconds": 0.011673
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_mixed_success_commits_structure_and_choices_without_calendar_rewrite",
+              "status": "PASS",
+              "duration_seconds": 0.014391
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_two_writers_same_revision_accept_exactly_one",
+              "status": "PASS",
+              "duration_seconds": 0.03265
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.module_calendar_persistence_postgresql.ModuleDecisionPersistence.test_direct_store_requires_transaction",
+              "status": "PASS",
+              "duration_seconds": 0.001544
+            }
+          ]
+        },
+        "country_calendar_operational_postgresql": {
+          "group": "country_calendar_operational_postgresql",
+          "run": 24,
+          "failures": 1,
+          "errors": 0,
+          "skipped": 0,
+          "duration_seconds": 1.39439,
+          "cases": [
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_initial_import_uses_verified_columns_and_status",
+              "status": "PASS",
+              "duration_seconds": 0.02854
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_idempotent_refresh_preserves_existing_opaque_id_and_relationships",
+              "status": "PASS",
+              "duration_seconds": 0.031044
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_changed_date_keeps_source_and_canonical_id",
+              "status": "PASS",
+              "duration_seconds": 0.025793
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_new_holiday_insert_and_archived_exact_identity_reactivation",
+              "status": "PASS",
+              "duration_seconds": 0.029007
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_generated_id_collision_fails_without_transferring_relationships",
+              "status": "PASS",
+              "duration_seconds": 0.027028
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_source_owner_conflict_fails_and_keeps_other_country",
+              "status": "PASS",
+              "duration_seconds": 0.023
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_omission_preserves_last_good_snapshot_canonical_and_links",
+              "status": "PASS",
+              "duration_seconds": 0.029538
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_missing_active_canonical_also_blocks_when_absent_from_old_snapshot",
+              "status": "PASS",
+              "duration_seconds": 0.024695
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_empty_malformed_and_failed_response_keep_last_good",
+              "status": "PASS",
+              "duration_seconds": 0.033342
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_partial_canonical_write_rolls_back_and_records_only_safe_failure",
+              "status": "PASS",
+              "duration_seconds": 0.0348
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_pending_is_local_and_cache_waits_for_outer_commit",
+              "status": "PASS",
+              "duration_seconds": 0.022034
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_outer_rollback_removes_owner_identities_and_callback",
+              "status": "PASS",
+              "duration_seconds": 0.021882
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_initial_failure_retries_and_clears_error_without_reusing_failed_timestamp",
+              "status": "PASS",
+              "duration_seconds": 0.0274
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_recorded_failure_is_not_recorded_again_by_existing_api_wrapper",
+              "status": "PASS",
+              "duration_seconds": 0.025003
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_failure_diagnostic_redacts_credentials",
+              "status": "PASS",
+              "duration_seconds": 0.034387
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_expiry_and_refresh_thresholds_remain_25_and_30_days",
+              "status": "PASS",
+              "duration_seconds": 0.029414
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_concurrent_success_and_stale_failure_preserve_new_generation",
+              "status": "PASS",
+              "duration_seconds": 0.134552
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_overlapping_attempts_fetch_fresh_state_after_lock",
+              "status": "PASS",
+              "duration_seconds": 0.13416
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_real_import_refresh_http_and_error_contracts",
+              "status": "PASS",
+              "duration_seconds": 0.532392
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_http_roles_still_refuse_learner_without_provider",
+              "status": "PASS",
+              "duration_seconds": 0.023014
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_actual_transport_annual_contract_drives_initial_import",
+              "status": "PASS",
+              "duration_seconds": 0.025992
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_actual_writer_and_batched_reader_never_mix_committed_generations",
+              "status": "PASS",
+              "duration_seconds": 0.032014
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_malformed_stored_identity_fails_explicitly_without_replacing_it",
+              "status": "PASS",
+              "duration_seconds": 0.030211
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_calendar_provider_conflict_has_no_effect",
+              "status": "FAIL",
+              "duration_seconds": 0.024824,
+              "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/country_calendar_operational_postgresql.py\", line 306, in test_calendar_provider_conflict_has_no_effect\n    self.assertEqual(response.status_code, 207, response.content)\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: 503 != 207 : b'{\"error\": \"The delivery calendar country reference is unavailable.\"}'\n"
+            }
+          ]
+        },
+        "test_release_calendar_errors_no_db": {
+          "group": "test_release_calendar_errors_no_db",
+          "run": 9,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "duration_seconds": 0.014834,
+          "cases": [
+            {
+              "id": "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_invalid_country_and_year_are_400_before_sync",
+              "status": "PASS",
+              "duration_seconds": 0.002142
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_reference_unavailable_is_503_before_any_sync",
+              "status": "PASS",
+              "duration_seconds": 0.001206
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_single_calendar_precondition_unavailable_is_503_without_failure_write",
+              "status": "PASS",
+              "duration_seconds": 0.002114
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_recorded_attempt_keeps_existing_207_envelope",
+              "status": "PASS",
+              "duration_seconds": 0.001087
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_mixed_sync_preserves_success_and_reference_failure_as_207",
+              "status": "PASS",
+              "duration_seconds": 0.001841
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_import_invalid_country_stays_400",
+              "status": "PASS",
+              "duration_seconds": 0.001232
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_import_reference_and_calendar_unavailable_are_503",
+              "status": "PASS",
+              "duration_seconds": 0.001252
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_role_guard_rejects_before_reference_or_provider",
+              "status": "PASS",
+              "duration_seconds": 0.001368
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.test_release_calendar_errors_no_db.ReleaseCalendarErrorTests.test_supported_but_unsaved_country_still_returns_404",
+              "status": "PASS",
+              "duration_seconds": 0.001064
+            }
+          ]
+        },
+        "release_module_calendar_postgresql": {
+          "group": "release_module_calendar_postgresql",
+          "run": 12,
+          "failures": 2,
+          "errors": 0,
+          "skipped": 0,
+          "duration_seconds": 0.290579,
+          "cases": [
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_cohort_and_group_move_matches_preview_and_preserves_hidden_links",
+              "status": "PASS",
+              "duration_seconds": 0.039677
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_period_extension_makes_new_year_holiday_saveable",
+              "status": "PASS",
+              "duration_seconds": 0.025371
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_proposed_settings_reject_newly_ineligible_holiday_without_writes",
+              "status": "PASS",
+              "duration_seconds": 0.015081
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_explicit_country_overrides_new_parent_and_null_returns_to_inheritance",
+              "status": "FAIL",
+              "duration_seconds": 0.021992,
+              "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/release_module_calendar_postgresql.py\", line 164, in test_explicit_country_overrides_new_parent_and_null_returns_to_inheritance\n    self.assertEqual(json.loads(response.content)['module']['holidayCalendar'], json.loads(preview.content)['holidayCalendar'])\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: {'hol[1391 chars]n': 'Outside the current country calendar'}, {[827 chars] []}} != {'hol[1391 chars]n': 'Holiday unavailable in the current calend[841 chars] []}}\nDiff is 4223 characters long. Set self.maxDiff to None to see it.\n"
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_aliases_and_empty_placement_dates_match_structure_retention",
+              "status": "PASS",
+              "duration_seconds": 0.023966
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_invalid_placement_is_rejected_before_structure_writer",
+              "status": "PASS",
+              "duration_seconds": 0.041329
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_group_change_within_same_cohort_preserves_decisions",
+              "status": "FAIL",
+              "duration_seconds": 0.022724,
+              "diagnostic": "Traceback (most recent call last):\n  File \"/tmp/phase1f/backend/curriculum_api/catalogue/tests/release_module_calendar_postgresql.py\", line 196, in test_group_change_within_same_cohort_preserves_decisions\n    self.assertEqual(json.loads(response.content)['module']['holidayCalendar'], json.loads(preview.content)['holidayCalendar'])\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: {'hol[1397 chars]n': 'Outside the current country calendar'}, {[824 chars] []}} != {'hol[1397 chars]n': 'Holiday unavailable in the current calend[838 chars] []}}\nDiff is 4226 characters long. Set self.maxDiff to None to see it.\n"
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_stale_combined_update_returns_409_without_writes",
+              "status": "PASS",
+              "duration_seconds": 0.007391
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_combined_writer_failure_rolls_back_placement_settings_and_decisions",
+              "status": "PASS",
+              "duration_seconds": 0.024128
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_country_reference_unavailable_returns_503_in_preview_and_save",
+              "status": "PASS",
+              "duration_seconds": 0.011313
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_unsupported_country_remains_400_and_missing_calendar_is_503",
+              "status": "PASS",
+              "duration_seconds": 0.02147
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_error_classification_preserves_conflict_and_client_contracts",
+              "status": "PASS",
+              "duration_seconds": 0.002671
+            }
+          ]
+        }
+      }
+    },
+    {
+      "last_run_started_utc": "2026-11-28T11:56:21.677446+00:00",
+      "last_run_finished_utc": "2026-11-28T11:56:39.683632+00:00",
+      "docker_networks_before": [
+        {
+          "id": "2483624c6a843330344a1bebb28ea8ca6a80cb36080811cf643b6c48e0668f8d",
+          "name": "bridge",
+          "driver": "bridge",
+          "internal": false
+        },
+        {
+          "id": "d0b183f993c81348fd8b541bec8b2f98b862372542bf55cd2fc9ee8fd6de4230",
+          "name": "host",
+          "driver": "host",
+          "internal": false
+        },
+        {
+          "id": "55b7d0384e7b2b4bfc5aced727c394b589b68fbbbd98616bdf31e50f6a66e333",
+          "name": "none",
+          "driver": "null",
+          "internal": false
+        }
+      ],
+      "docker_networks_after": [
+        {
+          "id": "a99ff667d3f97a2d00b83256b533803b872a495e7165113daafa0b856f36906b",
+          "name": "bridge",
+          "driver": "bridge",
+          "internal": false
+        },
+        {
+          "id": "d0b183f993c81348fd8b541bec8b2f98b862372542bf55cd2fc9ee8fd6de4230",
+          "name": "host",
+          "driver": "host",
+          "internal": false
+        },
+        {
+          "id": "55b7d0384e7b2b4bfc5aced727c394b589b68fbbbd98616bdf31e50f6a66e333",
+          "name": "none",
+          "driver": "null",
+          "internal": false
+        }
+      ],
+      "network_identity_unchanged": false,
+      "groups": [
+        "country_calendar_operational_postgresql",
+        "release_module_calendar_postgresql"
+      ],
+      "selected_test_ids": [
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_initial_import_uses_verified_columns_and_status",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_idempotent_refresh_preserves_existing_opaque_id_and_relationships",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_changed_date_keeps_source_and_canonical_id",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_new_holiday_insert_and_archived_exact_identity_reactivation",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_generated_id_collision_fails_without_transferring_relationships",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_source_owner_conflict_fails_and_keeps_other_country",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_omission_preserves_last_good_snapshot_canonical_and_links",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_missing_active_canonical_also_blocks_when_absent_from_old_snapshot",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_empty_malformed_and_failed_response_keep_last_good",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_partial_canonical_write_rolls_back_and_records_only_safe_failure",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_pending_is_local_and_cache_waits_for_outer_commit",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_outer_rollback_removes_owner_identities_and_callback",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_initial_failure_retries_and_clears_error_without_reusing_failed_timestamp",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_recorded_failure_is_not_recorded_again_by_existing_api_wrapper",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_failure_diagnostic_redacts_credentials",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_expiry_and_refresh_thresholds_remain_25_and_30_days",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_concurrent_success_and_stale_failure_preserve_new_generation",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_overlapping_attempts_fetch_fresh_state_after_lock",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_real_import_refresh_http_and_error_contracts",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_http_roles_still_refuse_learner_without_provider",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_actual_transport_annual_contract_drives_initial_import",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_actual_writer_and_batched_reader_never_mix_committed_generations",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_malformed_stored_identity_fails_explicitly_without_replacing_it",
+        "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_calendar_provider_conflict_has_no_effect",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_cohort_and_group_move_matches_preview_and_preserves_hidden_links",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_period_extension_makes_new_year_holiday_saveable",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_proposed_settings_reject_newly_ineligible_holiday_without_writes",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_explicit_country_overrides_new_parent_and_null_returns_to_inheritance",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_aliases_and_empty_placement_dates_match_structure_retention",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_invalid_placement_is_rejected_before_structure_writer",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_group_change_within_same_cohort_preserves_decisions",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_stale_combined_update_returns_409_without_writes",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_combined_writer_failure_rolls_back_placement_settings_and_decisions",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_country_reference_unavailable_returns_503_in_preview_and_save",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_unsupported_country_remains_400_and_missing_calendar_is_503",
+        "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_error_classification_preserves_conflict_and_client_contracts"
+      ],
+      "results": {
+        "country_calendar_operational_postgresql": {
+          "group": "country_calendar_operational_postgresql",
+          "run": 24,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "duration_seconds": 1.718004,
+          "cases": [
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_initial_import_uses_verified_columns_and_status",
+              "status": "PASS",
+              "duration_seconds": 0.038485
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_idempotent_refresh_preserves_existing_opaque_id_and_relationships",
+              "status": "PASS",
+              "duration_seconds": 0.032514
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_changed_date_keeps_source_and_canonical_id",
+              "status": "PASS",
+              "duration_seconds": 0.029364
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_new_holiday_insert_and_archived_exact_identity_reactivation",
+              "status": "PASS",
+              "duration_seconds": 0.031243
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_generated_id_collision_fails_without_transferring_relationships",
+              "status": "PASS",
+              "duration_seconds": 0.029898
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_source_owner_conflict_fails_and_keeps_other_country",
+              "status": "PASS",
+              "duration_seconds": 0.024289
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_omission_preserves_last_good_snapshot_canonical_and_links",
+              "status": "PASS",
+              "duration_seconds": 0.031566
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_missing_active_canonical_also_blocks_when_absent_from_old_snapshot",
+              "status": "PASS",
+              "duration_seconds": 0.025768
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_empty_malformed_and_failed_response_keep_last_good",
+              "status": "PASS",
+              "duration_seconds": 0.032978
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_partial_canonical_write_rolls_back_and_records_only_safe_failure",
+              "status": "PASS",
+              "duration_seconds": 0.036683
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_pending_is_local_and_cache_waits_for_outer_commit",
+              "status": "PASS",
+              "duration_seconds": 0.025148
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_outer_rollback_removes_owner_identities_and_callback",
+              "status": "PASS",
+              "duration_seconds": 0.024098
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_initial_failure_retries_and_clears_error_without_reusing_failed_timestamp",
+              "status": "PASS",
+              "duration_seconds": 0.02809
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_recorded_failure_is_not_recorded_again_by_existing_api_wrapper",
+              "status": "PASS",
+              "duration_seconds": 0.027327
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_failure_diagnostic_redacts_credentials",
+              "status": "PASS",
+              "duration_seconds": 0.023183
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_expiry_and_refresh_thresholds_remain_25_and_30_days",
+              "status": "PASS",
+              "duration_seconds": 0.044026
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_concurrent_success_and_stale_failure_preserve_new_generation",
+              "status": "PASS",
+              "duration_seconds": 0.136659
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_overlapping_attempts_fetch_fresh_state_after_lock",
+              "status": "PASS",
+              "duration_seconds": 0.13187
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_real_import_refresh_http_and_error_contracts",
+              "status": "PASS",
+              "duration_seconds": 0.826932
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_http_roles_still_refuse_learner_without_provider",
+              "status": "PASS",
+              "duration_seconds": 0.02047
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_actual_transport_annual_contract_drives_initial_import",
+              "status": "PASS",
+              "duration_seconds": 0.024856
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_actual_writer_and_batched_reader_never_mix_committed_generations",
+              "status": "PASS",
+              "duration_seconds": 0.033982
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_malformed_stored_identity_fails_explicitly_without_replacing_it",
+              "status": "PASS",
+              "duration_seconds": 0.028788
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.country_calendar_operational_postgresql.OperationalSynchronization.test_calendar_provider_conflict_has_no_effect",
+              "status": "PASS",
+              "duration_seconds": 0.027686
+            }
+          ]
+        },
+        "release_module_calendar_postgresql": {
+          "group": "release_module_calendar_postgresql",
+          "run": 12,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "duration_seconds": 0.347644,
+          "cases": [
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_cohort_and_group_move_matches_preview_and_preserves_hidden_links",
+              "status": "PASS",
+              "duration_seconds": 0.040098
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_period_extension_makes_new_year_holiday_saveable",
+              "status": "PASS",
+              "duration_seconds": 0.023507
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_proposed_settings_reject_newly_ineligible_holiday_without_writes",
+              "status": "PASS",
+              "duration_seconds": 0.015966
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_explicit_country_overrides_new_parent_and_null_returns_to_inheritance",
+              "status": "PASS",
+              "duration_seconds": 0.04525
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_aliases_and_empty_placement_dates_match_structure_retention",
+              "status": "PASS",
+              "duration_seconds": 0.023173
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_invalid_placement_is_rejected_before_structure_writer",
+              "status": "PASS",
+              "duration_seconds": 0.044152
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_group_change_within_same_cohort_preserves_decisions",
+              "status": "PASS",
+              "duration_seconds": 0.029262
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_stale_combined_update_returns_409_without_writes",
+              "status": "PASS",
+              "duration_seconds": 0.010125
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_combined_writer_failure_rolls_back_placement_settings_and_decisions",
+              "status": "PASS",
+              "duration_seconds": 0.025506
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_country_reference_unavailable_returns_503_in_preview_and_save",
+              "status": "PASS",
+              "duration_seconds": 0.013192
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_unsupported_country_remains_400_and_missing_calendar_is_503",
+              "status": "PASS",
+              "duration_seconds": 0.037515
+            },
+            {
+              "id": "curriculum_api.catalogue.tests.release_module_calendar_postgresql.ReleaseModuleCalendar.test_error_classification_preserves_conflict_and_client_contracts",
+              "status": "PASS",
+              "duration_seconds": 0.002768
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "exclusions": [
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_migration_refreshes_existing_read_views_and_preserves_legacy_rows",
+      "status": "NOT RUN",
+      "reason": "Outside approved scope: ALTER TABLE and migration execution"
+    },
+    {
+      "id": "curriculum_api.catalogue.tests.tests_study_weeks.StudyWeekPersistenceTests.test_saving_a_closure_preserves_existing_component_and_recording_ids",
+      "status": "DEFERRED",
+      "reason": "Owner-approved separation: successful private closure persistence remains deferred; canonical Include and atomic rejection are tested separately"
+    },
+    {
+      "id": "SourcePlannedHours.storage",
+      "status": "BLOCKED",
+      "count": 9,
+      "reason": "Explicitly excluded; no canonical metadata for historical storage fixture and no approved new defaults/bulk workflow."
+    },
+    {
+      "id": "source_defaults_bulk_workflow",
+      "status": "DEFERRED"
+    },
+    {
+      "id": "provider_omission_withdrawal",
+      "status": "DEFERRED"
+    },
+    {
+      "id": "two_historical_SQL_adapter_checks",
+      "status": "UNIDENTIFIED"
+    },
+    {
+      "id": "recurring_extension_historical_date_policy",
+      "status": "DEFERRED"
+    }
+  ],
+  "acceptance_profile_sha256": "4249c91cc44bfeae8bf17478a4fdf3353a67e2f9cf95e4fbe3bf74578c0ae749",
+  "last_run_started_utc": "2026-11-28T11:56:21.677446+00:00",
+  "docker_networks_before": [
+    {
+      "id": "2483624c6a843330344a1bebb28ea8ca6a80cb36080811cf643b6c48e0668f8d",
+      "name": "bridge",
+      "driver": "bridge",
+      "internal": false
+    },
+    {
+      "id": "d0b183f993c81348fd8b541bec8b2f98b862372542bf55cd2fc9ee8fd6de4230",
+      "name": "host",
+      "driver": "host",
+      "internal": false
+    },
+    {
+      "id": "55b7d0384e7b2b4bfc5aced727c394b589b68fbbbd98616bdf31e50f6a66e333",
+      "name": "none",
+      "driver": "null",
+      "internal": false
+    }
+  ],
+  "isolation_proof": {
+    "postgres_name": "lms-calendar-3a-pg-2203a4da7c",
+    "postgres_id": "891bc96466badd728d8d2fedbeb2de463961a1f4fb5a4943941d1d5edd8d06db",
+    "application_name": "lms-calendar-3a-app-2203a4da7c",
+    "network_none": true,
+    "shared_postgres_namespace": true,
+    "host_mounts": [],
+    "published_ports": [],
+    "external_urls": false,
+    "preexisting_volumes": false,
+    "source_bundle_sanitized": true
+  },
+  "docker_networks_after": [
+    {
+      "id": "a99ff667d3f97a2d00b83256b533803b872a495e7165113daafa0b856f36906b",
+      "name": "bridge",
+      "driver": "bridge",
+      "internal": false
+    },
+    {
+      "id": "d0b183f993c81348fd8b541bec8b2f98b862372542bf55cd2fc9ee8fd6de4230",
+      "name": "host",
+      "driver": "host",
+      "internal": false
+    },
+    {
+      "id": "55b7d0384e7b2b4bfc5aced727c394b589b68fbbbd98616bdf31e50f6a66e333",
+      "name": "none",
+      "driver": "null",
+      "internal": false
+    }
+  ],
+  "network_identity_unchanged": false,
+  "last_run_finished_utc": "2026-11-28T11:56:39.683632+00:00"
+}

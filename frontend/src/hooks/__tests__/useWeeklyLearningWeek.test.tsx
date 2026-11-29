@@ -15,23 +15,24 @@ beforeEach(() => { clearAllCachedResources(); vi.stubGlobal('fetch', vi.fn(async
 afterEach(() => { clearAllCachedResources(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('selected week cache', () => {
-  it('prefetches only one neighbour after visible completion and reuses it on selection', async () => {
+  it('does not prefetch a neighbour after visible completion', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       let finish!: (response: Response) => void;
       vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-      const { result, rerender } = renderHook(({ week, next }) => useWeeklyLearningWeek('commercial', '265', 'M1', week, true, null, next),
+      const { result, rerender } = renderHook(({ week }) => useWeeklyLearningWeek('commercial', '265', 'M1', week, true, null),
         { initialProps: { week: 'slot:M1:2', next: 'slot:M1:3' } });
       await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
       expect(fetch).toHaveBeenCalledTimes(1);
       expect(result.current.loading).toBe(true);
       await act(async () => finish(new Response(JSON.stringify(weeklyContractFixture(detail('slot:M1:2'))))));
       expect(result.current.data?.weekId).toBe('slot:M1:2');
-      await act(async () => { await vi.advanceTimersByTimeAsync(750); });
-      expect(fetch).toHaveBeenCalledTimes(2);
-      expect(peekWeeklyLearningWeek('commercial', '265', 'M1', 'slot:M1:3')).toBeDefined();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(peekWeeklyLearningWeek('commercial', '265', 'M1', 'slot:M1:3')).toBeUndefined();
       rerender({ week: 'slot:M1:3', next: '' });
-      expect(result.current.data?.weekId).toBe('slot:M1:3');
+      await act(async () => { await Promise.resolve(); });
+      expect(fetch).toHaveBeenCalledTimes(2);
       rerender({ week: 'slot:M1:2', next: '' });
       expect(result.current.data?.weekId).toBe('slot:M1:2');
       expect(fetch).toHaveBeenCalledTimes(2);
@@ -48,10 +49,10 @@ describe('selected week cache', () => {
     await pending;
   });
 
-  it('cancels delayed neighbour loading when the view unmounts', async () => {
+  it('does not schedule neighbour loading when the view unmounts', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const { unmount } = renderHook(() => useWeeklyLearningWeek('commercial', '265', 'M1', 'slot:M1:2', true, null, 'slot:M1:3'));
+      const { unmount } = renderHook(() => useWeeklyLearningWeek('commercial', '265', 'M1', 'slot:M1:2', true, null));
       await act(async () => { await Promise.resolve(); });
       expect(fetch).toHaveBeenCalledTimes(1);
       unmount();

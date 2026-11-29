@@ -7,7 +7,7 @@ from django.db import connections, router, transaction
 
 from curriculum_api.live_session_register import upsert_live_session_register
 from curriculum_api.models import LiveSessionLearnerAttendance
-from curriculum_api.shared_session_register import shared_register_rows
+from curriculum_api.attendance.infrastructure.shared_register import shared_register_rows
 
 
 class Command(BaseCommand):

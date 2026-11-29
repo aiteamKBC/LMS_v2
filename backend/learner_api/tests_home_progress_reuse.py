@@ -24,7 +24,10 @@ class HomeProgressReuseTests(SimpleTestCase):
                 reused = canonical.metrics(20, owner=owner, records=records)
             ledger.assert_not_called()
             self.assertEqual(reused, original)
-            self.assertEqual(reused['otjh']['planned'], 102)
+            # Review allocations are descriptive; the official programme total
+            # already owns planned hours (see the official-planned-hours suite).
+            self.assertEqual(reused['otjh']['planned'], 100)
+            self.assertEqual(reused['otjh']['review_planned'], 2)
             self.assertEqual(records, saved)
 
     def read(self, kind, enrolment, *, student=True, frozen=False):
@@ -113,7 +116,7 @@ class HomeProgressReuseTests(SimpleTestCase):
         with patch.object(canonical, 'require_profile', return_value={'id': 10}), \
              patch('learner_api.live_session_progress.read_live_credits', return_value=[]) as live:
             result = module_progress.canonical_module_progress(source, profile,
-                read_projection=projection, attendance_register=[])
+                read_projection=projection, register=[], register_module_ids=[])
         self.assertEqual(result, [])
         live.assert_called_once_with(source, components=[], register=[])
 
@@ -127,7 +130,7 @@ class HomeProgressReuseTests(SimpleTestCase):
         with patch.object(canonical, 'require_profile', return_value={'id': 10}), \
              patch('learner_api.live_session_progress.read_live_credits', return_value=credits) as live:
             result = module_progress.canonical_module_progress(source, profile,
-                read_projection=projection, attendance_register=[], attendance_module_ids=['M1'])
+                read_projection=projection, register=[], register_module_ids=['M1'])
         live.assert_called_once_with(source, components=components)
         self.assertEqual((result[0]['completed'], result[0]['total']), (1, 1))
 
@@ -151,7 +154,7 @@ class NativeHomeProjectionTests(SimpleTestCase):
                 selected[:] = [row for row in components if row[2] in params[0]]
             elif 'SELECT DISTINCT target.module_id' in sql:
                 selected[:] = []
-            elif 'FROM curriculum.ksb_mappings' in sql or 'curriculum.quiz_component_links' in sql:
+            elif 'FROM curriculum.ksb_component_mappings' in sql or 'curriculum.quiz_component_links' in sql:
                 selected[:] = []
             else:
                 raise AssertionError('Unexpected native read: ' + sql[:90])

@@ -1,0 +1,609 @@
+{
+  "title": "Architecture V1 final scope acceptance and release preparation",
+  "at_utc": "2026-11-28T10:35:34.179605+00:00",
+  "review_mode": "Read-only source/Git inspection plus local review artifacts; no source correction or test execution this turn.",
+  "scope": {
+    "accepted": "Modernization and compatibility of existing production functionality; explicit exclusion of absent Source Planned Hours defaults/bulk workflow.",
+    "implemented_improvements": [
+      "Membership policy/read boundaries",
+      "Catalogue/attendance read and API boundaries",
+      "Normalized calendar settings, identity and selection decisions",
+      "Transactional calendar synchronization code with preserved canonical IDs/links",
+      "Learner/Coach calendar consumption and reviewed Teams safety guards",
+      "Static Admin Database Explorer restored from local dev reference"
+    ],
+    "preserved": [
+      "Four Source Planned Hours tables and existing storage tests",
+      "Existing data, hours/journal consumers, official-hours calculations, history/manual corrections"
+    ],
+    "excluded": [
+      {
+        "item": "Source Planned Hours defaults/bulk workflow",
+        "status": "DEFERRED / NOT IMPLEMENTED; explicitly accepted exclusion"
+      },
+      {
+        "item": "Nine Source Planned Hours storage tests",
+        "status": "BLOCKED and excluded, never PASS"
+      },
+      {
+        "item": "Private closure persistence",
+        "status": "DEFERRED"
+      },
+      {
+        "item": "Automatic international withdrawal from provider omission",
+        "status": "DEFERRED"
+      },
+      {
+        "item": "Historical migration verification",
+        "status": "NOT RUN"
+      },
+      {
+        "item": "Two unidentified historical SQL adapter checks",
+        "status": "UNIDENTIFIED / not certified"
+      },
+      {
+        "item": "Recurring-series extension historical-date policy",
+        "status": "DEFERRED business decision"
+      },
+      {
+        "item": "Existing architectural debt including450-module SCC",
+        "status": "RETAINED / not eliminated"
+      }
+    ]
+  },
+  "findings": [
+    {
+      "id": "R-CAL-01",
+      "severity": "P2",
+      "release_blocker": true,
+      "origin": "Current reviewed implementation",
+      "summary": "Combined module holiday decisions validate the stored cohort/date scope while preview and structure save use the proposed scope.",
+      "trigger": "One PATCH changes cohortId to a different inherited calendar, or extends endDate into another international calendar year, and selects a holiday only eligible in that new scope.",
+      "impact": "Preview may succeed while save returns 400; decision eligibility is checked against the wrong scope.",
+      "evidence": [
+        {
+          "path": "backend/curriculum_api/catalogue/infrastructure/module_calendar.py",
+          "line": 27
+        },
+        {
+          "path": "backend/curriculum_api/catalogue/infrastructure/module_calendar.py",
+          "line": 67
+        },
+        {
+          "path": "backend/curriculum_api/catalogue/api/module_commands.py",
+          "line": 487
+        },
+        {
+          "path": "backend/curriculum_api/catalogue/api/module_commands.py",
+          "line": 600
+        },
+        {
+          "path": "backend/curriculum_api/catalogue/domain/module_holiday_decisions.py",
+          "line": 94
+        }
+      ],
+      "next_action": "Narrow correction to use the exact effective proposed scope at validation, preserving alias/null semantics; add preview/PATCH cohort and cross-year parity, rollback and hidden-link preservation tests. No correction performed."
+    },
+    {
+      "id": "R-CAL-02",
+      "severity": "P2",
+      "release_blocker": "Contract disposition required",
+      "origin": "Current reviewed implementation",
+      "summary": "CalendarReferenceUnavailable is classified as a client ValueError in module decision and explicit country-sync boundaries.",
+      "impact": "A country-reference failure can appear as 400. Existing import/list handlers classify the same availability class as 503; sync has a separate 207 per-calendar failure contract.",
+      "evidence": [
+        {
+          "path": "backend/curriculum_api/catalogue/domain/calendar_policy.py",
+          "line": 11
+        },
+        {
+          "path": "backend/curriculum_api/catalogue/infrastructure/module_calendar.py",
+          "line": 112
+        },
+        {
+          "path": "backend/curriculum_api/catalogue/api/module_commands.py",
+          "line": 35
+        },
+        {
+          "path": "backend/curriculum_api/calendar_endpoints.py",
+          "line": 65
+        }
+      ],
+      "next_action": "Confirm module unavailable response and sync per-calendar failure mapping, then add injected reference-failure regressions without unintended provider calls/writes. Do not indiscriminately change all sync failures to 503."
+    },
+    {
+      "id": "R-UI-01",
+      "severity": "P3",
+      "release_blocker": false,
+      "origin": "Current reviewed frontend",
+      "summary": "CountryCalendarPanel Retry reloads reference data but does not clear its local synchronization error.",
+      "evidence": [
+        {
+          "path": "frontend/src/pages/curriculum/england-holidays/CountryCalendarPanel.tsx",
+          "line": 11
+        },
+        {
+          "path": "frontend/src/pages/curriculum/england-holidays/CountryCalendarPanel.tsx",
+          "line": 22
+        },
+        {
+          "path": "frontend/src/pages/curriculum/england-holidays/CountryCalendarPanel.tsx",
+          "line": 27
+        }
+      ],
+      "next_action": "Explicitly fix with a focused retry test or accept as deferred UI defect; no change made."
+    },
+    {
+      "id": "R-CI-01",
+      "severity": "P1",
+      "release_blocker": true,
+      "origin": "Existing unchanged pipeline",
+      "summary": "Deployment invokes the legacy calendar schema gate, which requires removed calendar_policy JSONB columns and can apply pending migrations 0089-0091.",
+      "evidence": [
+        {
+          "path": ".github/workflows/deploy-aws.yml",
+          "line": 95
+        },
+        {
+          "path": ".github/workflows/deploy-aws.yml",
+          "line": 419
+        },
+        {
+          "path": ".github/ci/calendar_release.py",
+          "line": 178
+        },
+        {
+          "path": ".github/ci/calendar_schema_gate.py",
+          "line": 101
+        },
+        {
+          "path": ".github/ci/calendar_schema_gate.py",
+          "line": 146
+        }
+      ],
+      "next_action": "Separately approve a normalized-schema/no-migration deployment verification change and tests. Do not execute or bypass the current gate."
+    },
+    {
+      "id": "R-CI-02",
+      "severity": "P1",
+      "release_blocker": true,
+      "origin": "Existing unchanged pipeline",
+      "summary": "Frontend tests are continue-on-error and absent from deploy.needs; they cannot block promotion. Remote required contexts are unverified.",
+      "evidence": [
+        {
+          "path": ".github/workflows/deploy-aws.yml",
+          "line": 267
+        },
+        {
+          "path": ".github/workflows/deploy-aws.yml",
+          "line": 350
+        }
+      ],
+      "next_action": "Approve blocking candidate checks and verify actual remote branch/environment protections separately."
+    },
+    {
+      "id": "R-CI-03",
+      "severity": "P1",
+      "release_blocker": true,
+      "origin": "Existing unchanged pipeline",
+      "summary": "Frontend partial HTML upload can occur after an ignored backup failure and before the marker needed for rollback.",
+      "evidence": [
+        {
+          "path": ".github/ci/deploy.sh",
+          "line": 113
+        },
+        {
+          "path": ".github/ci/deploy.sh",
+          "line": 116
+        },
+        {
+          "path": ".github/ci/deploy.sh",
+          "line": 118
+        },
+        {
+          "path": ".github/ci/deploy.sh",
+          "line": 185
+        }
+      ],
+      "next_action": "Approve a bounded rollback correction with failure-injection coverage before deployment."
+    },
+    {
+      "id": "R-CI-04",
+      "severity": "P2",
+      "release_blocker": true,
+      "origin": "Existing unchanged pipeline",
+      "summary": "CI selection is not the verified 1045-case acceptance selection: filename-based no-DB suites exclude listed failures, PostgreSQL acceptance is absent, and Teams backend is explicitly not run.",
+      "evidence": [
+        {
+          "path": ".github/ci/no_db_tests.sh",
+          "line": 14
+        },
+        {
+          "path": ".github/ci/no_db_tests.sh",
+          "line": 32
+        },
+        {
+          "path": ".github/workflows/teams-checks.yml",
+          "line": 129
+        }
+      ],
+      "next_action": "Map exact selected IDs and approved exclusions to candidate-bound blocking checks; do not equate local results with remote acceptance."
+    },
+    {
+      "id": "R-OPS-01",
+      "severity": "P2",
+      "release_blocker": true,
+      "origin": "Existing unchanged pipeline",
+      "summary": "aws-staging is a name, not isolation proof; deployment uses production-target configuration and rolls all cluster services. Scheduled Aptem synchronization is a writer.",
+      "evidence": [
+        {
+          "path": ".github/workflows/deploy-aws.yml",
+          "line": 362
+        },
+        {
+          "path": ".github/workflows/deploy-aws.yml",
+          "line": 384
+        },
+        {
+          "path": ".github/ci/deploy.sh",
+          "line": 30
+        },
+        {
+          "path": ".github/workflows/aptem-learner-sync.yml",
+          "line": 5
+        },
+        {
+          "path": ".github/ci/aptem_learner_sync.py",
+          "line": 77
+        }
+      ],
+      "next_action": "Operations must identify actual aliases/direct sources, workers/schedules, provider side effects and release environment before any authorized staging run."
+    },
+    {
+      "id": "R-PACK-01",
+      "severity": "P2",
+      "release_blocker": "Commit/CI preparation",
+      "origin": "Existing local verification artifacts",
+      "summary": "Several historical source checkers depend on local baselines with HEAD/index/.env fingerprints. They are useful evidence but are not portable candidate CI gates unchanged.",
+      "evidence": [
+        {
+          "path": "backend/phase1f_tests/image/check_calendar_3d2_source.py",
+          "line": 198
+        },
+        {
+          "path": "backend/phase1f_tests/image/check_accelerated_completion.py",
+          "line": 109
+        }
+      ],
+      "next_action": "Review exact H-category inputs for publication; retain required test-selection manifests. Approve portable CI input handling separately; do not delete local evidence or falsely exclude required inputs."
+    }
+  ],
+  "regression": {
+    "backend_unique_pass": 748,
+    "frontend_unique_pass": 297,
+    "total_unique_pass": 1045,
+    "final_executed_selection_fail_or_error": 0,
+    "study_weeks_pass": 24,
+    "private_success_case": "DEFERRED",
+    "migration_case": "NOT RUN",
+    "source_storage_cases": "9 BLOCKED / excluded",
+    "this_turn_tests_run": 0,
+    "last_turn_focused_retests": 19,
+    "retests_add_unique": 0,
+    "typecheck_build_lint": "Prior verified exit0, reused; no rerun",
+    "fingerprints": {
+      "checked": 7259,
+      "matched": 7258,
+      "only_mismatch": "ARCHITECTURE_V1_TRACKER.md intentional documentation append",
+      "historical_snapshots": 69,
+      "snapshots_changed": 0
+    },
+    "new_checks_this_turn": {
+      "in_memory_python_compile": 205,
+      "compile_failures": 0,
+      "conflict_markers": 0,
+      "debug_breakpoints": 0,
+      "git_diff_check": "PASS"
+    },
+    "limits": "Passing selected tests do not cover the newly discovered combined-save/error-contract cases, live providers, whole HTTP equivalence or production performance. Full dirty attendance changes have separate historical evidence, not counted automatically in1045.",
+    "attendance_historical_evidence": {
+      "directory": "D:/Temp/HP/lms-kbc-read-boundary-20261125/",
+      "results": {
+        "attendance": {
+          "pass": 147,
+          "seconds": 2.926
+        },
+        "shared": {
+          "pass": 189,
+          "seconds": 13.752
+        }
+      },
+      "fail_error_skip": 0,
+      "preservation": "21 current changed/created/deleted paths reconstructed in memory from preimages.zip + task.diff; 29 other attendance files match preimages. No files rewritten.",
+      "artifacts": [
+        "final-scope.json",
+        "extraction.json",
+        "task.diff",
+        "preimages.zip",
+        "runtime.log",
+        "shared/runtime.log"
+      ],
+      "limits": "Dated extraction evidence; shared189 predates later calendar changes. Earlier96/185 overlap. Do not add any of these totals to1045 or claim a fresh full-tree run."
+    }
+  },
+  "security_review": {
+    "confirmed_real_credentials_found_in_pending_source": 0,
+    "redacted_scan_candidate": "One credential-shaped URI in test_bulk_attendance_learners_no_db.py:47 verified as synthetic fixture tokens/local host; no connection executed.",
+    "limits": "Pattern-based static review is not a comprehensive secret audit; H/F artifacts remain excluded or pending publication review.",
+    "temporary_and_duplicate_review": "No conflict markers or debug breakpoints. ModuleForm repeats an identical decision-patch spread (harmless redundancy). Attendance old files have concrete relocated owners; no deletion performed this turn. Raw logs and local baselines preserved but excluded where not runner inputs."
+  },
+  "inventory": {
+    "file": "release_preparation_inventory.json",
+    "start_pending": 288,
+    "modified_tracked": 128,
+    "deleted_tracked": 19,
+    "untracked": 141,
+    "categories": "Every pending path classified; exact proposed groups/messages, manual-review files and per-file exclusion reasons are in inventory.",
+    "unrelated_work": "No unverified authorship inferred; no positively identified unrelated path invented. Mixed pre-existing/dev/architecture work requires owner review.",
+    "git_actions": "No staging, commit, push, branch switch, merge or PR."
+  },
+  "architecture": {
+    "Modular Monolith": "Django app labels/models remain; cohesive curriculum subcontexts now own real code. Whole LMS not converted.",
+    "Clean Architecture": "Reviewed Domain rules independent; Application coordinates injected readers; Infrastructure owns SQL/ORM/providers; API owns HTTP/permissions/composition. Mixed legacy modules remain.",
+    "DDD": "Membership, catalogue/calendar and attendance rules have clearer ownership. Context integration still contains deferred cross-context imports and legacy aliases.",
+    "SOLID_and_DI": "Small functions and explicit dependencies improved testability; no generic repository/DI hierarchy required. Inversion is local, not universally established.",
+    "Single_Source_of_Truth": "Normalized calendar settings/definitions/decisions and existing hours sources retained; provider omission does not erase relationships. Combined-save scope mismatch still needs correction.",
+    "cycles": {
+      "including_deferred": 9,
+      "largest": 450,
+      "new_or_expanded": 0,
+      "status": "Evidence reused under unchanged runtime-source fingerprints; retained technical debt."
+    },
+    "attendance_preservation": {
+      "deleted_production_paths": 9,
+      "deleted_tests": 10,
+      "new_attendance_files": 42,
+      "lost_body_or_broken_import_finding": false,
+      "retained_KBC_writer_functions_ast_identical_to_HEAD": 6,
+      "active_compatibility": "Existing KBC direct-source/email behavior remains active and must not be removed merely for packaging.",
+      "remaining_pure_edge": "attendance/domain/shared_register.py imports pure root session_results_policy.instant; ownership cleanup remains debt."
+    }
+  },
+  "gates": [
+    {
+      "gate": "G01",
+      "requirement": "Verified execution target, all aliases/direct connections, permissions and controlled effects.",
+      "existing": "Network-none synthetic integration evidence; no external operations in this review.",
+      "missing": "Release environment topology, least privilege, real startup/session/cache/outbox/job side effects.",
+      "verdict": "PARTIAL",
+      "reviewer": "Operations/database owner and security reviewer; names unassigned",
+      "next_action": "Document actual staging and release topology and allowed effects before separately approved execution."
+    },
+    {
+      "gate": "G02",
+      "requirement": "Named business/context, engineering, security, QA and operations reviewers with approvals.",
+      "existing": "Ownership roles and review matrix exist; user explicitly accepted Source Planned Hours exclusion.",
+      "missing": "Named human assignments and signed full-candidate review.",
+      "verdict": "BLOCKED",
+      "reviewer": "Maintainer/release owner; name unassigned",
+      "next_action": "Assign actual people to roles and obtain review including R-CAL findings, exclusions and mixed dev/architecture provenance."
+    },
+    {
+      "gate": "G03",
+      "requirement": "Candidate-matched behavioral and agreed performance evidence with truthful coverage disposition.",
+      "existing": "748 backend +297 frontend unique PASS; 24 StudyWeeks PASS; fingerprints unchanged except tracker; type-check/build/lint exit0; 19 last-turn retests add no unique cases.",
+      "missing": "R-CAL-01/R-CAL-02 regression cases, candidate-SHA CI, agreed performance budget or explicit deferral; not all attendance work is covered by the 748 selection.",
+      "verdict": "PARTIAL",
+      "reviewer": "QA and performance/business owners; names unassigned",
+      "next_action": "Resolve findings and run affected cases only, then candidate CI and approved performance/staging checks. Nine blocked source tests remain excluded."
+    },
+    {
+      "gate": "G04",
+      "requirement": "Reviewed dependency directions, runtime imports, authorization and side-effect boundaries.",
+      "existing": "Reviewed domain independence and orchestration/read extraction; 69 snapshots retained; no new/expanded SCCs (9 total, largest450).",
+      "missing": "Whole-LMS runtime/authorization/startup/provider closure; calendar boundary findings and legacy 450-module debt remain.",
+      "verdict": "PARTIAL",
+      "reviewer": "Engineering/context owners and security; names unassigned",
+      "next_action": "Review exact extracted boundaries and approve debt/exclusions; correct bounded contract defects without broad refactor."
+    },
+    {
+      "gate": "G05",
+      "requirement": "Explicit authorization for the implemented scope and accepted business exclusions.",
+      "existing": "Approved implementation batches plus latest explicit Source Planned Hours deferral; no new workflow or database work authorized.",
+      "missing": "This does not grant code-fix expansion, Git actions, remote checks, staging or production deployment approval.",
+      "verdict": "PASS FOR SCOPED AUTHORIZATION ONLY",
+      "reviewer": "User/business owner for scope; release approver unassigned",
+      "next_action": "Retain accepted exclusions; separately approve bounded remaining correction and subsequent Git/deployment actions."
+    },
+    {
+      "gate": "G06",
+      "requirement": "Blocking candidate CI, verified protections/reviews, safe deployment/rollback and release owner.",
+      "existing": "Local workflow and deployment code reviewed; concrete risks documented.",
+      "missing": "No remote required-check/protection evidence or candidate run; migration gate, nonblocking tests, rollback and operational-target blockers.",
+      "verdict": "BLOCKED",
+      "reviewer": "Maintainer, CI/operations and release owner; names unassigned",
+      "next_action": "Approve targeted pipeline corrections, verify protections and exact-candidate checks, then request staging approval."
+    }
+  ],
+  "ci_review": {
+    "execution": "Read only; no workflow changes, dispatch or external settings queries.",
+    "blocking_findings": [
+      "R-CI-01",
+      "R-CI-02",
+      "R-CI-03",
+      "R-CI-04",
+      "R-OPS-01",
+      "R-PACK-01"
+    ],
+    "remote_protection_status": "UNVERIFIED; YAML does not establish required contexts or approvals.",
+    "side_effects": "Existing deployment restarts workers/API and scheduled Aptem job uses --apply --all. Neither was executed."
+  },
+  "staging_checklist": [
+    {
+      "area": "Authentication",
+      "check": "Login/logout/expiry, session writes understood, no bypass of real route/API guards.",
+      "status": "NOT EXECUTED / separate authorization required"
+    },
+    {
+      "area": "Permissions",
+      "check": "Allowed and denied Admin/Staff/Learner/Coach/Tutor/Employer/view-as and record ownership.",
+      "status": "NOT EXECUTED / separate authorization required"
+    },
+    {
+      "area": "Curriculum",
+      "check": "Programme/cohort/group/module canonical and legacy references, list/home/structure payload contracts.",
+      "status": "NOT EXECUTED / separate authorization required"
+    },
+    {
+      "area": "Module Builder",
+      "check": "Inheritance, combined placement/date plus holiday save, revision conflicts, rollback, hidden decisions and private-closure rejection.",
+      "status": "NOT EXECUTED / separate authorization required"
+    },
+    {
+      "area": "Learner",
+      "check": "Weekly plan/dashboard, saved versus generated dates, unavailable response and scope isolation.",
+      "status": "NOT EXECUTED / separate authorization required"
+    },
+    {
+      "area": "Coach",
+      "check": "Generated timetable, correct caseload and unavailable handling without dropping sessions.",
+      "status": "NOT EXECUTED / separate authorization required"
+    },
+    {
+      "area": "Tutor",
+      "check": "Schedule ownership, availability and calendar presentation.",
+      "status": "NOT EXECUTED / separate authorization required"
+    },
+    {
+      "area": "Training Plan",
+      "check": "Normalized membership/direct/manual/inherited selection and profile/enrolment bridges.",
+      "status": "NOT EXECUTED / separate authorization required"
+    },
+    {
+      "area": "Attendance",
+      "check": "Daily/monthly/shared/KBC read scopes and approved inactive exclusion; preserved audit and identity boundaries.",
+      "status": "NOT EXECUTED / separate authorization required"
+    },
+    {
+      "area": "Learning Hours",
+      "check": "Journal and official-hours existing consumers; preserve corrections/history; no source-default/bulk workflow.",
+      "status": "NOT EXECUTED / separate authorization required"
+    },
+    {
+      "area": "KSB",
+      "check": "Normalized mapping joins/counts, canonical/legacy module ranking and no deleted-column dependence.",
+      "status": "NOT EXECUTED / separate authorization required"
+    },
+    {
+      "area": "Teams",
+      "check": "Mocked preview/fingerprint/conflict/attempted-operation boundaries first; no real Microsoft mutation without separate approval.",
+      "status": "NOT EXECUTED / separate authorization required"
+    },
+    {
+      "area": "Database Explorer",
+      "check": "Admin gate, search, 95-table/13-group static descriptions; never claim live table totals.",
+      "status": "NOT EXECUTED / separate authorization required"
+    },
+    {
+      "area": "Cache",
+      "check": "Role/entity scoping and successful-commit invalidation; failed/rolled-back save must not invalidate prematurely.",
+      "status": "NOT EXECUTED / separate authorization required"
+    },
+    {
+      "area": "API",
+      "check": "URLs, methods, error envelopes, payload fields/types/order and relevant legacy aliases.",
+      "status": "NOT EXECUTED / separate authorization required"
+    }
+  ],
+  "staging_preconditions": [
+    "Named real staging environment and synthetic-data scope; verify all aliases/direct connections without exposing credentials.",
+    "Pin exact backend/frontend artifacts and dependencies, source candidate SHA and deployment configuration; candidate CI must block failures.",
+    "Approved no-migration verification replacing obsolete gate; no existing DB mutation implied.",
+    "Inventory worker/schedule/provider effects; prove safe isolation or obtain exact permitted effects before startup.",
+    "Resolve R-CAL-01 and disposition R-CAL-02/R-UI-01; approve complete rollback plan."
+  ],
+  "rollback": {
+    "scope": "Complete application release, not the historical one-import pilot rollback.",
+    "before_release": [
+      "Capture previous immutable backend image/task/config version and matching frontend artifact/asset manifest.",
+      "Verify restoration backup/receipt before any HTML promotion; fix partial-upload rollback gap.",
+      "Record affected API/worker services, queued-job compatibility, health criteria and named rollback decision owner."
+    ],
+    "if_triggered_after_future_approval": [
+      "Pause further promotion and separately authorized side effects; preserve diagnostics.",
+      "Restore complete previous backend/task and matching frontend HTML/assets; ensure API and worker versions agree.",
+      "Verify auth, health, critical read flows, provider guards and release SHA; preserve compatible cache/config behavior."
+    ],
+    "database": "Application rollback does not undo data writes. No schema down-migration, database restoration, destructive operation or data correction is authorized. Escalate incompatibility to database owner rather than attempting restoration."
+  },
+  "required_approvals": [
+    "Named engineering and Curriculum/calendar owner for R-CAL-01 and error-contract disposition.",
+    "Registry/Learning Plans, security/auth and QA review of exact candidate, identities and accepted exclusions.",
+    "Maintainer approval of inventory/provenance/manual artifacts and later explicit Git actions.",
+    "CI/operations/release-owner approval of pipeline fixes, blocking checks, actual targets and complete rollback.",
+    "Separate user authorization before any staging/deployment or external effects."
+  ],
+  "database_owner_requirements": {
+    "now": "None to continue this review; zero Neon connections required/authorized and no DCR justified by these code findings.",
+    "future_release": "Approve actual environment/aliases, permissions and operational write boundaries before startup/staging.",
+    "future_source_hours": "Recover approved metadata and define application contract before implementing defaults/bulk; the nine tests remain BLOCKED outside current acceptance."
+  },
+  "next_steps": [
+    "Review this exact inventory and findings; preserve every existing file and exclusion.",
+    "Separately approve bounded R-CAL-01 correction and R-CAL-02 response-contract decision; decide R-UI-01 disposition.",
+    "Implement only approved corrections and run affected isolated regression tests, updating fingerprints without double-counting.",
+    "Approve separate no-migration CI/rollback fixes and portable candidate verification; establish named reviewers and remote required-check evidence.",
+    "After explicit Git approval, prepare the reviewed candidate on the existing branch; no action taken now.",
+    "Request staging authorization only after candidate checks and rollback prerequisites pass."
+  ],
+  "verdicts": {
+    "implementation_completion": "NOT CLOSED: R-CAL-01 prevents using IMPLEMENTATION COMPLETE WITHIN APPROVED SCOPE; R-CAL-02 requires disposition. Source Planned Hours scope blocker is resolved by accepted deferral.",
+    "local_regression": "PASS FOR THE1045 EXECUTED UNIQUE CASES; evidence reused, uncovered review findings remain.",
+    "architecture_v1_acceptance": "PARTIAL / NOT ACCEPTED FOR RELEASE",
+    "commit_readiness": "NOT READY: precise inventory prepared; defects, manual artifacts and owner review unresolved; no Git action approved.",
+    "ci_readiness": "BLOCKED: migration gate, nonblocking frontend, coverage and portability gaps.",
+    "staging_readiness": "BLOCKED / NOT EXECUTED",
+    "production_readiness": "NOT READY / NOT AUTHORIZED"
+  },
+  "safety": {
+    "neon_connections": 0,
+    "external_database_operations": 0,
+    "real_data_mutations": 0,
+    "migrations": 0,
+    "provider_calls": 0,
+    "application_source_changes_this_turn": 0,
+    "tests_started_this_turn": 0,
+    "git_index_mutations": 0,
+    "deployment_actions": 0,
+    "final_preservation": {
+      "baseline_files_checked": 7906,
+      "changed_existing_files": [
+        "backend/phase1f_tests/image/ARCHITECTURE_V1_TRACKER.md"
+      ],
+      "missing_existing_files": [],
+      "new_pending_files": [
+        "backend/phase1f_tests/image/release_preparation_baseline.json",
+        "backend/phase1f_tests/image/release_preparation_inventory.json",
+        "backend/phase1f_tests/image/release_preparation_report.json",
+        "backend/phase1f_tests/image/release_preparation_static_review.json"
+      ],
+      "unexpected_new_pending_files": [],
+      "branch": "Architecture",
+      "branch_preserved": true,
+      "head_preserved": true,
+      "index_preserved": true,
+      "environment_fingerprints_preserved": {
+        "backend/.env": true
+      },
+      "git_diff_check_exit": 0,
+      "git_diff_check_diagnostics": "",
+      "no_staged_paths": true
+    }
+  },
+  "review_coverage": {
+    "pending_inventory": "All288 pending paths classified;125 production entries reviewed in context via delegated ownership areas plus static file scan.",
+    "depth": "Focused review of behavior and high-risk diffs, imports, required fixtures/runners and evidence. This is not exhaustive formal proof or an exhaustive line-by-line audit of generated reports.",
+    "new_application_test_runs": 0,
+    "external_configuration": "Not queried; no remote CI/protection/target claim."
+  }
+}

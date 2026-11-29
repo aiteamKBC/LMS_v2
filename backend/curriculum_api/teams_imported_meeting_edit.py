@@ -13,7 +13,7 @@ from django.core import signing
 from django.db import transaction
 
 from . import teams_imported_calendar_update as calendar
-from .teams_calendar_actions import eligible, load_module, persist_move, store_snapshot
+from .teams_calendar_actions import eligible, load_module, persist_move, store_snapshot, validate_unsent_move
 from .teams_calendar_state import load_calendar_state
 from .teams_imported_participants import join_context_oid, text
 from .session_overrides import schedule_override
@@ -27,11 +27,12 @@ LOBBIES = {'invited', 'organization', 'organizationExcludingGuests', 'everyone',
 
 
 def load_edit(live_id, *, lock=False):
+    from .delivery_calendar import calendar_review_material
     series, rows, snapshot = load_calendar_state(live_id, lock=lock)
     if series.get('meeting_type') != 'linked-external' or series.get('status') != 'active':
         raise calendar.Blocked('not_active_imported_series', 'Choose an active imported Teams series.')
     module = load_module(series, lock=lock)
-    version = calendar.digest([series, rows, module])
+    version = calendar.digest([series, rows, module, calendar_review_material(module)])
     return series, rows, snapshot, module, version
 
 
@@ -60,7 +61,7 @@ def online_state(meeting):
 
 
 def emails(value):
-    from .views import teams_attendee_emails
+    from .meetings.domain.invitation_policy import teams_attendee_emails
     if not isinstance(value, list) or len(value) > 500:
         raise ValueError('Supply a list of at most 500 email addresses.')
     return teams_attendee_emails(value)
@@ -218,7 +219,8 @@ def move_commands(source, edits, rows, module, zone_name):
     by_number = {row['session_number']: row for row in rows}
     seen, commands = set(), []
     zone = ZoneInfo(zone_name)
-    closed = v.holiday_date_set([*v.module_cohort_selected_holidays(module),
+    from curriculum_api.catalogue.infrastructure.delivery_calendar_runtime import module_holidays
+    closed = v.holiday_date_set([*module_holidays(module, None),
                                 *(v.parse_json_value(module.get('session_holidays'), []) or [])]) if changes else set()
     for item in changes:
         if not isinstance(item, dict):
@@ -404,6 +406,7 @@ def confirm_edit(live_id, payload, actor, access):
 
 
 def execute_edit(live_id, operation_id, actor, access, *, send=False):
+    from .delivery_calendar import CalendarUnavailable
     series, rows, snapshot, module, version = load_edit(live_id)
     operation = snapshot.get(calendar.KEY) or {}
     if operation.get('kind') != KIND or operation.get('id') != operation_id or operation.get('actor') != actor:
@@ -438,6 +441,9 @@ def execute_edit(live_id, operation_id, actor, access, *, send=False):
                     if saved.get('id') != operation_id or current_version != operation['version'] or any(
                             item.get('attempted') for item in saved.get('commands', []) if item['path'] == command['path']):
                         raise calendar.Blocked('concurrent_edit', 'Another writer already attempted or changed this edit.')
+                    validate_unsent_move(_s, _r, command)
+                    if command['type'] == 'move' and calendar.event_instant(current, 'start') <= datetime.now(timezone.utc):
+                        raise calendar.Blocked('historical_session', 'Only future sessions can be rescheduled.')
                     command['attempted'] = True
                     save_operation(live_id, operation)
                 # Earlier commands in this same reviewed save may change ETags.
@@ -445,6 +451,10 @@ def execute_edit(live_id, operation_id, actor, access, *, send=False):
                 headers = {'If-Match': current['@odata.etag']} if command['type'] != 'online' else {}
                 if command['type'] != 'online' and not operation['notify']:
                     headers['Prefer'] = 'outlook.send-invitations="none"'
+                # A durable attempt save/commit can wait across the start time.
+                validate_unsent_move(_s, _r, command)
+                if command['type'] == 'move' and calendar.event_instant(current, 'start') <= datetime.now(timezone.utc):
+                    raise calendar.Blocked('historical_session', 'Only future sessions can be rescheduled.')
                 response = client.client.patch(command['path'], json=command['patch'], headers=headers)
                 if response.status_code not in (200, 204):
                     raise calendar.GraphRefusal(response.status_code)
@@ -484,6 +494,22 @@ def execute_edit(live_id, operation_id, actor, access, *, send=False):
             from .views import invalidate_curriculum_cache
             invalidate_curriculum_cache()
         return edit_result(operation)
+    except CalendarUnavailable:
+        with transaction.atomic():
+            _, _, latest_snapshot = load_calendar_state(live_id, lock=True)
+            latest = latest_snapshot.get(calendar.KEY) or {}
+            if latest.get('id') == operation_id and latest.get('status') not in {'done', 'failed'}:
+                # Preserve concurrent attempts and merge only positive evidence
+                # from this sender, never overwrite the ledger with its old copy.
+                for saved_command, own_command in zip(latest['commands'], operation['commands']):
+                    if (saved_command.get('type'), saved_command.get('path')) == (own_command.get('type'), own_command.get('path')):
+                        for flag in ('attempted', 'done'):
+                            if own_command.get(flag):
+                                saved_command[flag] = True
+                latest.update(status='uncertain' if any(c.get('attempted') or c.get('done') for c in latest['commands']) else 'failed',
+                              message='The delivery calendar is unavailable. Confirmed edits remain recorded; attempted requests will not be resent.')
+                store_snapshot(live_id, latest_snapshot)
+        raise
     except calendar.GraphRefusal as exc:
         refused = 400 <= exc.status_code < 500 and exc.status_code not in (408, 429)
         operation.update(status='failed' if refused else 'uncertain',

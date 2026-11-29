@@ -13,7 +13,7 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from .bulk_attendance_identity import profiles_by_aptem_ids
+from curriculum_api.attendance.infrastructure.profile_identity import profiles_by_aptem_ids
 from .live_session_register import upsert_live_session_register
 from .models import LiveSession, LiveSessionLearnerAttendance, LiveSessionOccurrence
 from .session_results_policy import instant

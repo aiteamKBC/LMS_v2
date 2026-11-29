@@ -1,23 +1,16 @@
-import type { CurriculumHoliday, DeliveryCalendarPolicy } from '@/lib/curriculumApi';
+import type { CalendarCountry, CurriculumHoliday, DeliveryCalendarPolicy, ModuleHolidayCalendar, ModuleHolidayDecision, ModuleHolidayDecisionPatch } from '@/lib/curriculumApi';
 
 export const CALENDAR_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-export const CALENDAR_COUNTRIES = [
-  ['GB', 'England (existing default)', ['Saturday', 'Sunday']],
-  ['EG', 'Egypt', ['Friday', 'Saturday']],
-  ['SA', 'Saudi Arabia', ['Friday', 'Saturday']],
-  ['AE', 'United Arab Emirates', ['Saturday', 'Sunday']],
-  ['QA', 'Qatar', ['Friday', 'Saturday']],
-  ['KW', 'Kuwait', ['Friday', 'Saturday']],
-  ['BH', 'Bahrain', ['Friday', 'Saturday']],
-  ['OM', 'Oman', ['Friday', 'Saturday']],
-  ['US', 'United States (federal holidays)', ['Saturday', 'Sunday']],
-  ['CA', 'Canada (national holidays)', ['Saturday', 'Sunday']],
-  ['AU', 'Australia (national holidays)', ['Saturday', 'Sunday']],
-] as const;
+export function calendarPreset(countries: CalendarCountry[], country = 'GB'): DeliveryCalendarPolicy {
+  const preset = countries.find(item => item.code === country && item.isSupported);
+  if (!preset) throw new Error('Choose a supported delivery calendar country.');
+  return { country: preset.code, weekendDays: [...preset.weekendDays], observePublicHolidays: true, excludedHolidayIds: [], manualHolidays: [] };
+}
 
-export function calendarPreset(country = 'GB'): DeliveryCalendarPolicy {
-  const preset = CALENDAR_COUNTRIES.find(item => item[0] === country) || CALENDAR_COUNTRIES[0];
-  return { country: preset[0], weekendDays: [...preset[2]], observePublicHolidays: true, excludedHolidayIds: [], manualHolidays: [] };
+/** Scope the existing mixed holiday response to the GB picker, as the API does. */
+export function englandCalendarHolidays(rows: CurriculumHoliday[]): CurriculumHoliday[] {
+  return rows.filter(row => row.source === 'gov.uk'
+    || ((!row.source || row.source === 'authored') && ['', 'GB'].includes((row.country || '').trim().toUpperCase())));
 }
 
 export function effectiveCalendarHolidays(policy: DeliveryCalendarPolicy | null, rows: CurriculumHoliday[]): CurriculumHoliday[] {
@@ -25,13 +18,15 @@ export function effectiveCalendarHolidays(policy: DeliveryCalendarPolicy | null,
   const excluded = new Set(policy.excludedHolidayIds);
   const unique = new Map<string, CurriculumHoliday>();
   [...rows, ...policy.manualHolidays].forEach(row => {
-    if (!excluded.has(String(row.id)) && (policy.observePublicHolidays || row.source === 'authored')) unique.set(String(row.id), row);
+    const identity = row.calendarHolidayId || JSON.stringify([row.source || 'authored', row.country || '', String(row.id)]);
+    if (!excluded.has(String(row.id)) && (policy.observePublicHolidays || row.source === 'authored')) unique.set(identity, row);
   });
   return [...unique.values()];
 }
 
 export function calendarSessionClashes(dates: string[], policy: DeliveryCalendarPolicy | null, holidays: CurriculumHoliday[]) {
-  const weekends = policy?.weekendDays || calendarPreset().weekendDays;
+  if (!policy) throw new Error('Load the delivery calendar before reviewing session dates.');
+  const weekends = policy.weekendDays;
   return [...new Set(dates)].sort().flatMap(day => {
     const parsed = new Date(`${day}T12:00:00Z`);
     if (Number.isNaN(parsed.getTime())) return [];
@@ -40,4 +35,33 @@ export function calendarSessionClashes(dates: string[], policy: DeliveryCalendar
     const reason = weekends.includes(weekday) ? `${weekday}: weekly rest day` : holiday ? `${holiday.source === 'authored' ? 'Manual closure' : 'Public holiday'}: ${holiday.label}` : '';
     return reason ? [{ date: day, reason }] : [];
   });
+}
+
+/** Presentation of the server's eligibility and inheritance, without duplicating country rules. */
+export function moduleCalendarRows(calendar: ModuleHolidayCalendar, decisions: ModuleHolidayDecision[]) {
+  const own = new Map(decisions.map(item => [item.calendarHolidayId, item.decision]));
+  return calendar.holidays.map(row => {
+    const decision = row.calendarHolidayId ? own.get(row.calendarHolidayId) : undefined;
+    return { ...row, moduleDecision: decision ?? null,
+      effective: row.eligible && (decision === 'include' || (row.inherited && decision !== 'exclude')) };
+  });
+}
+
+export function moduleDecisionPatch(before: ModuleHolidayDecision[], after: ModuleHolidayDecision[]): ModuleHolidayDecisionPatch | null {
+  const old = new Map(before.map(item => [item.calendarHolidayId, item.decision]));
+  const current = new Map(after.map(item => [item.calendarHolidayId, item.decision]));
+  const scope = [...new Set([...old.keys(), ...current.keys()])].filter(id => old.get(id) !== current.get(id)).sort();
+  return scope.length ? { holidayDecisionScope: scope,
+    holidayDecisions: scope.flatMap(id => current.has(id) ? [{ calendarHolidayId: id, decision: current.get(id)! }] : []) } : null;
+}
+
+export function changeModuleDecision(decisions: ModuleHolidayDecision[], id: string, value: 'include' | 'exclude' | '') {
+  const next = decisions.filter(item => item.calendarHolidayId !== id);
+  if (value) next.push({ calendarHolidayId: id, decision: value });
+  return next.sort((a, b) => a.calendarHolidayId.localeCompare(b.calendarHolidayId));
+}
+
+export function resetModuleDecisions(decisions: ModuleHolidayDecision[], editable: string[]) {
+  const scope = new Set(editable);
+  return decisions.filter(item => !scope.has(item.calendarHolidayId));
 }

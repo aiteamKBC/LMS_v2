@@ -873,7 +873,7 @@ class LearnerAttendanceEndpointTests(SimpleTestCase):
 
 class TeamsAttendanceSyncTests(SimpleTestCase):
     def setUp(self):
-        shared = patch('curriculum_api.shared_session_register.shared_register_rows', return_value=[])
+        shared = patch('curriculum_api.attendance.infrastructure.shared_register.shared_register_rows', return_value=[])
         self.shared_rows = shared.start()
         self.addCleanup(shared.stop)
         reconcile = patch('curriculum_api.parallel_attendance_register.reconcile_parallel_attendance')

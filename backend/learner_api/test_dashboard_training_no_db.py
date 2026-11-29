@@ -11,6 +11,28 @@ from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
 
 
 class TrainingProjectionTests(SimpleTestCase):
+    def test_timeline_compact_facts_are_reused_by_selected_card(self):
+        from . import weekly_learning, student_activity_access, student_activity, builder_activity_dates
+        detail = {'modules': ['One'], 'components': [{
+            'moduleId': 'M1', 'module': 'One', 'componentId': 'C1',
+            'component': 'Read', 'type': 'reading', 'ksbMappings': [{'code': 'K1'}],
+        }], 'quizAttempts': [], 'videoProgress': [], 'componentProgress': [],
+            'retiredQuizComponents': []}
+        source = SimpleNamespace(pk=265, aptem_id=None, _training_module_ids=['M1'])
+        with patch.object(training, 'connections', {'enrolment': MagicMock()}), \
+             patch.object(weekly_learning, 'build_learning_content_summary', return_value=detail) as read, \
+             patch.object(student_activity_access, 'student_activity_available', return_value=False), \
+             patch.object(student_activity, 'builder_subject_links', return_value={}), \
+             patch.object(builder_activity_dates, 'read_builder_activity_dates', return_value={}):
+            training.learning_facts(source, {}, None, [], ['M1'])
+            _subjects, selected = training.learning_facts(
+                source, {}, None, [], ['M1'], selected=True, subject_id='current:M1',
+            )
+        read.assert_called_once()
+        self.assertEqual(selected['components'][0]['ksbMappings'], [{'code': 'K1'}])
+        self.assertTrue(read.call_args.kwargs['compact_content'])
+        self.assertFalse(read.call_args.kwargs['identities_only'])
+
     def test_week_session_counts_are_grouped_once_without_changing_scope(self):
         cursor = MagicMock()
         cursor.description = []

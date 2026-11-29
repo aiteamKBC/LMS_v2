@@ -19,16 +19,12 @@ from login.permissions import learner_self_only, learner_self_or_staff
 from login import permissions
 from login.errors import safe_sqlstate
 
-from curriculum_api import free_course_catalogue
-from curriculum_api.views import (
-    active_component_rows,
-    active_week_rows,
-    authoring_table_name,
-    clean_str,
-    free_programme_component_response,
-    programme_deleted_row,
-    truthy,
-)
+from curriculum_api.catalogue.infrastructure import free_course_rows as free_course_catalogue
+from curriculum_api.catalogue.domain.content_values import active_component_rows
+from curriculum_api.catalogue.domain.archive_policy import active_week_rows, programme_deleted_row
+from curriculum_api.catalogue.infrastructure.database_reads import authoring_table_name
+from curriculum_api.catalogue.domain.values import clean_str, truthy
+from curriculum_api.catalogue.application.free_course_projection import free_programme_component_response
 
 from .learner_detail import (
     _component_files,
@@ -62,7 +58,7 @@ COMPONENT_SUMMARY_COLUMNS = [
     "id", "free_module_id", "type", "display_order",
 ]
 COMPONENT_DETAIL_COLUMNS = [
-    *COMPONENT_SUMMARY_COLUMNS, "title", "description", "settings_json",
+    *COMPONENT_SUMMARY_COLUMNS, "title", "description", "expected_otjh", "settings_json",
 ]
 
 

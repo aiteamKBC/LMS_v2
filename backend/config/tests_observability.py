@@ -51,6 +51,7 @@ class RequestObservabilityTests(SimpleTestCase):
 
         self.assertNotIn("Server-Timing", response)
         self.assertNotIn("X-DB-Query-Count", response)
+        self.assertNotIn("X-Response-Bytes", response)
 
     @override_settings(
         DEBUG=False,
@@ -77,4 +78,5 @@ class RequestObservabilityTests(SimpleTestCase):
 
         self.assertIn("Server-Timing", response)
         self.assertEqual(response["X-DB-Query-Count"], "0")
+        self.assertEqual(response["X-Response-Bytes"], "2")
 

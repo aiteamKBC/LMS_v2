@@ -115,7 +115,10 @@ class ReplacementVisibilityTests(SimpleTestCase):
             self.assertEqual(cards['current:M1']['completedActivityCount'], 1)
             if status == 'pending':
                 self.assertTrue(cards['legacy:50']['transferPending'])
-                self.assertEqual((cards['legacy:50']['progress'], cards['legacy:50']['actualHours']), (40, 2))
+                # The pending snapshot owns progress, not awarded ledger hours.
+                # This fixture has one accepted historical hour; its saved
+                # transfer estimate must not replace that evidence.
+                self.assertEqual((cards['legacy:50']['progress'], cards['legacy:50']['actualHours']), (40, 1))
             else:
                 self.assertEqual(set(cards), {'current:M1'})
                 self.assertEqual(cards['current:M1']['transferredProgress'], 40)

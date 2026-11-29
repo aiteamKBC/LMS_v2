@@ -43,7 +43,7 @@ def saved_attendance_rows(source, profile, *, now):
 
 def attendance_to_date(source, profile, *, now=None, register=None):
     """Overview counts saved KBC history and the final live learner register."""
-    from curriculum_api.bulk_attendance_live_policy import merge_live_over_kbc
+    from curriculum_api.attendance.domain.live_history import merge_live_over_kbc
     from .attendance import _summarize_attendance
 
     now = now or timezone.now()
@@ -67,7 +67,7 @@ def _attendance_module_name(title):
 
 def module_attendance_to_date(displayed, register, *, now, legacy_subjects=()):
     """Project recorded outcomes onto Overview identities, never authored targets."""
-    from curriculum_api.bulk_attendance_live_policy import merge_live_over_kbc
+    from curriculum_api.attendance.domain.live_history import merge_live_over_kbc
     from .attendance import _summarize_attendance
     from .attendance_lectures import _module_key
 
@@ -273,11 +273,11 @@ def read_overview(source, kind, owner, profile, request):
     log_summary = monthly_hours(owner, records, targets, signed_months=signed, current_month=today[:7],
                                 attendance=attendance_hours)
     reviews = schedule.plan_reviews(source, profile, ('mcr', 'progress-review', 'student-support'), dates_only=True)
-    # This authoritative reader intentionally stays separate from the display
-    # ledger: its completion population is the established learner metrics contract.
-    metrics = canonical.metrics_bulk([source.pk], learner_workspace=True).get(source.pk)
-    if metrics is None:
-        raise LookupError('Learner identity is unavailable.')
+    # ``entries_for`` above already applied the established current-save and
+    # attendance projection for this verified owner. Re-running metrics_bulk
+    # here loaded the same progress/KSB/source/attendance graph a second time.
+    # Aggregate the authoritative programme metrics from those same facts.
+    metrics = canonical.metrics(source.pk, owner=owner, records=records, targets=targets)
     # Canonical metrics already include attendance exactly once.
     # Target-to-Date paces the official programme total only. When it is
     # unset or invalid the target is unavailable; no Training Plan total

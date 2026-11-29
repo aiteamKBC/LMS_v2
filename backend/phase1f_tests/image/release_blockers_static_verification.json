@@ -1,0 +1,72 @@
+{
+  "at_utc": "2026-11-28T11:59:48.611018+00:00",
+  "checks": {
+    "runtime_python_syntax": {
+      "pass": true,
+      "details": 1909
+    },
+    "unique_backend_selection": {
+      "pass": true,
+      "details": 769
+    },
+    "excluded_cases_not_selected": {
+      "pass": true,
+      "details": null
+    },
+    "selected_test_fingerprints": {
+      "pass": true,
+      "details": []
+    },
+    "historical_snapshots": {
+      "pass": true,
+      "details": []
+    },
+    "top_level_cycles": {
+      "pass": true,
+      "details": {
+        "modules": 1909,
+        "previous_components": 1,
+        "current_components": 1,
+        "previous_largest": 1,
+        "current_largest": 1,
+        "new_or_expanded": []
+      }
+    },
+    "including_deferred_cycles": {
+      "pass": true,
+      "details": {
+        "modules": 1909,
+        "previous_components": 9,
+        "current_components": 9,
+        "previous_largest": 450,
+        "current_largest": 450,
+        "new_or_expanded": []
+      }
+    },
+    "reviewed_domain_import_closure": {
+      "pass": true,
+      "details": {
+        "modules": [
+          "curriculum_api.catalogue.domain.calendar_policy",
+          "curriculum_api.catalogue.domain.holiday_identity",
+          "curriculum_api.catalogue.domain.international_holidays",
+          "curriculum_api.catalogue.domain.module_holiday_decisions",
+          "curriculum_api.catalogue.domain.read_contracts",
+          "curriculum_api.catalogue.domain.values",
+          "learner_api.learning_plans.domain.membership_policy"
+        ],
+        "forbidden": []
+      }
+    },
+    "git_diff_check": {
+      "pass": true,
+      "details": ""
+    }
+  },
+  "errors": [],
+  "pass": true,
+  "limits": [
+    "Static imports include function-local imports; arbitrary dynamic imports remain outside this graph.",
+    "Existing nine components/largest450 remain debt. This does not certify remote CI or deployment."
+  ]
+}
