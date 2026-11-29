@@ -22,6 +22,7 @@ export function useLearningStatements(answer: string, learnerId: string, learner
     if (!canGenerate || requestRef.current) return;
     const snapshot = { ...latest.current.current };
     const previousAnswer = latest.current.answer;
+    const useAnswerFile = Boolean(answerFile?.id) && (automatic || previousAnswer.trim().split(/\s+/).filter(Boolean).length < 120);
     const controller = new AbortController();
     requestRef.current = controller;
     setGenerating(true); setPhase('loading');
@@ -29,11 +30,16 @@ export function useLearningStatements(answer: string, learnerId: string, learner
     try {
       const response = await fetch('/learner_api/reflection/learning-statements/', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
-        body: JSON.stringify({ ...(answerFile?.id ? { answerFileId: answerFile.id } : { text: answer }), learnerId, learnerKind, activityId }),
+        body: JSON.stringify({ ...(useAnswerFile ? { answerFileId: answerFile!.id } : { text: previousAnswer }), learnerId, learnerKind, activityId }),
       });
       const result = await response.json();
       if (controller.signal.aborted) return;
-      if (answerFile?.id && (automatic || !previousAnswer.trim())
+      if (!useAnswerFile && latest.current.answer !== previousAnswer) {
+        setPhase('error');
+        setStatus('Your answer changed while generating. Generate again from the current text.');
+        return;
+      }
+      if (useAnswerFile && (automatic || !previousAnswer.trim())
         && typeof result.answerText === 'string' && latest.current.answer === previousAnswer) {
         latest.current.onAnswerExtracted?.(result.answerText, previousAnswer);
       }
@@ -44,10 +50,19 @@ export function useLearningStatements(answer: string, learnerId: string, learner
           && (!automatic || !snapshot[field].trim())) update[field] = result[field];
       }
       if (Object.keys(update).length) latest.current.apply(update);
-      setPhase('success');
-      setStatus(Object.keys(update).length
-        ? 'Learning statements updated. Review them and add any missing details from your own experience.'
-        : 'No learning statements were changed. Your existing answers have been kept.');
+      const missing = (Object.keys(snapshot) as (keyof LearningStatements)[])
+        .filter(field => !(update[field] || latest.current.current[field]).trim());
+      if (missing.length && !Object.keys(update).length) {
+        setPhase('error');
+        setStatus('No learning statements could be drafted from this answer. Add concrete details about what you learned, understood and practised, then try again.');
+      } else {
+        setPhase('success');
+        setStatus(missing.length
+          ? 'Some learning statements were drafted. Add more detail to your answer for the empty fields, then try again.'
+          : Object.keys(update).length
+            ? 'Learning statements updated. Review them and add any missing details from your own experience.'
+            : 'No learning statements were changed. Your existing answers have been kept.');
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
         setPhase('error');

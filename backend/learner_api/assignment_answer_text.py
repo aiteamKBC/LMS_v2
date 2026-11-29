@@ -1,6 +1,7 @@
 """Read an approved learner assignment answer for optional statement generation."""
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,41 @@ MAX_EXPANDED_BYTES = 100 * 1024 * 1024
 MAX_TEXT_CHARS = 100_000
 MAX_PDF_PAGES = 100
 MAX_OCR_PIXELS = 8_000_000
+
+
+def _format_pdf_text(text):
+    """Join visual line wraps while keeping visible paragraph and list breaks."""
+    lines = [re.sub(r'[ \t\u00a0]+', ' ', line).strip() for line in text.splitlines()]
+    widths = sorted(len(line) for line in lines if line)
+    printed_width = widths[(len(widths) * 3) // 4] if widths else 0
+
+    def heading(line):
+        words = re.findall(r'[A-Za-z][A-Za-z-]*', line)
+        if not words or len(line) > 60 or len(words) > 8 or line.endswith(('.', ',', ';')):
+            return False
+        return line.isupper() or sum(word[0].isupper() for word in words) / len(words) >= 0.7
+
+    result = []
+    previous_line = ''
+    for line in lines:
+        if not line:
+            if result and result[-1]:
+                result.append('')
+            previous_line = ''
+            continue
+        if not result or not result[-1]:
+            result.append(line)
+            previous_line = line
+            continue
+        list_item = bool(re.match(r'^(?:[-•*]|\d+[.)])\s+', line))
+        paragraph_end = previous_line.endswith(('.', '!', '?')) and len(previous_line) < printed_width * 0.7
+        if list_item or heading(line) or heading(previous_line) or previous_line.endswith(':') or paragraph_end:
+            result.append(line)
+        else:
+            separator = '' if previous_line.endswith('-') and line[0].islower() else ' '
+            result[-1] = f'{result[-1]}{separator}{line}'
+        previous_line = line
+    return '\n'.join(result).strip()
 
 
 class AnswerTextError(Exception):
@@ -116,7 +152,7 @@ def extract_answer_text(data, filename):
                     total += len(part)
                     if total > MAX_TEXT_CHARS:
                         raise AnswerTextError('The answer text is too long for learning statement generation.')
-                    parts.append(part)
+                    parts.append(_format_pdf_text(part))
             finally:
                 if ocr_document is not None:
                     ocr_document.close()
@@ -130,9 +166,26 @@ def extract_answer_text(data, filename):
             from docx import Document
 
             document = Document(io.BytesIO(data))
-            parts = [paragraph.text for paragraph in document.paragraphs]
-            parts.extend(cell.text for table in document.tables for row in table.rows for cell in row.cells)
-            answer = '\n'.join(parts)
+            parts = []
+            numbered_item = 0
+            for paragraph in document.paragraphs:
+                content = paragraph.text.strip()
+                if not content:
+                    continue
+                style = paragraph.style.name.lower() if paragraph.style else ''
+                if style.startswith('list number'):
+                    numbered_item += 1
+                    content = f'{numbered_item}. {content}'
+                elif style.startswith('list '):
+                    numbered_item = 0
+                    content = f'- {content}'
+                else:
+                    numbered_item = 0
+                parts.append(content)
+            answer = '\n\n'.join(parts)
+            for table in document.tables:
+                rows = [' | '.join(cell.text.strip() for cell in row.cells) for row in table.rows]
+                answer = '\n\n'.join(part for part in (answer, '\n'.join(rows)) if part)
             if len(answer) > MAX_TEXT_CHARS:
                 raise AnswerTextError('The answer text is too long for learning statement generation.')
         else:

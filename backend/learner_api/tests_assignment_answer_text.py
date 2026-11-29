@@ -9,7 +9,7 @@ import pymupdf
 from reportlab.pdfgen import canvas
 
 from .assignment_answer_text import (
-    AnswerTextError, _convert_doc_to_docx, extract_answer_text,
+    AnswerTextError, _convert_doc_to_docx, _format_pdf_text, extract_answer_text,
     read_assignment_answer_file,
 )
 
@@ -36,6 +36,49 @@ class AssignmentAnswerTextTests(SimpleTestCase):
         pdf.drawString(50, 750, 'Synthetic PDF assignment answer')
         pdf.save()
         self.assertIn('Synthetic PDF assignment answer', extract_answer_text(result.getvalue(), 'answer.pdf'))
+
+    def test_pdf_visual_wraps_join_without_losing_a_heading(self):
+        result = io.BytesIO()
+        pdf = canvas.Canvas(result)
+        pdf.drawString(50, 750, 'Dr Emily Shaw')
+        pdf.drawString(50, 730, 'Operations lead protects credibility and recognises uncertain experimental')
+        pdf.drawString(50, 710, 'outcomes while documenting the decision and its evidence.')
+        pdf.save()
+        answer = extract_answer_text(result.getvalue(), 'answer.pdf')
+        self.assertIn('Dr Emily Shaw\nOperations lead', answer)
+        self.assertIn('uncertain experimental outcomes while documenting', answer)
+
+    def test_pdf_lists_and_paragraph_breaks_remain_separate(self):
+        text = 'Main Findings\n- First point explains the evidence and\nits outcome.\n- Second point follows.\n\nNext paragraph starts here.'
+        self.assertEqual(_format_pdf_text(text),
+                         'Main Findings\n- First point explains the evidence and its outcome.\n- Second point follows.\n\nNext paragraph starts here.')
+
+    def test_pdf_sentences_on_full_lines_stay_in_one_paragraph(self):
+        text = ('The project team reviewed the evidence before agreeing a decision.\n'
+                'The next sentence continues the same paragraph across the page.\n\n'
+                'A separate paragraph begins here.')
+        self.assertEqual(_format_pdf_text(text),
+                         'The project team reviewed the evidence before agreeing a decision. '
+                         'The next sentence continues the same paragraph across the page.\n\n'
+                         'A separate paragraph begins here.')
+
+    def test_pdf_wrapped_word_keeps_its_hyphen(self):
+        self.assertEqual(_format_pdf_text('The team prepared a shared inter-\nvention plan for review.'),
+                         'The team prepared a shared inter-vention plan for review.')
+
+    def test_docx_keeps_paragraphs_and_list_items_readable(self):
+        document = Document()
+        document.add_heading('Assignment findings', level=1)
+        document.add_paragraph('The first explanation includes the findings.')
+        document.add_paragraph('I checked the evidence.', style='List Bullet')
+        document.add_paragraph('First numbered step.', style='List Number')
+        document.add_paragraph('Second numbered step.', style='List Number')
+        result = io.BytesIO()
+        document.save(result)
+        answer = extract_answer_text(result.getvalue(), 'answer.docx')
+        self.assertIn('Assignment findings\n\nThe first explanation', answer)
+        self.assertIn('\n\n- I checked the evidence.', answer)
+        self.assertIn('\n\n1. First numbered step.\n\n2. Second numbered step.', answer)
 
     def test_doc_is_converted_before_python_docx_reads_it(self):
         with patch('learner_api.assignment_answer_text._convert_doc_to_docx', return_value=word_file()) as convert:

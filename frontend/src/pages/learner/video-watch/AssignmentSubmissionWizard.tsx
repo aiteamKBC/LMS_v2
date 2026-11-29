@@ -224,6 +224,12 @@ export function AssignmentSubmissionForm({
       setMonthly(current => ({ ...current, presentationReviewed: false, presentationToken: '' }));
     },
   );
+  const regenerateLearningStatements = () => {
+    if (!(answers.whatYouLearned || monthly.understood || monthly.gainedSkills)
+      || window.confirm('Replace the three learning statements with new drafts from your answer?')) {
+      void learningGeneration.generate();
+    }
+  };
   useEffect(() => {
     if (!autoGenerateFileId || monthly.answerFile?.id !== autoGenerateFileId || !learningGeneration.canGenerate) return;
     setAutoGenerateFileId(null);
@@ -617,7 +623,6 @@ export function AssignmentSubmissionForm({
           {historicalContent ? <HistoricalAssignmentCards content={orderedHistoricalContent!} step={step} files={evidenceFiles} onPreviewFile={file => { setPreviewOpen(true); void openEvidence(file); }} /> : step === 0 && (
             <div className="space-y-5">
               {!onShowInstructions && questionAttachments.map(file => <AssignmentAttachment key={file.url} url={file.url} fileName={file.fileName} title={file.label || title} defaultExpanded pdfTools />)}
-              <MonthlyAnswerField qualityTarget="answer" title={title} label={personalStudy ? 'Your answer (at least 120 words; one point per line)' : 'Your answer (at least 120 words; one point per line), or upload a file below'} value={answers.assignmentAnswer} onChange={value => setAnswer('assignmentAnswer', value)} disabled={readOnly || submittingRef.current} rows={10} minimumWords={120} onePointPerLine generation={{ enabled: learningGeneration.canGenerate, busy: learningGeneration.generating, onGenerate: () => { if (!(answers.whatYouLearned || monthly.understood || monthly.gainedSkills) || window.confirm('Replace the three learning statements with new drafts from your answer?')) void learningGeneration.generate(); } }} />
               {!personalStudy && <AssignmentAnswerUpload kind={kind} learnerId={learnerId} componentId={componentId} details={evidenceDetails}
                 selected={monthly.answerFile} disabled={readOnly || submittingRef.current}
                 onSelected={file => {
@@ -625,18 +630,8 @@ export function AssignmentSubmissionForm({
                   setAutoGenerateFileId(file?.id || null);
                 }}
                 onEvidenceChanged={onEvidenceChanged} />}
+              <MonthlyAnswerField qualityTarget="answer" title={title} label="Your answer (at least 120 words; one point per line)" value={answers.assignmentAnswer} onChange={value => setAnswer('assignmentAnswer', value)} disabled={readOnly || submittingRef.current} rows={10} minimumWords={120} onePointPerLine generation={{ enabled: learningGeneration.canGenerate, busy: learningGeneration.generating, onGenerate: regenerateLearningStatements }} />
               <p className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-6 text-blue-900">{personalStudy ? 'Write at least 120 words, then click Generate learning statements to draft the three fields below. Review and edit the generated text before submitting.' : 'After upload, readable file text appears in your answer and learning statements are drafted automatically when the file has at least 120 readable words. You can continue to Evidence while they generate. Review and edit every statement before final submission.'}</p>
-              {learningGeneration.status && <div
-                className={`mt-4 flex items-start gap-3 rounded-xl border p-4 sm:p-5 ${learningGeneration.phase === 'error' ? 'border-amber-300 bg-amber-50 text-amber-950' : learningGeneration.phase === 'success' ? 'border-emerald-300 bg-emerald-50 text-emerald-950' : 'border-blue-300 bg-blue-50 text-blue-950'}`}
-                role={learningGeneration.phase === 'error' ? 'alert' : 'status'}
-                aria-live="polite"
-              >
-                <AppIcon className={`mt-0.5 shrink-0 text-xl ${learningGeneration.phase === 'loading' ? 'ri-loader-4-line animate-spin' : learningGeneration.phase === 'success' ? 'ri-checkbox-circle-line' : 'ri-error-warning-line'}`} />
-                <div className="min-w-0">
-                  <p className="text-sm font-bold sm:text-base">{learningGeneration.phase === 'loading' ? 'Preparing your learning statements' : learningGeneration.phase === 'success' ? 'Your learning statements have been updated' : 'Learning statements could not be generated'}</p>
-                  <p className="mt-1 text-sm leading-relaxed">{learningGeneration.status}</p>
-                </div>
-              </div>}
             </div>
           )}
 
@@ -656,6 +651,8 @@ export function AssignmentSubmissionForm({
               payload={() => payload('draft')} checks={checks} checking={checking} onCheck={runChecks} onSave={saveDraft}
               revisingRejected={status === 'rejected' || (status === 'draft' && submissionAttempts.at(-1)?.status === 'rejected')}
               onNavigateToCheck={(nextStep, target) => { setQualityTarget(target); setStep(nextStep); }}
+              learningGeneration={{ enabled: learningGeneration.canGenerate, busy: learningGeneration.generating,
+                phase: learningGeneration.phase, status: learningGeneration.status, onGenerate: regenerateLearningStatements }}
             />}
           </div>}
 

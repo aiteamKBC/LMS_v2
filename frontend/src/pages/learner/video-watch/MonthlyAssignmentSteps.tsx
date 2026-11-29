@@ -135,7 +135,7 @@ export function MonthlyAnswerField({ label, value, onChange, disabled, title, ro
   </div>;
 }
 
-export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer, kind, learnerId, title, plannedOtjh, mappings, evidenceFiles, evidenceUploader, timeControl, disabled, payload, checks, checking, onCheck, onSave, historical = false, question = '', activityId = '', revisingRejected = false, onNavigateToCheck }: {
+export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer, kind, learnerId, title, plannedOtjh, mappings, evidenceFiles, evidenceUploader, timeControl, disabled, payload, checks, checking, onCheck, onSave, historical = false, question = '', activityId = '', revisingRejected = false, onNavigateToCheck, learningGeneration }: {
   step: number; data: MonthlyAssignment; onChange: Dispatch<SetStateAction<MonthlyAssignment>>;
   answers: AssignmentAnswers; onAnswer: (key: keyof AssignmentAnswers, value: string) => void;
   kind: LearnerKind; learnerId: string; title: string; plannedOtjh: number | null;
@@ -144,6 +144,7 @@ export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer
   checks: AssignmentQualityCheck[]; checking: boolean; onCheck: () => Promise<boolean>; onSave: () => Promise<boolean>;
   historical?: boolean; question?: string; activityId?: string; revisingRejected?: boolean;
   onNavigateToCheck?: (step: number, target: string) => void;
+  learningGeneration?: { enabled: boolean; busy: boolean; phase: 'loading' | 'success' | 'error'; status: string; onGenerate: () => void };
 }) {
   const personal = parsePersonalLearning(learnerId);
   const personalStudy = personal?.mode === 'study';
@@ -267,6 +268,8 @@ export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer
   return <div className="space-y-5">
     {step === 0 && <section data-quality-target="learning" tabIndex={-1} className="space-y-4 border-t border-slate-200 pt-6">
       <div><h3 className="text-lg font-semibold text-slate-900">Your learning statements</h3><p className="mt-1 text-sm leading-6 text-slate-600">Review each statement and make it your own. Each field needs at least 20 words.</p></div>
+      {learningGeneration && !disabled && <button type="button" className="rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-primary-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500" disabled={!learningGeneration.enabled || learningGeneration.busy} onClick={learningGeneration.onGenerate}>{learningGeneration.busy ? 'Generating…' : 'Generate learning statements'}</button>}
+      {learningGeneration?.status && <p role={learningGeneration.phase === 'error' ? 'alert' : 'status'} aria-live="polite" className={`rounded-xl border px-4 py-3 text-sm ${learningGeneration.phase === 'error' ? 'border-amber-300 bg-amber-50 text-amber-950' : learningGeneration.phase === 'success' ? 'border-emerald-300 bg-emerald-50 text-emerald-950' : 'border-blue-300 bg-blue-50 text-blue-950'}`}>{learningGeneration.status}</p>}
       <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-3">
       <MonthlyAnswerField title={title} label="I learned… (at least 20 words)" value={answers.whatYouLearned} disabled={disabled} onChange={value => onAnswer('whatYouLearned', value)} minimumWords={20} />
       {field('understood', 'I understood… (at least 20 words)', 20)}

@@ -58,6 +58,21 @@ class LearningStatementAnswerTests(unittest.TestCase):
         self.read_file.assert_called_once_with('apprenticeship', 'learner-1', 'activity-1', 'file-1')
         self.assertEqual(self.client.responses.create.call_args.kwargs['input'][1]['content'], 'file answer ' * 60)
 
+    def test_generation_requests_distinct_meanings_for_the_three_fields(self):
+        self.request('learning ' * 120)
+        instructions = self.client.responses.create.call_args.kwargs['input'][0]['content']
+        self.assertIn('For whatYouLearned, start with "I learned"', instructions)
+        self.assertIn('For understood, start with "I understood"', instructions)
+        self.assertIn('For gainedSkills, start with "I gained skills in"', instructions)
+        self.assertIn('do not copy the same sentence into multiple fields', instructions)
+
+    def test_empty_model_result_reports_insufficient_detail_instead_of_success(self):
+        self.client.responses.create.return_value.output_text = json.dumps({key: '' for key in self.statements})
+        response = self.request_file()
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.data['code'], 'insufficient_learning_detail')
+        self.assertEqual(response.data['answerText'], 'file answer ' * 60)
+
     def test_unreadable_file_returns_error_without_calling_ai(self):
         self.read_file.side_effect = AnswerTextError('The file has no readable text.')
         response = self.request_file()

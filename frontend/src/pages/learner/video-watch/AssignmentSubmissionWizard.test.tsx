@@ -108,6 +108,25 @@ it.each(['commercial', 'apprenticeship'] as const)('fills the %s answer and stat
   }));
 });
 
+it('shows a retry beside the learning boxes after an uploaded answer fails to generate', async () => {
+  const extracted = 'file word '.repeat(60);
+  const fetch = vi.fn()
+    .mockResolvedValueOnce({ ok: false, json: async () => ({ error: 'AI generation is unavailable.', answerText: extracted }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({
+      whatYouLearned: 'Draft knowledge', understood: 'Draft understanding', gainedSkills: 'Draft skills',
+    }) });
+  vi.stubGlobal('fetch', fetch);
+  render(<AssignmentSubmissionWizard {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Upload answer file' }));
+  const section = screen.getByText('Your learning statements').closest('section')!;
+  expect(await within(section).findByRole('alert')).toHaveTextContent('AI generation is unavailable.');
+  fireEvent.click(within(section).getByRole('button', { name: 'Generate learning statements' }));
+  await waitFor(() => expect(screen.getByRole('textbox', { name: /I learned/ })).toHaveValue('Draft knowledge'));
+  expect(screen.getByRole('textbox', { name: /I understood/ })).toHaveValue('Draft understanding');
+  expect(screen.getByRole('textbox', { name: /I gained skills/ })).toHaveValue('Draft skills');
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toMatchObject({ text: extracted });
+});
+
 it('allows the next tab while file text and statements are still being prepared', async () => {
   let finish!: (value: unknown) => void;
   const fetch = vi.fn(() => new Promise(resolve => { finish = resolve; }));

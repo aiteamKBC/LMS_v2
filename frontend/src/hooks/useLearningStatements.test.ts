@@ -43,6 +43,61 @@ it('generates from a selected answer file without sending the textbox text', asy
   expect(apply).toHaveBeenCalledWith({ whatYouLearned: 'From the file' });
 });
 
+it('uses the completed textbox answer for a manual request even when an answer file is selected', async () => {
+  const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+    whatYouLearned: 'From the textbox', understood: 'Text understanding', gainedSkills: 'Text skills',
+  }) });
+  vi.stubGlobal('fetch', fetch);
+  const apply = vi.fn();
+  const answer = 'written '.repeat(120);
+  const onAnswerExtracted = vi.fn();
+  const { result } = renderHook(() => useLearningStatements(answer, '1', 'apprenticeship', 'A', true,
+    { whatYouLearned: '', understood: '', gainedSkills: '' }, apply,
+    { id: 'file-1', name: 'answer.docx' }, onAnswerExtracted));
+  await act(async () => { await result.current.generate(); });
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+    text: answer, learnerId: '1', learnerKind: 'apprenticeship', activityId: 'A',
+  });
+  expect(apply).toHaveBeenCalledWith({
+    whatYouLearned: 'From the textbox', understood: 'Text understanding', gainedSkills: 'Text skills',
+  });
+  expect(onAnswerExtracted).not.toHaveBeenCalled();
+});
+
+it('still uses the uploaded file for automatic generation when the textbox has text', async () => {
+  const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+    answerText: 'File answer', whatYouLearned: 'From the file', understood: '', gainedSkills: '',
+  }) });
+  vi.stubGlobal('fetch', fetch);
+  const answer = 'written '.repeat(120);
+  const { result } = renderHook(() => useLearningStatements(answer, '1', 'commercial', 'A', true,
+    { whatYouLearned: '', understood: '', gainedSkills: '' }, vi.fn(),
+    { id: 'file-1', name: 'answer.pdf' }, vi.fn()));
+  await act(async () => { await result.current.generate(true); });
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+    answerFileId: 'file-1', learnerId: '1', learnerKind: 'commercial', activityId: 'A',
+  });
+});
+
+it('does not apply a manual draft after the textbox answer changes with a file selected', async () => {
+  let finish!: (value: unknown) => void;
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(resolve => { finish = resolve; })));
+  const apply = vi.fn();
+  const file = { id: 'file-1', name: 'answer.pdf' };
+  const current = { whatYouLearned: '', understood: '', gainedSkills: '' };
+  const { result, rerender } = renderHook(({ answer }) => useLearningStatements(answer, '1', 'commercial', 'A', true,
+    current, apply, file), { initialProps: { answer: 'first '.repeat(120) } });
+  let pending!: Promise<void>;
+  act(() => { pending = result.current.generate(); });
+  rerender({ answer: 'revised '.repeat(120) });
+  await act(async () => {
+    finish({ ok: true, json: async () => ({ whatYouLearned: 'Old draft', understood: '', gainedSkills: '' }) });
+    await pending;
+  });
+  expect(apply).not.toHaveBeenCalled();
+  expect(result.current.status).toContain('answer changed');
+});
+
 it('automatically fills empty statements and extracted answer without replacing written statements', async () => {
   const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({
     answerText: 'Extracted file content', whatYouLearned: 'Generated knowledge',
@@ -94,6 +149,19 @@ it('keeps written statements when generation returns empty or whitespace-only fi
   await act(async () => { await result.current.generate(); });
   expect(apply).not.toHaveBeenCalled();
   expect(result.current.status).toContain('existing answers have been kept');
+});
+
+it('shows an error when generation leaves all three learning boxes empty', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+    whatYouLearned: '', understood: ' ', gainedSkills: '',
+  }) }));
+  const apply = vi.fn();
+  const { result } = renderHook(() => useLearningStatements('word '.repeat(120), '1', 'commercial', 'A', true,
+    { whatYouLearned: '', understood: '', gainedSkills: '' }, apply));
+  await act(async () => { await result.current.generate(); });
+  expect(apply).not.toHaveBeenCalled();
+  expect(result.current.phase).toBe('error');
+  expect(result.current.status).toContain('No learning statements could be drafted');
 });
 
 it('applies supported fields while retaining empty results and edits made during the request', async () => {
