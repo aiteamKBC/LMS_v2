@@ -1,0 +1,219 @@
+"""Approved Teams layout, automatic name seeding and guarded camera tracking.
+
+Unknown layouts never expose their source pixels. This deliberately starts with
+the shared-content/right-camera layout verified in the real Teams comparison.
+"""
+import os
+from pathlib import Path
+
+from .tutor_video_policy import name_key
+
+CAMERAS = [(1594, 124, 326, 184), (1594, 468, 162, 92), (1756, 468, 164, 92),
+           (1594, 632, 162, 92), (1756, 632, 164, 92),
+           (1594, 798, 162, 92), (1756, 798, 164, 92)]
+LABELS = [(1594, 398, 326, 38), (1594, 562, 162, 38), (1756, 562, 164, 38),
+          (1594, 726, 162, 38), (1756, 726, 164, 38),
+          (1594, 892, 162, 38), (1756, 892, 164, 38)]
+
+
+class PrivacyReview(Exception):
+    def __init__(self, code):
+        self.review_code = code
+        super().__init__('Tutor video requires privacy review.')
+
+
+def geometry(width, height):
+    if not (960 <= width <= 1920 and 540 <= height <= 1080) or abs(width / height - 16 / 9) > 0.01:
+        raise PrivacyReview('unsupported_recording_dimensions')
+    sx, sy = width / 1920, height / 1080
+
+    def rect(values):
+        return tuple(round(value * (sx if index % 2 == 0 else sy)) for index, value in enumerate(values))
+
+    return {'screen': rect((0, 90, 1592, 896)), 'cameras': [rect(r) for r in CAMERAS],
+            'labels': [rect(r) for r in LABELS]}
+
+
+def crop(frame, rect):
+    x, y, w, h = rect
+    return frame[y:y+h, x:x+w]
+
+
+def shared_layout(frame, layout):
+    import numpy as np
+    x, y, w, h = layout['screen']
+    if frame.shape[0] < y + h or frame.shape[1] < x + w + 2:
+        return False
+    top = frame[:max(1, y-2), :w]
+    bottom = frame[min(frame.shape[0]-1, y+h+2):, :w]
+    # Teams has a light separator, not a black gutter. The verified layout's
+    # black gap below the large camera is a stronger boundary check.
+    gap = frame[round(frame.shape[0]*0.30):round(frame.shape[0]*0.36), x+w:]
+    panel = crop(frame, layout['screen'])
+    return (float(np.mean(np.max(top, axis=2) < 40)) >= 0.97
+            and float(np.mean(np.max(bottom, axis=2) < 40)) >= 0.95
+            and float(np.mean(np.max(gap, axis=2) < 45)) >= 0.95
+            and float(np.mean(np.max(panel, axis=2) > 35)) >= 0.50)
+
+
+class CameraTracker:
+    def __init__(self, width, height):
+        import cv2
+        import numpy as np
+        self.cv, self.np = cv2, np
+        self.ocr = None  # Screen-only work does not load OCR or infer a name.
+        self.layout = geometry(width, height)
+        self.width, self.height = width, height
+        root = Path(os.environ.get('TUTOR_VIDEO_MODEL_DIR', '/opt/tutor-video/models'))
+        detector = root / 'face_detection_yunet_2023mar.onnx'
+        recognizer = root / 'face_recognition_sface_2021dec.onnx'
+        if not detector.is_file() or not recognizer.is_file():
+            raise PrivacyReview('vision_models_unavailable')
+        self.detector = cv2.FaceDetectorYN.create(str(detector), '', (320, 320), 0.80, 0.3, 100)
+        self.recognizer = cv2.FaceRecognizerSF.create(str(recognizer), '')
+        self.references = {}
+        self.active = None
+        self.last_slot = None
+        self.last_signature = None
+        self.last_verified = -100
+        self.next_names = 0
+        self.next_reacquire = 0
+        self.names = {}
+        self.stats = {'camera_frames': 0, 'camera_hidden_frames': 0,
+                      'screen_frames': 0, 'unshared_frames': 0, 'ocr_passes': 0}
+
+    def read_names(self, frame):
+        cv, np = self.cv, self.np
+        if self.ocr is None:
+            from rapidocr import ModelType, RapidOCR
+            self.ocr = RapidOCR(params={'Global.use_cls': False, 'Global.log_level': 'warning',
+                                       'Det.model_type': ModelType.TINY, 'Rec.model_type': ModelType.TINY})
+        canvas = np.full((len(LABELS) * 90, 660), 255, dtype=np.uint8)
+        for i, rect in enumerate(self.layout['labels']):
+            patch = cv.cvtColor(crop(frame, rect), cv.COLOR_BGR2GRAY)
+            native_width = round(rect[2] * 1920 / self.width)
+            patch = cv.resize(patch, (native_width * 2, 76))
+            _, patch = cv.threshold(patch, 160, 255, cv.THRESH_BINARY_INV)
+            canvas[i*90:i*90+patch.shape[0], :patch.shape[1]] = patch
+        # Each row corresponds to a validated camera-name band, never slide text.
+        data = self.ocr(cv.cvtColor(canvas, cv.COLOR_GRAY2BGR))
+        rows = {}
+        if data.boxes is not None and data.txts is not None:
+            for box, word, score in zip(data.boxes, data.txts, data.scores):
+                top, bottom = float(np.min(box[:, 1])), float(np.max(box[:, 1]))
+                if (word.strip() and float(score) >= 0.80 and int(top) // 90 == int(bottom) // 90):
+                    slot = min(len(LABELS)-1, int(top) // 90)
+                    rows.setdefault(slot, []).append((int(np.min(box[:, 0])), word.strip()))
+        self.stats['ocr_passes'] += 1
+        return {slot: name_key(' '.join(word for _, word in sorted(words))) for slot, words in rows.items()}
+
+    def faces(self, frame, slot):
+        cv = self.cv
+        patch = crop(frame, self.layout['cameras'][slot])
+        scaled = cv.resize(patch, (patch.shape[1] * 2, patch.shape[0] * 2))
+        self.detector.setInputSize((scaled.shape[1], scaled.shape[0]))
+        _, faces = self.detector.detect(scaled)
+        return scaled, [] if faces is None else list(faces)
+
+    def seed(self, frame, speaker_id, speaker_name, second):
+        matches = [slot for slot, text in self.names.items() if text == name_key(speaker_name)]
+        if len(matches) != 1 or not name_key(speaker_name):
+            return False
+        patch, faces = self.faces(frame, matches[0])
+        faces.sort(key=lambda face: face[2] * face[3], reverse=True)
+        if not faces or (len(faces) > 1 and faces[0][2]*faces[0][3] < 2*faces[1][2]*faces[1][3]):
+            return False
+        feature = self.recognizer.feature(self.recognizer.alignCrop(patch, faces[0])).copy()
+        refs = self.references.setdefault(speaker_id, [])
+        if len(refs) < 3 and (not refs or second - refs[-1][0] >= 30):
+            refs.append((second, feature))
+        return bool(refs)
+
+    def similarity(self, frame, slot, speaker_id):
+        patch, faces = self.faces(frame, slot)
+        scores = []
+        for face in faces:
+            feature = self.recognizer.feature(self.recognizer.alignCrop(patch, face))
+            scores.append(max(float(self.recognizer.match(ref, feature, self.cv.FaceRecognizerSF_FR_COSINE))
+                              for _, ref in self.references[speaker_id]))
+        return max(scores, default=-1)
+
+    def signature(self, frame, slot):
+        image = self.cv.resize(crop(frame, self.layout['cameras'][slot]), (96, 54))
+        return self.cv.cvtColor(image, self.cv.COLOR_BGR2GRAY)
+
+    def locate(self, frame, speaker_id, speaker_name, second):
+        if speaker_id != self.active:
+            self.active, self.last_slot, self.last_signature = speaker_id, None, None
+            self.next_names = 0
+            self.next_reacquire = 0
+        if not speaker_id:
+            return None
+        if second >= self.next_names:
+            try:
+                self.names = self.read_names(frame)
+            except (RuntimeError, ValueError):
+                self.names = {}
+            self.next_names = second + 5
+            self.seed(frame, speaker_id, speaker_name, second)
+        if not self.references.get(speaker_id):
+            return None
+        if self.last_slot is not None:
+            signature = self.signature(frame, self.last_slot)
+            if self.last_signature is not None and second - self.last_verified < 0.5:
+                difference = float(self.np.mean(self.cv.absdiff(signature, self.last_signature)))
+                correlation = float(self.cv.matchTemplate(signature, self.last_signature, self.cv.TM_CCOEFF_NORMED)[0, 0])
+                if difference < 12 and correlation >= 0.94:
+                    return self.last_slot
+            score = self.similarity(frame, self.last_slot, speaker_id)
+            if score >= 0.50:
+                self.last_signature, self.last_verified = signature, second
+                return self.last_slot
+        # A new slot must agree with both its current name and the reference face.
+        if second < self.next_reacquire:
+            return None
+        self.next_reacquire = second + 1
+        try:
+            self.names = self.read_names(frame)
+        except (RuntimeError, ValueError):
+            self.names = {}
+        candidates = [(self.similarity(frame, slot, speaker_id), slot)
+                      for slot, name in self.names.items() if name == name_key(speaker_name)]
+        if len(candidates) == 1 and candidates[0][0] >= 0.50:
+            _, self.last_slot = candidates[0]
+            self.last_signature = self.signature(frame, self.last_slot)
+            self.last_verified = second
+            return self.last_slot
+        self.last_slot, self.last_signature = None, None
+        return None
+
+    def shared_contains_face(self, frame):
+        patch = crop(frame, self.layout['screen'])
+        self.detector.setInputSize((patch.shape[1], patch.shape[0]))
+        _, faces = self.detector.detect(patch)
+        return faces is not None and len(faces) > 0
+
+    def compose(self, frame, speaker_id, speaker_name, second, *, camera_enabled):
+        cv, np = self.cv, self.np
+        canvas = np.full((self.height, self.width, 3), (39, 24, 16), dtype=np.uint8)
+        valid = shared_layout(frame, self.layout)
+        if not valid:
+            self.stats['unshared_frames'] += 1
+            self.last_slot, self.last_signature = None, None
+            cv.putText(canvas, 'Session audio', (self.width // 3, self.height // 2),
+                       cv.FONT_HERSHEY_SIMPLEX, self.width / 1200, (230, 230, 230), 2, cv.LINE_AA)
+            return canvas
+        self.stats['screen_frames'] += 1
+        x, y, w, h = self.layout['screen']
+        if not camera_enabled:
+            return cv.resize(frame[y:y+h, x:x+w], (self.width, self.height), interpolation=cv.INTER_CUBIC)
+        canvas[y:y+h, x:x+w] = frame[y:y+h, x:x+w]
+        slot = self.locate(frame, speaker_id, speaker_name, second)
+        if slot is not None:
+            cam_x, cam_y, cam_w, cam_h = self.layout['cameras'][0]
+            camera = cv.resize(crop(frame, self.layout['cameras'][slot]), (cam_w, cam_h), interpolation=cv.INTER_CUBIC)
+            canvas[cam_y:cam_y+cam_h, cam_x:cam_x+cam_w] = camera
+            self.stats['camera_frames'] += 1
+        else:
+            self.stats['camera_hidden_frames'] += 1
+        return canvas

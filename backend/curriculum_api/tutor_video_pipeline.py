@@ -1,0 +1,206 @@
+"""Private Microsoft bytes -> verified crop -> one Bunny video, never raw fallback."""
+import hashlib
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+from .bunny_stream import BunnyStream, VideoImportError, VideoUploadConflict
+from .tutor_video_policy import VERSION, binding, lecturer_plan
+from .tutor_video_vision import CameraTracker, PrivacyReview, shared_layout
+
+MAX_SOURCE_BYTES = 6 * 1024 ** 3
+MAX_DURATION = 6 * 3600
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as source:
+        for block in iter(lambda: source.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _verified_remote(asset, client, receipt, *, video_id=None):
+    video_id = asset.video_id if video_id is None else video_id
+    if (receipt.get('version') != VERSION or receipt.get('binding') != binding(asset)
+            or not video_id or receipt.get('video_id') != video_id or not receipt.get('decode_verified')
+            or receipt.get('library_id') != asset.library_id or receipt.get('collection_id') != asset.collection_id):
+        return False
+    video = client.video(video_id)
+    tags = {row.get('property'): row.get('value') for row in video.get('metaTags') or []}
+    if (video.get('guid') != video_id or video.get('collectionId') != asset.collection_id
+            or tags.get('lms.tutor_video_version') != VERSION
+            or tags.get('lms.tutor_video_output_sha256') != receipt.get('output_sha256')
+            or tags.get('lms.tutor_video_binding') != receipt.get('binding')):
+        raise PrivacyReview('prepared_video_receipt_mismatch')
+    return video.get('status') in (1, 2, 3, 4)
+
+
+def _upload(asset, client, output, receipt, remember):
+    from .live_recording_transfer import create_video_once
+    from .tutor_video_jobs import media_for
+    media = media_for(asset)
+    create_video_once(media, client)
+    receipt = {**receipt, 'video_id': media.video_id}
+    remember(receipt)
+    scope = {} if asset.target_kind == 'tutor_smoke' else {
+        key: value for key, value in asset.scope.items() if key != 'microsoft_captions_vtt'}
+    scope.update(tutor_video_version=VERSION, tutor_video_binding=receipt['binding'],
+                 tutor_video_output_sha256=receipt['output_sha256'])
+    for attempt in range(3):
+        video = client.video(media.video_id)
+        if video.get('status') in (1, 2, 3, 4):
+            if _verified_remote(asset, client, receipt, video_id=media.video_id):
+                return receipt
+        if video.get('status') not in (0,):
+            raise PrivacyReview('prepared_video_upload_needs_review')
+        client.metadata(media.video_id, scope, asset.title, existing_tags=video.get('metaTags') or [])
+        try:
+            with output.open('rb') as stream:
+                client.upload(media.video_id, stream)
+            return receipt
+        except VideoUploadConflict:
+            if _verified_remote(asset, client, receipt, video_id=media.video_id):
+                return receipt
+            raise
+        except VideoImportError as failure:
+            from .session_bunny import _transient_bunny_error
+            if not _transient_bunny_error(failure) or attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
+    raise VideoImportError('The prepared video upload could not be confirmed.')
+
+
+def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda receipt: None):
+    from .tutor_video_evidence import current_recording, evidence
+    from .live_recording_transfer import original_stream
+    from coach_api.views import microsoft_graph_token
+    import cv2
+    import imageio_ffmpeg
+
+    started = time.monotonic()
+    cv2.setNumThreads(2)
+    recording = current_recording(asset)
+    client = BunnyStream(asset.library_id)
+    from .tutor_video_jobs import media_for
+    media = media_for(asset)
+    if previous and media.video_id and _verified_remote(asset, client, previous, video_id=media.video_id):
+        return previous
+    data = evidence(asset, recording)
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+
+    class Progress:
+        def update(self, phase, transferred=0, total=None, **kwargs):
+            if transferred > MAX_SOURCE_BYTES or (total and total > MAX_SOURCE_BYTES):
+                raise PrivacyReview('recording_exceeds_processing_size_limit')
+            heartbeat()
+
+    with tempfile.TemporaryDirectory(prefix='tutor-video-') as folder:
+        root = Path(folder)
+        source = root / 'source.mp4'
+        with original_stream(asset.source_at_start, microsoft_graph_token(), recording, Progress()) as stream:
+            with source.open('wb') as target:
+                while block := stream.read(1024 * 1024):
+                    target.write(block)
+                    heartbeat()
+        source_hash = sha256(source)
+        offset = 0
+        if asset.target_kind == 'tutor_smoke':
+            offset = float(asset.scope.get('smoke_start_seconds', 0))
+            duration = float(asset.scope.get('smoke_duration_seconds', 600))
+            if not (0 <= offset <= MAX_DURATION and 1 <= duration <= 600):
+                raise PrivacyReview('invalid_smoke_sample_bounds')
+            clip = root / 'sample.mp4'
+            result = subprocess.run([ffmpeg, '-nostdin', '-v', 'error', '-threads', '2',
+                '-ss', str(offset), '-i', str(source), '-t', str(duration), '-map', '0:v:0',
+                '-map', '0:a:0', '-c', 'copy', '-map_metadata', '-1', str(clip)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
+            if result.returncode:
+                raise PrivacyReview('smoke_sample_could_not_be_extracted')
+            source = clip
+        cap = cv2.VideoCapture(str(source))
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        width, height = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        if (not cap.isOpened() or not 1 <= fps <= 60 or frames <= 0 or frames / fps > MAX_DURATION):
+            cap.release()
+            raise PrivacyReview('unsupported_recording_stream')
+        duration = frames / fps
+        people = [{**person, 'intervals': [(a-offset, b-offset) for a, b in person['intervals']]}
+                  for person in data['people']]
+        cues = [{**cue, 'start': cue['start']-offset, 'end': cue['end']-offset} for cue in data['cues']]
+        plan = lecturer_plan(people, cues, duration)
+        names = {row['id']: row['name'] for row in people}
+        camera_enabled = any(row['speaker_id'] is not None for row in plan['segments'])
+        tracker = CameraTracker(width, height)
+        output = root / 'prepared.mp4'
+        log = (root / 'encode.log').open('wb')
+        command = [ffmpeg, '-hide_banner', '-y', '-filter_threads', '2', '-f', 'rawvideo',
+            '-pix_fmt', 'bgr24', '-s', f'{width}x{height}', '-r', str(fps), '-i', 'pipe:0',
+            '-i', str(source), '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'libx264',
+            '-preset', 'veryfast', '-crf', '20', '-threads', '2', '-x264-params',
+            'lookahead_threads=1', '-pix_fmt', 'yuv420p', '-c:a', 'copy',
+            '-map_metadata', '-1', '-shortest', '-movflags', '+faststart', str(output)]
+        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
+        segment = 0
+        processed = 0
+        next_face_check = 0
+        try:
+            for index in range(frames):
+                ok, frame = cap.read()
+                if not ok:
+                    raise PrivacyReview('recording_decode_incomplete')
+                second = index / fps
+                timestamp = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+                if abs(timestamp - second) > 0.25:
+                    raise PrivacyReview('variable_frame_timing_needs_review')
+                heartbeat()
+                if second >= next_face_check and shared_layout(frame, tracker.layout):
+                    if tracker.shared_contains_face(frame):
+                        raise PrivacyReview('face_inside_shared_content')
+                    next_face_check = second + 1
+                while segment + 1 < len(plan['segments']) and second >= plan['segments'][segment]['end']:
+                    segment += 1
+                speaker = plan['segments'][segment]['speaker_id']
+                canvas = tracker.compose(frame, speaker, names.get(speaker, ''), second,
+                                         camera_enabled=camera_enabled)
+                process.stdin.write(canvas.tobytes())
+                processed += 1
+        finally:
+            cap.release()
+            try:
+                process.stdin.close()
+            except (BrokenPipeError, OSError):
+                pass
+            try:
+                code = process.wait(timeout=120)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                code = -1
+            log.close()
+        if code or processed != frames:
+            raise PrivacyReview('prepared_video_encode_incomplete')
+        if tracker.stats['screen_frames'] < fps * 30:
+            raise PrivacyReview('shared_content_not_confirmed')
+        # Verify the full finished file, including its copied original audio.
+        check = subprocess.run([ffmpeg, '-nostdin', '-v', 'error', '-xerror', '-threads', '2',
+            '-i', str(output), '-f', 'null', '-'], stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, timeout=max(300, duration / 4))
+        if check.returncode:
+            raise PrivacyReview('prepared_video_decode_failed')
+        heartbeat()
+        current_recording(asset)  # Recheck authorization and placement after the long CPU work.
+        receipt = {'version': VERSION, 'binding': binding(asset), 'output_sha256': sha256(output),
+            'source_sha256': source_hash, 'decode_verified': True, 'duration_seconds': processed/fps,
+            'output_bytes': output.stat().st_size, 'library_id': asset.library_id,
+            'collection_id': asset.collection_id, 'mode': 'screen_and_tutor' if tracker.stats['camera_frames'] else 'screen_only',
+            'camera_visible_seconds': tracker.stats['camera_frames']/fps,
+            'camera_hidden_seconds': tracker.stats['camera_hidden_frames']/fps,
+            'unshared_seconds': tracker.stats['unshared_frames']/fps,
+            'ocr_passes': tracker.stats['ocr_passes'],
+            'evidence_reason': data['reason'] or plan['reason'],
+            'encoding_wall_seconds': time.monotonic()-started}
+        receipt = _upload(asset, client, output, receipt, remember)
+        return receipt

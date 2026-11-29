@@ -232,6 +232,9 @@ def transfer_recording(asset, *, lease_id=None):
     source = source_identity(row, occurrence, row)
     if source != asset.source_at_start or source != asset.source_url:
         raise VideoImportError('The Microsoft recording identity changed; refresh the session before retrying.')
+    from .tutor_video_jobs import transfer_if_required
+    if transfer_if_required(asset, row, source):
+        return
     from .shared_recordings import is_reference, use_reference
     if is_reference(asset):
         use_reference(asset)
