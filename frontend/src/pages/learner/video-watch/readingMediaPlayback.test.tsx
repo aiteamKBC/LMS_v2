@@ -21,7 +21,74 @@ function reading(contentHtml: string) {
     onPlayingChange={vi.fn()} onEnded={vi.fn()} onUnsupported={vi.fn()} preview />;
 }
 
+function selectContents(element: Element) {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
 describe('Embedded reading playback', () => {
+  it.each(media)('preserves the $name player while adding, saving and clearing text highlights', ({ selector, html }) => {
+    const content = `<p>Watch the training clip.</p>${html}`;
+    const view = render(reading(content));
+    const original = view.container.querySelector(selector)!;
+    if (original instanceof HTMLVideoElement) original.currentTime = 42;
+
+    selectContents(screen.getByText('Watch the training clip.'));
+    fireEvent.click(screen.getByRole('button', { name: 'Highlight selection' }));
+    expect(view.container.querySelector('mark[data-learner-highlight]')).not.toBeNull();
+    expect(view.container.querySelector(selector)).toBe(original);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save highlights' }));
+    expect(localStorage.getItem('kbc-reading:READING-MEDIA:document')).toContain('data-learner-highlight');
+    expect(view.container.querySelector(selector)).toBe(original);
+
+    selectContents(view.container.querySelector('mark[data-learner-highlight]')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selected highlight' }));
+    expect(view.container.querySelector('mark[data-learner-highlight]')).toBeNull();
+    expect(view.container.querySelector(selector)).toBe(original);
+    expect(original.isConnected).toBe(true);
+    if (original instanceof HTMLVideoElement) expect(original.currentTime).toBe(42);
+    expect(fetch).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save highlights' }));
+    view.unmount();
+    const reopened = render(reading(content));
+    expect(reopened.container.querySelector('mark[data-learner-highlight]')).toBeNull();
+    expect(reopened.container.querySelector(selector)).not.toBeNull();
+  });
+
+  it('preserves all players and page boundaries when highlighting multiple reading pages', () => {
+    const content = `<p>First page. ${'Training notes. '.repeat(200)}</p>${media[0].html}<p>Second page. ${'Further notes. '.repeat(200)}</p>${media[2].html}`;
+    const view = render(reading(content));
+    const originalFrame = view.container.querySelector('iframe')!;
+    const originalVideo = view.container.querySelector('video')!;
+    originalVideo.currentTime = 42;
+
+    selectContents(screen.getByText(/^First page\./));
+    fireEvent.click(screen.getByRole('button', { name: 'Highlight selection' }));
+    expect(screen.getByText('Page 1 of 2')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    selectContents(screen.getByText(/^Second page\./));
+    fireEvent.click(screen.getByRole('button', { name: 'Highlight selection' }));
+    expect(screen.getByText('Page 2 of 2')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Save highlights' }));
+    view.rerender(reading(content));
+
+    expect(view.container.querySelector('iframe')).toBe(originalFrame);
+    expect(view.container.querySelector('video')).toBe(originalVideo);
+    expect(originalVideo.currentTime).toBe(42);
+    expect(view.container.querySelectorAll('mark[data-learner-highlight]')).toHaveLength(2);
+
+    view.unmount();
+    const reopened = render(reading(content));
+    expect(reopened.container.querySelectorAll('mark[data-learner-highlight]')).toHaveLength(2);
+    expect(screen.getByText('Page 1 of 2')).toBeVisible();
+    expect(reopened.container.querySelectorAll('iframe,video')).toHaveLength(2);
+  });
+
   it.each(media)('keeps the same $name player when the activity timer rerenders its parent', ({ selector, html }) => {
     const content = `<p>Watch the training clip.</p>${html}`;
     const view = render(reading(content));
