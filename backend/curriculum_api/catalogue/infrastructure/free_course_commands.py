@@ -62,6 +62,18 @@ def _ledger_row(staff_id, key, *, lock=False):
         return next(iter(_rows(cursor)), None)
 
 
+def _idempotency_available():
+    """Whether the create replay ledger exists on this database.
+
+    The new curriculum database has no curriculum.free_course_authoring_idempotency
+    table, and the owner keeps it that way (no new tables). Without it a create
+    still runs in one transaction; it only loses replay of a retried request.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute("select to_regclass('curriculum.free_course_authoring_idempotency') is not null")
+        return bool(cursor.fetchone()[0])
+
+
 def _purge_expired_idempotency():
     """Bound lazy retention cleanup to avoid an unbounded delete on a request."""
     with connection.cursor() as cursor:

@@ -65,7 +65,8 @@ function AssignmentForm({ target, onClose, onAssigned }: {
     return () => controller.abort();
   }, [target, retry]);
 
-  const canUnassign = target.scope === 'module';
+  const canUnassign = target.scope !== 'cohort';
+  const scopeLabel = target.scope === 'free_course' ? 'free course' : target.scope;
   const learners = useMemo(() => data?.learners || [], [data]);
   const byId = useMemo(() => new Map(learners.map(learner => [learner.id, learner])), [learners]);
 
@@ -162,7 +163,7 @@ function AssignmentForm({ target, onClose, onAssigned }: {
   ];
 
   return (
-    <EntityDrawer open title={`Assign learners to ${target.scope}`} subtitle={target.name}
+    <EntityDrawer open title={`Assign learners to ${scopeLabel}`} subtitle={target.name}
       width="w-[880px]" onClose={onClose} onSubmit={submit}
       saving={saving} error={error} dirty={pending > 0}
       submitDisabled={loading || !data || !pending} submitLabel={submitLabel}>
@@ -170,7 +171,7 @@ function AssignmentForm({ target, onClose, onAssigned }: {
       <div role="note" className="rounded-xl border border-primary-200 bg-primary-50 p-3 text-[12px] leading-5 text-primary-900">
         {target.scope === 'cohort'
           ? `Learners you add join this cohort and receive all ${data ? data.target.moduleCount : ''} modules in it. Removing a learner from a cohort is not done here — open the module they should leave.`
-          : 'Learners you add receive this module only. Their programme, cohort and other module assignments stay as they are. Use the Currently assigned tab to take a learner off this module.'}
+          : `Learners you add receive this ${scopeLabel} only. Their programme, cohort and other module assignments stay as they are. Use the Currently assigned tab to take a learner off this ${scopeLabel}.`}
       </div>
 
       {report && (
@@ -196,10 +197,10 @@ function AssignmentForm({ target, onClose, onAssigned }: {
         <div className="grid gap-3 sm:grid-cols-3">
           {([
             ['Programme', programme, changeProgramme, options.programmes],
-            target.scope === 'module'
+            target.scope !== 'cohort'
               ? ['Cohort', cohort, setCohort, cohortOptions] as const
               : ['Company', company, setCompany, options.companies] as const,
-            [target.scope === 'module' ? 'Status' : 'Programme status', status, setStatus, options.statuses],
+            [target.scope !== 'cohort' ? 'Status' : 'Programme status', status, setStatus, options.statuses],
           ] as const).map(([label, value, change, values]) => (
             <label key={label} className="block text-[11px] font-bold text-foreground-600">{label}
               <select value={value} onChange={event => change(event.target.value)} className={`${inputClass} mt-1`}>

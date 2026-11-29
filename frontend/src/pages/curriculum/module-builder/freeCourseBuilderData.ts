@@ -17,11 +17,12 @@ export function freeCourseEditorComponent(component: FreeCourseAuthoringComponen
 
 export function freeCourseComponentChange(component: FreeCourseAuthoringComponent, patch: Partial<ModuleComponent>): FreeCourseAuthoringComponent {
   // Module-only fields are deliberately excluded from the Free Course contract.
-  const { title, description, points, reflectionRequired, workplaceEvidenceRequired, tutorValidationRequired, settings } = patch;
+  const { title, description, expectedOtjh, points, reflectionRequired, workplaceEvidenceRequired, tutorValidationRequired, settings } = patch;
   return {
     ...component,
     ...(title !== undefined ? { title } : {}),
     ...(description !== undefined ? { description } : {}),
+    ...(expectedOtjh !== undefined ? { expectedOtjh: Math.max(0, Number(expectedOtjh) || 0) } : {}),
     ...(points !== undefined ? { points } : {}),
     ...(reflectionRequired !== undefined ? { reflectionRequired } : {}),
     ...(workplaceEvidenceRequired !== undefined ? { workplaceEvidenceRequired } : {}),
