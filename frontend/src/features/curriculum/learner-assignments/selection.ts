@@ -27,7 +27,7 @@ export function assignmentFilter({ query, programme, company, cohort, status, ta
     const name = `${learner.name} ${learner.email}`.toLocaleLowerCase();
     return terms.every(term => name.includes(term))
       && (!programme || learner.programme === programme)
-      && (target.scope === 'module' ? (!cohort || learner.cohort === cohort) : (!company || learner.company === company))
+      && (target.scope !== 'cohort' ? (!cohort || learner.cohort === cohort) : (!company || learner.company === company))
       && (!status || learner.programmeStatus === status);
   };
 }

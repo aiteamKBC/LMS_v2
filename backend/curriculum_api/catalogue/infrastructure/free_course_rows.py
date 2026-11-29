@@ -27,6 +27,10 @@ COURSE_COLUMNS = (
     "total_otjh", "created_at", "updated_at", "cover_image_url", "week_count",
     "course_type", "is_for_sale", "price", "currency", "status",
 )
+# curriculum.free_courses.total_otjh was dropped: a course's hours are the sum
+# of its weeks' total_otjh (each week's own sum of component expected_otjh).
+# courses() still returns it, derived, so readers keep the same field.
+DERIVED_COURSE_COLUMNS = ("total_otjh",)
 WEEK_COLUMNS = (
     "id", "course_id", "display_order", "component_count", "total_otjh",
     "created_at", "updated_at", "week_number", "title", "summary",
@@ -103,6 +107,21 @@ def _in_filter(column, values):
     return f"{_quote_ident(column)} in ({placeholders})", values
 
 
+def _course_week_hours(course_ids):
+    """Each course's hours: the sum of its live weeks' total_otjh, in one query."""
+    if not course_ids:
+        return {}
+    schema_gate.require_tables(FREE_COURSE_WEEKS_TABLE)
+    placeholders = ", ".join(["%s"] * len(course_ids))
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f'select "course_id", coalesce(sum("total_otjh"), 0) from {_table_name(FREE_COURSE_WEEKS_TABLE)} '
+            f'where "deleted_at" is null and "course_id" in ({placeholders}) group by "course_id"',
+            list(course_ids),
+        )
+        return {str(course_id): total for course_id, total in cursor.fetchall()}
+
+
 def courses(*, course_ids=None, columns=None):
     clauses, params = [], []
     if course_ids is not None:
@@ -110,13 +129,23 @@ def courses(*, course_ids=None, columns=None):
         if clause is None:
             return []
         clauses.append(clause)
-    return _select(
+    wanted = tuple(columns or (*COURSE_COLUMNS, *DERIVED_COURSE_COLUMNS))
+    derive_hours = "total_otjh" in wanted
+    stored = tuple(column for column in wanted if column not in DERIVED_COURSE_COLUMNS)
+    if derive_hours and "id" not in stored:
+        stored = ("id", *stored)
+    rows = _select(
         FREE_COURSES_TABLE,
-        columns=columns,
+        columns=stored,
         clauses=clauses,
         params=params,
         order_by=("display_order", "course_name", "id"),
     )
+    if derive_hours:
+        hours = _course_week_hours([str(row["id"]) for row in rows])
+        for row in rows:
+            row["total_otjh"] = hours.get(str(row["id"]), 0)
+    return rows
 
 
 def weeks(*, course_ids=None, week_ids=None, columns=None):

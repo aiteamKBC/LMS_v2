@@ -32,6 +32,8 @@ SUMMARY_KEPT_KEYS = (
 MODULE_PROGRESS_DIALOG_KEPT_KEYS = SUMMARY_KEPT_KEYS + (
     'moduleProgressBasis', 'moduleProgressHoursSource',
     'activityLogProgress', 'activityLogOtjh',
+    # Live attendance + Activity Log: the same hours the learner progress page shows.
+    'moduleProgressOtjh',
 )
 
 

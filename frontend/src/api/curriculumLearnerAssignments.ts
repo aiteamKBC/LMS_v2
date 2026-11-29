@@ -3,7 +3,8 @@ import { invalidateLearnerDetailCache } from './learnerDetail';
 import { invalidateWizardCacheById } from './extendedIlr';
 
 export interface LearnerAssignmentTarget {
-  scope: 'cohort' | 'module';
+  /** free_course: an independent free course; it behaves like a module here. */
+  scope: 'cohort' | 'module' | 'free_course';
   id: string;
   name: string;
 }
@@ -39,7 +40,8 @@ export interface LearnerAssignmentResult {
 }
 
 function path(target: LearnerAssignmentTarget, assignedOnly = false) {
-  const base = `/curriculum/${target.scope === 'cohort' ? 'cohorts' : 'modules'}/${encodeURIComponent(target.id)}/learner-assignments/`;
+  const collection = target.scope === 'cohort' ? 'cohorts' : target.scope === 'free_course' ? 'free-courses' : 'modules';
+  const base = `/curriculum/${collection}/${encodeURIComponent(target.id)}/learner-assignments/`;
   return assignedOnly ? `${base}?assignedOnly=1` : base;
 }
 
