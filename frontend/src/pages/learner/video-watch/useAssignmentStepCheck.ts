@@ -15,8 +15,12 @@ export function useAssignmentStepCheck(snapshot: string, step: number, enabled: 
     let current = true;
     const timer = window.setTimeout(async () => {
       try {
-        const checks = await checkMonthlyAssignment(JSON.parse(snapshot));
-        const keys = STEP_KEYS[step];
+        const payload = JSON.parse(snapshot);
+        const checks = await checkMonthlyAssignment(payload);
+        // A scanned answer file opens the next tab immediately. The learning
+        // statements remain mandatory in the final quality checks.
+        const keys = step === 0 && payload.monthlyAssignment?.answerFile?.id
+          ? ['answer'] : STEP_KEYS[step];
         if (!Array.isArray(checks) || keys.some(key => checks.filter(c => c?.key === key && typeof c.passed === 'boolean' && typeof c.label === 'string').length !== 1)) {
           throw new Error('Could not verify this step. Please retry.');
         }

@@ -1036,7 +1036,8 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
             )
         self.assertEqual(queued.status_code, 202, queued.content)
         dispatch.assert_called_once_with(live_session_id)
-        with patch('curriculum_api.management.commands.process_session_results.archive_series', return_value=[]):
+        with patch('curriculum_api.management.commands.process_session_results.archive_series', return_value=[]), \
+                patch('curriculum_api.management.commands.process_session_results.archive_runtime_preflight', return_value='synthetic:instance:1:s3'):
             call_command('process_session_results', limit=1, live_session_ids=[live_session_id], stdout=StringIO())
         response = self.client.get(f'/curriculum_api/curriculum/teams-meetings/{live_session_id}/artifacts/')
         self.assertEqual(response.status_code, 200, response.content)
@@ -1660,10 +1661,9 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
         self.assertEqual(payload['weekStructure'][0]['sessionDurationMinutes'], 120)
 
     @patch('curriculum_api.views.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
-    def test_restore_can_give_every_week_its_own_live_session(self, _holidays):
-        # Re-attaching is the one action that finishes the job: a created series
-        # is only in front of the learner once every week has a session to open,
-        # on that week's own date.
+    def test_restore_creates_live_only_in_open_weeks_without_shifting_the_run(self, _holidays):
+        # Restoring links must respect the author's closed weeks even when an
+        # older series still contains a tracked occurrence on those dates.
         self._module_with_six_saturday_weeks()
         views.authoring_upsert(views.AUTHORING_COMPONENTS_TABLE, ['id'], {
             'id': 'COMP-EXISTING',
@@ -1681,9 +1681,8 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
         )
         self.assertEqual(response.status_code, 200, response.content)
         result = response.json()
-        # Week 1 already had one; the other five were created rather than left
-        # without a session.
-        self.assertEqual(result['createdComponents'], 5)
+        # Week 1 has Live; weeks 2-4 close for Christmas and New Year holidays.
+        self.assertEqual(result['createdComponents'], 2)
         self.assertEqual(result['updatedComponents'], 1)
 
         weeks = result['module']['weekStructure']
@@ -1691,27 +1690,27 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
             [component for component in week['components'] if component['type'] == 'live-session']
             for week in weeks
         ]
-        self.assertEqual([len(items) for items in live_sessions], [1, 1, 1, 1, 1, 1])
-        # A ticked holiday no longer displaces the session -- every week keeps
-        # its own Saturday, closed or not.
+        self.assertEqual([len(items) for items in live_sessions], [1, 0, 0, 0, 1, 1])
+        # Later sessions retain their own dates; no compensation or extension.
         self.assertEqual(
-            [items[0]['settings']['sessionDate'] for items in live_sessions],
-            ['2026-12-12', '2026-12-19', '2026-12-26', '2027-01-02', '2027-01-09', '2027-01-16'],
+            [items[0]['settings']['sessionDate'] for items in live_sessions if items],
+            ['2026-12-12', '2027-01-09', '2027-01-16'],
         )
         # Every one of them can be joined, and the created ones say when they
         # start and how long they run.
         self.assertTrue(all(
             items[0]['settings']['liveSessionUrl'] == 'https://teams.microsoft.com/l/meetup-join/series'
-            for items in live_sessions
+            for items in live_sessions if items
         ))
-        created = live_sessions[1][0]
+        self.assertEqual(len(views.authoring_fetch_all(views.LIVE_SESSION_OCCURRENCES_TABLE, 'live_session_id = %s', ['LIVE-WEEKS'])), 6)
+        created = live_sessions[4][0]
         self.assertEqual(created['settings']['sessionTime'], '09:00')
         self.assertEqual(created['settings']['durationMinutes'], 120)
         self.assertEqual(created['expectedOtjh'], 2.0)
         # Titled after the session, never after the week: a live session named
-        # "Week 2" is read as a generated placeholder and hidden by the authoring
+        # "Week 4" is read as a generated placeholder and hidden by the authoring
         # model.
-        self.assertNotIn(created['title'], {'Week 2', ''})
+        self.assertNotIn(created['title'], {'Week 4', ''})
 
     @patch('curriculum_api.views.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
     def test_session_plan_dates_a_week_that_is_not_saved_yet(self, _holidays):
@@ -2221,6 +2220,55 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         nothing_tracked = views.teams_calendar_sync_verdict(module, [])
         self.assertEqual(nothing_tracked['syncState'], 'unverified')
 
+    def test_holiday_notice_is_scoped_and_never_changes_the_sync_verdict(self):
+        from .holiday_invitation_notice import holiday_invitation_notice
+        self._module('MOD-HOLD-1', weeks_number=2)
+        self._module('MOD-HOLD-2', weeks_number=2)
+        rows = {
+            'MOD-HOLD-1': [{'id': 'OCC-HOLD-1', 'scheduled_start': '2026-09-07T08:00:00Z', 'status': 'scheduled'}],
+            'MOD-HOLD-2': [{'id': 'OCC-HOLD-2', 'scheduled_start': '2026-09-21T08:00:00Z', 'status': 'scheduled'}],
+        }
+        with patch('curriculum_api.views.cohort_selected_holidays_by_cohort', return_value={}):
+            before = views.teams_calendar_sync_verdicts(rows.keys(), rows)
+            retained_rows = {**rows, 'MOD-HOLD-1': [*rows['MOD-HOLD-1'], {
+                'id': 'OCC-HOLD-REMOVED', 'scheduled_start': '2026-09-08T08:00:00Z', 'status': 'superseded'}]}
+            plan = {'closedWeeks': [{'startDate': '2026-09-07', 'endDate': '2026-09-13',
+                                    'holidays': [{'label': 'Synthetic closure'}]}]}
+            with patch('curriculum_api.holiday_invitation_notice.module_holiday_invitation_notice',
+                    side_effect=lambda module, group, holidays, items, zone: holiday_invitation_notice(items, plan, zone)):
+                result = views.teams_calendar_sync_verdicts(rows.keys(), rows,
+                    notice_timezones={key: 'Europe/London' for key in rows}, notice_occurrences_by_module=retained_rows)
+        notice = result['MOD-HOLD-1'].pop('holidayInvitationNotice')
+        self.assertEqual(notice['invitations'][0]['occurrenceId'], 'OCC-HOLD-1')
+        self.assertEqual(notice['invitationCount'], 2)
+        self.assertNotIn('holidayInvitationNotice', result['MOD-HOLD-2'])
+        self.assertEqual(result, before)
+
+    def test_holiday_notice_audience_uses_the_authenticated_platform_role(self):
+        from types import SimpleNamespace
+        from .holiday_invitation_notice import staff_notice_allowed
+        request = RequestFactory().get('/curriculum_api/curriculum/teams-meetings/summary/', {'role': 'staff'})
+        for role in ('admin', 'staff', 'learner', 'employer', None):
+            with self.subTest(role=role), patch('login.sessions.authenticate_request',
+                    return_value=SimpleNamespace(role=role) if role else None):
+                self.assertEqual(staff_notice_allowed(request), role in ('admin', 'staff'))
+        for learner_type in ('commercial', 'apprenticeship'):
+            with self.subTest(learner_type=learner_type), patch('login.sessions.authenticate_request',
+                    return_value=SimpleNamespace(role='learner', learner_type=learner_type)):
+                self.assertFalse(staff_notice_allowed(request))
+
+    def test_unavailable_holiday_guidance_is_visible_without_changing_the_verdict(self):
+        self._module('MOD-HOLD-ERROR', weeks_number=2)
+        rows = {'MOD-HOLD-ERROR': [{'id': 'OCC-HOLD-ERROR', 'scheduled_start': '2026-09-07T08:00:00Z', 'status': 'scheduled'}]}
+        with patch('curriculum_api.views.cohort_selected_holidays_by_cohort', return_value={}):
+            before = views.teams_calendar_sync_verdicts(rows.keys(), rows)
+            with patch('curriculum_api.holiday_invitation_notice.module_holiday_invitation_notice',
+                    side_effect=RuntimeError('Synthetic planner failure')):
+                result = views.teams_calendar_sync_verdicts(rows.keys(), rows,
+                    notice_timezones={'MOD-HOLD-ERROR': 'Europe/London'})
+        self.assertTrue(result['MOD-HOLD-ERROR'].pop('holidayInvitationNoticeUnavailable'))
+        self.assertEqual(result, before)
+
     @patch('curriculum_api.views.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
     def test_summary_endpoint_reports_a_correctly_synced_module_as_in_sync(self, _holidays):
         module = self._module('MOD-SYNC-10', sessions_number=2)
@@ -2252,6 +2300,31 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         row = next(item for item in response if item['moduleCatalogueId'] == 'MOD-SYNC-10')
         self.assertEqual(row['syncState'], 'in-sync')
         self.assertEqual(row['differingOccurrenceCount'], 0)
+        self.assertNotIn('holidayInvitationNotice', row)
+        notice = {'code': 'existing_holiday_invitations', 'timeZone': 'Europe/London',
+                  'invitationCount': 1, 'invitations': [{'occurrenceId': 'OCC-SYNC-10-1'}]}
+        with patch('curriculum_api.holiday_invitation_notice.holiday_invitation_notice', return_value=notice):
+            protected = self.client.get('/curriculum_api/curriculum/teams-meetings/summary/',
+                {'module_catalogue_ids': 'MOD-SYNC-10', 'occurrence_dates': '1'})
+            self.assertEqual(protected['Cache-Control'], 'private, no-store')
+            self.assertIn('Cookie', protected['Vary'])
+            shown = protected.json()['results'][0]
+            self.assertEqual(shown.pop('holidayInvitationNotice'), notice)
+            self.assertEqual(shown, row)
+            cached = {'MOD-SYNC-10': {'syncState': row['syncState'], 'syncReasons': row['syncReasons'],
+                'expectedOccurrenceCount': row['expectedOccurrenceCount'], 'differingOccurrences': row['differingOccurrenceCount'],
+                'missingFromTeams': row['missingFromTeams'], 'extraInTeams': row['extraInTeams'],
+                'holidayInvitationNotice': notice, 'holidayInvitationNoticeUnavailable': True}}
+            with patch('curriculum_api.holiday_invitation_notice.staff_notice_allowed', return_value=False), \
+                    patch('curriculum_api.views.teams_calendar_sync_verdicts', return_value=cached):
+                learner = self.client.get('/curriculum_api/curriculum/teams-meetings/summary/',
+                    {'module_catalogue_ids': 'MOD-SYNC-10', 'occurrence_dates': '1'}).json()['results'][0]
+                self.assertEqual(learner, row)
+                self.assertNotIn('holidayInvitationNotice', learner)
+                self.assertNotIn('holidayInvitationNoticeUnavailable', learner)
+            light = self.client.get('/curriculum_api/curriculum/teams-meetings/summary/',
+                {'module_catalogue_ids': 'MOD-SYNC-10'}).json()['results'][0]
+            self.assertNotIn('holidayInvitationNotice', light)
 
 
 def staff_user_row(name, email='', access='tutor', row_id=1, status='FullUser'):

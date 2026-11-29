@@ -17,6 +17,8 @@ sends -- and that is what these assert.
 import inspect
 from unittest.mock import MagicMock, patch
 
+from azure.core.exceptions import ClientAuthenticationError
+from botocore.exceptions import NoCredentialsError
 from django.db import DatabaseError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import RequestFactory, SimpleTestCase
@@ -92,6 +94,22 @@ class EvidenceUploadDeleteTests(SimpleTestCase):
         self.assertEqual(response.status_code, 201)
         insert_call = next(call for call in cursor.execute.call_args_list if "insert into" in call.args[0].lower())
         self.assertEqual(insert_call.args[1][-2:], ["COMP-1", 902])
+
+    def test_missing_storage_credentials_return_json_without_saving_metadata(self):
+        for failure in (ClientAuthenticationError(message="No credentials"), NoCredentialsError()):
+            with self.subTest(failure=type(failure).__name__):
+                with patch.object(evidence, "_conn") as connection, \
+                     patch.object(evidence, "azure_configured", return_value=True), \
+                     patch.object(evidence, "ensure_evidence_tables"), \
+                     patch.object(evidence, "_evidence_lineage", return_value={"component_ref": None, "progress_entry_id": None}), \
+                     patch.object(evidence, "upload_to_quarantine", side_effect=failure):
+                    uploaded = SimpleUploadedFile("report.pdf", b"evidence", content_type="application/pdf")
+                    request = self.factory.post("/upload/", {"section_ref": "COMP-1", "file": uploaded})
+                    response = inspect.unwrap(evidence.upload_evidence)(request, kind="commercial", pk=56)
+                    self.assertEqual(response.status_code, 503)
+                    self.assertEqual(response["Content-Type"], "application/json")
+                    self.assertIn("credentials are unavailable", response.content.decode())
+                    connection.assert_not_called()
 
     def test_delete_of_another_learners_file_is_not_found(self):
         cursor = MagicMock()

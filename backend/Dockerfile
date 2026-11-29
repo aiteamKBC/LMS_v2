@@ -31,6 +31,12 @@ COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install -r requirements.txt
 
+# RapidOCR downloads its models into site-packages on first use, which the
+# unprivileged app user below cannot write to. Fetch the models used for
+# scanned assignment answers now (same settings as
+# learner_api.assignment_answer_text.ocr_engine_for_answers).
+RUN python -c "from rapidocr import ModelType, RapidOCR; RapidOCR(params={'Global.use_cls': False, 'Det.model_type': ModelType.TINY, 'Rec.model_type': ModelType.TINY})"
+
 # Uvicorn for the container only (the VPS keeps Daphne from requirements.txt).
 # Unlike Daphne it runs several worker processes on one port; [standard] adds
 # WebSocket support for chat.

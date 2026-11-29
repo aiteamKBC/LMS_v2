@@ -877,6 +877,88 @@ def generate_marking_feedback(submission, prompt=None):
     }
 
 
+def _complete(system, user, max_tokens):
+    """One model call. Raises RuntimeError with a coach-readable message."""
+    client = _openai_client()
+    if client is None:
+        raise RuntimeError("The OpenAI client library is not installed on the server.")
+    try:
+        response = client.chat.completions.create(
+            model=settings.OPENAI_MODEL,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            max_completion_tokens=max_tokens,
+        )
+    except Exception as exc:  # noqa: BLE001 - surfaced to the coach as one message
+        logger.exception("AI marking generation failed")
+        raise RuntimeError(f"The AI service could not be reached: {exc}") from exc
+    text = _s(response.choices[0].message.content if response.choices else "")
+    if not text:
+        raise RuntimeError("The AI service returned an empty response. Try again.")
+    return text
+
+
+def generate_monthly_feedback(submission, prompt=None, activities=None):
+    """Draft a monthly report's feedback in two sections. Returns ``(html, meta)``.
+
+    First the Assignment feedback on steps 2-4. Then the Reflection and monthly
+    activities feedback on steps 5-8 and the month's activity table, with the
+    assignment feedback passed in so the second section builds on the first.
+    Both follow the same marking policy (the authored file, or the coach's edit
+    of it), with a note saying which section is being written.
+
+    ``activities`` are the step 5 table rows from the coach page, or ``None``
+    when the page could not load them.
+    """
+    from .marking_parts import (
+        ASSIGNMENT_STAGE_NOTE,
+        REFLECTION_STAGE_NOTE,
+        activities_text,
+        combined_feedback_html,
+        sections_text,
+    )
+
+    if prompt is None and not load_prompt_document().strip():
+        raise RuntimeError("The marking prompt could not be loaded on the server.")
+
+    sections = submission["monthlySections"]
+    evidence_files = collect_evidence_files(
+        submission.get("learnerKind"), submission.get("learnerId"), submission.get("activityId"),
+    )
+    ksb_text, ksb_count = load_component_ksbs(submission.get("activityId"))
+    epa_text, epa_file = load_epa_plan(submission.get("programme"))
+
+    assignment_evidence = "\n\n".join(part for part in (
+        sections_text(sections.get("assignment") or []),
+        build_uploaded_evidence_text(evidence_files),
+    ) if part)[:MAX_EVIDENCE_CHARS]
+    system, user = build_messages(submission, assignment_evidence, ksb_text, epa_text, document=prompt)
+    assignment_feedback = _complete(system + ASSIGNMENT_STAGE_NOTE, user, MAX_OUTPUT_TOKENS)
+
+    reflection_evidence = (
+        sections_text(sections.get("reflection") or [])
+        + "\n\nThis month's completed activities (the full month reflection table in step 5):\n"
+        + activities_text(activities)
+    )[:MAX_EVIDENCE_CHARS]
+    system, user = build_messages(submission, reflection_evidence, ksb_text, epa_text, document=prompt)
+    user += (
+        "\n\nAssignment feedback already written for steps 2 to 4 "
+        "(take it into account; do not repeat it):\n" + assignment_feedback
+    )
+    reflection_feedback = _complete(system + REFLECTION_STAGE_NOTE, user, MAX_OUTPUT_TOKENS)
+
+    return combined_feedback_html(assignment_feedback, reflection_feedback), {
+        "model": settings.OPENAI_MODEL,
+        "promptSource": "custom" if prompt is not None else "default",
+        "ksbCount": ksb_count,
+        "epaFile": epa_file,
+        "activityCount": None if activities is None else len(activities),
+        "evidenceFiles": [
+            {"filename": f["filename"], "readable": bool(_s(f.get("text")))}
+            for f in evidence_files
+        ],
+    }
+
+
 def _load_scoped_submission(request, submission_id):
     """One submission from this coach's own caseload. Returns ``(submission, error)``.
 
@@ -930,7 +1012,16 @@ def _load_scoped_submission(request, submission_id):
     if not value:
         return None, _error("That submission could not be found.", 404, "not_found")
 
-    return serialize_marking_submission(dict(zip(columns, value))), None
+    row = dict(zip(columns, value))
+    submission = serialize_marking_submission(row)
+    # A monthly report's answers live in its nine-step payload, not the generic
+    # reflection columns; carry them so the draft can be written from them.
+    from .marking_parts import monthly_sections
+
+    sections = monthly_sections(row)
+    if sections is not None:
+        submission["monthlySections"] = sections
+    return submission, None
 
 
 def _is_assignment(submission):
@@ -1065,7 +1156,7 @@ def coach_marking_ai_feedback(request, submission_id):
     uploaded_prompt_name = ""
     uploaded_prompt = ""
     if request.content_type and request.content_type.startswith("multipart/form-data"):
-        payload = {"prompt": request.POST.get("prompt", "")}
+        payload = {"prompt": request.POST.get("prompt", ""), "activities": request.POST.get("activities")}
         prompt_file = request.FILES.get("promptFile")
         if prompt_file is not None:
             try:
@@ -1112,9 +1203,18 @@ def coach_marking_ai_feedback(request, submission_id):
     # _is_assignment, from the same list the prompt endpoint uses, so the text
     # the coach was shown is the text that marks their submission.
     from .ai_reflection import generate_reflection_feedback
+    from .marking_parts import parse_activities
 
     try:
-        if _is_assignment(submission):
+        if submission.get("monthlySections"):
+            # A monthly report is drafted in two sections: the assignment
+            # (steps 2-4) first, then the reflection and monthly activities
+            # (steps 5-8) written with that assignment feedback in view.
+            text, meta = generate_monthly_feedback(
+                submission, prompt=prompt,
+                activities=parse_activities(payload.get("activities") if isinstance(payload, dict) else None),
+            )
+        elif _is_assignment(submission):
             text, meta = generate_marking_feedback(submission, prompt=prompt)
         else:
             text, meta = generate_reflection_feedback(submission, prompt=prompt)

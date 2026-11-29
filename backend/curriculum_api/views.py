@@ -45,7 +45,7 @@ from .course_pricing import API_FIELDS as COURSE_PRICING_FIELDS, pricing_payload
 from .teams_weekly_calendar import calendar_groups, save_weekday_calendar, stored_calendar_series, graph_event_utc
 from .teams_options_retry import microsoft_update_summary
 from .session_overrides import apply_session_overrides, override_clock, session_overrides
-from .session_artifact_placement import recording_matches_occurrence
+from .session_artifact_placement import recording_matches_occurrence, overlapping_artifact_occurrence
 from .study_week_teams import prune_study_week_fillers
 from .attendance_identity import keep_directory_lookup, resolve_directory_accounts
 from .teams_calendar_checks import (CalendarMismatch, attendee_differences, attendees_already_match, calendar_targets, event_organizer_address,
@@ -2985,7 +2985,7 @@ def apply_teams_occurrence_shifts(
 
 def verify_teams_calendar_with_standalones(
     request, owner_key, event_id, targets, expected_join_url='', recurring=True,
-    occurrence_details=None, expected_attendees=None,
+    occurrence_details=None, expected_attendees=None, *, privacy_headers=None,
 ):
     """Verify the master series and any deleted occurrences restored separately.
 
@@ -3009,6 +3009,7 @@ def verify_teams_calendar_with_standalones(
         raise CalendarMismatch('The recurring Teams calendar has no verified series occurrences.')
     event = verify_calendar(
         request, owner_key, event_id, master_targets, expected_join_url, recurring,
+        privacy_headers=privacy_headers,
     )
     for target in targets:
         detail = details_by_number.get(int(target['session_number']))
@@ -3021,6 +3022,7 @@ def verify_teams_calendar_with_standalones(
             [target],
             clean_str(detail.get('join_url')),
             False,
+            privacy_headers=privacy_headers,
         )
         if expected_attendees is None:
             continue
@@ -4472,6 +4474,7 @@ def curriculum_teams_meeting_schedule(request, live_session_id):
             current = verify_teams_calendar_with_standalones(
                 microsoft_graph_request, owner_key, event_id, without_missing(targets, known_missing), current_join,
                 repeat != 'none', current_occurrences,
+                privacy_headers=GRAPH_SILENT_INVITE_HEADERS if people_only else None,
             )
             dates_already_verified = True
         except CalendarMismatch as mismatch:
@@ -4486,11 +4489,11 @@ def curriculum_teams_meeting_schedule(request, live_session_id):
                     )
                 # Except on a people-only save, which must never touch a date.
                 # Repairing the drift here would move, or re-create, sessions
-                # as a side effect of saving who is invited. Nothing has been
-                # written yet; the author updates the schedule on its own.
+                # as a side effect of saving who is invited. Invitations and
+                # dates are untouched; the author updates the schedule on its own.
                 return json_error(
                     'The Teams calendar dates no longer match the dates saved here, so the invitations were not '
-                    'saved. Nothing was changed in Teams. Update the Teams calendar dates first, then save the '
+                    'saved. Invitations and session dates were not changed in Teams. Update the Teams calendar dates first, then save the '
                     'invitations again.',
                     status=409, code='teams_schedule_drift', detail=str(mismatch), liveSessionId=live_session_id,
                 )
@@ -4591,7 +4594,8 @@ def curriculum_teams_meeting_schedule(request, live_session_id):
     if repeat != 'none':
         pruned, holiday_warnings = prune_study_week_fillers(
             microsoft_graph_request, owner_key, event_id, clean_str(series.get('module_catalogue_id')),
-            targets, graph_settings, current_occurrences, allow_delete=not people_only,
+            targets, graph_settings, current_occurrences, allow_delete=not people_only and notify_attendees,
+            allow_uninvited_delete=not people_only,
         )
         stale_deletions = [item for item in stale_deletions if item.get('instance_id') not in pruned]
         warnings.extend(holiday_warnings)
@@ -4929,7 +4933,7 @@ def upsert_live_session_artifact(occurrence, artifact_type, artifact):
             # of one type are written one at a time; the lock ends with the transaction.
             cursor.execute('SELECT pg_advisory_xact_lock(hashtext(%s))',
                            [f"live-session-artifact|{occurrence['id']}|{artifact_type}"])
-        cursor.execute(f'SELECT metadata FROM {authoring_table_name(LIVE_SESSION_ARTIFACTS_TABLE)} '
+        cursor.execute(f'SELECT metadata, id FROM {authoring_table_name(LIVE_SESSION_ARTIFACTS_TABLE)} '
                        'WHERE occurrence_id=%s AND artifact_type=%s AND graph_artifact_id=%s' + lock,
                        [occurrence['id'], artifact_type, graph_id])
         existing = cursor.fetchone()
@@ -4957,6 +4961,9 @@ def upsert_live_session_artifact(occurrence, artifact_type, artifact):
             )
             return True
         if existing:
+            # A reviewed occurrence repair retains the artifact's original ID,
+            # archive and learner links on every later discovery/retry.
+            payload['id'] = existing[1]
             saved_metadata = parse_json_value(existing[0], {})
             metadata['lmsHiddenFromLearners'] = saved_metadata.get('lmsHiddenFromLearners') is True
             if 'lmsTranscriptTimeline' in saved_metadata:
@@ -5403,9 +5410,15 @@ def curriculum_teams_meeting_artifacts(request, live_session_id):
                         same_ids = {row['occurrence_id'] for row in same}
                         stored = next((row for row in group if row['id'] in same_ids), None)
                     occurrence, launch = (stored, None) if stored else launch_linked_live_occurrence(group, timestamp, launches)
-                    if (artifact_type == 'recording' and occurrence and not stored
+                    if (occurrence and not stored
                             and not recording_matches_occurrence(artifact, occurrence, linked_by_launch=bool(launch))):
-                        continue
+                        # Recurring weeks share a Teams URL. Opening a future
+                        # week's Join button must not discard today's recording
+                        # or file its transcript under that future week.
+                        occurrence = overlapping_artifact_occurrence(artifact, group)
+                        launch = None
+                        if not occurrence:
+                            continue
                     # Recordings are matched by their start; judge delivery by their actual end.
                     if occurrence and not stored and launch is None and run_not_delivery(
                             occurrence, parse_graph_datetime(artifact.get('createdDateTime')) or timestamp,
@@ -5798,6 +5811,14 @@ def note_live_rows(table, rows):
         note_rows(table, rows)
     except Exception:
         logger.debug('Unable to note a write for live sync.', exc_info=True)
+    if str(table or '').split('.')[-1].strip('"') == 'modules':
+        try:
+            from .bunny_module_collections import queue_module
+            for row in rows:
+                queue_module(row)
+        except Exception as failure:
+            # The scheduled collection scanner recovers an interrupted save hook.
+            logger.warning('Module live collection queue needs recovery (%s).', type(failure).__name__)
     # Learner content entries of these rows' modules (never raises; on any
     # doubt it retires all modules).
     from . import content_cache
@@ -6812,7 +6833,8 @@ def build_module_session_plan(start_value, number_of_sessions, delivery_days, ho
     if week_limit is None and len(sessions) < session_count:
         warnings.append('Could not generate the full session plan from the supplied delivery pattern.')
 
-    return {
+    from curriculum_api.live_holiday_policy import with_closed_weeks
+    return with_closed_weeks({
         'sessions': sessions,
         'slots': curriculum_slots,
         'skippedHolidays': skipped,
@@ -6822,7 +6844,7 @@ def build_module_session_plan(start_value, number_of_sessions, delivery_days, ho
         # Stated rather than dropped, because callers render the pair.
         'originalEndDate': sessions[-1]['date'] if sessions else '',
         'warnings': warnings,
-    }
+    }, holidays_by_date, start, first_weekday=first_weekday)
 
 
 def module_calendar_end_date(start_value, week_count, module=None):
@@ -9429,11 +9451,18 @@ def teams_non_delivery_reason(targets, time_zone='Europe/London', holiday_rows=N
         zone = ZoneInfo('Europe/London')
     holidays = get_holiday_rows_safe() if holiday_rows is None else (holiday_rows or [])
     policy = None
+    closure_plan = {}
     if module_catalogue_id:
         from curriculum_api.delivery_calendar import module_policy, policy_holidays
         module = authoring_module_exists(module_catalogue_id) or {}
+        if module:
+            from curriculum_api.live_holiday_policy import module_closure_plan
+            closure_plan = module_closure_plan(module)
         policy = module_policy(module)
-        if policy is not None:
+        if module.get('cohort_id'):
+            from curriculum_api.delivery_calendar import module_holidays
+            holidays = module_holidays(module, module_cohort_selected_holidays(module))
+        elif policy is not None:
             holidays = policy_holidays(policy, module.get('start_date'), module.get('end_date'), holidays)
     for target in targets or []:
         instant = (
@@ -9450,6 +9479,8 @@ def teams_non_delivery_reason(targets, time_zone='Europe/London', holiday_rows=N
         else:
             from curriculum_api.calendar_policy import non_delivery_reason
             reason = non_delivery_reason(local.date(), policy, holidays)
+        from curriculum_api.live_holiday_policy import closed_date_reason
+        reason = closed_date_reason(closure_plan, local.date()) or reason
         if reason:
             session_number = parse_int(
                 target.get('session_number') or target.get('sessionNumber'), 0,
@@ -11136,6 +11167,7 @@ def delivery_slots_by_catalogue(
                 groups.get(clean_str(module_row.get('group_id'))) or {},
                 week_count,
                 holidays=holidays,
+                weeks=weeks_by_catalogue.get(catalogue_id),
             )
         except (Exception, AssertionError):
             # One module's plan failing leaves that module on its stored dates;
@@ -11222,7 +11254,9 @@ def authoring_session_links_by_catalogue(
     # which is the index its planned slot is numbered by.
     weeks_by_catalogue = defaultdict(list)
     for week_row in week_rows:
-        weeks_by_catalogue[clean_str(week_row.get('module_catalogue_id'))].append(week_row)
+        weeks_by_catalogue[clean_str(week_row.get('module_catalogue_id'))].append({
+            **week_row, 'components': live_components_by_week.get(clean_str(week_row.get('id')), []),
+        })
     plans_by_catalogue = delivery_slots_by_catalogue(
         weeks_by_catalogue,
         modules_by_catalogue=modules_by_catalogue,
@@ -11654,6 +11688,19 @@ def module_delivery_session_plan(module, session_count, start, holidays=None, we
         from curriculum_api.delivery_calendar import module_holidays
         holidays = module_holidays(module, holidays)
     applied_holidays = [*(holidays or []), *(own_holidays if isinstance(own_holidays, list) else [])]
+    from curriculum_api.live_holiday_policy import with_closed_weeks
+
+    def finish_plan(plan):
+        # Keep candidate slots and their numbers stable. Live creation and Teams
+        # booking consume the same explicit closure windows, without catch-up.
+        first_day = (first_weekly_session_day(start, weekly)
+                     if clean_str(module.get('schedule_mode') or module.get('scheduleMode')) == 'custom'
+                     and len(weekly) > 1 and module_week_starts_on(module) else None)
+        weekday = WEEKDAY_INDEX[str(first_day).lower()] if first_day else (0 if delivery_days else start.weekday() if start else 0)
+        result = with_closed_weeks(plan, holiday_details_by_date(applied_holidays), start,
+                                   module.get('end_date') or module.get('endDate'), weekday)
+        return apply_session_overrides(result, module)
+
     if calendar_weeks:
         from .study_weeks import build_study_week_plan
         if not start or week_count <= 0:
@@ -11664,7 +11711,7 @@ def module_delivery_session_plan(module, session_count, start, holidays=None, we
         for session in plan['sessions']:
             clock, end, duration = module_session_clock({**module, 'session_overrides': {}}, session_date=session['date'])
             session.update(startTime=clock, endTime=end, durationMinutes=duration)
-        return apply_session_overrides(plan, module)
+        return finish_plan(plan)
     plan = build_module_session_plan(
         start, session_count, delivery_days, applied_holidays, week_count=week_count,
         week_starts_on=first_weekly_session_day(start, weekly)
@@ -11682,7 +11729,7 @@ def module_delivery_session_plan(module, session_count, start, holidays=None, we
         for session in plan['sessions']:
             clock, end, duration = module_session_clock({**module, 'session_overrides': {}}, session_date=session.get('date'))
             session.update(startTime=clock, endTime=end, durationMinutes=duration)
-        return apply_session_overrides(plan, module)
+        return finish_plan(plan)
     warnings = plan.get('warnings') or []
     if not start:
         return {'sessions': [], 'slots': [], 'skippedHolidays': [], 'finalEndDate': '', 'originalEndDate': '', 'warnings': warnings}
@@ -11706,7 +11753,7 @@ def module_delivery_session_plan(module, session_count, start, holidays=None, we
         }
         for index in range(fallback_count)
     ]
-    return apply_session_overrides({
+    return finish_plan({
         'sessions': sessions,
         # No weekday to skip onto means no slot can ever be closed, so the
         # curriculum spine is the session list: one open slot each, no reading
@@ -11728,7 +11775,7 @@ def module_delivery_session_plan(module, session_count, start, holidays=None, we
         'finalEndDate': sessions[-1]['date'] if sessions else '',
         'originalEndDate': sessions[-1]['date'] if sessions else '',
         'warnings': warnings,
-    }, module)
+    })
 
 
 def module_delivery_plan(module, session_count, start, holidays=None):
@@ -12263,7 +12310,7 @@ def module_week_session_plan(module_row, week_count=0):
     ).get('sessions') or []
 
 
-def module_week_delivery_slots(module_row, group_row, week_count, *, holidays=None):
+def module_week_delivery_slots(module_row, group_row, week_count, *, holidays=None, weeks=None):
     """Every planned delivery slot of each authored week, in delivery order.
 
     **A week owns one planned slot per delivery day its group runs.** A group
@@ -12298,7 +12345,9 @@ def module_week_delivery_slots(module_row, group_row, week_count, *, holidays=No
     slots_by_week_number = defaultdict(list)
     for planned_session in session_plan:
         slots_by_week_number[parse_int(planned_session.get('weekNumber'), 0)].append(planned_session)
-    slots_by_week = [list(slots_by_week_number.get(index + 1) or []) for index in range(week_count)]
+    from curriculum_api.week_plan_alignment import week_plan_offset
+    offset = 0 if module_week_boundary_mode(delivery_module) == 'calendar' else week_plan_offset(weeks, session_plan)
+    slots_by_week = [list(slots_by_week_number.get(index + 1 - offset) or []) for index in range(week_count)]
     return slots_by_week, session_plan
 
 
@@ -18955,6 +19004,19 @@ def save_component_builder_payload(payload, component_id=None):
         sibling_rows = authoring_fetch_all(AUTHORING_COMPONENTS_TABLE, 'module_catalogue_id = %s and week_id = %s', [module_catalogue_id, week_id])
         display_order = len(sibling_rows)
     module_row = (authoring_fetch_all(AUTHORING_MODULES_TABLE, 'module_catalogue_id = %s', [module_catalogue_id]) or [{}])[0]
+    if stored_component_type(payload.get('type')) == 'live_session':
+        from curriculum_api.live_holiday_policy import module_closure_plan, closed_week_ids, closed_date_reason
+        retained = (frontend_component_type(existing_row.get('type')) == 'live-session'
+                    and not existing_row.get('deleted_at')
+                    and clean_str(existing_row.get('week_id')) == week_id
+                    and clean_str(existing_row.get('module_catalogue_id')) == module_catalogue_id)
+        if not retained:
+            week_rows = active_week_rows(authoring_fetch_all(
+                AUTHORING_WEEKS_TABLE, 'module_catalogue_id = %s', [module_catalogue_id], 'display_order, week_number, id'))
+            plan = module_closure_plan(module_row, week_rows)
+            if week_id in closed_week_ids(module_row, week_rows, plan) or closed_date_reason(plan, settings.get('sessionDate')):
+                raise ModuleAuthoringValidationError([{'path': 'type', 'message':
+                    'This is a holiday week. Add reading, quizzes or other content instead of a Live session.'}])
     incoming_mappings = payload.get('ksbMappings') if isinstance(payload.get('ksbMappings'), list) else None
     if incoming_mappings is None and 'ksbRefs' in payload:
         incoming_mappings = [
@@ -19239,6 +19301,31 @@ def apply_shared_teams_settings_to_weeks(module, weeks):
                 merged['teamsCalendarBinding'] = 'matched'
             component['settings'] = merged
             index += 1
+        # Projection happens after the alias's own plan was stamped. Its heading
+        # must describe the confirmed main meeting it now opens, without moving
+        # the alias's week/component rows or changing the source booking.
+        main = next((item for item in week.get('components') or []
+                     if normalise_component_type(item.get('type')) == 'live_session'
+                     and not (item.get('settings') or {}).get('extraTeamsMeetingUrl')
+                     and clean_str((item.get('settings') or {}).get('teamsMeetingScope')).lower() != 'additional'), None)
+        settings = (main or {}).get('settings') or {}
+        confirmed = clean_str(settings.get('sessionDate'))[:10]
+        start = clean_str(module.get('start_date') or module.get('startDate'))[:10]
+        end = clean_str(module.get('end_date') or module.get('endDate'))[:10]
+        if (settings.get('teamsOccurrenceId') and settings.get('teamsLiveSessionId')
+                and settings.get('teamsCalendarBinding') not in ('unverified', 'missing', 'ambiguous')
+                and confirmed and (not start or confirmed >= start) and (not end or confirmed <= end)):
+            from datetime import date as calendar_date
+            try:
+                day = calendar_date.fromisoformat(confirmed)
+            except ValueError:
+                continue
+            week['sessionDate'] = confirmed
+            week['sessionDay'] = day.strftime('%A')
+            if settings.get('sessionTime'):
+                week['sessionStartTime'] = settings['sessionTime']
+            if settings.get('durationMinutes'):
+                week['sessionDurationMinutes'] = settings['durationMinutes']
     return weeks
 
 
@@ -19501,7 +19588,7 @@ def preserve_additional_meeting_settings(payload_settings, stored_row):
     return {**payload_settings, **kept, 'liveSessionUrl': join_url, 'teamsMeetingUrl': join_url}
 
 
-def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series_settings, occurrence_rows, *, create_missing=False, dry_run=False, unresolved_components=None):
+def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series_settings, occurrence_rows, *, create_missing=False, dry_run=False, unresolved_components=None, align_to_week_plan=False):
     """Write a tracked Teams meeting onto the weeks of a module.
 
     A module's live sessions and its meeting's sessions are one list, read in
@@ -19522,6 +19609,10 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
     from it. The ``created`` count is the one that answers that question: the
     update pass rewrites every existing live-session component every time, so it
     is never zero and never means work is outstanding.
+
+    ``align_to_week_plan`` explicitly repairs content-to-calendar bindings by
+    each authored week's delivery slots. It never edits occurrences, sends to
+    Microsoft or creates components; ordinary restores keep booked identities.
     """
     module_row = (authoring_fetch_all(AUTHORING_MODULES_TABLE, 'module_catalogue_id = %s', [module_catalogue_id]) or [{}])[0]
     group_rows = authoring_fetch_all(GROUPS_TABLE, 'group_id = %s', [module_row.get('group_id')]) if module_row.get('group_id') else []
@@ -19552,13 +19643,22 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
     structure_rows = [{**week, 'components': components_by_week.get(clean_str(week.get('id')), [])} for week in week_rows]
     session_rows = module_structure_uses_session_rows(structure_rows, module_stored_session_count(module_row), delivery_days_per_week(module_row))
     session_plan = module_week_session_plan(module_row, 0 if session_rows else len(week_rows))
+    from curriculum_api.week_plan_alignment import week_plan_offset
+    from curriculum_api.weekly_schedule import module_week_boundary_mode
+    week_offset = 0 if session_rows or module_week_boundary_mode(module_row) == 'calendar' else week_plan_offset(structure_rows, session_plan)
     external_calendar = clean_str(series_row.get('meeting_type')) == 'linked-external'
     external_slots = []
-    if external_calendar:
+    if external_calendar or align_to_week_plan:
         # Imported occurrences already exist in Microsoft. Moving curriculum
         # content changes which occurrence delivers it, not that occurrence's
         # date, attendance or recordings.
-        external_slots, _external_plan = module_week_delivery_slots(module_row, group_row, len(week_rows))
+        external_slots, _external_plan = module_week_delivery_slots(module_row, group_row, len(week_rows), weeks=structure_rows)
+    if align_to_week_plan:
+        create_missing = False
+    closed_week_identifiers = set()
+    if create_missing:
+        from curriculum_api.live_holiday_policy import module_closure_plan, closed_week_ids
+        closed_week_identifiers = closed_week_ids(module_row, structure_rows, module_closure_plan(module_row, structure_rows))
     session_start_time, _session_end_time, session_duration = module_session_clock(module_row, group_row)
     default_points = live_session_component_points() if create_missing else 0
     now = datetime.utcnow()
@@ -19566,6 +19666,21 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
     created = 0
     handled_component_ids = set()
     claimed_occurrence_ids = set()
+
+    def occurrence_on_planned_slot(planned):
+        # A repair must not let obsolete IDs or dates steal a neighbour's
+        # meeting. Match the business-local date and, when needed, its clock.
+        planned_date = format_date(planned.get('date'))
+        matches = [row for row in occurrence_rows
+                   if planned_date and occurrence_local_date(row, series_settings) == planned_date
+                   and clean_str(row.get('status')).lower() not in TEAMS_OFF_CALENDAR_OCCURRENCE_STATUSES | {'failed'}]
+        clock = clean_str(planned.get('startTime'))[:5]
+        if len(matches) > 1 and clock:
+            matches = [row for row in matches
+                       if occurrence_local_start(row, series_settings).strftime('%H:%M') == clock]
+        if len(matches) == 1 and clean_str(matches[0].get('id')) not in claimed_occurrence_ids:
+            return matches[0], 'matched'
+        return None, 'ambiguous' if matches else 'missing'
 
     def free_occurrence_on(date_value):
         """The unclaimed session Microsoft holds on one date, if there is one."""
@@ -19575,7 +19690,7 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
                      if clean_str(row.get('id')) not in claimed_occurrence_ids
                      and occurrence_local_date(row, series_settings) == date_value), None)
 
-    def occurrence_for_component(existing_settings, slot_index):
+    def occurrence_for_component(existing_settings, slot_index, planned=None):
         """Which booked session a live-session component owns.
 
         Paired by DATE, never by counting. Session numbers cannot carry this:
@@ -19588,13 +19703,12 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
 
         In order of authority:
 
-        1. The date this component itself currently runs on -- where its own
-           meeting sits, which is what keeps a booked session with its invited
-           attendees while a plan moves around it.
-        2. The date its week is planned for, which is what dates a component
-           that has never been booked, and what re-pairs one whose stored date
-           was left on another session's day.
-        3. For a component with no date at all -- neither its own nor a planned
+        1. An existing tracked occurrence keeps its identity while the plan
+           moves around it.
+        2. An unbooked component takes its week's planned date. A copied date
+           is not a booking and must not take the following week's meeting.
+        3. With no planned date, its authored date can identify a meeting.
+        4. For a component with no date at all -- neither its own nor a planned
            one for its week -- the next unclaimed session in order, which is
            what fills a freshly created series.
 
@@ -19620,12 +19734,15 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
         )), None)
         if tracked:
             return tracked
+        if planned is None:
+            planned = session_plan[slot_index] if slot_index < len(session_plan) else {}
+        planned_date = format_date(planned.get('date'))
+        if planned_date and not live_session_booked_on_module_calendar(existing_settings):
+            return free_occurrence_on(planned_date)
         stored_date = clean_str(existing_settings.get('sessionDate'))[:10]
         found = free_occurrence_on(stored_date)
         if found:
             return found
-        planned = session_plan[slot_index] if slot_index < len(session_plan) else {}
-        planned_date = format_date(planned.get('date'))
         found = free_occurrence_on(planned_date)
         if found or stored_date or planned_date:
             return found
@@ -19641,7 +19758,7 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
         `occurrence_for_component`.
         """
         existing_settings = existing_settings if isinstance(existing_settings, dict) else {}
-        if not occurrence and stored_calendar_series(series_row):
+        if not occurrence:
             saved_link = clean_str(existing_settings.get('liveSessionUrl') or existing_settings.get('teamsMeetingUrl') or existing_link)
             if saved_link:
                 # A failed match is not an instruction to erase an existing
@@ -19649,10 +19766,9 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
                 # binding; a later verified update can match it again.
                 return {**existing_settings, 'liveSessionUrl': saved_link,
                         'teamsMeetingUrl': clean_str(existing_settings.get('teamsMeetingUrl')) or saved_link,
-                        'teamsCalendarBinding': 'missing'}
+                        'teamsCalendarBinding': 'missing', 'teamsStartDateTimeUtc': ''}
             empty_settings = {key: '' for key in ('teamsMeetingUrl', 'liveSessionUrl', 'teamsEventId', 'teamsOnlineMeetingId', 'teamsOccurrenceId', 'teamsLiveSessionId', 'teamsSessionNumber', 'sessionDateTimeUtc', 'teamsStartDateTimeUtc')}
-            if 'teamsCalendarBinding' in existing_settings:
-                empty_settings['teamsCalendarBinding'] = 'missing'
+            empty_settings['teamsCalendarBinding'] = 'missing'
             override = clean_str(existing_settings.get('liveSessionLinkOverride'))
             if override:
                 empty_settings['liveSessionUrl'] = override
@@ -19698,8 +19814,7 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
                     planned_settings['sessionDateTimeUtc'] = planned_instant
                     planned_settings['teamsStartDateTimeUtc'] = planned_instant
         attached = {**shared_series_settings, **planned_settings, **session_settings}
-        if 'teamsCalendarBinding' in existing_settings:
-            attached['teamsCalendarBinding'] = 'matched' if occurrence else 'missing'
+        attached['teamsCalendarBinding'] = 'matched'
         # A bulk authoring replacement intentionally changes the join URL while
         # leaving the Teams meeting identity and occurrence metadata intact.
         # Keep that explicit override when the calendar is re-attached after a
@@ -19713,8 +19828,13 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
 
     session_index = 0
     sessions_per_week = delivery_days_per_week(module_row)
+    sessions_by_week = defaultdict(list)
+    for session in session_plan:
+        if parse_int(session.get('weekNumber'), 0) > 0:
+            sessions_by_week[parse_int(session['weekNumber'], 0)].append(session)
     for week_index, week_row in enumerate(week_rows):
         week_id = clean_str(week_row.get('id'))
+        week_slots = sessions_by_week.get(week_index + 1 - week_offset, [])
         live_rows = [row for row in components_by_week.get(week_id, []) if frontend_component_type(row.get('type')) == 'live-session']
         for live_index, row in enumerate(live_rows):
             existing_settings = component_builder_settings(row)
@@ -19766,6 +19886,9 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
                     existing_settings, series_row, planned, occurrence_rows, claimed_occurrence_ids,
                     series_settings.get('sessionTimeZone') or graph_timezone_iana({}),
                 )
+                if (attached is not None and attached.get('teamsCalendarBinding') != 'matched'
+                        and unresolved_components is not None):
+                    unresolved_components.append(clean_str(row.get('id')))
                 session_index += 1
                 handled_component_ids.add(clean_str(row.get('id')))
                 if attached is not None:
@@ -19778,11 +19901,19 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
                             })
                         updated += 1
                 continue
-            occurrence = occurrence_for_component(existing_settings, session_index)
+            if align_to_week_plan:
+                slots = external_slots[week_index] if week_index < len(external_slots) else []
+                planned = slots[live_index] if live_index < len(slots) else {}
+                occurrence, binding = occurrence_on_planned_slot(planned)
+            else:
+                planned = (week_slots[live_index] if live_index < len(week_slots) else {}) if sessions_by_week else None
+                occurrence = occurrence_for_component(existing_settings, session_index, planned)
+                binding = 'matched' if occurrence else 'missing'
             if occurrence:
                 claimed_occurrence_ids.add(clean_str(occurrence.get('id')))
             settings_for_week = settings_for_session(session_index, occurrence, existing_settings, row.get('live_sessions_link'))
-            if not occurrence and settings_for_week.get('teamsCalendarBinding') == 'missing' and unresolved_components is not None:
+            settings_for_week['teamsCalendarBinding'] = binding
+            if not occurrence and unresolved_components is not None:
                 unresolved_components.append(clean_str(row.get('id')))
             session_index += 1
             handled_component_ids.add(clean_str(row.get('id')))
@@ -19804,11 +19935,19 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
                 # structure payload's backward-compatible week-header walk.
                 session_index += 1
             continue
-        missing_count = 0 if session_rows else max(0, sessions_per_week - len(live_rows))
+        # Restore links only for verified bookings in this week's open slots.
+        # Reading/holiday weeks and leading general materials must not acquire
+        # a Live component just because the recurring master has a join URL.
+        closed_week = week_id in closed_week_identifiers or (bool(session_plan) and (not week_slots or any(slot.get('skippedHolidays') for slot in week_slots)))
+        capacity = len(week_slots) if session_plan else sessions_per_week
+        missing_count = 0 if session_rows or closed_week else max(0, capacity - len(live_rows))
         for offset in range(missing_count):
-            occurrence = occurrence_for_component({}, session_index)
-            if occurrence:
-                claimed_occurrence_ids.add(clean_str(occurrence.get('id')))
+            slot = week_slots[len(live_rows) + offset] if week_slots else None
+            occurrence = occurrence_for_component({}, session_index, slot)
+            if not occurrence:
+                session_index += 1
+                continue
+            claimed_occurrence_ids.add(clean_str(occurrence.get('id')))
             settings_for_week = settings_for_session(session_index, occurrence)
             session_index += 1
             join_url = clean_str(settings_for_week.get('liveSessionUrl') or settings_for_week.get('teamsMeetingUrl'))
@@ -19944,9 +20083,11 @@ def curriculum_module_teams_meeting_restore(request, module_catalogue_id):
     # path must never author anything: only a person pressing "re-attach" may.
     body = json_body(request) if request.method == 'POST' else None
     create_missing = truthy(body.get('createMissingComponents')) if isinstance(body, dict) else False
+    align_to_week_plan = truthy(body.get('alignToWeekPlan')) if isinstance(body, dict) else False
 
     updated_components = 0
     created_components = 0
+    unresolved_components = []
     # Opt-in on GET, because GET is also the Module Builder's silent restore and
     # that path must stay as cheap as it is. ``?probe=1`` asks the same walk what
     # re-attaching would create, so the UI can hide the button when the answer
@@ -19962,6 +20103,8 @@ def curriculum_module_teams_meeting_restore(request, module_catalogue_id):
             settings_update,
             occurrence_rows,
             create_missing=create_missing,
+            align_to_week_plan=align_to_week_plan,
+            unresolved_components=unresolved_components,
         )
     elif truthy(request.GET.get('probe')):
         _would_update, pending_components = attach_teams_meeting_to_module_weeks(
@@ -19997,6 +20140,7 @@ def curriculum_module_teams_meeting_restore(request, module_catalogue_id):
         'verificationPending': verification_pending,
         'updatedComponents': updated_components,
         'createdComponents': created_components,
+        'unresolvedComponentIds': unresolved_components,
         'meeting': settings_update,
         'calendar': {
             'title': clean_str(sessions[0].get('module_title')),
@@ -20423,7 +20567,8 @@ def teams_calendar_sync_verdict(
     )
 
 
-def teams_calendar_sync_verdicts(module_catalogue_ids, occurrences_by_module, occurrences_readable=True):
+def teams_calendar_sync_verdicts(module_catalogue_ids, occurrences_by_module, occurrences_readable=True,
+                                 *, notice_timezones=None, notice_occurrences_by_module=None):
     """A sync verdict per module, in bulk reads rather than reads per module.
 
     Four reads for the whole page whatever its length: the module rows, their
@@ -20514,6 +20659,23 @@ def teams_calendar_sync_verdicts(module_catalogue_ids, occurrences_by_module, oc
         except Exception:
             logger.exception('Unable to compare the Teams calendar for %s.', module_id)
             verdicts[module_id] = teams_calendar_sync_verdict(None, [], occurrences_readable=False)
+        # Staff guidance only: reuse the authoritative whole-week planner
+        # and the already scoped rows. Never change the sync verdict,
+        # bookings, holiday exceptions, invitation delivery or hours here.
+        if (notice_timezones is not None and module_row and occurrences_readable
+                and (holidays_readable or not cohort_id)):
+            try:
+                from .holiday_invitation_notice import module_holiday_invitation_notice
+                notice = module_holiday_invitation_notice(module_row,
+                    groups_by_id.get(clean_str(module_row.get('group_id'))),
+                    holidays_by_cohort.get(cohort_id) or [],
+                    (notice_occurrences_by_module if notice_occurrences_by_module is not None else occurrences_by_module).get(module_id) or [],
+                    notice_timezones.get(module_id))
+                if notice:
+                    verdicts[module_id]['holidayInvitationNotice'] = notice
+            except Exception as failure:
+                logger.warning('Holiday invitation guidance unavailable (%s).', type(failure).__name__)
+                verdicts[module_id]['holidayInvitationNoticeUnavailable'] = True
     return verdicts
 
 
@@ -20601,6 +20763,7 @@ def curriculum_teams_meeting_summary(request):
     results = []
     seen_modules = set()
     occurrences_by_module = {}
+    notice_occurrences_by_module = {}
     for row in sessions:
         module_id = clean_str(row.get('module_catalogue_id'))
         # Ordered newest-first above, so the first row for a module is the live one.
@@ -20622,6 +20785,9 @@ def curriculum_teams_meeting_summary(request):
             if clean_str(item.get('status')).lower() not in TEAMS_OFF_CALENDAR_OCCURRENCE_STATUSES
         ]
         occurrences_by_module[module_id] = occurrences
+        # Keep saved, non-cancelled invitations that were removed from the
+        # teaching plan available to the notice, without changing the verdict.
+        notice_occurrences_by_module[module_id] = occurrences_by_session.get(session_id, [])
         # Sorted by date in its own right, now that the read above is in
         # session order: the next meeting is the soonest one, not the
         # lowest-numbered one.
@@ -20674,12 +20840,17 @@ def curriculum_teams_meeting_summary(request):
         results.append(entry)
 
     if want_occurrence_dates and results:
+        from .holiday_invitation_notice import staff_notice_allowed
+        show_holiday_notice = staff_notice_allowed(request)
         # One grouped comparison for every module in the page rather than one
         # per row: see `teams_calendar_sync_verdicts` for the reads it groups.
         verdicts = teams_calendar_sync_verdicts(
             (entry['moduleCatalogueId'] for entry in results),
             occurrences_by_module,
             occurrences_readable=occurrences_readable,
+            notice_timezones=({entry['moduleCatalogueId']: entry['timeZone'] for entry in results}
+                              if show_holiday_notice else None),
+            notice_occurrences_by_module=notice_occurrences_by_module if show_holiday_notice else None,
         )
         for entry in results:
             verdict = verdicts.get(entry['moduleCatalogueId']) or teams_calendar_sync_verdict(
@@ -20691,6 +20862,10 @@ def curriculum_teams_meeting_summary(request):
             entry['differingOccurrenceCount'] = verdict['differingOccurrences']
             entry['missingFromTeams'] = verdict['missingFromTeams']
             entry['extraInTeams'] = verdict['extraInTeams']
+            if show_holiday_notice and verdict.get('holidayInvitationNotice'):
+                entry['holidayInvitationNotice'] = verdict['holidayInvitationNotice']
+            if show_holiday_notice and verdict.get('holidayInvitationNoticeUnavailable'):
+                entry['holidayInvitationNoticeUnavailable'] = True
             if any(item.get('verified') is False for item in entry.get('calendarSeries') or []):
                 entry['syncState'] = 'unverified'
                 entry['syncReasons'] = [*entry['syncReasons'], 'weekday_series_unverified']
@@ -20698,7 +20873,13 @@ def curriculum_teams_meeting_summary(request):
                 entry['syncState'] = 'unverified'
                 entry['syncReasons'] = [*entry['syncReasons'], 'calendar_verification_pending']
 
-    return curriculum_results_response(results, request=request)
+    response = curriculum_results_response(results, request=request)
+    # This optional staff guidance varies by the authenticated session. Keep
+    # it out of shared/browser caches when another account uses the device.
+    from django.utils.cache import patch_vary_headers
+    response['Cache-Control'] = 'private, no-store'
+    patch_vary_headers(response, ('Cookie',))
+    return response
 
 
 @require_GET
@@ -20896,6 +21077,7 @@ def apply_module_session_plan_to_weeks(module, group_row, weeks, *, holidays=Non
         else:
             slots_by_week, session_plan = module_week_delivery_slots(
                 module, group_row, len(weeks), holidays=holidays,
+                weeks=weeks,
             )
     except ValueError as exc:
         from curriculum_api.country_calendars import CalendarUnavailable
@@ -20998,26 +21180,36 @@ def apply_module_session_plan_to_weeks(module, group_row, weeks, *, holidays=Non
                 if planned_rescheduled:
                     planned_settings['sessionRescheduled'] = True
                 component['settings'] = planned_settings
-            first_settings = live_components[0].get('settings')
+            first_main = next((component for component in live_components
+                               if not clean_str((component.get('settings') or {}).get('extraTeamsMeetingUrl'))
+                               and clean_str((component.get('settings') or {}).get('teamsMeetingScope')).lower() != 'additional'), None)
+            first_settings = (first_main or {}).get('settings')
             first_settings = first_settings if isinstance(first_settings, dict) else {}
             first_number = parse_int(first_settings.get('teamsSessionNumber'), 0)
             first_numbered = next(
                 (item for item in session_plan if first_number > 0 and item.get('sessionNumber') == first_number),
                 None,
             )
-            if first_numbered:
-                # Teams numbering can omit orientation and additional events.
-                # Keep a confirmed date that already fits this authored week's
-                # slots; a changed plan still moves the header when it no
-                # longer fits. Mirrors applyModuleWeekSessionPlan.
-                confirmed_date = (
-                    format_date(first_settings.get('sessionDate'))
-                    if clean_str(first_settings.get('teamsLiveSessionId')) else ''
-                )
-                first_planned = next(
-                    (slot for slot in slots if slot.get('date') == confirmed_date),
-                    first_numbered,
-                )
+            confirmed_date = (
+                format_date(first_settings.get('sessionDate'))
+                if clean_str(first_settings.get('teamsLiveSessionId')) and first_number > 0
+                and first_settings.get('teamsCalendarBinding') not in {'missing', 'ambiguous', 'unverified'} else ''
+            )
+            delivery_start = format_date(module.get('start_date') or module.get('startDate'))
+            delivery_end = format_date(module.get('end_date') or module.get('endDate'))
+            confirmed_in_delivery = (confirmed_date
+                                     and (not delivery_start or confirmed_date >= delivery_start)
+                                     and (not delivery_end or confirmed_date <= delivery_end))
+            if confirmed_in_delivery:
+                # Occurrence numbers omit orientation and reading weeks. The
+                # heading describes the meeting this card actually opens;
+                # schedule drift is reported by the calendar sync verdict. A
+                # booking outside a newly edited module window keeps the
+                # existing planned-heading drift behavior.
+                first_planned = {'date': confirmed_date, 'day': parse_date(confirmed_date).strftime('%A'),
+                                 'rescheduled': bool(first_settings.get('sessionRescheduled'))}
+            elif first_numbered:
+                first_planned = first_numbered
         # The week runs on the day its live session is delivered on. A closed
         # delivery slot is not this week -- it is a reading week of its own,
         # which the plan's `slots` spine keeps in the curriculum at the closed
@@ -23653,6 +23845,21 @@ def normalise_component_ksb_mappings(module_catalogue_id, mappings, week_id=None
         if not key[1] or key in seen:
             continue
         seen.add(key)
+        if component_id:
+            # Imports may mint new ids, but the unique component/code/source
+            # identity includes withdrawn rows too. Reuse that row so both
+            # the component JSON and its projection keep the same saved id.
+            cache_key = ('_component_mapping_ids', clean_str(module_catalogue_id))
+            if cache_key not in source_cache:
+                source_cache[cache_key] = {
+                    component_mapping_identity(row.get('component_id'), row): clean_str(row.get('id'))
+                    for row in authoring_fetch_all(
+                        AUTHORING_KSB_MAPPINGS_TABLE, 'module_catalogue_id = %s', [module_catalogue_id],
+                        columns=['id', 'component_id', 'ksb_code', 'source_type', 'source_id'],
+                    )
+                    if clean_str(row.get('component_id')) and clean_str(row.get('id'))
+                }
+            payload['id'] = source_cache[cache_key].get(key, payload['id'])
         json_items.append(component_ksb_mapping_json_item(payload))
         projection_payloads.append(payload)
     return json_items, projection_payloads
@@ -24160,6 +24367,24 @@ def save_module_authoring_structure(
             calendar_update = policy_write(payload, existing_module_row, AUTHORING_MODULES_TABLE)
         except ValueError as exc:
             raise ModuleAuthoringValidationError([{'path': 'calendarPolicy', 'message': str(exc)}]) from exc
+    # A stale builder or copied week must not introduce Live components into
+    # closed weeks. Only stored Live identities in the same week are historical.
+    from curriculum_api.calendar_policy import merge_policy
+    from curriculum_api.live_holiday_policy import without_new_closed_live
+    closure_module = {**existing_module_row, 'module_catalogue_id': module_catalogue_id,
+        'cohort_id': cohort_id, 'group_id': group_id, 'schedule_mode': schedule_mode,
+        'session_week_day': session_week_day, 'weekly_schedule': weekly_schedule,
+        'week_boundary_mode': week_boundary_mode, 'week_starts_on': week_starts_on,
+        'weeks_number': authored_week_count, 'sessions_number': stored_sessions_number,
+        'start_date': payload.get('startDate', payload.get('start_date', existing_module_row.get('start_date'))),
+        'end_date': payload.get('endDate', payload.get('end_date', existing_module_row.get('end_date'))),
+        'calendar_policy': merge_policy(payload, existing_module_row)}
+    stored_live_rows = (list(stored_rows.get(AUTHORING_COMPONENTS_TABLE) or []) if light else
+        authoring_fetch_all(AUTHORING_COMPONENTS_TABLE, 'module_catalogue_id = %s', [module_catalogue_id]))
+    weeks = without_new_closed_live(closure_module, weeks, stored_live_rows)
+    checklist, quality_score = module_authoring_quality_check({**payload, 'weekStructure': weeks})
+    declared_total = otjh_hours_from_minutes(sum(component_expected_otjh_minutes(component)
+        for week in weeks for component in week.get('components') or []))
     saved_module_row = None
     with transaction.atomic():
         saved_module_row = authoring_upsert(AUTHORING_MODULES_TABLE, ['module_catalogue_id'], {

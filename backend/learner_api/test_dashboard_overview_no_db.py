@@ -9,8 +9,17 @@ from django.utils import timezone as django_timezone
 from . import dashboard_overview as overview
 
 
-class OverviewAttendanceTests(SimpleTestCase):
+class LiveDeliveryFixture(SimpleTestCase):
     def setUp(self):
+        super().setUp()
+        # These synthetic learners have always used live delivery. The timeline
+        # reader is a database boundary; keep its real projection logic in use.
+        self.enterContext(patch.object(overview, 'delivery_timeline', return_value=('live', [])))
+
+
+class OverviewAttendanceTests(LiveDeliveryFixture):
+    def setUp(self):
+        super().setUp()
         self.now = datetime(2026, 10, 20, 12, tzinfo=timezone.utc)
         self.source = SimpleNamespace(id=265, pk=265, aptem_id=1001,
                                       username='Synthetic learner', email='learner@example.test')
@@ -121,8 +130,9 @@ class OverviewAttendanceTests(SimpleTestCase):
         self.assertNotIn('FOR UPDATE', sql)
 
 
-class OverviewModuleAttendanceTests(SimpleTestCase):
+class OverviewModuleAttendanceTests(LiveDeliveryFixture):
     def setUp(self):
+        super().setUp()
         self.now = datetime(2026, 10, 20, 12, tzinfo=timezone.utc)
         self.source = SimpleNamespace(id=265, pk=265)
         self.profile = SimpleNamespace(pk=17, enrolment_id=265)
@@ -255,7 +265,7 @@ class OverviewModuleAttendanceTests(SimpleTestCase):
                                   'current:M1': {'attended': 1, 'total': 2}})
 
 
-class OverviewProjectionTests(SimpleTestCase):
+class OverviewProjectionTests(LiveDeliveryFixture):
     def test_target_to_date_reuses_verified_owner_without_replacing_canonical_rule(self):
         from . import dashboard_metrics
         source = SimpleNamespace(pk=265)

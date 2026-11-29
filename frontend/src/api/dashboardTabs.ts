@@ -5,8 +5,12 @@ type Count = { completed: number | null; total: number | null; percent: number |
 export type OverviewModule = {
   id: string; title: string; start: string; end: string;
   activities: { completed: number; total: number };
+  /** Opt-in employer summary; counts handed-in assignments independently of marking. */
+  assignments?: { submitted: number; total: number };
   attendance: { attended: number; total: number } | null;
   hours: { actual: number | null; planned: number | null };
+  /** Opt-in employer summary; the same actual and planned hours as My Learning. */
+  hoursProgress?: { actual: number | null; planned: number | null } | null;
   ksb: { completed: number; total: number } | null;
   deliveryEnd?: string;
   duplicates?: Array<{ key: string; completed: boolean; date: string }>;
@@ -15,6 +19,7 @@ export type OverviewModule = {
 export type DashboardOverviewPayload = {
   metrics: { ksb: Count; otjh: { actual: number | null; targetToDate: number | null } };
   attendance: { present: number; sessions: number; attendanceRate?: number } | null;
+  attendanceUnavailable?: 'delivery-history';
   reviews: Count;
   modules: OverviewModule[];
   programme: Array<{ id: string; title: string; percent: number | null }>;
