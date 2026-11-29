@@ -25,6 +25,8 @@ export interface MarkingSection {
 
 /** A monthly report's answers for the two review tabs: steps 2-4 and steps 5-8. */
 export interface MonthlySections {
+  /** The report month (YYYY-MM); scopes step 5's activity table. */
+  month: string;
   assignment: MarkingSection[];
   reflection: MarkingSection[];
 }

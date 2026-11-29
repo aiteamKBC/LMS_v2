@@ -1777,6 +1777,9 @@ function AccessibleReadingMaterial({
     { openLinksInNewTab: true },
   ));
   const readingPages = useMemo(() => paginateReadingHtml(html), [html]);
+  // A new innerHTML prop makes React replace embedded players, even when the
+  // markup is unchanged. Keep each page stable across timer and tool updates.
+  const readingPageMarkup = useMemo(() => readingPages.map(page => ({ __html: page })), [readingPages]);
   const [readingPage, setReadingPage] = useState(0);
   useEffect(() => {
     setReadingPage(current => Math.min(current, Math.max(0, readingPages.length - 1)));
@@ -1951,8 +1954,8 @@ function AccessibleReadingMaterial({
             data-reading-text
             className="curriculum-html relative z-0 max-w-none [&_h1]:font-heading [&_h2]:font-heading [&_h3]:font-heading"
           >
-            {readingPages.map((page, index) => (
-              <div key={`${index}:${page.length}`} data-reading-pagination-page hidden={index !== readingPage} dangerouslySetInnerHTML={{ __html: page }} />
+            {readingPageMarkup.map((page, index) => (
+              <div key={`${index}:${page.__html.length}`} data-reading-pagination-page hidden={index !== readingPage} dangerouslySetInnerHTML={page} />
             ))}
           </div>
         </ReadingSurface>
