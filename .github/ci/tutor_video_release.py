@@ -241,9 +241,18 @@ def start_worker(state):
     source = aws('ecs', 'describe-task-definition', '--task-definition', service['taskDefinition'])['taskDefinition']
     if source['taskRoleArn'] not in (state['original_task_role'], state['dispatcher']):
         raise ReleaseError('The worker role changed after preparation')
+    # This service dispatches media work; encoding retains its separate 2 vCPU /
+    # 4 GiB task. Observed scheduler peak was 317 MiB over a complete 24-hour
+    # window. Keep its CPU and disk capacity; 1 GiB leaves ample memory headroom.
+    if (source.get('cpu') != '512' or source.get('memory') not in ('1024', '2048')
+            or len(source.get('containerDefinitions', [])) != 1):
+        raise ReleaseError('The scheduler sizing changed and needs a fresh resource review')
     definition = {key: copy.deepcopy(source[key]) for key in DEFINITION_FIELDS if key in source}
+    definition['memory'] = '1024'
     definition['taskRoleArn'] = state['dispatcher']
     container = definition['containerDefinitions'][0]
+    if max(container.get('memory') or 0, container.get('memoryReservation') or 0) >= 1024:
+        raise ReleaseError('The scheduler container memory setting needs review before right-sizing')
     env = {item['name']: item['value'] for item in container.get('environment', [])}
     env['TUTOR_VIDEO_DISPATCH_ENABLED'] = 'true'
     container['environment'] = [{'name': key, 'value': value} for key, value in env.items()]

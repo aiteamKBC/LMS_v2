@@ -12,6 +12,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from .models import CurriculumVideoImport
+from .recording_backoff import retry_delay
 
 KINDS = ('coach_recording', 'live_session')
 STATES = ('queued', 'processing', 'uploading', 'failed')
@@ -36,7 +37,7 @@ def due(asset, now=None):
     return not next_at or timezone.is_naive(next_at) or next_at <= (now or clock())
 
 
-def schedule(asset):
+def schedule(asset, *, failure=None):
     """Persist only retry metadata, leaving source, destination and GUID intact."""
     scope = dict(asset.scope)
     previous = scope.get('recording_retry') or {}
@@ -49,7 +50,7 @@ def schedule(asset):
             failures = 0
         if asset.status == 'failed':
             failures += 1
-            delay = min(3600, 60 * 2 ** min(failures - 1, 6))
+            delay = retry_delay(failures, identity=str(asset.pk), failure=failure)
         else:
             # Encoding is polled, not uploaded again. Transient failure backoff
             # remains bounded at one hour, even after many worker restarts.

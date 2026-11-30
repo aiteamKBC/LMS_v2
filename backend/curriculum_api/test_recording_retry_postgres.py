@@ -12,6 +12,65 @@ from django.test import TransactionTestCase
 
 from .models import CurriculumVideoImport
 from . import recording_retry as retry, video_imports
+from . import tutor_video_jobs as tutor_jobs
+
+
+@skipUnless(connection.vendor == 'postgresql', 'Requires a verified disposable PostgreSQL runner.')
+class TutorAdmissionPostgresTests(TransactionTestCase):
+    databases = {'default'}
+
+    def setUp(self):
+        self.config = {'enabled':True,'activated_at':(retry.clock()-timedelta(days=1)).isoformat(),
+            'region':'eu-west-2','cluster':'synthetic-cluster','max_running':1,
+            'task_definition':'arn:aws:ecs:eu-west-2:123456789012:task-definition/synthetic-tutor:1',
+            'network':{'awsvpcConfiguration':{'subnets':['subnet-synthetic'],
+                'securityGroups':['sg-synthetic'],'assignPublicIp':'DISABLED'}}}
+        CurriculumVideoImport.objects.create(pk=tutor_jobs.POLICY_ID,target_kind=tutor_jobs.POLICY_KIND,
+            fingerprint=uuid.uuid4().hex,status=tutor_jobs.JOURNAL_STATUS,scope=self.config)
+
+    def asset(self):
+        return CurriculumVideoImport.objects.create(target_kind='live_session',target_id='synthetic-series',
+            component_id=uuid.uuid4().hex,fingerprint=uuid.uuid4().hex,
+            source_url='https://graph.microsoft.com/synthetic',source_at_start='https://graph.microsoft.com/synthetic')
+
+    def test_concurrent_distinct_recordings_cannot_exceed_the_paid_task_limit(self):
+        assets=[self.asset(),self.asset()]
+        for asset in assets:tutor_jobs._job(asset,self.config)
+        barrier=Barrier(3,timeout=15)
+        def admit(asset):
+            close_old_connections()
+            try:
+                barrier.wait()
+                return tutor_jobs.dispatch(asset,self.config).scope['state']
+            finally:
+                close_old_connections()
+        aws=Mock()
+        aws.run_task.return_value={'tasks':[{'taskArn':'synthetic-task'}]}
+        with patch.object(tutor_jobs,'_ecs',return_value=aws),ThreadPoolExecutor(2) as pool:
+            results=[pool.submit(admit,asset) for asset in assets]
+            barrier.wait()
+            states=[future.result(timeout=20) for future in results]
+        self.assertCountEqual(states,['waiting','launching'])
+        aws.run_task.assert_called_once()
+        self.assertEqual(CurriculumVideoImport.objects.filter(target_kind=tutor_jobs.JOB_KIND,
+            scope__state__in=['launching','running']).count(),1)
+
+    def test_postgres_stop_capture_queries_only_eligible_operational_holds(self):
+        operational=tutor_jobs._job(self.asset(),self.config)
+        operational.scope.update(state='review_required',reason='provider_access_requires_review',task_arn='operational-task')
+        operational.save()
+        privacy=tutor_jobs._job(self.asset(),self.config)
+        privacy.scope.update(state='review_required',reason='face_inside_shared_content',task_arn='privacy-task')
+        privacy.save()
+        aws=Mock()
+        aws.describe_tasks.return_value={'tasks':[{'taskArn':'operational-task','lastStatus':'STOPPED'}]}
+        with patch.object(tutor_jobs,'_ecs',return_value=aws),patch.dict(os.environ,TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertEqual(tutor_jobs.reconcile_jobs(),1)
+        aws.describe_tasks.assert_called_once_with(cluster='synthetic-cluster',tasks=['operational-task'])
+        operational.refresh_from_db();privacy.refresh_from_db()
+        self.assertEqual(operational.scope['stopped_task']['task_arn'],'operational-task')
+        self.assertNotIn('stopped_task',privacy.scope)
+        self.assertEqual(privacy.scope['state'],'review_required')
 
 
 @skipUnless(connection.vendor == 'postgresql', 'Requires a verified disposable PostgreSQL runner.')

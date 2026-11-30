@@ -78,6 +78,16 @@ class TutorRecoveryTests(unittest.TestCase):
         self.assertFalse(cache.restore(self.asset, expired, self.output.with_name('retry.mp4'), Mock()))
         self.aws.get_object.assert_not_called()
 
+    def test_missing_cache_without_listbucket_permission_does_not_strand_the_source(self):
+        from botocore.exceptions import ClientError
+        self.aws.get_object.side_effect=ClientError({'Error':{'Code':'AccessDenied'}},'GetObject')
+        self.assertFalse(cache.restore(self.asset,self.cached,self.output.with_name('retry.mp4'),Mock()))
+
+    def test_optional_cache_network_outage_can_fall_back_to_the_verified_source(self):
+        from botocore.exceptions import EndpointConnectionError
+        self.aws.get_object.side_effect=EndpointConnectionError(endpoint_url='https://s3.example.invalid')
+        self.assertFalse(cache.restore(self.asset,self.cached,self.output.with_name('retry.mp4'),Mock()))
+
     def test_changed_destination_cannot_restore_previous_output(self):
         self.asset.collection_id = 'another-course'
         with self.assertRaises(PrivacyReview):
