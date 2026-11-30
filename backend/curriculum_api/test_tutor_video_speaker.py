@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from . import test_tutor_video_vision as vision_tests
 from .tutor_video_speaker import SpeakerTracker, speaker_geometry, speaker_layout
-from .tutor_video_vision import crop
+from .tutor_video_vision import CameraTracker, crop
 
 
 class TutorVideoSpeakerTests(unittest.TestCase):
@@ -86,3 +86,12 @@ class TutorVideoSpeakerTests(unittest.TestCase):
         self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
         self.assertFalse(np.any(np.all(output == (50, 100, 150), axis=2)))
         self.assertEqual(parent.stats['unshared_frames'], 1)
+
+    def test_approved_odd_size_does_not_overflow_the_camera_name_canvas(self):
+        tracker = self.tracker()
+        tracker.width, tracker.height = 970, 546
+        tracker.layout = speaker_geometry(970, 546)
+        tracker.ocr = Mock(return_value=SimpleNamespace(boxes=None, txts=None))
+        tracker.stats = {'ocr_passes': 0}
+        self.assertEqual(CameraTracker.read_names(tracker, np.zeros((546, 970, 3), np.uint8)), {})
+        self.assertEqual(tracker.stats['ocr_passes'], 1)

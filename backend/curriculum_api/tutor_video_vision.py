@@ -111,11 +111,11 @@ class CameraTracker:
                 'EngineConfig.onnxruntime.intra_op_num_threads': 2,
                 'EngineConfig.onnxruntime.inter_op_num_threads': 1})
         label_count = len(self.layout['labels'])
-        canvas = np.full((label_count * 90, 660), 255, dtype=np.uint8)
+        widths = [round(rect[2] * 1920 / self.width) * 2 for rect in self.layout['labels']]
+        canvas = np.full((label_count * 90, max(660, *widths)), 255, dtype=np.uint8)
         for i, rect in enumerate(self.layout['labels']):
             patch = cv.cvtColor(crop(frame, rect), cv.COLOR_BGR2GRAY)
-            native_width = round(rect[2] * 1920 / self.width)
-            patch = cv.resize(patch, (native_width * 2, 76))
+            patch = cv.resize(patch, (widths[i], 76))
             _, patch = cv.threshold(patch, 160, 255, cv.THRESH_BINARY_INV)
             canvas[i*90:i*90+patch.shape[0], :patch.shape[1]] = patch
         # Each row corresponds to a validated camera-name band, never slide text.
