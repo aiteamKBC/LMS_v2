@@ -29,8 +29,12 @@ mechanism for coach imports. No additional service or schema migration is needed
 Coaching metadata CLI commands drain jobs synchronously. They do not start daemon
 threads which would disappear at command exit while retaining leases. Web workers
 retain their existing request-triggered operation. Checks overdue by an hour are
-admitted oldest first, preventing continual foreground refreshes from starving
-saved failures. Recent work retains its existing priority and concurrency budget.
+given one in five claims, oldest first, so they cannot starve fresh lectures.
+The remaining claims prioritize expired leases, explicit navigation/new jobs and
+recent maintenance; maintenance cycles oldest due rather than refreshing hot rows
+indefinitely. Automatic Bunny discovery stays within its existing cutover window;
+older history is retained and remains available to authorized web/manual requests.
+The tenant-wide concurrency budget and provider backoff remain unchanged.
 
 ## Staff and source failures
 

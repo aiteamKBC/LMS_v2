@@ -225,14 +225,21 @@ def queue_attendance(record):
     return next(iter(ensure_jobs([('attendance', context)]).values()))
 
 
-def claim_job(kinds, *, owner=None):
+def claim_job(kinds, *, owner=None, prefer_overdue=False, not_before=None):
     # Old archive rows are retained for history but can never be claimed again.
     kinds = tuple(kind for kind in kinds if kind in ('calendar', 'evidence', 'attendance'))
     if not kinds:
         return None
     now = timezone.now()
+    scope = Q(owner_email=owner) if owner else Q()
+    if not_before is not None:
+        boundary = _instant(not_before)
+        if boundary is None:
+            raise ValueError('An aware recording discovery boundary is required.')
+        scope &= (Q(kind='calendar', context__end__gt=boundary.isoformat())
+                  | Q(kind__in=('evidence','attendance'), context__start__gte=boundary.isoformat()))
     due = Q(next_run_at__lte=now) & (~Q(state='running') | Q(lease_until__lte=now))
-    if not CoachingRecordingJob.objects.filter(due, kind__in=kinds).exists():
+    if not CoachingRecordingJob.objects.filter(due, scope, kind__in=kinds).exists():
         return None
     database = router.db_for_write(CoachingRecordingJob) or 'default'
     with transaction.atomic(using=database):
@@ -249,16 +256,26 @@ def claim_job(kinds, *, owner=None):
         allowed = [kind for kind in kinds if metadata < 3 and counts.get(kind, 0) < caps[kind]]
         if not allowed:
             return None
-        rows = CoachingRecordingJob.objects.select_for_update(skip_locked=True).filter(due, kind__in=allowed)
-        if owner:
-            rows = rows.filter(owner_email=owner)
+        rows = CoachingRecordingJob.objects.select_for_update(skip_locked=True).filter(due, scope, kind__in=allowed)
         priority = Case(When(kind='calendar', then=Value(0)), When(kind='attendance', then=Value(1)), default=Value(2), output_field=IntegerField())
-        # Foreground requests stay responsive, but cannot indefinitely starve
-        # an older failed check/expired lease behind recently refreshed rows.
-        overdue = Q(next_run_at__lte=now - timedelta(hours=1))
-        age = Case(When(overdue, then=Value(0)), default=Value(1), output_field=IntegerField())
-        oldest_due = Case(When(overdue, then=F('next_run_at')), output_field=DateTimeField())
-        row = rows.order_by(age, oldest_due, priority, '-updated_at', 'next_run_at', 'key').first()
+        # Recover an interrupted lease promptly, then serve explicit navigation
+        # and new occurrences before routine recent/historical refreshes. Within
+        # maintenance, oldest due wins instead of continually refreshing hot rows.
+        interrupted = Q(state='running', lease_until__lte=now)
+        foreground = Q(state='queued') | Q(state='idle', updated_at__gt=F('last_success_at'))
+        recent = Q(context__end__gte=(now-timedelta(days=2)).isoformat())
+        cohort = Case(When(interrupted, then=Value(0)), When(foreground, then=Value(1)),
+                      When(recent, then=Value(2)), default=Value(3), output_field=IntegerField())
+        requested = Case(When(foreground, then=F('updated_at')), output_field=DateTimeField())
+        ordering = [cohort, priority, requested.desc(nulls_last=True), 'next_run_at', 'key']
+        if prefer_overdue:
+            # One in five claims is reserved for aging retries. Giving *every*
+            # old row priority could strand a new lecture behind years of scans.
+            overdue = Q(next_run_at__lte=now-timedelta(hours=1))
+            age = Case(When(overdue, then=Value(0)), default=Value(1), output_field=IntegerField())
+            oldest_due = Case(When(overdue, then=F('next_run_at')), output_field=DateTimeField())
+            ordering = [age, oldest_due, *ordering]
+        row = rows.order_by(*ordering).first()
         if row is None:
             return None
         row.claim = uuid.uuid4()
@@ -381,8 +398,13 @@ def execute_job(row):
     raise ValueError('Unknown recording job kind.')
 
 
-def run_one(kinds=('calendar', 'evidence', 'attendance'), *, owner=None):
-    row = claim_job(kinds, owner=owner)
+def run_one(kinds=('calendar', 'evidence', 'attendance'), *, owner=None, prefer_overdue=False, not_before=None):
+    options = {'owner': owner}
+    if prefer_overdue:
+        options['prefer_overdue'] = True
+    if not_before is not None:
+        options['not_before'] = not_before
+    row = claim_job(kinds, **options)
     if row is None:
         return None
     status = 'complete'
@@ -416,9 +438,12 @@ def run_one(kinds=('calendar', 'evidence', 'attendance'), *, owner=None):
 
 
 def _loop(kinds):
+    processed = 0
     while not _stop.is_set():
         try:
-            worked = run_one(kinds)
+            worked = run_one(kinds, prefer_overdue=True) if processed % 5 == 4 else run_one(kinds)
+            if worked:
+                processed += 1
         except Exception as error:
             log.warning('Coaching recording worker unavailable (%s).', type(error).__name__)
             worked = False
