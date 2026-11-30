@@ -89,7 +89,7 @@ def build_suite(config):
     from django.test import RequestFactory, SimpleTestCase
     from django.core.management.base import CommandError
     from curriculum_api import module_hours as hours
-    from curriculum_api.test_module_hours import ModuleHoursTests
+    from curriculum_api.reporting.tests.test_module_hours import ModuleHoursTests
 
     def query(statement,params=()):
         with connection.cursor() as cursor:

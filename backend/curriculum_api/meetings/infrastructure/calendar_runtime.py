@@ -99,12 +99,12 @@ def teams_schedule_settings(graph_settings, payload=None, series=None):
     )
 
 
-def verify_teams_calendar_with_standalones(request, owner_key, event_id, targets, expected_join_url='', recurring=True, occurrence_details=None, expected_attendees=None):
+def verify_teams_calendar_with_standalones(request, owner_key, event_id, targets, expected_join_url='', recurring=True, occurrence_details=None, expected_attendees=None, *, privacy_headers=None):
     """Compose the existing runtime capabilities for the meeting boundary."""
     from curriculum_api.meetings.application.calendar_publication import verify_teams_calendar_with_standalones as implementation
     return implementation(
         request, owner_key, event_id, targets, expected_join_url, recurring, occurrence_details,
-        expected_attendees, CalendarMismatch=CalendarMismatch, attendee_differences=attendee_differences,
+        expected_attendees, privacy_headers=privacy_headers, CalendarMismatch=CalendarMismatch, attendee_differences=attendee_differences,
         clean_str=clean_str, event_organizer_address=event_organizer_address,
         unconfirmed_attendee_detail=unconfirmed_attendee_detail, verify_calendar=verify_calendar,
     )

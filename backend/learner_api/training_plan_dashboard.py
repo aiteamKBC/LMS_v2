@@ -275,25 +275,8 @@ def _canonical_actual_rows(owner, records=None):
 
 def module_record_index(records, modules):
     """Canonical module attribution, retaining input positions and title ambiguity."""
-    by_id = {str(module['id']): module for module in modules}
-    ids_by_title = defaultdict(list)
-    for module_id, module in by_id.items():
-        title = clean_text(module.get('title')).casefold()
-        if title:
-            ids_by_title[title].append(module_id)
-
-    grouped = defaultdict(list)
-    for position,record in enumerate(records):
-        direct = str(record.get('module_ref') or '').strip()
-        if direct in by_id:
-            module_id = direct
-        else:
-            title = clean_text(record.get('module_title')).casefold()
-            matches = ids_by_title.get(title, [])
-            module_id = matches[0] if len(matches) == 1 else None
-        if module_id is not None:
-            grouped[module_id].append((position,record))
-    return by_id,grouped
+    from .module_hours import module_record_index as index
+    return index(records, modules)
 
 
 def _canonical_module_progress(records, modules, *, record_index=None):

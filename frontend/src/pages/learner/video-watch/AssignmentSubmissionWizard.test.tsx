@@ -15,6 +15,10 @@ vi.mock('@/api/reflectionSubmission', () => ({
   loadLearningReflectionSubmission: vi.fn(), saveLearningReflectionSubmission: vi.fn(),
 }));
 vi.mock('@/components/feature/AssignmentEvidence', () => ({ AssignmentEvidence: ({ onRemoved }: { onRemoved?: (id: string) => void }) => <div>Evidence uploader<button onClick={() => onRemoved?.('new-file')}>Delete mistaken upload</button></div> }));
+vi.mock('./AssignmentAnswerUpload', () => ({ AssignmentAnswerUpload: ({ onSelected, selected }: { onSelected: (file: { id: string; name: string }) => void; selected?: { name: string } }) => <div>
+  <button type="button" onClick={() => onSelected({ id: 'answer-1', name: 'Work.pdf' })}>Upload answer file</button>
+  {selected && <span>Selected answer: {selected.name}</span>}
+</div> }));
 vi.mock('@/api/learnerDetail', () => ({ fetchLearnerDetail: vi.fn().mockResolvedValue({ ksbs: [], activityFeed: [] }) }));
 vi.mock('@/api/learnerCalendar', () => ({ fetchLearnerCalendarEvents: vi.fn().mockResolvedValue({ events: [], bookingCalendar: { coveredYears: [2026], bankHolidays: [] } }), bookLearnerCalendarSession: vi.fn(), fetchLearnerMeetingArtifacts: vi.fn().mockResolvedValue({ artifacts: [] }), learnerMeetingArtifactContentUrl: vi.fn() }));
 vi.mock('@/api/assignmentTopics', () => ({ loadAssignmentTopicStates: vi.fn().mockResolvedValue([]) }));
@@ -80,6 +84,66 @@ it.each(['commercial', 'apprenticeship'] as const)('submits %s assignment hours 
     monthlyAssignment: { timeEntries: [{ topic: 'Research', hours: '8', date: '2026-10-15' }] },
   });
   expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+});
+
+it.each(['commercial', 'apprenticeship'] as const)('fills the %s answer and statements after an answer file upload', async kind => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+    answerText: 'Readable content from the uploaded assignment.',
+    whatYouLearned: 'Draft knowledge', understood: 'Draft understanding', gainedSkills: 'Draft skills',
+  }) }));
+  vi.mocked(checkMonthlyAssignment).mockResolvedValue(['answer', 'learning', 'evidence', 'ksbs', 'planned', 'declarations', 'hours', 'reflection', 'benefit', 'impact', 'action', 'meeting', 'presentation']
+    .map(key => ({ key, label: `Complete ${key}`, passed: key !== 'learning' })));
+  render(<AssignmentSubmissionWizard {...props} kind={kind} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Upload answer file' }));
+  expect(screen.getByText('Selected answer: Work.pdf')).toBeVisible();
+  await waitFor(() => expect(screen.getByRole('textbox', { name: /Your answer/ })).toHaveValue('Readable content from the uploaded assignment.'));
+  expect(screen.getByRole('textbox', { name: /I learned/ })).toHaveValue('Draft knowledge');
+  expect(screen.getByRole('textbox', { name: /I understood/ })).toHaveValue('Draft understanding');
+  expect(screen.getByRole('textbox', { name: /I gained skills/ })).toHaveValue('Draft skills');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  await screen.findByText('Step 2 of 8 — Evidence & cross-referencing');
+  expect(saveLearningReflectionSubmission).toHaveBeenCalledWith(expect.objectContaining({
+    assignmentAnswer: 'Readable content from the uploaded assignment.', monthlyAssignment: expect.objectContaining({ answerFile: { id: 'answer-1', name: 'Work.pdf' } }),
+  }));
+});
+
+it('shows a retry beside the learning boxes after an uploaded answer fails to generate', async () => {
+  const extracted = 'file word '.repeat(60);
+  const fetch = vi.fn()
+    .mockResolvedValueOnce({ ok: false, json: async () => ({ error: 'AI generation is unavailable.', answerText: extracted }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({
+      whatYouLearned: 'Draft knowledge', understood: 'Draft understanding', gainedSkills: 'Draft skills',
+    }) });
+  vi.stubGlobal('fetch', fetch);
+  render(<AssignmentSubmissionWizard {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Upload answer file' }));
+  const section = screen.getByText('Your learning statements').closest('section')!;
+  expect(await within(section).findByRole('alert')).toHaveTextContent('AI generation is unavailable.');
+  fireEvent.click(within(section).getByRole('button', { name: 'Generate learning statements' }));
+  await waitFor(() => expect(screen.getByRole('textbox', { name: /I learned/ })).toHaveValue('Draft knowledge'));
+  expect(screen.getByRole('textbox', { name: /I understood/ })).toHaveValue('Draft understanding');
+  expect(screen.getByRole('textbox', { name: /I gained skills/ })).toHaveValue('Draft skills');
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toMatchObject({ text: extracted });
+});
+
+it('allows the next tab while file text and statements are still being prepared', async () => {
+  let finish!: (value: unknown) => void;
+  const fetch = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+  vi.stubGlobal('fetch', fetch);
+  render(<AssignmentSubmissionWizard {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Upload answer file' }));
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith('/learner_api/reflection/learning-statements/', expect.any(Object)));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  await screen.findByText('Step 2 of 8 — Evidence & cross-referencing');
+  await act(async () => {
+    finish({ ok: true, json: async () => ({ answerText: 'Extracted while on Evidence',
+      whatYouLearned: 'Knowledge from file', understood: 'Understanding from file', gainedSkills: 'Skills from file' }) });
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(screen.getByRole('textbox', { name: /Your answer/ })).toHaveValue('Extracted while on Evidence');
+  expect(screen.getByRole('textbox', { name: /I learned/ })).toHaveValue('Knowledge from file');
 });
 
 it('submits saved manual assignment time without a detailed time table or confirmation', async () => {
@@ -383,6 +447,48 @@ describe('monthly assignment drafts', () => {
     expect(screen.getByText(/Recovered your most recent unsaved changes/)).toBeInTheDocument();
   });
 
+  it('waits for navigation saves before reopening the same assignment', async () => {
+    let finish!: (value: { id: string; status: string }) => void;
+    vi.mocked(saveLearningReflectionSubmission).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const first = render(<AssignmentSubmissionWizard {...props} />);
+    fireEvent.change(await screen.findByLabelText(/Your answer \(/), { target: { value: 'My latest answer before navigation' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(saveLearningReflectionSubmission).toHaveBeenCalledOnce());
+    first.unmount();
+    render(<AssignmentSubmissionWizard {...props} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(loadLearningReflectionSubmission).toHaveBeenCalledOnce();
+    await act(async () => { finish({ id: 'submission-1', status: 'draft' }); });
+    expect(await screen.findByLabelText(/Your answer \(/)).toHaveValue('My latest answer before navigation');
+    expect(loadLearningReflectionSubmission).toHaveBeenLastCalledWith(expect.objectContaining({ activityId: 'COMP-1' }), { revalidate: true });
+  });
+
+  it('keeps the final draft with its original assignment when navigation changes the activity', async () => {
+    const view = render(<AssignmentSubmissionWizard {...props} />);
+    fireEvent.change(await screen.findByLabelText(/Your answer \(/), { target: { value: 'Answer for the first assignment' } });
+    view.rerender(<AssignmentSubmissionWizard {...props} componentId="COMP-2" />);
+    expect(await screen.findByLabelText(/Your answer \(/)).toHaveValue('');
+    await waitFor(() => expect(saveLearningReflectionSubmission).toHaveBeenCalledWith(expect.objectContaining({
+      activityId: 'COMP-1', assignmentAnswer: 'Answer for the first assignment',
+    })));
+    expect(vi.mocked(saveLearningReflectionSubmission).mock.calls.some(([draft]) =>
+      draft.activityId === 'COMP-2' && draft.assignmentAnswer === 'Answer for the first assignment')).toBe(false);
+  });
+
+  it('does not claim newer edits are saved when an older save finishes', async () => {
+    let finish!: (value: { id: string; status: string }) => void;
+    vi.mocked(saveLearningReflectionSubmission).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    render(<AssignmentSubmissionWizard {...props} />);
+    const input = await screen.findByLabelText(/Your answer \(/);
+    fireEvent.change(input, { target: { value: 'First edit' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(saveLearningReflectionSubmission).toHaveBeenCalledOnce());
+    fireEvent.change(input, { target: { value: 'Newer unsaved edit' } });
+    await act(async () => { finish({ id: 'submission-1', status: 'draft' }); });
+    expect(screen.queryByText('Draft saved')).not.toBeInTheDocument();
+    expect(JSON.parse(sessionStorage.getItem('monthly-assignment-draft:commercial:1:COMP-1')!).payload.assignmentAnswer).toBe('Newer unsaved edit');
+  });
+
   it('keeps submit locked until checking, then uses the atomic completion endpoint only', async () => {
     render(<AssignmentSubmissionWizard {...props} />);
     await enterTopicTime();
@@ -601,4 +707,25 @@ it('discards in-flight quality results if submission data changes before the res
   expect(screen.getByText('Quality checks not run yet')).toBeInTheDocument();
   expect(screen.queryByText('Old check 0')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Submit assignment' })).toBeDisabled();
+});
+
+it.each([
+  [false, 'My own typed answer.', 0],
+  [true, 'Readable content from the uploaded assignment.', 1],
+])('asks before an uploaded file replaces a typed answer (confirmed: %s)', async (confirmed, expectedAnswer, requests) => {
+  const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+    answerText: 'Readable content from the uploaded assignment.',
+    whatYouLearned: 'Draft knowledge', understood: 'Draft understanding', gainedSkills: 'Draft skills',
+  }) });
+  vi.stubGlobal('fetch', fetch);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(confirmed);
+  render(<AssignmentSubmissionWizard {...props} />);
+  const answer = await screen.findByRole('textbox', { name: /Your answer/ });
+  fireEvent.change(answer, { target: { value: 'My own typed answer.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Upload answer file' }));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Use this file for your answer?'));
+  expect(screen.getByText('Selected answer: Work.pdf')).toBeVisible();
+  await waitFor(() => expect(answer).toHaveValue(expectedAnswer));
+  expect(fetch.mock.calls.filter(([url]) => String(url).includes('learning-statements'))).toHaveLength(requests);
+  confirm.mockRestore();
 });

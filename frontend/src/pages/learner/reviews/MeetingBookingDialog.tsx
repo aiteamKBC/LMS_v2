@@ -9,13 +9,15 @@ import {
   fetchReviewSlots, rescheduleLearnerCalendarSession, ukOffsetForDate, type BookingCalendarRules, type BookSessionResponse,
   type CalendarBusySlot, type LearnerCalendarEvent, type PersonalCalendarConnection,
 } from '@/api/learnerCalendar';
-import { bookingDateRestrictionMessage, bookingInstant, bookingToday, firstAvailableBookingDate, parseBookingDay } from './bookingDates';
+import { bookingDateRestrictionMessage, bookingInstant, bookingToday, firstAvailableBookingDate, isoDate, parseBookingDay } from './bookingDates';
 import { aptemBookingSnapshot, editableBookingNotes, isAptemReview, occupiesBookingSlot } from './meetingBooking';
+import ProgrammeReviewTimeline, { type TimelineReview } from './ProgrammeReviewTimeline';
 import styles from './meetingBooking.module.css';
 
 /** A list card supplies identity and optional initial values. The dialog
  * resolves the full authorized calendar event before allowing a booking. */
 export type MeetingBookingSession = Pick<LearnerCalendarEvent, 'id' | 'eventKey' | 'source'> & Partial<LearnerCalendarEvent>;
+export type MeetingBookingJourney = { currentId: string; items: TimelineReview[]; sessions: LearnerCalendarEvent[] };
 
 type Props = {
   session: MeetingBookingSession;
@@ -23,6 +25,8 @@ type Props = {
   learner: { kind: LearnerKind; id: string };
   rules: BookingCalendarRules | null;
   attendance?: MeetingAttendance;
+  journey?: MeetingBookingJourney;
+  onSwitchJourneySession?: (id: string) => void;
   onClose: () => void;
   onBooked: (response: BookSessionResponse) => void;
 };
@@ -34,6 +38,24 @@ function bookingBounds(date: string, time: string, durationMinutes: number) {
 
 function overlaps(start: number, end: number, otherStart: number, otherEnd: number) {
   return start < otherEnd && end > otherStart;
+}
+
+function bookingDayLabel(value: string) {
+  const day = parseBookingDay(value);
+  return day ? new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(`${value}T12:00:00Z`)) : value;
+}
+
+function nextBookableDays(value: string, rules: BookingCalendarRules | null, count = 5) {
+  const day = parseBookingDay(value);
+  if (!day) return [];
+  const dates: string[] = [];
+  for (let checked = 0; checked < 21 && dates.length < count; checked++) {
+    day.setDate(day.getDate() + 1);
+    const candidate = isoDate(day);
+    if (!bookingDateRestrictionMessage(candidate, rules)) dates.push(candidate);
+  }
+  return dates;
 }
 
 function hasExistingBooking(session: MeetingBookingSession, attendance?: MeetingAttendance) {
@@ -89,10 +111,13 @@ export default function MeetingBookingDialog(props: Props) {
   return <BookingFormBoundary onClose={props.onClose}><MeetingBookingForm {...props} /></BookingFormBoundary>;
 }
 
-function MeetingBookingForm({ session, title, learner, rules, attendance, onClose, onBooked }: Props) {
+function MeetingBookingForm({ session, title, learner, rules, attendance, journey, onSwitchJourneySession, onClose, onBooked }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
+  const coachAvailabilityMessageId = useId();
+  const dateInput = useRef<HTMLInputElement>(null);
+  const nearbyAbort = useRef<AbortController | null>(null);
   // Background list refreshes must not reset a day/time the learner is editing.
   const [initialBooking] = useState({ session, rules, attendance });
   const [target, setTarget] = useState<LearnerCalendarEvent | null>(null);
@@ -110,10 +135,14 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
   const [availabilityLoading, setAvailabilityLoading] = useState(false);
   const [availabilityError, setAvailabilityError] = useState('');
   const [coachSlots, setCoachSlots] = useState<string[]>([]);
+  const [coachCheckedFor, setCoachCheckedFor] = useState('');
   const [coachAvailabilityLoading, setCoachAvailabilityLoading] = useState(false);
   const [coachAvailabilityError, setCoachAvailabilityError] = useState('');
+  const [nearbyDates, setNearbyDates] = useState<string[]>([]);
+  const [nearbyState, setNearbyState] = useState<'idle' | 'loading' | 'ready' | 'empty' | 'error'>('idle');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [pendingSwitchId, setPendingSwitchId] = useState<string | null>(null);
   const submitting = useRef(false);
   const edited = useRef({ date: false, time: false, duration: false, notes: false });
   const mounted = useRef(false);
@@ -124,6 +153,7 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
   const rescheduling = Boolean(target && hasExistingBooking(target, attendance));
   const isExisting = target ? rescheduling : hasExistingBooking(session, attendance);
   const dateRestriction = (!date && !loading ? 'No permitted date is available in the supported booking calendar. Choose a supported date or contact your programme team.' : '') || bookingDateRestrictionMessage(date, calendarRules);
+  const coachAvailabilityKey = `${target?.eventKey || ''}|${date}|${duration}|${rescheduling}`;
 
   useEffect(() => {
     mounted.current = true;
@@ -137,6 +167,7 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
       element.close();
       document.body.style.overflow = previousOverflow;
       if (previousFocus?.isConnected) previousFocus.focus();
+      nearbyAbort.current?.abort();
     };
   }, []);
 
@@ -214,7 +245,12 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
 
   useEffect(() => {
     let cancelled = false;
+    nearbyAbort.current?.abort();
+    nearbyAbort.current = null;
+    setNearbyDates([]);
+    setNearbyState('idle');
     setCoachSlots([]);
+    setCoachCheckedFor('');
     setCoachAvailabilityError('');
     if (!reviewBooking || !target || !parseBookingDay(date) || dateRestriction) {
       setCoachAvailabilityLoading(false);
@@ -231,6 +267,7 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
     }).then(times => {
       if (!cancelled) {
         setCoachSlots(times);
+        setCoachCheckedFor(coachAvailabilityKey);
         setTime(current => times.includes(current) ? current : '');
       }
     }).catch(reason => {
@@ -240,7 +277,7 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
       if (!cancelled) setCoachAvailabilityLoading(false);
     });
     return () => { cancelled = true; controller.abort(); };
-  }, [reviewBooking, target, date, dateRestriction, duration, rescheduling, session, attendance, monthly, learner.kind, learner.id, revision]);
+  }, [reviewBooking, target, date, dateRestriction, duration, rescheduling, session, attendance, monthly, learner.kind, learner.id, revision, coachAvailabilityKey]);
 
   const requested = bookingBounds(date, time, Number(duration));
   const lmsConflict = requested ? calendarEvents.find(event => {
@@ -273,6 +310,46 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
     });
     return !learnerCalendarConflict && !connectedCalendarConflict;
   });
+  const noReviewTimes = Boolean(reviewBooking && target && date && !dateRestriction && !loading
+    && !coachAvailabilityLoading && !coachAvailabilityError && coachCheckedFor === coachAvailabilityKey
+    && !reviewAvailabilityTimes.length);
+
+  async function findNearbyDates() {
+    if (!noReviewTimes || !target || nearbyState === 'loading') return;
+    const controller = new AbortController();
+    nearbyAbort.current?.abort();
+    nearbyAbort.current = controller;
+    setNearbyDates([]);
+    setNearbyState('loading');
+    const found: string[] = [];
+    const excludeEventKey = rescheduling
+      ? target.calendarEventKey || attendance?.calendarEventKey || target.eventKey : undefined;
+    try {
+      for (const candidate of nextBookableDays(date, calendarRules)) {
+        const times = await fetchReviewSlots(learner.kind, learner.id, candidate, Number(duration), {
+          excludeEventKey, signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        if (times.length) found.push(candidate);
+        if (found.length === 2) break;
+      }
+      if (!controller.signal.aborted) {
+        setNearbyDates(found);
+        setNearbyState(found.length ? 'ready' : 'empty');
+      }
+    } catch {
+      if (!controller.signal.aborted) setNearbyState('error');
+    } finally {
+      if (nearbyAbort.current === controller) nearbyAbort.current = null;
+    }
+  }
+
+  function selectDate(value: string) {
+    edited.current.date = true;
+    setDate(value);
+    setTime('');
+    setError('');
+  }
 
   function close() { if (!submitting.current) onClose(); }
 
@@ -320,32 +397,93 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
   }
 
   const plannedDate = session.targetDate || session.date;
-  const sessionLabel = `${monthly ? 'Monthly Coaching Meeting' : curriculumReview ? (session.reviewTypeName || session.title || 'Review') : 'Progress Review'}${plannedDate ? ` · ${new Date(`${plannedDate}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}`;
+  const journeyCurrentIndex = journey?.items.findIndex(item => item.id === journey.currentId) ?? -1;
+  const journeyTargetIndex = journey?.items.findIndex(item => item.id === session.id) ?? -1;
+  const bookingJourney = monthly && journey && journeyCurrentIndex >= 0 && journeyTargetIndex >= 0 ? journey : null;
+  const currentNumber = bookingJourney?.items[journeyCurrentIndex]?.sequence ?? journeyCurrentIndex + 1;
+  const targetNumber = bookingJourney?.items[journeyTargetIndex]?.sequence ?? journeyTargetIndex + 1;
+  const switchJourneySession = (id: string) => {
+    if (id === session.id) { setPendingSwitchId(null); return; }
+    if (!onSwitchJourneySession || saving) return;
+    if (Object.values(edited.current).some(Boolean)) setPendingSwitchId(id);
+    else onSwitchJourneySession(id);
+  };
+  const sessionLabel = `${monthly ? `Monthly Coaching Meeting${bookingJourney ? ` (MCM ${targetNumber})` : ''}` : curriculumReview ? (session.reviewTypeName || session.title || 'Review') : 'Progress Review'}${plannedDate ? ` · ${new Date(`${plannedDate}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}`;
   const calendarHref = `/learner/calendar?kind=${encodeURIComponent(learner.kind)}&learner=${encodeURIComponent(learner.id)}&connect=calendar`;
   const canSubmit = !loading && !saving && !availabilityLoading && !coachAvailabilityLoading && !loadError
     && (!reviewBooking || (!coachAvailabilityError && reviewAvailabilityTimes.includes(time)
       && !(connections.length > 0 && availabilityError)))
     && !dateRestriction && !bookingConflict && Boolean(target && date && time);
-  return createPortal(<dialog ref={dialog} aria-labelledby={titleId} aria-describedby={descriptionId} className={styles.dialog}
+  return createPortal(<dialog ref={dialog} aria-labelledby={titleId} aria-describedby={descriptionId} className={`${styles.dialog}${bookingJourney ? ` ${styles.dialogWithJourney}` : ''}`}
     onCancel={event => { event.preventDefault(); close(); }} onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <form onSubmit={submit} aria-busy={loading || saving}>
       <header className={styles.header}>
         <div><p className={styles.eyebrow}>{monthly ? 'Monthly coaching booking' : curriculumReview ? 'Curriculum review booking' : 'Progress review booking'}</p>
-          <h2 id={titleId}>{isExisting ? 'Reschedule' : 'Book'} {meetingType}</h2>
-          <p id={descriptionId} className={styles.description}>Choose the day and time for {title}.</p></div>
+          <h2 id={titleId}>{bookingJourney ? `${isExisting ? 'Reschedule' : 'Book'} MCM ${targetNumber}` : `${isExisting ? 'Reschedule' : 'Book'} ${meetingType}`}</h2>
+          <p id={descriptionId} className={styles.description}>{bookingJourney ? 'Choose a date and time for your next coaching meeting.' : `Choose the day and time for ${title}.`}</p></div>
         <button type="button" aria-label="Close booking dialog" className={styles.close} onClick={close} disabled={saving}><AppIcon className="ri-close-line" /></button>
       </header>
-      <label className={styles.session}>Session<select aria-label="Session" value={session.id} onChange={() => undefined} disabled={saving}>
+      <div className={bookingJourney ? styles.bookingLayout : undefined}>
+        {bookingJourney && <aside className={styles.journey} aria-label="Monthly coaching journey">
+          <div className={styles.journeySummary}>
+            <span><small>Current review</small><strong>MCM {currentNumber}</strong></span>
+            <span className={styles.journeyArrow} aria-hidden="true">→</span>
+            <span><small>Selected meeting</small><strong>MCM {targetNumber}</strong></span>
+          </div>
+          {pendingSwitchId && <div className={styles.switchPrompt} role="alert">
+            <p>Changing meetings will clear the date, time, duration and notes entered here.</p>
+            <div><button type="button" onClick={() => setPendingSwitchId(null)}>Keep editing</button>
+              <button type="button" onClick={() => onSwitchJourneySession?.(pendingSwitchId)}>Switch meeting</button></div>
+          </div>}
+          <ProgrammeReviewTimeline label="Monthly coaching" items={bookingJourney.items} activeId={bookingJourney.currentId} targetId={session.id} targetLabel="Selected" onSelect={onSwitchJourneySession ? switchJourneySession : undefined} showStatus scrollToActive compact />
+        </aside>}
+        <div className={bookingJourney ? styles.bookingDetails : undefined}>
+      {bookingJourney ? <div className={styles.sessionSummary} role="group" aria-label="Selected meeting">
+        <span>{isExisting ? 'Meeting to reschedule' : 'Session to book'}</span><strong>Monthly Coaching Meeting · MCM {targetNumber}</strong>
+        {plannedDate && <small>Planned for {new Date(`${plannedDate}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</small>}
+      </div> : <label className={styles.session}>Session<select aria-label="Session" value={session.id} onChange={() => undefined} disabled={saving}>
         <option value={session.id}>{sessionLabel}</option>
-      </select></label>
+      </select></label>}
       {rescheduling && target && <p role="note" className={styles.description}>Current booking: {target.scheduledDate} at {target.scheduledTime} UK time · {target.durationMinutes || 60} minutes. Select an available replacement below.</p>}
       <div className={styles.fields}>
-        <label>Date<input aria-label="Day" type="date" required min={bookingToday()} value={date} disabled={saving || Boolean(loadError)} onChange={event => { edited.current.date = true; setDate(event.target.value); setTime(''); setError(''); }} /></label>
-        {reviewBooking ? <label>Time (UK time · Europe/London)<select aria-label="Time" required value={time} disabled={saving || Boolean(loadError) || coachAvailabilityLoading || Boolean(coachAvailabilityError) || Boolean(connections.length && availabilityError) || !reviewAvailabilityTimes.length} onChange={event => { edited.current.time = true; setTime(event.target.value); setError(''); }}>
-          <option value="">{coachAvailabilityLoading ? 'Checking coach availability…' : 'Select an available time'}</option>
-          {reviewAvailabilityTimes.map(value => <option key={value} value={value}>{value}</option>)}
-        </select></label> : <label>Time<input type="time" required value={time} disabled={saving || Boolean(loadError)} onChange={event => { edited.current.time = true; setTime(event.target.value); setError(''); }} /></label>}
+        <label>Date<input ref={dateInput} aria-label="Day" type="date" required min={bookingToday()} value={date} disabled={saving || Boolean(loadError)} onChange={event => selectDate(event.target.value)} /></label>
+        {reviewBooking ? <label>Time (UK time · Europe/London)
+          <span className={styles.timeControl} data-state={coachAvailabilityLoading ? 'loading' : coachAvailabilityError ? 'error' : noReviewTimes ? 'empty' : undefined}>
+            <select aria-label="Time" aria-describedby={coachAvailabilityLoading || coachAvailabilityError || noReviewTimes ? coachAvailabilityMessageId : undefined} required value={time} disabled={saving || Boolean(loadError) || coachAvailabilityLoading || Boolean(coachAvailabilityError) || Boolean(connections.length && availabilityError) || !reviewAvailabilityTimes.length} onChange={event => { edited.current.time = true; setTime(event.target.value); setError(''); }}>
+              <option value="">{coachAvailabilityLoading ? 'Checking times…' : coachAvailabilityError ? 'Could not load times' : noReviewTimes ? 'No free times' : 'Select an available time'}</option>
+              {reviewAvailabilityTimes.map(value => <option key={value} value={value}>{value}</option>)}
+            </select>
+            {(coachAvailabilityLoading || coachAvailabilityError || noReviewTimes) && <span className={styles.timeIcon} aria-hidden="true">
+              <AppIcon className={coachAvailabilityLoading ? 'ri-loader-4-line' : coachAvailabilityError ? 'ri-error-warning-line' : 'ri-time-line'} />
+            </span>}
+          </span>
+        </label> : <label>Time<input type="time" required value={time} disabled={saving || Boolean(loadError)} onChange={event => { edited.current.time = true; setTime(event.target.value); setError(''); }} /></label>}
       </div>
+      {reviewBooking && coachAvailabilityLoading && <div id={coachAvailabilityMessageId} role="status" className={`${styles.availabilityCard} ${styles.availabilityLoading}`}>
+        <AppIcon className="ri-loader-4-line" /><p>Checking your coach's times for this date…</p>
+      </div>}
+      {reviewBooking && coachAvailabilityError && <div id={coachAvailabilityMessageId} role="alert" className={`${styles.availabilityCard} ${styles.availabilityFailure}`}>
+        <AppIcon className="ri-error-warning-line" />
+        <div><strong>We couldn't check coach availability</strong><p>{coachAvailabilityError}</p>
+          <button type="button" onClick={() => setRevision(value => value + 1)}>Try again</button></div>
+      </div>}
+      {noReviewTimes && <div id={coachAvailabilityMessageId} role="status" className={`${styles.availabilityCard} ${styles.availabilityEmpty}`}>
+        <AppIcon className="ri-time-line" />
+        <div><strong>No bookable times on {bookingDayLabel(date)}</strong>
+          <p>{coachSlots.length ? 'No times fit both your calendar and your coach’s availability.' : 'Your coach has no free times for this date and duration.'} Choose another day to continue.</p>
+          <div className={styles.availabilityActions}>
+            <button type="button" onClick={() => dateInput.current?.focus()}>Change date</button>
+            {nearbyState !== 'loading' && <button type="button" onClick={() => { void findNearbyDates(); }}>Find nearby dates</button>}
+          </div>
+          {nearbyState === 'loading' && <p className={styles.nearbyFeedback}>Checking up to five nearby bookable days…</p>}
+          {nearbyState === 'ready' && <div className={styles.nearbyDates}>
+            <span>Coach times found nearby. Select a day to check your availability:</span>
+            <div>{nearbyDates.map(value => <button key={value} type="button" onClick={() => selectDate(value)}>{bookingDayLabel(value)}</button>)}</div>
+          </div>}
+          {nearbyState === 'empty' && <p className={styles.nearbyFeedback}>No nearby dates are available to suggest. Choose another supported date.</p>}
+          {nearbyState === 'error' && <p className={styles.nearbyFeedback}>Nearby dates couldn't be checked. Choose a date or try the search again.</p>}
+        </div>
+      </div>}
       <p className={styles.description}>All booking times are UK time (Europe/London), including daylight saving time.</p>
       <div className={`${styles.calendarCheck} ${bookingConflict ? styles.calendarConflict : ''}`}>
         <AppIcon className="ri-calendar-line" />
@@ -373,9 +511,6 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
         <small>{notes.length}/500</small>
       </label>
       {loadError && <p role="alert" className={styles.error}>{loadError} <button type="button" onClick={() => setRevision(value => value + 1)}>Try again</button></p>}
-      {coachAvailabilityLoading && <p role="status">Checking coach availability for this date and duration…</p>}
-      {coachAvailabilityError && <p role="alert" className={styles.error}>{coachAvailabilityError} <button type="button" onClick={() => setRevision(value => value + 1)}>Retry availability</button></p>}
-      {!coachAvailabilityLoading && !coachAvailabilityError && reviewBooking && target && date && !dateRestriction && !reviewAvailabilityTimes.length && <p role="status">No available Review times remain on this date. Choose another date.</p>}
       {availabilityError && connections.length > 0 && reviewBooking && <p role="alert" className={styles.error}>{availabilityError} <button type="button" onClick={() => setRevision(value => value + 1)}>Retry calendar check</button></p>}
       {!loading && !loadError && (error || dateRestriction || availabilityError) && <p role="alert" className={styles.error}>{error || dateRestriction || availabilityError}</p>}
       {error.toLowerCase().includes('refresh') && isAptemReview(target || session) && <button type="button" disabled={saving || loading}
@@ -384,6 +519,8 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
         <button type="button" onClick={close} disabled={saving}>Cancel</button>
         <button type="submit" aria-label={saving ? 'Saving' : isExisting ? 'Save new time' : 'Book session'} className={styles.primary} disabled={!canSubmit}>{saving ? 'Saving…' : isExisting ? 'Save new time' : 'Send request'}</button>
       </footer>
+        </div>
+      </div>
     </form>
   </dialog>, document.body);
 }

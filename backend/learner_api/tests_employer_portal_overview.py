@@ -39,7 +39,9 @@ class EmployerPortalOverviewTests(SimpleTestCase):
             mock.patch.object(employer_portal, "_employer_or_404", return_value=(SimpleNamespace(pk=9), None)),
             mock.patch.object(employer_portal, "SOURCE_MODELS", {"commercial": _model(self.learner)}),
             mock.patch("learner_api.employer_learning.canonical_learning.require_profile", return_value={'id': 55, 'enrolment_id': 101}),
-            mock.patch("learner_api.employer_learning.learner_profile_for_source", return_value=SimpleNamespace(pk=55, enrolment_id=101)),
+            mock.patch("learner_api.employer_learning.learner_profile_for_source", return_value=SimpleNamespace(pk=55, enrolment_id=101, cohort_id=None)),
+            mock.patch("learner_api.employer_learning.connections", {"enrolment": SimpleNamespace(cursor=lambda: _Cursor([], []))}),
+            mock.patch("curriculum_api.views.cohort_selected_holidays_by_cohort", return_value={}),
             mock.patch.dict("os.environ", {"LEARNER_API_REQUIRE_AUTH": "1"}),
         ]
         for patch in patches:
@@ -69,6 +71,31 @@ class EmployerPortalOverviewTests(SimpleTestCase):
         self.assertEqual(body["reviews"], [{"eventKey": "e1", "meetingLink": None, "status": "scheduled"}])
         self.assertEqual(body["coach"], {"name": "Coach", "bookingUrl": None})
         self.assertEqual(response["Cache-Control"], "private, no-store")
+
+    def test_unverified_attendance_is_explicit_and_keeps_employer_ownership(self):
+        from learner_api.live_attendance_reporting import AttendanceHistoryUnavailable
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind), mock.patch.object(employer_portal, 'SOURCE_MODELS', {kind: _model(self.learner)}), \
+                    mock.patch('learner_api.employer_attendance.read_attendance',
+                               side_effect=AttendanceHistoryUnavailable('History requires review')) as read:
+                response = employer_portal.employer_portal_learner_overview(
+                    self.factory.get('/overview/attendance/'), employer_id=9,
+                    kind=kind, learner_id=101, part='attendance')
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(json.loads(response.content), {
+                    'attendance': None, 'attendanceUnavailable': 'delivery-history'})
+                self.assertEqual(response['Cache-Control'], 'private, no-store')
+                read.assert_called_once_with(self.learner, kind)
+                read.reset_mock()
+                self.learner.employer_id = 10
+                try:
+                    denied = employer_portal.employer_portal_learner_overview(
+                        self.factory.get('/overview/attendance/'), employer_id=9,
+                        kind=kind, learner_id=101, part='attendance')
+                    self.assertEqual(denied.status_code, 403)
+                    read.assert_not_called()
+                finally:
+                    self.learner.employer_id = 9
 
     def test_week_and_contract_use_the_learner_readers(self):
         with mock.patch("learner_api.overview_week.read_week", return_value={"weekStart": "2026-09-21"}) as week:
@@ -612,6 +639,7 @@ class _Cursor:
 
     def __init__(self, results, calls):
         self.results, self.calls = list(results), calls
+        self.db = SimpleNamespace(vendor='sqlite')
 
     def __enter__(self):
         return self

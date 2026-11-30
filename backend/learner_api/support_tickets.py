@@ -103,7 +103,8 @@ def unpack(row):
 
 
 def public_ticket(ticket):
-    return {**ticket, 'attachments': files.public(ticket.get('attachments', [])),
+    return {**{key: value for key, value in ticket.items() if key != '_qualityManagement'},
+            'attachments': files.public(ticket.get('attachments', [])),
             'replies': [{**{key: value for key, value in reply.items() if key not in {'accountId', 'attachments'}},
                          'attachments': files.public(reply.get('attachments', []))}
                         for reply in ticket.get('replies', [])]}

@@ -1,13 +1,25 @@
 import type { LearnerCalendarEvent } from '@/api/learnerCalendar';
 import type { MeetingAttendance } from '@/api/meetingAttendance';
-import { reviewAttendanceResult } from '@/lib/reviewAttendance';
+import { reviewAttendanceResult, type ReviewAttendance } from '@/lib/reviewAttendance';
 
 export type TimelineStatus = 'planned' | 'scheduled' | 'in-progress' | 'awaiting-attendance' | 'awaiting-signature' | 'attended' | 'missed';
+
+/** Calendar fields shared by the learner and coach timeline readers. */
+type TimelineEvent = {
+  status: string;
+  bookingStatus?: string | null;
+  scheduledDate?: string | null;
+  scheduledTime?: string | null;
+  reviewAttendance?: ReviewAttendance;
+  meetingOutcome?: string | null;
+};
 
 const normalise = (value?: string | null) => (value || '').trim().toLowerCase().replace(/[ _]+/g, '-');
 
 /** Only the attendance sources can turn a booked meeting green or red. */
-export function reviewTimelineStatus(event: LearnerCalendarEvent, attendance?: MeetingAttendance, reviewStatus?: string | null): TimelineStatus {
+export function reviewTimelineStatus(event: TimelineEvent, attendance?: MeetingAttendance, reviewStatus?: string | null): TimelineStatus;
+export function reviewTimelineStatus(event: LearnerCalendarEvent, attendance?: MeetingAttendance, reviewStatus?: string | null): TimelineStatus;
+export function reviewTimelineStatus(event: TimelineEvent, attendance?: MeetingAttendance, reviewStatus?: string | null): TimelineStatus {
   const outcome = reviewAttendanceResult(event, attendance);
   if (outcome === 'attended' || outcome === 'missed') return outcome;
   if (outcome === 'pending') return 'awaiting-attendance';
@@ -28,8 +40,10 @@ export function reviewTimelineStatus(event: LearnerCalendarEvent, attendance?: M
 }
 
 /** Show a completed review in green even while calendar or attendance copies are stale. */
+export function completedReviewTimelineStatus(event: TimelineEvent, attendance?: MeetingAttendance, reviewStatus?: string | null): TimelineStatus;
+export function completedReviewTimelineStatus(event: LearnerCalendarEvent, attendance?: MeetingAttendance, reviewStatus?: string | null): TimelineStatus;
 export function completedReviewTimelineStatus(
-  event: LearnerCalendarEvent,
+  event: TimelineEvent,
   attendance?: MeetingAttendance,
   reviewStatus?: string | null,
 ): TimelineStatus {

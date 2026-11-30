@@ -42,6 +42,12 @@ class RecordingIdentityTests(SimpleTestCase):
             video(OTHER, identity='another-part'), video()], self.scope)['guid'], VIDEO)
         self.assertIsNone(routing.select_existing_recording([video(OTHER, identity='another-part')], self.scope))
 
+    def test_a_prepared_tutor_copy_is_never_adopted_as_the_original_source(self):
+        prepared = video(extra={'lms.tutor_video_version': 'tutor-video-v1'})
+        self.assertFalse(routing.matches_source(prepared, self.scope))
+        self.assertIsNone(routing.select_existing_recording([prepared], self.scope))
+        self.assertEqual(routing.select_existing_recording([prepared, video(OTHER)], self.scope)['guid'], OTHER)
+
     def test_live_cutover_cannot_select_the_materials_library(self):
         with patch.dict(os.environ, {**ENV, 'BUNNY_LIVE_STREAM_LIBRARY_ID': '798153', routing.UPLOAD_FLAG: 'true'}):
             with self.assertRaisesRegex(VideoImportError, 'separate library'):

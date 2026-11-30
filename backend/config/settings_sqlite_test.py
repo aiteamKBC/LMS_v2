@@ -28,6 +28,10 @@ if any(config.get('ENGINE') != 'django.db.backends.sqlite3' for config in DATABA
 MIGRATION_MODULES = {**MIGRATION_MODULES, 'curriculum_api': None, 'learner_api': None,
                      'quiz_api': None}
 
+# Recording identity configuration is an injected dependency in isolated
+# suites. Tests of its durable loader supply their own explicit database double.
+RECORDING_IDENTITY_POLICY = {}
+
 # ``learner_api``/``login`` (and anything else routed by
 # learner_api.routers.EnrolmentRouter) reads and writes via the 'enrolment'
 # connection alias. Under DJANGO_USE_SQLITE there is no 'enrolment' entry in

@@ -11,7 +11,7 @@ from django.core import signing
 from django.test import RequestFactory, SimpleTestCase, override_settings
 from pptx import Presentation
 
-from .monthly_assignment import assignment_checks, coaching_booking_bounds, booked_coaching, export_presentation, month_bounds, presentation_fingerprint, valid_presentation
+from .monthly_assignment import assignment_checks, coaching_booking_bounds, booked_coaching, export_presentation, month_bounds, presentation_fingerprint, valid_answer_file, valid_presentation
 
 
 @override_settings(SECRET_KEY="monthly-assignment-test-key")
@@ -35,7 +35,7 @@ class MonthlyAssignmentTests(SimpleTestCase):
         return payload
 
     def checks(self, payload, **kwargs):
-        return {c["key"]: c["passed"] for c in assignment_checks(payload, evidence_ids=kwargs.get("evidence_ids", {"file-1"}), meeting_booked=kwargs.get("meeting_booked", True), allowed_ksbs={"K1"}, claimed_hours=kwargs.get("claimed_hours", {}), today=kwargs.get("today"))}
+        return {c["key"]: c["passed"] for c in assignment_checks(payload, evidence_ids=kwargs.get("evidence_ids", {"file-1"}), meeting_booked=kwargs.get("meeting_booked", True), allowed_ksbs={"K1"}, claimed_hours=kwargs.get("claimed_hours", {}), today=kwargs.get("today"), answer_file_valid=kwargs.get("answer_file_valid"))}
 
     def test_complete_submission_has_thirteen_passing_checks_and_no_six_hour_cap(self):
         checks = self.checks(self.payload())
@@ -46,6 +46,38 @@ class MonthlyAssignmentTests(SimpleTestCase):
         checks = self.checks({}, meeting_booked=False)
         self.assertTrue(checks.pop("evidence"))
         self.assertFalse(any(checks.values()))
+
+    def test_scanned_answer_file_replaces_text_but_not_learning_statements(self):
+        payload = self.payload()
+        payload['assignmentAnswer'] = ''
+        payload['monthlyAssignment']['answerFile'] = {'id': 'answer-1', 'name': 'Work.docx'}
+        self.assertTrue(self.checks(payload, answer_file_valid=True)['answer'])
+        payload['whatYouLearned'] = ''
+        checks = self.checks(payload, answer_file_valid=True)
+        self.assertTrue(checks['answer'])
+        self.assertFalse(checks['learning'])
+        self.assertFalse(self.checks(payload, answer_file_valid=False)['answer'])
+
+    def test_selected_answer_file_must_belong_to_this_assignment_and_be_a_document(self):
+        from unittest.mock import MagicMock, patch
+        payload = self.payload()
+        payload['monthlyAssignment']['answerFile'] = {'id': 'answer-1', 'name': 'actual.docx'}
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = ('actual.docx',)
+        with patch('learner_api.monthly_assignment.connections', {'enrolment': connection}):
+            self.assertTrue(valid_answer_file(payload))
+            sql, params = cursor.execute.call_args.args
+            self.assertIn("status = 'approved'", sql)
+            self.assertIn('section_ref = %s', sql)
+            self.assertEqual(params[:4], ['answer-1', 'commercial', '1', 'COMP-1'])
+            payload['monthlyAssignment']['answerFile']['name'] = 'Forged.pdf'
+            self.assertFalse(valid_answer_file(payload))
+            payload['monthlyAssignment']['answerFile']['name'] = 'actual.docx'
+            cursor.fetchone.return_value = ('video.mp4',)
+            self.assertFalse(valid_answer_file(payload))
+            cursor.fetchone.return_value = None
+            self.assertFalse(valid_answer_file(payload))
 
     def test_topic_time_must_match_total_and_stay_on_or_before_today(self):
         payload = self.payload()
