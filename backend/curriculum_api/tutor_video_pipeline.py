@@ -214,7 +214,7 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
                 if abs(timestamp - second) > 0.25:
                     raise PrivacyReview('variable_frame_timing_needs_review')
                 heartbeat()
-                if second >= next_face_check and shared_layout(frame, tracker.layout):
+                if not allow_content_faces and second >= next_face_check and shared_layout(frame, tracker.layout):
                     if tracker.review_shared_content(frame, allow_faces=allow_content_faces):
                         shared_face_samples += 1
                     next_face_check = second + 1
@@ -276,7 +276,8 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
             'unshared_seconds': tracker.stats['unshared_frames']/fps,
             'ocr_passes': tracker.stats['ocr_passes'],
             'shared_content_face_policy': 'allow' if allow_content_faces else 'review',
-            'shared_content_face_samples': shared_face_samples,
+            'shared_content_face_scan': 'skipped_by_policy' if allow_content_faces else 'sampled',
+            'shared_content_face_samples': None if allow_content_faces else shared_face_samples,
             'election_revision': ELECTION_REVISION,
             'trusted_staff_count': sum(person.get('trusted_staff') is True for person in people),
             'lecturer_changes': max(0, len(plan['segments']) - 1),
