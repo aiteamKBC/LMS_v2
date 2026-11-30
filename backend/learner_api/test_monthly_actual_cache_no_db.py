@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 from django.test import SimpleTestCase
 
 from . import monthly_actual_cache as cache
+from .monthly_actual_policy import eligible
 
 
 def summary(october, november):
@@ -40,6 +41,20 @@ class MonthlyActualPayloadTests(SimpleTestCase):
         with self.assertRaisesRegex(ValueError, 'disagree'):
             cache.build_payloads(summary(8, 5), summary(8, 7.5),
                                  computed_at=datetime.now(timezone.utc))
+
+
+class MonthlyActualEligibilityTests(SimpleTestCase):
+    def test_protects_every_signature_and_both_audit_signoff_stores(self):
+        policy = eligible()
+        self.assertIn('"Learner".learner_monthly_signatures', policy)
+        self.assertIn('"Learner".monthly_audit_signoffs', policy)
+        self.assertIn('"Audit".monthly_audit_signoffs', policy)
+        self.assertNotIn('review_confirmed', policy)
+        self.assertNotIn("source_ref LIKE", policy)
+
+    def test_rejects_untrusted_sql_aliases(self):
+        with self.assertRaisesRegex(ValueError, 'Unknown target alias'):
+            eligible('target; DELETE')
 
 
 class MonthlyActualWriterTests(SimpleTestCase):
