@@ -6,6 +6,7 @@ import type { EmployerLearnerCard } from '@/api/employerPortal';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { formatReviewDate, learnerHref, learnerKey } from './employerDashboardData';
 import { buildJourneyTimeline, type JourneyPin } from './employerJourneyTimelineData';
+import { employerModuleSelection } from './employerModuleGroups';
 import type { EmployerLearningRecords } from './useEmployerLearningSummary';
 import { useEmployerJourneyHolidays } from './useEmployerJourneyHolidays';
 import { annualJourneyHolidays, journeyHolidayMarks, type JourneyHoliday } from './employerJourneyHolidays';
@@ -110,7 +111,7 @@ function LearnerPin({ pin, learner, left, top, fieldWidth }: {
   return <>
     <button ref={trigger} type="button" className={styles.pin} data-state={pin.state}
       style={{ left, top, '--pin-anchor': `${left}px`, '--pin-field-width': `${fieldWidth}px` } as CSSProperties}
-      aria-label={`${learner.name}, ${pin.title}, Hours progress ${percent(pin.percent)}, ${pin.label}`}
+      aria-label={`${learner.name}, ${pin.title}, Activity progress ${percent(pin.percent)}, ${pin.label}`}
       aria-describedby={position ? id : undefined} onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide} onClick={show}>
       <span className={styles.pinName}><span>{learner.name}</span></span>
       <span className={styles.pinHead}><span>{initials(learner.name) || '?'}</span></span>
@@ -119,12 +120,13 @@ function LearnerPin({ pin, learner, left, top, fieldWidth }: {
       style={{ left: position.left, top: position.top, maxHeight: position.maxHeight, transform: position.above ? 'translateY(-100%)' : undefined }}
       onMouseEnter={clearHide} onMouseLeave={hide}>
       <div className={styles.tooltipPerson}><span>{initials(learner.name)}</span><div><strong>{learner.name}</strong><small>{learner.programme || 'Programme not assigned'}{learner.cohort && ` · ${learner.cohort}`}</small></div></div>
-      <h3>{pin.title}</h3><div className={styles.tooltipProgress}><span>Hours progress · {pin.label}</span><strong>{percent(pin.percent)}</strong></div>
+      <h3>{pin.title}</h3><div className={styles.tooltipProgress}><span>Activity progress · {pin.label}</span><strong>{percent(pin.percent)}</strong></div>
       {pin.percent != null && <div className={styles.tooltipBar}><span style={{ width: `${pin.percent}%` }} /></div>}
       <p>{dateRange(pin.start, pin.end)}</p>
       <dl>
         <div><dt>Activities</dt><dd>{facts ? `${facts.activities.completed} / ${facts.activities.total}` : 'Unavailable'}</dd></div>
         <div><dt>OTJ hours</dt><dd>{hours?.actual != null ? `${number(hours.actual)} / ${hours.planned == null ? '—' : number(hours.planned)}` : 'Unavailable'}</dd></div>
+        <div><dt>Hours progress</dt><dd>{percent(pin.hoursPercent ?? null)}</dd></div>
         <div><dt>Attendance</dt><dd>{facts?.attendance ? `${facts.attendance.attended} / ${facts.attendance.total}` : 'Unavailable'}</dd></div>
         <div><dt>KSBs</dt><dd>{facts?.ksb ? `${facts.ksb.completed} / ${facts.ksb.total}` : 'Unavailable'}</dd></div>
       </dl>
@@ -138,7 +140,7 @@ function LearnerPin({ pin, learner, left, top, fieldWidth }: {
   </>;
 }
 
-function HolidayMarker({ holidays, year, left, top }: { holidays: JourneyHoliday[]; year: number; left: number; top: number }) {
+function HolidayMarker({ holidays, left, top }: { holidays: JourneyHoliday[]; left: number; top: number }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const tooltip = useRef<HTMLDivElement>(null);
@@ -188,18 +190,17 @@ function HolidayMarker({ holidays, year, left, top }: { holidays: JourneyHoliday
     {position && createPortal(<div ref={tooltip} id={id} role="tooltip" className={`${styles.tooltip} ${styles.holidayTooltip}`}
       style={{ left: position.left, top: position.top, maxHeight: position.maxHeight, transform: position.above ? 'translateY(-100%)' : undefined }}
       onPointerEnter={event => { if (event.pointerType !== 'touch') clearHide(); }} onPointerLeave={event => { if (event.pointerType !== 'touch') hide(); }}>
-      <strong className={styles.holidayTooltipTitle}><CalendarDays size={16} aria-hidden="true" />{holidays.length === 1 ? holidays[0].label : `${holidays.length} holidays`}</strong>
-      <p>Jan–Dec {year} holiday calendar</p>
       {holidays.map(holiday => <div key={holiday.key} className={styles.holidayDetails}>
-        {holidays.length > 1 && <strong>{holiday.label}</strong>}<p>{dateRange(holiday.start, holiday.end)}</p><p>{holiday.learners.join(' · ')}</p>
+        <strong className={styles.holidayTooltipTitle}><CalendarDays size={16} aria-hidden="true" />{holiday.label}</strong>
+        <p>{dateRange(holiday.start, holiday.end)}</p><p>{holiday.learners.join(' · ')}</p>
       </div>)}
     </div>, document.body)}
   </>;
 }
 
-function JourneyPinField({ title, pins, width, heights, laneOffset, layoutKey, parallel = false, curved = false, holidays = [], year }: {
+function JourneyPinField({ title, pins, width, heights, laneOffset, layoutKey, parallel = false, curved = false, holidays = [] }: {
   title: string; pins: LearnerPosition[]; width: number; heights: number[]; laneOffset: number; layoutKey: string; parallel?: boolean; curved?: boolean;
-  holidays?: JourneyHoliday[]; year: number;
+  holidays?: JourneyHoliday[];
 }) {
   const field = useRef<HTMLDivElement>(null);
   const [geometry, setGeometry] = useState({ width, offset: 0, canvasWidth: width, canvasInset: 0 });
@@ -248,7 +249,7 @@ function JourneyPinField({ title, pins, width, heights, laneOffset, layoutKey, p
       </Fragment>;
     })}
     {journeyHolidayMarks(holidays, geometry).map(mark => <HolidayMarker key={JSON.stringify(mark.holidays.map(holiday => holiday.key))}
-      holidays={mark.holidays} year={year} left={mark.left}
+      holidays={mark.holidays} left={mark.left}
       top={(curved ? curveY(geometry.offset + mark.left) + laneOffset : 75 + laneOffset) - 18} />)}
     {parallel && !pins.length && <p className={styles.noPins}>No parallel learners here</p>}
   </div>;
@@ -266,7 +267,8 @@ export function EmployerJourneyTimeline({ employerId, learners, filtered, record
   const location = useLocation();
   const schedules = useEmployerJourneyHolidays(employerId, learners);
   const model = buildJourneyTimeline(learners, filtered, records);
-  const modules = model.modules.filter(module => !moduleId || module.id === moduleId);
+  const selected = employerModuleSelection(records, moduleId);
+  const modules = model.modules.filter(module => !selected || module.id === selected);
   const loading = model.rows.some(row => row.status === 'loading');
   const failed = model.rows.filter(row => row.status === 'error').length;
   const holidaysFailed = filtered.filter(learner => {
@@ -340,13 +342,15 @@ export function EmployerJourneyTimeline({ employerId, learners, filtered, record
     {failed > 0 && <div className={styles.notice} role="alert"><CircleAlert size={17} /><p>{failed} learner record{failed === 1 ? '' : 's'} unavailable. Available progress is shown.</p><button type="button" onClick={onRetry}>Retry</button></div>}
     {holidaysFailed > 0 && <div className={styles.notice} role="alert"><CalendarDays size={17} /><p>Complete holiday calendars unavailable for {holidaysFailed} learner{holidaysFailed === 1 ? '' : 's'}. Available holidays are shown.</p><button type="button" onClick={schedules.retry}>Retry holidays</button></div>}
     <p className={styles.legend}><span className={styles.holidayKey} aria-hidden="true" />{holidaysLoading ? 'Loading holiday schedules…'
-      : `${holidays.length} recorded holidays · Gold marks run from Jan to Dec ${year} across the road. Hover, focus or tap for details. Learner pins show hours progress, matching My Learning.`}</p>
+      : `${holidays.length} recorded holidays · Gold marks run from Jan to Dec ${year} across the road. Hover, focus or tap for details. Learner pins show activity progress, matching My Learning. Hours progress is shown separately.`}</p>
     {loading && <LoadingSkeleton label="Loading learner journey timeline" />}
     {modules.length > 0 ? <div ref={viewport} id={scrollId} className={styles.viewport} onScroll={measure} role="region" aria-label={curved ? 'Curved modules learner journey' : 'All modules learner journey'} tabIndex={0}>
       <div className={styles.canvas} style={{ gridTemplateColumns: segments.map(segment => `minmax(${segment.width}px, 1fr)`).join(' '), minWidth: `${segments.reduce((sum, segment) => sum + segment.width, 0) + Math.max(0, segments.length - 1) * 4 + 40}px` }}>
           {segments.map(({ module, pins, width, heights }, index) => {
             const known = module.entries.filter(entry => entry.percent != null);
             const average = known.length ? known.reduce((sum, entry) => sum + entry.percent!, 0) / known.length : null;
+            const knownHours = module.entries.filter(entry => entry.hoursPercent != null);
+            const hoursAverage = knownHours.length ? knownHours.reduce((sum, entry) => sum + entry.hoursPercent!, 0) / knownHours.length : null;
             const complete = known.length === module.entries.length && known.every(entry => entry.percent === 100);
             const started = known.some(entry => (entry.percent ?? 0) > 0);
             return <article key={module.id} className={styles.moduleSegment} style={{ '--module-hue': module.hue } as CSSProperties} aria-label={`${module.title} journey segment`}>
@@ -354,9 +358,10 @@ export function EmployerJourneyTimeline({ employerId, learners, filtered, record
               <div className={styles.moduleMeta}><span>MODULE {String(index + 1).padStart(2, '0')}</span><span><Users size={12} />{module.entries.length}</span></div>
               <h3 title={module.title}>{module.title}</h3><p className={styles.programmes} title={[...module.programmes].join(' · ')}>{[...module.programmes].join(' · ') || 'Programme not assigned'}</p>
               <p className={styles.dates}>{dateRange(module.start, module.end)}</p>
-              <div className={styles.moduleStats}><span><strong>{percent(average)}</strong> Hours average{known.length !== module.entries.length && ` (${known.length}/${module.entries.length})`}</span><span>{complete || started ? <Check size={14} /> : <Circle size={13} />}{complete ? 'Complete' : started ? 'In progress' : known.length !== module.entries.length ? 'Progress unavailable' : 'Not started'}</span></div>
+              <div className={styles.moduleStats}><span><strong>{percent(average)}</strong> Activity average{known.length !== module.entries.length && ` (${known.length}/${module.entries.length})`}</span><span>{complete || started ? <Check size={14} /> : <Circle size={13} />}{complete ? 'Complete' : started ? 'In progress' : known.length !== module.entries.length ? 'Progress unavailable' : 'Not started'}</span></div>
+              <div className={styles.moduleStats}><span><strong>{percent(hoursAverage)}</strong> Hours average{knownHours.length !== module.entries.length && ` (${knownHours.length}/${module.entries.length})`}</span></div>
               </div>
-              <JourneyPinField title={module.title} pins={pins} width={width} heights={heights} laneOffset={laneOffset} layoutKey={moduleIds} curved={curved} holidays={holidays} year={year} />
+              <JourneyPinField title={module.title} pins={pins} width={width} heights={heights} laneOffset={laneOffset} layoutKey={moduleIds} curved={curved} holidays={holidays} />
             </article>;
           })}
           {hasParallel && <>
@@ -364,7 +369,7 @@ export function EmployerJourneyTimeline({ employerId, learners, filtered, record
             {segments.map(({ module, parallelPins, width, parallelHeights }) => <article key={`parallel:${module.id}`} className={styles.moduleSegment}
               style={{ '--module-hue': module.hue } as CSSProperties} aria-label={`${module.title} parallel journey segment`}>
               <div className={styles.parallelModuleHeader}><h4 title={module.title}>{module.title}</h4><span>{parallelPins.length} learner{parallelPins.length === 1 ? '' : 's'}</span></div>
-              <JourneyPinField title={module.title} pins={parallelPins} width={width} heights={parallelHeights} laneOffset={laneOffset} layoutKey={moduleIds} parallel curved={curved} year={year} />
+              <JourneyPinField title={module.title} pins={parallelPins} width={width} heights={parallelHeights} laneOffset={laneOffset} layoutKey={moduleIds} parallel curved={curved} />
             </article>)}
           </>}
       </div>

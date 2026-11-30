@@ -132,6 +132,25 @@ class EmployerLearningParityTests(SimpleTestCase):
             with self.assertRaises(DatabaseError):
                 employer_learning.read_dashboard(source, 'commercial', 'overview', RequestFactory().get('/'))
 
+    def test_employer_performance_includes_learner_wide_legacy_submissions_only_when_requested(self):
+        from . import employer_performance
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind), self.fixture() as (source, *_):
+                with patch.object(employer_performance, 'legacy_assignment_count', return_value=12) as legacy, \
+                     patch.object(employer_performance, 'module_learning_metrics',
+                                  return_value={'current:M1': {}, 'current:M2': {}}):
+                    baseline = employer_learning.read_dashboard(source, kind, 'overview', RequestFactory().get('/'))
+                    legacy.assert_not_called()
+                    self.assertNotIn('legacyAssignments', baseline)
+                    actual = employer_learning.read_dashboard(source, kind, 'overview',
+                                                              RequestFactory().get('/?performance=1'))
+                legacy.assert_called_once_with(kind, source.pk)
+                self.assertEqual(actual['legacyAssignments'], {'submitted': 12})
+                self.assertTrue(all(row['assignments'] == {'submitted': 0, 'total': 0}
+                                    for row in actual['modules']))
+                for field in ('metrics', 'hours', 'programme', 'reviews', 'attendance'):
+                    self.assertEqual(actual[field], baseline[field])
+
     def test_null_explicit_additive_and_explicitly_empty_assignments_match_both_learner_tabs(self):
         for plan, ids in ((None, ['M1', 'M2']), ([], []),
                           ([{'moduleId': 'M1', 'assignmentMode': 'explicit'}], ['M1']),

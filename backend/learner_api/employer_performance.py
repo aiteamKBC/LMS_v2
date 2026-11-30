@@ -4,6 +4,25 @@ from copy import copy
 from django.db import connections
 
 
+def legacy_assignment_count(kind, learner_id):
+    """Count the Assignments tab's historical evidence without transferring files.
+
+    Aptem component identities do not identify current curriculum modules, so
+    retain this learner-wide count separately from module submission ratios.
+    """
+    from .legacy_assignments import CLASSIFIED_SQL, RESTORED_SQL
+
+    params = [kind, str(learner_id), '', '']
+    sql = f'SELECT evidence_id FROM ({CLASSIFIED_SQL}) classified'
+    with connections['enrolment'].cursor() as cur:
+        cur.execute('SELECT to_regclass(\'"Learner".legacy_assignment_visibility\')')
+        if cur.fetchone()[0]:
+            sql += f' UNION SELECT evidence_id FROM ({RESTORED_SQL}) restored'
+            params *= 2
+        cur.execute(f'SELECT count(*) FROM ({sql}) assignments', params)
+        return cur.fetchone()[0]
+
+
 def module_learning_metrics(source, kind, owner, modules):
     """Reuse My Learning's points, recorded hours and planned hour targets."""
     from .my_learning import read_catalogue

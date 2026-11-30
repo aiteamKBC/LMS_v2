@@ -38,10 +38,10 @@
 .openButton:active { background: var(--employer-soft); border-color: var(--employer-line); box-shadow: none; }
 .timelineHeader { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; padding: 16px 18px 4px; }
 .timelineHeader > div:first-child { min-width: 0; flex: 1 1 300px; }
-.timelineMeta { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.timelineMeta { display: flex; align-items: stretch; justify-content: flex-end; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .eyebrow { color: var(--employer-primary); font-size: 9px; font-weight: 750; letter-spacing: .12em; }
 .timelineHeader h4 { margin-top: 2px; color: var(--employer-ink); font-size: 15px; font-weight: 700; line-height: 1.25; }
-.count { flex-shrink: 0; border-radius: 999px; padding: 4px 8px; background: var(--employer-soft); color: var(--employer-primary); font-size: 10px; font-weight: 700; }
+.count { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; border: 1px solid var(--employer-line); border-radius: 10px; padding: 7px 10px; background: var(--employer-soft); color: var(--employer-primary); font-size: 12px; font-weight: 700; line-height: 1.5; white-space: nowrap; }
 .timelineScroll { min-width: 0; margin: 4px 16px 10px; overflow-x: auto; padding: 8px 8px 10px; scrollbar-color: var(--employer-line) var(--employer-background); scrollbar-width: auto; }
 .timelineScroll::-webkit-scrollbar { height: 7px; }
 .timelineScroll::-webkit-scrollbar-track { border-radius: 999px; background: var(--employer-background); }
@@ -88,6 +88,7 @@ a.review:hover .marker { transform: translateY(-3px); box-shadow: 0 0 0 2px var(
   .actions { flex: 1 1 100%; justify-content: flex-start; }
   .timelineHeader { align-items: flex-start; gap: 10px; padding: 14px 14px 4px; }
   .timelineMeta { flex: 1 1 100%; justify-content: space-between; flex-wrap: nowrap; }
-  .attendeeNote { flex: 0 1 auto; padding: 6px 8px; font-size: 11px; }
+  .attendeeNote { flex: 0 1 auto; }
+  .attendeeNote, .count { padding: 6px 8px; font-size: 11px; }
   .timelineScroll { margin: 4px 10px 8px; }
 }
