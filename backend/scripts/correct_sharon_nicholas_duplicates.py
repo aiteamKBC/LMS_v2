@@ -44,10 +44,11 @@ def digest(value: Any) -> str:
 
 def plan(cur) -> dict[str, Any]:
     rows = cur.execute(
-        '''SELECT s.id,s.learner_id,s.aptem_id,s.source_activity_id,s.canonical_progress_id,
+        '''SELECT s.id,s.learner_id,l.aptem_id,s.source_activity_id,s.canonical_progress_id,
                   s.actual_seconds,s.actual_basis,s.accepted,s.activity_status,s.source_payload,
                   e.evidence_id,e.component_id,e.evidence_name,e.file_blob,e.spent_time
            FROM "Learner".learner_activity_sources s
+           JOIN "Learner".learners l ON l.id=s.learner_id
            JOIN fetching_evidence.evidence_items e
              ON e.evidence_id=substring(s.source_activity_id from 10)::bigint
           WHERE s.id=ANY(%s) AND s.deleted_at IS NULL

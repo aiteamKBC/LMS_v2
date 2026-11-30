@@ -1,9 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
-import time
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import connections
-from django.db.models import Q
 from django.utils import timezone
 
 from coach_api.activity_plan_snapshots import ALIAS, ensure_profiles, refresh_one, store
@@ -11,41 +9,28 @@ from learner_api.models import LearnerProfile
 
 
 class Command(BaseCommand):
-    help = 'Prepare/update persisted coach Activities summaries; never changes source progress.'
+    help = 'Refresh at most 100 explicitly selected learner Activities summaries once.'
 
     def add_arguments(self, parser):
-        parser.add_argument('--seed', action='store_true', help='Queue linked learners with an assigned coach.')
-        parser.add_argument('--drain', action='store_true', help='Process due work, leaving failed rows for later retry.')
-        parser.add_argument('--coach', help='Limit initial preparation to one assigned coach.')
+        parser.add_argument('--learner-ids', type=int, nargs='+', required=True,
+                            help='Current learners.id values; no global discovery or retries.')
 
     def handle(self, *args, **options):
-        if options['seed']:
-            from django.db.models.functions import Lower, Trim
-            profiles = LearnerProfile.objects.using(ALIAS).annotate(owner=Lower(Trim('coach_email'))).filter(
-                enrolment_id__isnull=False).exclude(owner__isnull=True).exclude(owner='')
-            if options.get('coach'):
-                profiles = profiles.filter(owner=options['coach'].strip().lower())
-            ids = list(profiles.values_list('pk', flat=True))
+        ids = sorted(set(options['learner_ids']))
+        if not ids or len(ids) > 100 or any(pk <= 0 or pk >= 2**63 for pk in ids):
+            raise CommandError('Supply between 1 and 100 positive learner IDs.')
+        try:
+            found = set(LearnerProfile.objects.using(ALIAS).filter(
+                pk__in=ids, enrolment_id__isnull=False).values_list('pk', flat=True))
+            if found != set(ids):
+                raise CommandError('Every selected learner must exist and have a linked account.')
             ensure_profiles(ids)
-            self.stdout.write(f'Queued or already present: {len(ids)}')
-        if options['drain']:
-            # One pass through currently due rows. Do not repeatedly retry a
-            # failing learner while preparing everyone else.
-            pending = set(store().filter(expires_at__lte=timezone.now()).values_list('scope_id', flat=True))
+            store().filter(scope_id__in=list(map(str, ids))).update(expires_at=timezone.now())
             with ThreadPoolExecutor(max_workers=4) as pool:
-                count = 0
-                while pending:
-                    now = timezone.now()
-                    due = store().filter(scope_id__in=pending, expires_at__lte=now).filter(
-                        Q(source_revision__leaseUntil__isnull=True) | Q(source_revision__leaseUntil__lte=now.isoformat()))
-                    ids = list(due.order_by('expires_at', 'pk').values_list('scope_id', flat=True)[:4])
-                    results = [future.result() for future in [pool.submit(refresh_one, [pk]) for pk in ids]]
-                    count += sum(results)
-                    pending = set(store().filter(scope_id__in=pending, expires_at__lte=timezone.now())
-                                  .filter(Q(source_revision__error__isnull=True) | Q(source_revision__error=False))
-                                  .values_list('scope_id', flat=True))
-                    self.stdout.write(f'Processed: {count}; pending: {len(pending)}', ending='\n')
-                    self.stdout.flush()
-                    if pending and not any(results):
-                        time.sleep(1)
-        connections.close_all()
+                jobs = [pool.submit(refresh_one, [pk]) for pk in ids]
+                results = [job.result() for job in jobs]
+            self.stdout.write(f'Refreshed: {sum(results)}; not refreshed: {len(ids) - sum(results)}')
+            if not all(results):
+                raise CommandError('Some selected summaries failed, changed, or were busy. No automatic retry was started.')
+        finally:
+            connections.close_all()

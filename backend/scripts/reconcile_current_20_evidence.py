@@ -239,8 +239,11 @@ def fetch_state(cur) -> dict[str, Any]:
     journals = cur.execute('''SELECT * FROM "Learner".learner_journal_rows
                               WHERE aptem_id=ANY(%s) AND accepted IS TRUE AND deleted_at IS NULL''', [ROSTER]).fetchall()
     attendance = cur.execute('SELECT * FROM "Learner".source_lms_attendance WHERE aptem_id=ANY(%s)', [ROSTER]).fetchall()
-    old = cur.execute('''SELECT * FROM "Learner".source_lms_actual_hours
-                         WHERE aptem_id=ANY(%s) AND actual_hours>0''', [ROSTER]).fetchall()
+    old = cur.execute('''SELECT h.*,l.aptem_id AS aptem_id
+                         FROM "Learner".source_lms_actual_hours h
+                         JOIN "Learner".learners l ON l.id=h.learner_id
+                         WHERE h.learner_id=ANY(%s) AND h.actual_hours>0''',
+                      [[int(owner['id']) for owner in owners]]).fetchall()
     breaks = cur.execute('''SELECT DISTINCT ON (learner_id) learner_id,program_status,
                                    "Break in learning" AS break_json,source,fetched_at,id
                               FROM fetching_evidence.aptem_cv_contracts_probe
@@ -452,7 +455,7 @@ def build_plan(state: dict[str, Any], content: dict[int, dict[str, Any]]) -> dic
             item["segments"] = sorted(segments, key=lambda segment: segment["start"])
             allocated.append(item)
 
-    fingerprint = digest({"database": state["database"], "selected": [(int(x["aid"]), int(x["eid"]), int(x["minutes"]), x["segments"]) for x in allocated], "blocked": blocked})
+    fingerprint = digest({"database": state["database"], "owners": {str(aid): int(owner["id"]) for aid, owner in owners.items()}, "selected": [(int(x["aid"]), int(x["eid"]), int(x["minutes"]), x["segments"]) for x in allocated], "blocked": blocked})
     summary = defaultdict(lambda: {"rows": 0, "minutes": 0})
     for row in classifications:
         summary[row["status"]]["rows"] += 1; summary[row["status"]]["minutes"] += int(row["minutes"])
@@ -472,11 +475,14 @@ def write_learner_month(plan: dict[str, Any], aid: int, month: str) -> dict[str,
     items = [row for row in plan["selected"] if int(row["aid"]) == aid and any(seg["month"] == month for seg in row["segments"])]
     if not items:
         return {"aid": aid, "month": month, "written": 0, "seconds": 0}
+    planned_owner = plan["owners"].get(aid)
+    if not planned_owner or planned_owner.get("id") is None:
+        raise ValueError("A reviewed current learner ID is required; generate a fresh preview.")
     with psycopg.connect(database_url(), connect_timeout=30, row_factory=dict_row) as conn:
         with conn.cursor() as cur:
             cur.execute("SET LOCAL statement_timeout=180000")
             cur.execute("SET LOCAL lock_timeout=10000")
-            owner = cur.execute('SELECT * FROM "Learner".learners WHERE aptem_id=%s FOR UPDATE', [aid]).fetchone()
+            owner = cur.execute('SELECT * FROM "Learner".learners WHERE id=%s FOR UPDATE', [int(planned_owner["id"])]).fetchone()
             if not owner:
                 raise ValueError(f"Learner {aid} disappeared before write.")
             cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s),%s::integer)", [RUN_KIND, int(owner["id"])])
@@ -518,7 +524,7 @@ def write_learner_month(plan: dict[str, Any], aid: int, month: str) -> dict[str,
                 if parent is None:
                     order += 1
                     title = str(evidence.get("evidence_name") or evidence.get("component_name") or f"Aptem Evidence {eid}")[:500]
-                    parent_id = insert_row(cur, "learner_progress_entries", {"learner_id": int(owner["id"]), "entry_order": order, "kind": "aptem_evidence", "component_ref": source_ref, "component_title": title, "component_type": "evidence", "enrolment_id": owner.get("enrolment_id"), "programme_id": owner.get("programme_id"), "aptem_id": aid, "source_system": "aptem", "source_activity_id": source_ref, "source_attempt_key": source_ref, "canonical_activity_key": f"aptem:{aid}:{source_ref}", "activity_status": "Accepted", "accepted": True, "actual_seconds": seconds, "actual_basis": BASIS, "reporting_started_at": datetime.fromisoformat(segments[0]["start"]), "reporting_ended_at": datetime.fromisoformat(segments[-1]["end"]), "reporting_month": month, "reporting_timestamp_label": LABEL, "source_payload": Jsonb(payload), "sync_run_id": run_id})
+                    parent_id = insert_row(cur, "learner_progress_entries", {"learner_id": int(owner["id"]), "entry_order": order, "kind": "aptem_evidence", "component_ref": source_ref, "component_title": title, "component_type": "evidence", "programme_id": owner.get("programme_id"), "source_system": "aptem", "source_activity_id": source_ref, "source_attempt_key": source_ref, "canonical_activity_key": f"aptem:{aid}:{source_ref}", "activity_status": "Accepted", "accepted": True, "actual_seconds": seconds, "actual_basis": BASIS, "reporting_started_at": datetime.fromisoformat(segments[0]["start"]), "reporting_ended_at": datetime.fromisoformat(segments[-1]["end"]), "reporting_month": month, "reporting_timestamp_label": LABEL, "source_payload": Jsonb(payload), "sync_run_id": run_id})
                     written += 1
                 else:
                     cur.execute('''UPDATE "Learner".learner_progress_entries SET actual_seconds=%s,actual_basis=%s,reporting_started_at=%s,reporting_ended_at=%s,reporting_month=%s,reporting_timestamp_label=%s,source_payload=%s,sync_run_id=%s,ssot_updated_at=now() WHERE id=%s''', [seconds, BASIS, datetime.fromisoformat(segments[0]["start"]), datetime.fromisoformat(segments[-1]["end"]), month, LABEL, Jsonb(payload), run_id, parent_id])
@@ -527,7 +533,7 @@ def write_learner_month(plan: dict[str, Any], aid: int, month: str) -> dict[str,
                     cur.execute('''UPDATE "Learner".learner_activity_sources SET canonical_progress_id=%s,actual_seconds=%s,actual_basis=%s,source_started_at=%s,source_ended_at=%s,reporting_started_at=%s,reporting_ended_at=%s,reporting_month=%s,source_payload=%s,sync_run_id=%s,last_seen_at=now() WHERE id=%s''', [parent_id, seconds, BASIS, datetime.fromisoformat(segments[0]["start"]), datetime.fromisoformat(segments[-1]["end"]), datetime.fromisoformat(segments[0]["start"]), datetime.fromisoformat(segments[-1]["end"]), month, Jsonb(payload), run_id, source["id"]])
                 else:
                     title = str(evidence.get("evidence_name") or evidence.get("component_name") or f"Aptem Evidence {eid}")[:500]
-                    insert_row(cur, "learner_activity_sources", {"learner_id": int(owner["id"]), "enrolment_id": owner.get("enrolment_id"), "programme_id": owner.get("programme_id"), "aptem_id": aid, "source_system": "aptem", "source_activity_id": source_ref, "source_attempt_key": source_ref, "curriculum_component_id": evidence.get("component_id"), "canonical_activity_key": f"aptem:{aid}:{source_ref}", "activity_type": "evidence", "title": title, "activity_status": "Accepted", "completed": True, "accepted": True, "actual_seconds": seconds, "actual_basis": BASIS, "source_started_at": datetime.fromisoformat(segments[0]["start"]), "source_ended_at": datetime.fromisoformat(segments[-1]["end"]), "reporting_started_at": datetime.fromisoformat(segments[0]["start"]), "reporting_ended_at": datetime.fromisoformat(segments[-1]["end"]), "reporting_month": month, "ksb_codes": Jsonb(evidence.get("ksb_codes") or []), "source_payload": Jsonb(payload), "sync_run_id": run_id, "canonical_progress_id": parent_id, "source_fingerprint": digest({"evidence_id": eid, "actual_seconds": seconds})})
+                    insert_row(cur, "learner_activity_sources", {"learner_id": int(owner["id"]), "programme_id": owner.get("programme_id"), "source_system": "aptem", "source_activity_id": source_ref, "source_attempt_key": source_ref, "curriculum_component_id": evidence.get("component_id"), "canonical_activity_key": f"aptem:{aid}:{source_ref}", "activity_type": "evidence", "title": title, "activity_status": "Accepted", "completed": True, "accepted": True, "actual_seconds": seconds, "actual_basis": BASIS, "source_started_at": datetime.fromisoformat(segments[0]["start"]), "source_ended_at": datetime.fromisoformat(segments[-1]["end"]), "reporting_started_at": datetime.fromisoformat(segments[0]["start"]), "reporting_ended_at": datetime.fromisoformat(segments[-1]["end"]), "reporting_month": month, "ksb_codes": Jsonb(evidence.get("ksb_codes") or []), "source_payload": Jsonb(payload), "sync_run_id": run_id, "canonical_progress_id": parent_id, "source_fingerprint": digest({"evidence_id": eid, "actual_seconds": seconds})})
                 sources_written += 1
                 for index, segment in enumerate(segments, 1):
                     insert_row(cur, "learner_activity_reporting_segments", {"progress_id": parent_id, "learner_id": int(owner["id"]), "segment_order": index, "actual_seconds": int(segment["seconds"]), "reporting_started_at": datetime.fromisoformat(segment["start"]), "reporting_ended_at": datetime.fromisoformat(segment["end"]), "reporting_month": month, "sync_run_id": run_id})

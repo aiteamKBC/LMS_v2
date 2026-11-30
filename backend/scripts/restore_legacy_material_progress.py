@@ -239,8 +239,8 @@ def apply_plan(cur, state, plans, fingerprint):
         definition = plan['definition']
         ref = f"material:{plan['activity_id']}"
         key = f"old_lms:{owner['id']}:{definition['source_course_ref']}:{ref}"
-        common = {'learner_id': owner['id'], 'enrolment_id': owner['enrolment_id'],
-            'programme_id': owner['programme_id'], 'aptem_id': owner['aptem_id'],
+        common = {'learner_id': owner['id'],
+            'programme_id': owner['programme_id'],
             'source_system': 'old_lms', 'source_activity_id': ref,
             'canonical_activity_key': key, 'activity_status': 'completed', 'accepted': True,
             'actual_seconds': None, 'actual_basis': BASIS, 'reporting_started_at': plan['ended'],

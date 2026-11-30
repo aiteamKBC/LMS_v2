@@ -57,29 +57,30 @@ def candidate_rows(cur) -> list[dict[str, Any]]:
     return cur.execute(
         '''
         WITH run AS (
-          SELECT s.id AS source_id,s.learner_id,s.aptem_id,s.canonical_progress_id,
+          SELECT s.id AS source_id,s.learner_id,l.aptem_id,s.canonical_progress_id,
                  s.actual_seconds,s.source_started_at,s.source_ended_at,
                  e.evidence_id,e.spent_time,e.component_name,e.evidence_name,
                  lower(concat_ws(' ',e.component_name,e.evidence_name,e.hours_type))
                    LIKE ANY(ARRAY['%%attendance%%','%%lecture%%']) AS is_attendance,
                  (s.source_started_at AT TIME ZONE 'Europe/London')::date AS run_day
           FROM "Learner".learner_activity_sources s
+          JOIN "Learner".learners l ON l.id=s.learner_id
           JOIN fetching_evidence.evidence_items e
             ON e.evidence_id=substring(s.source_activity_id FROM 10)::bigint
-          WHERE s.aptem_id=ANY(%s) AND s.source_activity_id LIKE 'evidence:%%'
+          WHERE l.aptem_id=ANY(%s) AND s.source_activity_id LIKE 'evidence:%%'
             AND s.sync_run_id=%s AND s.deleted_at IS NULL
             AND s.accepted AND coalesce(s.actual_seconds,0)>0
         ), direct AS (
           SELECT DISTINCT r.source_id
           FROM run r
           JOIN "Learner".learner_journal_rows j
-            ON j.aptem_id=r.aptem_id AND j.accepted AND j.deleted_at IS NULL
+            ON j.learner_id=r.learner_id AND j.accepted AND j.deleted_at IS NULL
            AND j.source_ref LIKE '%%evidence:'||r.evidence_id::text||'%%'
         ), same_day_attendance AS (
           SELECT DISTINCT r.source_id
           FROM run r
           JOIN "Learner".learner_journal_rows j
-            ON j.aptem_id=r.aptem_id AND j.activity_date=r.run_day
+            ON j.learner_id=r.learner_id AND j.activity_date=r.run_day
            AND j.category='attendance' AND j.accepted AND j.deleted_at IS NULL
           WHERE r.is_attendance
         )

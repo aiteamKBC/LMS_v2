@@ -230,8 +230,8 @@ def apply_plan(cur, state, plans, fingerprint):
             progress_id = insert(cur, 'learner_progress_entries', {
                 'learner_id': owner['id'], 'entry_order': next_order, 'kind': plan['kind'],
                 'component_ref': source_ref, 'component_title': e['component_name'] or e['evidence_name'],
-                'component_type': plan['kind'], 'enrolment_id': owner['enrolment_id'],
-                'programme_id': owner['programme_id'], 'aptem_id': owner['aptem_id'],
+                'component_type': plan['kind'],
+                'programme_id': owner['programme_id'],
                 'source_system': 'aptem', 'source_activity_id': source_ref,
                 'canonical_activity_key': key, 'activity_status': 'Accepted', 'accepted': True,
                 'actual_seconds': plan['added_seconds'], 'actual_basis': 'aptem:accepted-evidence-spent-minutes',
@@ -239,8 +239,8 @@ def apply_plan(cur, state, plans, fingerprint):
                 'reporting_month': plan['month'], 'source_payload': Jsonb(raw), 'sync_run_id': run,
             })
         insert(cur, 'learner_activity_sources', {
-            'learner_id': owner['id'], 'enrolment_id': owner['enrolment_id'],
-            'programme_id': owner['programme_id'], 'aptem_id': owner['aptem_id'],
+            'learner_id': owner['id'],
+            'programme_id': owner['programme_id'],
             'source_system': 'aptem', 'source_activity_id': source_ref,
             'canonical_activity_key': key, 'activity_type': plan['kind'],
             'title': e['component_name'] or e['evidence_name'], 'activity_status': 'Accepted',

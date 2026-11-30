@@ -365,8 +365,8 @@ def apply_report(cur, report, expected_database, expected_fingerprint):
                 "learner_id": owner["id"], "entry_order": int(max_order) + 1,
                 "kind": "assignment", "component_ref": f"evidence:{first['evidence_id']}",
                 "component_title": first["component_name"] or first["evidence_name"],
-                "component_type": "assignment", "enrolment_id": owner["enrolment_id"],
-                "programme_id": owner["programme_id"], "aptem_id": owner["aptem_id"],
+                "component_type": "assignment",
+                "programme_id": owner["programme_id"],
                 "source_system": "aptem", "source_activity_id": f"evidence:{first['evidence_id']}",
                 "canonical_activity_key": f"aptem:{aptem_id}:evidence:{first['evidence_id']}",
                 "activity_status": "Accepted", "accepted": True,
@@ -418,8 +418,8 @@ def apply_report(cur, report, expected_database, expected_fingerprint):
                                     Jsonb(evidence_payload), Jsonb(evidence["ksb_codes"] or []), run, source["id"]])
             else:
                 insert_row(cur, "learner_activity_sources", {
-                    "learner_id": owner["id"], "enrolment_id": owner["enrolment_id"],
-                    "programme_id": owner["programme_id"], "aptem_id": owner["aptem_id"],
+                    "learner_id": owner["id"],
+                    "programme_id": owner["programme_id"],
                     "source_system": "aptem", "source_activity_id": f"evidence:{evidence_id}",
                     "canonical_activity_key": f"aptem:{aptem_id}:evidence:{evidence_id}",
                     "activity_type": "assignment", "title": evidence["component_name"] or evidence["evidence_name"],

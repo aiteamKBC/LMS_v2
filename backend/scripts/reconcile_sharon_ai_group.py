@@ -376,7 +376,6 @@ def apply(cur, current: dict[str, Any], report: dict[str, Any]) -> dict[str, Any
     ).fetchall()
     for row in historical_orders:
         next_order[row["learner_id"]] = max(next_order[row["learner_id"]], row["max_order"] or 0)
-    sources_by_evidence = {(s.get("aptem_id"), source_evidence_id(s)): s for s in current["sources"] if source_evidence_id(s) is not None}
     added_by_learner = defaultdict(int)
     new_progress = 0
     updated_progress = 0
@@ -400,8 +399,8 @@ def apply(cur, current: dict[str, Any], report: dict[str, Any]) -> dict[str, Any
                 "week_title": "", "component_ref": str(e.get("component_id") or ""),
                 "component_title": e.get("component_name") or e.get("evidence_name") or "Aptem evidence",
                 "component_type": "attendance" if is_attendance(e) else "evidence",
-                "programme_id": owner.get("programme_id"), "aptem_id": aptem_id,
-                "enrolment_id": owner.get("enrolment_id"), "source_system": "aptem",
+                "programme_id": owner.get("programme_id"),
+                "source_system": "aptem",
                 "source_activity_id": source_ref, "source_attempt_key": source_ref,
                 "canonical_activity_key": key, "activity_status": "Accepted", "accepted": True,
                 "actual_seconds": action["seconds"], "actual_basis": "aptem:accepted-evidence-spent-minutes",
@@ -446,8 +445,8 @@ def apply(cur, current: dict[str, Any], report: dict[str, Any]) -> dict[str, Any
             source_updates += 1
         else:
             insert_row(cur, "learner_activity_sources", {
-                "learner_id": owner["id"], "enrolment_id": owner.get("enrolment_id"),
-                "programme_id": owner.get("programme_id"), "aptem_id": aptem_id,
+                "learner_id": owner["id"],
+                "programme_id": owner.get("programme_id"),
                 "source_system": "aptem", "source_activity_id": source_ref, "source_attempt_key": source_ref,
                 "curriculum_component_id": e.get("component_id"), "canonical_activity_key": key,
                 "activity_type": "attendance" if is_attendance(e) else "evidence",

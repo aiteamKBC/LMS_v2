@@ -740,7 +740,7 @@ def apply_memberships(cur, owner, plan, run):
 
 def apply_completions(cur, owner, plan, run):
     from psycopg import sql
-    scope = {k: owner[k] for k in ('enrolment_id', 'programme_id', 'aptem_id')}
+    scope = {'programme_id': owner['programme_id']}
     def queued_insert(table, values):
         query = cur.connection.cursor()
         query.execute(sql.SQL('INSERT INTO "Learner".{} ({}) VALUES ({}) RETURNING id').format(
