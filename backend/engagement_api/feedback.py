@@ -42,6 +42,9 @@ QUALITY_DASHBOARD_HIDDEN_FORM_TITLE_PATTERN = r'\(\s*t\s*\)'
 from .module_feedback import MODULE_FORM_TYPES, assigned_active_module_ids, module_delivery_accessible, sync_module_feedback
 from .review_feedback import ALL_REVIEW_FORM_TYPES, EMPLOYER_REVIEW_FORM_TYPE, sync_review_feedback
 from .quality_tickets import quality_ticket_id as _quality_ticket_id
+from .quality_tickets import is_test_form as _quality_is_test_form, respondent_is_learner as _quality_respondent_is_learner
+from learner_api.constants import ACCESS_CURRICULUM as _ACCESS_CURRICULUM
+from login.permissions import require_access as _require_access
 from .form_reporting import form_report_counts
 from .models import (
     FeedbackAnswer, FeedbackAssignment, FeedbackDelivery, FeedbackDeliveryRecipient,
@@ -1026,17 +1029,27 @@ def _feedback_response_score(response):
     return sum(score * importance for score, importance in weighted) / weight if weight else None
 
 
+def quality_ticket_classification(response):
+    """Score band of a completed response, or None for drafts."""
+    if not isinstance(response, FeedbackResponse) or response.status != 'completed':
+        return None
+    return score_classification(_feedback_response_score(response))
+
+
 def ensure_quality_ticket_for_response(response, *, actor='Feedback automation'):
     """Open one idempotent Quality Team ticket for submitted Neutral/Negative feedback."""
-    if not isinstance(response, FeedbackResponse):
+    if not isinstance(response, FeedbackResponse) or _quality_is_test_form(response.form):
         return None
-    classification = score_classification(_feedback_response_score(response)) if response.status == 'completed' else None
+    classification = quality_ticket_classification(response)
     if classification not in {'negative', 'neutral'}:
         return None
     if 'assistant_conversations' not in connections.databases:
         raise support_tickets.TicketError('The technicalsupport database connection is not configured.', 503)
     anonymous = bool(response.form.anonymous_responses)
-    general = anonymous or not str(response.learner_id or '').isdecimal()
+    # Employer reviews are linked to the apprentice's learner_id; they must never
+    # become a ticket the apprentice owns and can read.
+    general = (anonymous or not str(response.learner_id or '').isdecimal()
+               or not _quality_respondent_is_learner(response))
     learner_account = None if general else account_for_subject('learner', int(str(response.learner_id)))
     general = general or learner_account is None
     context = (response.form.title if anonymous else
@@ -1064,9 +1077,13 @@ def ensure_quality_ticket_for_response(response, *, actor='Feedback automation')
     )
 
 
-@require_staff
+@_require_access(_ACCESS_CURRICULUM)
 def response_quality_ticket(request, pk):
-    """Create or retrieve the Quality Team ticket for Neutral/Negative feedback."""
+    """Create or retrieve the Quality Team ticket for Neutral/Negative feedback.
+
+    Explicit, Quality-only escalation. Dashboards read ticket states through the
+    batched quality-ticket collection and never call this to create tickets.
+    """
     if request.method not in {'GET', 'POST'}:
         return json_error('Method not allowed.', status=405)
     try:
@@ -1087,10 +1104,15 @@ def response_quality_ticket(request, pk):
             'assignedTeam': 'Quality Team',
             'status': current_status,
         }})
+    if _quality_is_test_form(response.form):
+        return json_error('Test forms do not create Quality tickets.', status=409)
     try:
         saved = ensure_quality_ticket_for_response(response, actor=actor_name(request) or 'Quality reviewer')
     except support_tickets.TicketError as exc:
         return json_error(str(exc), status=exc.status)
+    except DatabaseError:
+        logger.warning('Quality ticket escalation unavailable for feedback response %s.', response.id)
+        return json_error('Quality tickets are unavailable. Please retry.', status=503)
     if saved is None:
         return json_error('Only Neutral or Negative completed feedback can be escalated.', status=409)
     current_status = None
