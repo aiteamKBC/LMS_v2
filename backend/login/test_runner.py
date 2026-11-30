@@ -27,13 +27,8 @@ from django.db import connections
 from django.db.backends.signals import connection_created
 from django.test.runner import DiscoverRunner
 
-#: chat's migrations are skipped in the test build (see settings.MIGRATION_MODULES
-#: / SECURITY_AUDIT.md A17), but its one ``managed = True`` model —
-#: ``MessageDeletion`` (``chat"."message_deletions``) — is still created by
-#: run-syncdb during test-database setup and needs the ``chat`` schema to exist
-#: first. coach_api keeps its migrations, which create their own schema, so it is
-#: not listed here.
-_SYNCDB_SCHEMAS = ("chat", "Coach", "Learner", "curriculum", "enrolment")
+#: Schemas needed by managed models created through run-syncdb in isolated tests.
+_SYNCDB_SCHEMAS = ("Coach", "Learner", "curriculum", "enrolment")
 
 
 def _ensure_syncdb_schemas(sender, connection, **kwargs):
@@ -233,8 +228,8 @@ class EnrolmentTestRunner(DiscoverRunner):
         import os
 
         os.environ["AZURE_MAIL_ENABLED"] = "false"
-        # run-syncdb creates the managed chat/coach tables during database setup
-        # and needs their schemas to exist first. Connected here (test runs only)
+        # run-syncdb creates managed tables during database setup and needs their
+        # schemas to exist first. Connected here (test runs only)
         # and self-guarded to test_ databases.
         connection_created.connect(_ensure_syncdb_schemas)
         super().setup_test_environment(**kwargs)

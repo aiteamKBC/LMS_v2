@@ -36,7 +36,10 @@ def get_store():
         import redis
         from redis.backoff import NoBackoff
         from redis.retry import Retry
-        url = getattr(settings, 'CURRICULUM_COLLABORATION_REDIS_URL', '') or settings.CHAT_REDIS_URL
+        url = (
+            getattr(settings, 'CURRICULUM_COLLABORATION_REDIS_URL', '')
+            or settings.CHANNEL_REDIS_URL
+        )
         _store = RedisRoomStore(redis.Redis.from_url(url, socket_timeout=0.35, socket_connect_timeout=0.2,
             retry=Retry(NoBackoff(), 0), decode_responses=True))
     return _store

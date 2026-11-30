@@ -30,9 +30,11 @@ vi.mock('@/api/learnerCertificates', () => ({ fetchLearnerCertificateTemplate: v
 const summary: FreeCourseSummary = {
   freeCourseId: 'FREE-1', courseName: 'Canonical course', description: 'Description', coverImageUrl: '',
   weekCount: 2, activityCount: 2, completedActivities: 0, progressPercentage: 0,
+  ksbAchievement: { evidenceCount: 0, achievedEvidenceCount: 0, achievedDefinitionCount: 0, definitions: [] },
 };
 const detail: FreeCourse = {
   freeCourseId: 'FREE-1', courseName: 'Canonical course', description: 'Description', coverImageUrl: '',
+  ksbAchievement: { evidenceCount: 0, achievedEvidenceCount: 0, achievedDefinitionCount: 0, definitions: [] },
   weeks: [
     { weekId: 'W-1', weekNumber: 1, weekTitle: 'First week', displayOrder: 0, activities: [
       { componentId: 'C-1', title: 'Read first', type: 'reading', contentHtml: '<p>Body</p>', completed: false },
@@ -109,6 +111,31 @@ describe('assigned Free Courses learner flow', () => {
     expect(screen.queryByRole('button', { name: 'Mark as complete' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Final quiz/ }));
     expect(await screen.findByText('Read-only quiz preview')).toBeVisible();
+  });
+
+  it.each([
+    ['learner', false],
+    ['coach preview', true],
+  ] as const)('shows independent KSB achievement in the %s UI', async (_label, readOnly) => {
+    vi.mocked(fetchLearnerFreeCourse).mockResolvedValue({
+      ...detail,
+      ksbAchievement: {
+        evidenceCount: 3,
+        achievedEvidenceCount: 2,
+        achievedDefinitionCount: 1,
+        definitions: [
+          { standardKsbId: '11', code: 'K1', description: 'Resolved', resolved: true, evidenceCount: 2, achievedEvidenceCount: 2, achieved: true },
+          { standardKsbId: null, code: 'S-old', description: 'Historical', resolved: false, evidenceCount: 1, achievedEvidenceCount: 0, achieved: false },
+        ],
+      },
+    });
+    mount('commercial', readOnly);
+    fireEvent.click(await screen.findByRole('button', { name: /Canonical course/ }));
+    expect(await screen.findByRole('region', { name: 'Free Course KSB achievement' })).toBeVisible();
+    expect(screen.getByText('1 of 2 achieved')).toBeVisible();
+    expect(screen.getByText(/2 of 3 evidence records achieved/)).toBeVisible();
+    expect(screen.getByText('K1: Achieved')).toBeVisible();
+    expect(screen.getByText('S-old: Evidence retained')).toBeVisible();
   });
 
   it('shows the existing empty state when nothing is assigned', async () => {

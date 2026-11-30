@@ -77,10 +77,16 @@ def local_transcript(record):
     with connections[database].cursor() as cursor:
         cursor.execute(f'''SELECT graph_artifact_id,COALESCE(NULLIF(transcript_vtt,''),transcript_text),
             created_datetime,end_datetime,transcript_fetched_at FROM {ARTIFACTS_RELATION}
-            WHERE owner_email=%s AND graph_event_id=%s AND artifact_type='transcript'
+            WHERE coach_id=COALESCE(%s, (
+                SELECT id FROM curriculum.coaches
+                WHERE lower(trim(email))=lower(trim(%s)) LIMIT 1
+            )) AND calendar_event_id IS NOT DISTINCT FROM %s AND graph_event_id=%s
+              AND artifact_type='transcript'
             AND created_datetime<%s AND end_datetime>%s
             ORDER BY created_datetime,graph_artifact_id LIMIT 21''',
-            [record.owner_email, record.graph_event_id, window[1], window[0]])
+            [getattr(record, 'owner_coach_id', None), record.owner_email,
+             getattr(record, 'pk', getattr(record, 'id', None)),
+             record.graph_event_id, window[1], window[0]])
         rows = cursor.fetchall()
     if len(rows) > 20:
         raise ValueError('Transcript scope exceeds the limit.')

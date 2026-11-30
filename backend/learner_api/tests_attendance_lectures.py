@@ -638,6 +638,7 @@ class AttendanceLectureTests(SimpleTestCase):
              patch('learner_api.attendance_lectures.read_native_components', return_value=([], [])), \
              patch('learner_api.attendance_lectures.read_assigned_modules', return_value=[]), \
              patch('learner_api.attendance_mode.read_mode', return_value={'mode': 'live', 'requestedMode': None, 'updatedAt': None}), \
+             patch('learner_api.live_attendance_reporting.delivery_timeline', return_value=('live', [])), \
              patch('learner_api.attendance_lectures.connections', {'enrolment': conn}), \
              patch('learner_api.attendance_lectures.dict_rows', return_value=[]):
             lecture = read_workspace(SimpleNamespace(id=12, email='learner@example.test'), 'apprenticeship')['lectures'][0]
@@ -681,6 +682,7 @@ class AttendanceLectureTests(SimpleTestCase):
                          patch('learner_api.attendance_lectures.read_assigned_modules', return_value=[]), \
                          patch('learner_api.attendance_mode.read_mode', return_value={
                              'mode': 'lazy', 'requestedMode': None, 'updatedAt': None}), \
+                         patch('learner_api.live_attendance_reporting.delivery_timeline', return_value=('lazy', [])), \
                          patch('learner_api.attendance_lectures.connections', {'enrolment': MagicMock()}), \
                          patch('learner_api.attendance_lectures.dict_rows', return_value=[]):
                         result = read_workspace(source, kind)
@@ -784,6 +786,19 @@ class AttendanceLectureTests(SimpleTestCase):
         self.assertEqual(cur.execute.call_args.args[1], [['assigned']])
         self.assertIn('w.title AS week_title', cur.execute.call_args.args[0])
         self.assertIn('w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id', cur.execute.call_args.args[0])
+
+    def test_verified_register_modules_skip_duplicate_assignment_read(self):
+        conn = MagicMock()
+        cur = conn.cursor.return_value.__enter__.return_value
+        with patch('learner_api.attendance_lectures.connections', {'enrolment': conn}), \
+             patch('learner_api.attendance_lectures.dict_rows', return_value=[]), \
+             patch('learner_api.attendance_lectures._direct_progress_records', return_value=[]):
+            read_native_components(SimpleNamespace(id=12), {'module-b', 'module-a'},
+                                   verified_module_refs=True)
+        self.assertEqual(cur.execute.call_count, 1)
+        sql, params = cur.execute.call_args.args
+        self.assertIn('FROM curriculum.components c', sql)
+        self.assertEqual(set(params[0]), {'module-a', 'module-b'})
 
     def test_ambiguous_groups_skip_materials_without_choosing_another_course(self):
         conn = MagicMock()

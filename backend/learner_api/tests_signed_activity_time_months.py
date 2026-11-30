@@ -24,7 +24,6 @@ class SignedActivityTimeMonthsTests(SimpleTestCase):
             CREATE TABLE Learner.learner_monthly_signatures(
                 learner_id,report_month,review_confirmed,signer_role,signer_name,
                 signature_data,signed_at,snapshot_digest,reviewed_rows);
-            CREATE TABLE Learner.monthly_audit_signoffs(learner_id,report_month,review_confirmed);
             CREATE TABLE Audit.monthly_audit_signoffs(learner_id,report_month,review_confirmed);
             CREATE TABLE Learner.manual_month_finalization_events(id,learner_id,report_month,event_type);
             CREATE TABLE Learner.learner_progress_entries(id,learner_id,claimed_seconds,source_payload);
@@ -85,7 +84,7 @@ class SignedActivityTimeMonthsTests(SimpleTestCase):
                 guards.require_activity_time_month(self.owner, '2026-10', mode)
 
     def test_an_audit_signature_is_preserved_while_the_new_native_attempt_is_allowed(self):
-        self.db.execute("INSERT INTO Learner.monthly_audit_signoffs VALUES('42','2026-10',true)")
+        self.db.execute("INSERT INTO Audit.monthly_audit_signoffs VALUES('42','2026-10',true)")
         changes = self.db.total_changes
         for mode in ('add', 'retry'):
             guards.require_activity_time_month(self.owner, '2026-10', mode)

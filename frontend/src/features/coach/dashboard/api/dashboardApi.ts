@@ -60,6 +60,9 @@ export async function fetchDashboardSection<Response>(section: 'summary' | 'meet
     return await read();
   } catch (error) {
     if (signal.aborted) throw error;
+    const status = typeof error === 'object' && error !== null && 'status' in error
+      ? Number((error as { status?: unknown }).status) : 0;
+    if (![408, 429, 502, 504].includes(status)) throw error;
     await new Promise<void>((resolve, reject) => {
       const abort = () => {
         window.clearTimeout(timeout);

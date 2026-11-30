@@ -782,10 +782,12 @@ def alternative_recovery_events_for_learner(learner_id):
 
     events = []
     reports = CoachAbsenceReport.objects.filter(
-        enrolment_id=learner_id,
+        learner_profile_id=learner_id,
         status=CoachAbsenceReport.STATUS_APPROVED,
         recovery_method=ALTERNATIVE_METHOD,
-    )
+    ).only(
+        "id", "catchup_event_key", "session_title", "session_date",
+    ).order_by("-session_date", "id")
     for report in reports:
         target = alternative_target_details(report.catchup_event_key, include_join_url=True)
         if not target:
@@ -1574,6 +1576,7 @@ def _annotate_linked_catchups(events):
     linked = dict(
         CoachAbsenceReport.objects.filter(catchup_event_key__in=keys)
         .exclude(status=CoachAbsenceReport.STATUS_DECLINED)
+        .order_by()
         .values_list("catchup_event_key", "id")
     )
     for event in events:
@@ -1689,7 +1692,8 @@ def learner_calendar(request, kind, pk):
 
     try:
         events = coaching_events_for_learner(learner, mirror, include_unlinked_bookings=True)
-        events.extend(alternative_recovery_events_for_learner(pk))
+        if mirror is not None:
+            events.extend(alternative_recovery_events_for_learner(mirror.id))
 
         # Live curriculum sessions belong to the learner's explicit module
         # assignment, not to a possibly stale profile group label. Fall back to

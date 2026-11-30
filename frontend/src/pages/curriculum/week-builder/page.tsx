@@ -4265,8 +4265,9 @@ function IconButton({ label, icon, tone = 'default', onClick }: { label: string;
 
 function Field({ label, children, className = '', editField }: { label: string; children: ReactNode; className?: string; editField?: string }) {
   const canonicalFreeCourse = useContext(CanonicalFreeCourseContext);
-  // Free course components keep their own Expected OTJH (curriculum.free_programme_components.expected_otjh).
-  if (canonicalFreeCourse && editField === 'reflectionQuestion') return null;
+  // Canonical Free Courses retain their independent stored hours, but this
+  // apprenticeship OTJH control must not project them into the main ledger.
+  if (canonicalFreeCourse && (editField === 'reflectionQuestion' || editField === 'expectedOtjh')) return null;
   return (
     <label className={`block ${className}`}>
       <span className="block text-[11px] font-semibold text-foreground-500 mb-1">{label}</span>

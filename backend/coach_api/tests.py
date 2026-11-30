@@ -14,7 +14,8 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from old_otjh.service import ServiceError
 
-from coach_api.models import CoachAbsenceReport, CoachCalendarEvent, CoachDashboardSnapshot
+from coach_api.models import CoachAbsenceReport, CoachCalendarEvent
+from read_models.models import ReadModel
 from coach_api.views import (
     build_generated_calendar_event,
     build_graph_event_payload,
@@ -1473,7 +1474,7 @@ class CoachCaseloadViewTests(SimpleTestCase):
                    "ksb": {"completed": 498, "total": 584, "percent": 85.3, "status": "ready"}}
         mocks = {
             "fetch_caseload_learner_profiles_by_ids": MagicMock(return_value=[row]),
-            "serialize_caseload_learner": MagicMock(return_value={
+            "serialize_caseload_dashboard_learner": MagicMock(return_value={
                 "id": "7", "otjhCompleted": 99, "otjhTarget": 999, "otjhPlanned": 999,
                 "ksbCompleted": 16, "ksbTarget": 16, "ksbProgress": 100,
                 "ksbProgressAvailable": True, "enrollmentStatus": "active",
@@ -2109,13 +2110,13 @@ class CoachDashboardReadModelTests(SimpleTestCase):
     def test_live_dashboard_uses_learner_overview_metrics_after_legacy_enrichment(self):
         from coach_api.dashboard_service import CoachDashboardService
 
-        row = SimpleNamespace(id=7, training_plan=[])
+        row = SimpleNamespace(id=7, enrolment_id=700, training_plan=[])
         canonical = {"migrated": True, "aptem_planned_total": 576,
                      "otjh": {"actual": 164.87, "completed_actual": 100, "planned": 256},
                      "programme": {"completed": 137, "total": 157, "percent": 87.3, "status": "ready"},
                      "ksb": {"completed": 498, "total": 584, "percent": 85.3, "status": "ready"}}
         mocks = {
-            "fetch_caseload_learner_profiles": MagicMock(return_value=[row]),
+            "fetch_caseload_dashboard_profiles": MagicMock(return_value=[row]),
             "serialize_caseload_learner": MagicMock(return_value={
                 "id": "7", "otjhCompleted": 99, "otjhTarget": 999, "otjhPlanned": 999,
                 "ksbCompleted": 16, "ksbTarget": 16, "ksbProgress": 100, "ksbProgressAvailable": True,
@@ -2138,6 +2139,12 @@ class CoachDashboardReadModelTests(SimpleTestCase):
         }
         with patch.multiple("coach_api.views", **mocks), patch(
             "coach_api.services.dashboard.service.dashboard_marking_projection", return_value={"items": []},
+        ), patch(
+            "coach_api.services.dashboard.otjh.otjh_summary_bulk",
+            return_value={700: {"profile_id": 7, "actual": 164.87, "planned": 576}},
+        ), patch(
+            "coach_api.services.dashboard.otjh.learner_programme_window",
+            return_value=(date(2026, 1, 1), date(2026, 11, 1)),
         ):
             learner = CoachDashboardService("coach@example.com").build_live()["learners"][0]
         self.assertEqual((learner["ksbCompleted"], learner["ksbTarget"], learner["ksbProgress"]), (498, 584, 85.3))
@@ -2184,50 +2191,43 @@ class CoachDashboardReadModelTests(SimpleTestCase):
         completed_codes.assert_called_once_with([fallback])
         latest_activities.assert_called_once_with([canonical, fallback])
 
-    @patch("coach_api.dashboard_service.CoachDashboardSnapshot.objects")
+    @patch("read_models.repository.get_read_model")
     @patch("coach_api.dashboard_service.CoachDashboardService.build_live")
-    def test_snapshot_read_is_one_lookup_and_never_rebuilds_live_aggregates(self, build_live, objects):
+    def test_shared_read_model_lookup_never_rebuilds_live_aggregates(self, build_live, get_read_model):
         from coach_api.dashboard_service import CoachDashboardService
 
         snapshot = SimpleNamespace(
             payload={"learners": [{"id": "1"}], "meetings": {"events": []}},
             refreshed_at=timezone.now(),
+            schema_version=CoachDashboardService.SCHEMA_VERSION,
         )
-        objects.filter.return_value.only.return_value.first.return_value = snapshot
+        get_read_model.return_value = snapshot
 
         payload = CoachDashboardService("coach@example.com").build()
 
-        self.assertEqual(payload["learners"], [{"id": "1", "startDate": None,
-                                             "displayStartDate": None, "otjhProgrammeStartDate": "--"}])
+        learner = payload["learners"][0]
+        self.assertEqual(learner["id"], "1")
+        self.assertIsNone(learner["startDate"])
+        self.assertIsNone(learner["displayStartDate"])
+        self.assertEqual(learner["otjhProgrammeStartDate"], "--")
         self.assertIn("readModel", payload)
-        objects.filter.assert_called_once_with(owner_email="coach@example.com", schema_version=19)
-        objects.filter.return_value.only.assert_called_once_with("payload", "refreshed_at")
-        objects.filter.return_value.only.return_value.first.assert_called_once_with()
+        get_read_model.assert_called_once_with(
+            "coach.dashboard", "coach", "coach@example.com",
+            schema_version=CoachDashboardService.SCHEMA_VERSION, cache_ttl=30,
+        )
         build_live.assert_not_called()
 
-    @patch("coach_api.dashboard_service.CoachDashboardSnapshot.objects")
-    @patch("coach_api.dashboard_service.CoachDashboardService.refresh_metric_projection")
-    def test_previous_metric_schema_snapshot_is_served_until_background_refresh(self, refresh_metrics, objects):
+    @patch("read_models.repository.get_read_model", return_value=None)
+    @patch("coach_api.dashboard_service.CoachDashboardService.refresh")
+    def test_missing_current_shared_model_refreshes_synchronously(self, refresh, _get_read_model):
         from coach_api.dashboard_service import CoachDashboardService
 
-        objects.filter.return_value.only.return_value.first.return_value = None
-        previous = SimpleNamespace(
-            payload={"learners": [{"id": "stale"}]},
-            refreshed_at=timezone.now(),
-            schema_version=13,
-        )
-        objects.filter.return_value.order_by.return_value.only.return_value.first.return_value = previous
+        refresh.return_value = {"learners": [{"id": "fresh"}]}
 
         payload = CoachDashboardService("coach@example.com").build()
 
-        self.assertEqual(payload["learners"], [{"id": "stale", "startDate": None,
-                                             "displayStartDate": None, "otjhProgrammeStartDate": "--"}])
-        self.assertEqual(payload["readModel"]["version"], 13)
-        self.assertEqual(objects.filter.call_args_list[0].kwargs,
-                         {"owner_email": "coach@example.com", "schema_version": 19})
-        self.assertEqual(objects.filter.call_args_list[1].kwargs,
-                         {"owner_email": "coach@example.com"})
-        refresh_metrics.assert_not_called()
+        self.assertEqual(payload, {"learners": [{"id": "fresh"}]})
+        refresh.assert_called_once_with()
 
     def test_previous_response_cache_namespace_cannot_serve_legacy_metrics(self):
         import hashlib
@@ -2238,10 +2238,16 @@ class CoachDashboardReadModelTests(SimpleTestCase):
         old_key = f"coach-dashboard-summary:v2:{old_hash}"
 
         self.assertNotEqual(coach_dashboard_cache_key(identity), old_key)
-        self.assertTrue(coach_dashboard_cache_key(identity).startswith("coach-dashboard-summary:v4:"))
+        self.assertTrue(coach_dashboard_cache_key(identity).startswith("coach-dashboard-summary:v7:"))
 
-    @patch("coach_api.dashboard_service.CoachDashboardSnapshot.objects")
-    def test_snapshot_metric_upgrade_uses_the_same_canonical_values_as_caseload(self, objects):
+    @patch("coach_api.services.dashboard.otjh.learner_programme_window",
+           return_value=(date(2026, 1, 1), date(2026, 11, 1)))
+    @patch("coach_api.services.dashboard.otjh.otjh_summary_bulk",
+           return_value={700: {"profile_id": 7, "actual": 1.0, "planned": 576}})
+    @patch("coach_api.dashboard_service.CoachDashboardService._put_shared")
+    def test_shared_metric_upgrade_uses_the_same_canonical_values_as_caseload(
+        self, put_shared, _otjh, _window,
+    ):
         from learner_api.canonical_learning import metrics_from_records
         from coach_api.dashboard_service import CoachDashboardService
 
@@ -2258,10 +2264,10 @@ class CoachDashboardReadModelTests(SimpleTestCase):
             "ksbCompleted": 14, "ksbTarget": 14, "ksbProgress": 100,
             "ksbProgressAvailable": True, "enrollmentStatus": "active",
         }], "meetings": {"events": [{"id": "preserved"}]}}
-        row = SimpleNamespace(id=7)
+        row = SimpleNamespace(id=7, enrolment_id=700)
         with patch.multiple(
             "coach_api.views",
-            fetch_caseload_learner_profiles=MagicMock(return_value=[row]),
+            fetch_caseload_dashboard_profiles=MagicMock(return_value=[row]),
             serialize_caseload_learner=MagicMock(return_value={
                 "otjhTarget": 42,
                 "ksbCompleted": 14, "ksbTarget": 14, "ksbProgress": 100,
@@ -2291,23 +2297,22 @@ class CoachDashboardReadModelTests(SimpleTestCase):
                          (23, 28, 82))
         self.assertEqual(payload["meetings"], previous["meetings"])
         self.assertEqual(previous["learners"][0]["ksbProgress"], 100)
-        objects.update_or_create.assert_called_once()
+        put_shared.assert_called_once_with(payload)
 
-    @patch("coach_api.dashboard_service.CoachDashboardSnapshot.objects")
+    @patch("coach_api.dashboard_service.CoachDashboardService._put_shared")
     @patch("coach_api.dashboard_service.CoachDashboardService.build_live")
-    def test_refresh_returns_the_new_snapshot_timestamp(self, build_live, objects):
+    def test_refresh_returns_the_new_shared_model_timestamp(self, build_live, put_shared):
         from coach_api.dashboard_service import CoachDashboardService
 
         refreshed_at = timezone.now()
         build_live.return_value = {"learners": []}
-        objects.update_or_create.return_value = (
-            SimpleNamespace(refreshed_at=refreshed_at), True,
-        )
+        put_shared.return_value = SimpleNamespace(refreshed_at=refreshed_at)
 
         payload = CoachDashboardService("coach@example.com").refresh()
 
         self.assertEqual(payload["readModel"], {
-            "version": 19, "refreshedAt": refreshed_at.isoformat(),
+            "version": CoachDashboardService.SCHEMA_VERSION,
+            "refreshedAt": refreshed_at.isoformat(),
         })
 
 
@@ -2320,11 +2325,12 @@ class CoachDashboardReadModelTests(SimpleTestCase):
         },
     },
 )
-class CoachDashboardSnapshotPerformanceBaselineTests(TestCase):
+class CoachDashboardSharedReadModelPerformanceBaselineTests(TestCase):
     databases = {"default"}
 
     def setUp(self):
         cache.clear()
+        self.enterContext(patch("coach_api.services.dashboard.profile_dates.fetch_dashboard_profile_dates", return_value=[]))
         self.payload = {
             "owner": {"name": "Baseline Coach", "email": "baseline@example.com"},
             "learners": [{
@@ -2340,8 +2346,9 @@ class CoachDashboardSnapshotPerformanceBaselineTests(TestCase):
             "meetings": {"events": [], "summary": {}, "reviewGenerationIssues": []},
             "marking": {"summary": {"pendingItems": 0}, "items": []}, "errors": {},
         }
-        CoachDashboardSnapshot.objects.create(
-            owner_email="baseline@example.com", payload=self.payload, schema_version=17,
+        ReadModel.objects.create(
+            model_key="coach.dashboard", scope_type="coach", scope_id="baseline@example.com",
+            payload=self.payload, schema_version=23, status=ReadModel.STATUS_READY,
         )
 
     def request(self):
@@ -2361,7 +2368,11 @@ class CoachDashboardSnapshotPerformanceBaselineTests(TestCase):
 
         self.assertEqual(miss.status_code, 200)
         self.assertEqual(hit.status_code, 200)
-        self.assertEqual(json.loads(miss.content)["learners"], self.payload["learners"])
+        miss_learners = json.loads(miss.content)["learners"]
+        self.assertEqual(
+            [item["id"] for item in miss_learners],
+            [item["id"] for item in self.payload["learners"]],
+        )
         self.assertEqual(len(miss_queries), 1)
         self.assertEqual(len(hit_queries), 0)
         print(json.dumps({
@@ -2374,7 +2385,7 @@ class CoachDashboardSnapshotPerformanceBaselineTests(TestCase):
                 "cacheHitMs": round(hit_ms, 3),
                 "dbTimeMs": round(sum(float(query.get("time", 0)) for query in miss_queries) * 1000, 3),
                 "payloadBytes": len(miss.content),
-                "slowestSqlFingerprint": "coach_dashboard_snapshot owner_email/schema_version lookup",
+                "slowestSqlFingerprint": "platform_read_models scoped model lookup",
             }
         }, sort_keys=True))
 

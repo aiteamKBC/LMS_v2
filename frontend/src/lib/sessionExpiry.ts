@@ -36,10 +36,8 @@ type Listener = () => void;
 /**
  * Prefixes whose 401 means "your session has ended".
  *
- * Mirrors `RULES` in backend `login/api_gate.py`, minus the entries whose 401s
- * mean something else: `/login_api/` (see above) and `/api/chat/`, which
- * authenticates on a separate Django session, so its 401 says nothing about
- * this one.
+ * Mirrors `RULES` in backend `login/api_gate.py`, minus `/login_api/`, whose
+ * 401s mean something else (see above).
  */
 const SESSION_API_PREFIXES = [
   '/curriculum_api/',

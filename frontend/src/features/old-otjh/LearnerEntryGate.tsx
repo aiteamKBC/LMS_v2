@@ -5,7 +5,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { Modal } from '@/pages/users/components/Modal';
 import { fetchLearnerEntry } from './entry';
 
-const available = (path: string) => ['/old-otjh', '/messages', '/learner/messages',
+const available = (path: string) => ['/old-otjh',
   '/learner/support', '/profile', '/learner/onboarding'].some(base => path === base || path.startsWith(`${base}/`));
 
 export function LearnerEntryGate({ children }: { children: ReactNode }) {
@@ -41,7 +41,7 @@ function StudentEntry({ children }: { children: ReactNode }) {
   if (!query.error && query.data?.canAccess) return <div inert={query.isFetching} aria-busy={query.isFetching || undefined}>{children}</div>;
   if (query.isPending) return <div className="grid min-h-screen place-content-center gap-4 bg-[#f4f0e9] p-8 text-center">
     <p role="status">Checking your learning access…</p>
-    <Link to="/messages" className="underline">Contact support</Link>
+    <Link to="/learner/support" className="underline">Contact support</Link>
     <button type="button" onClick={logout} className="underline">Sign out</button>
   </div>;
   const checking = query.isPending || query.isFetching;
@@ -50,7 +50,7 @@ function StudentEntry({ children }: { children: ReactNode }) {
       ? 'Checking your learning access' : 'Review and sign your previous learning record'}
       dismissible={false} onClose={() => undefined} size="max-w-xl"
       footer={<div className="flex flex-wrap items-center gap-3">
-        <Link to="/messages" className="rounded-lg border px-4 py-2">Contact support</Link>
+        <Link to="/learner/support" className="rounded-lg border px-4 py-2">Contact support</Link>
         <button type="button" className="rounded-lg border px-4 py-2" onClick={logout}>Sign out</button>
         {!checking && !query.error && <Link to="/old-otjh/months" className="rounded-lg bg-[#362044] px-5 py-3 font-semibold text-white">Review and sign</Link>}
       </div>}>

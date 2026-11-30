@@ -15,7 +15,9 @@ from .calendar_3d2_test_support import prepared_modules
 class WeeklyJsonNullTests(SimpleTestCase):
     def test_zero_module_normalized_plan_returns_the_empty_contract_without_hours(self):
         from coach_api.weekly_learning import read_weekly_learning
-        source = SimpleNamespace(pk=101, email='synthetic@example.test', _canonical_profile={'id': 248})
+        source = SimpleNamespace(pk=101, email='synthetic@example.test',
+                                 _canonical_profile={'id': 248, 'enrolment_id': 101},
+                                 _canonical_training_plan=[])
         with patch('coach_api.weekly_learning.connections'), \
              patch('learner_api.learning_plan._effective_plan_ids', return_value=[]), \
              patch('learner_api.canonical_learning.curriculum_module_ids_for', return_value=[]), \
@@ -33,8 +35,10 @@ class WeeklyJsonNullTests(SimpleTestCase):
                    {**self.module, 'id': 'CURRENT', 'title': 'Assigned course'}]
         authored = [{'id': f'{row["id"]}-W{i}', 'module_catalogue_id': row['id'], 'week_number': i,
                      'title': f'Week {i}', 'holiday_note_enabled': False} for row in modules for i in (1, 2)]
-        source = SimpleNamespace(pk=101, email='synthetic@example.test', _canonical_profile={'id': 248})
-        profile = MagicMock()
+        source = SimpleNamespace(pk=101, email='synthetic@example.test',
+                                 _canonical_profile={'id': 248, 'enrolment_id': 101},
+                                 _canonical_training_plan=[])
+        profile = MagicMock(enrolment_id=101)
         profile.progress_entries.filter.return_value.filter.return_value.values.return_value = []
         for requested, expected in ((None, 'CURRENT'), ('OLD', 'OLD')):
             with self.subTest(requested=requested), \
@@ -128,8 +132,10 @@ class WeeklyJsonNullTests(SimpleTestCase):
         ids = [row['id'] for row in modules]
         authored = [{'id': f'{mid}-W{i}', 'module_catalogue_id': mid, 'week_number': i,
                      'title': f'Week {i}', 'holiday_note_enabled': False} for mid in ids for i in (1, 2)]
-        source = SimpleNamespace(pk=101, email='synthetic@example.test', _canonical_profile={'id': 248})
-        profile = MagicMock()
+        source = SimpleNamespace(pk=101, email='synthetic@example.test',
+                                 _canonical_profile={'id': 248, 'enrolment_id': 101},
+                                 _canonical_training_plan=[])
+        profile = MagicMock(enrolment_id=101)
         profile.progress_entries.filter.return_value.filter.return_value.values.return_value = []
         context = SimpleNamespace(source=source, profile=profile)
         for mid in ids:

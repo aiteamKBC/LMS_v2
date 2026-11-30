@@ -49,7 +49,8 @@ LOCK_SECONDS = 90
 POLL_SECONDS = 0.1
 _LEARNER_PATH = re.compile(r'^/learner_api/(?:[^/]+/)+?(?P<kind>[a-z_-]+)/(?P<pk>\d+)(?:/|$)')
 _CALENDAR_READS = frozenset({'dashboard-weekly', 'my-learning', 'dashboard-tab',
-                           'dashboard-header', 'dashboard-bootstrap', 'student-activity'})
+                           'dashboard-header', 'dashboard-bootstrap', 'student-activity',
+                           'attendance-lectures'})
 
 
 def _calendar_transaction_open(name):
@@ -119,7 +120,8 @@ def cached_learner_read(name, *, default_ttl=0):
         @wraps(view)
         def wrapped(request, *args, **kwargs):
             ttl = ttl_seconds(default_ttl)
-            kind, pk = kwargs.get('kind'), kwargs.get('pk')
+            kind = kwargs.get('kind')
+            pk = kwargs.get('pk', kwargs.get('learner_id'))
             if not ttl or request.method != 'GET' or kind is None or pk is None or _calendar_transaction_open(name):
                 return view(request, *args, **kwargs)
             try:

@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 
 def functions(path, namespace):
@@ -32,13 +32,17 @@ class HistoricalLogsTests(unittest.TestCase):
                 {'month': '2026-01', 'actual_hours': 3, 'not_accepted_hours': 2,
                  'training_plan_target': 999, 'student_signature': {'saved': True}}]}))
         self.targets = Mock(return_value={'2026-01': {'planned': 25}})
-        self.ns = dict(date=date, repo=self.repo, old=self.old,
+        self.ns = dict(__name__='learner_api.monthly_log_history_test', __package__='learner_api',
+                       date=date, repo=self.repo, old=self.old,
                        PILOT_COACH='aryan.harikumar@kentbusinesscollege.com',
                        selected_contract=lambda rows: rows[0] if rows else None,
                        read_contract=Mock(return_value={'2026-01': {'planned': 25}}),
                        contract_extract_metadata=lambda value: None,
                        time=SimpleNamespace(time=lambda: 0))
         self.history = functions(root / 'monthly_log_history.py', self.ns)
+        journal = patch('learner_api.journal_sources.enabled', return_value=False)
+        journal.start()
+        self.addCleanup(journal.stop)
 
     def test_midmonth_start_and_empty_months(self):
         self.ns['contract_targets'] = self.targets

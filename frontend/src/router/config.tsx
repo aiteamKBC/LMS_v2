@@ -1,7 +1,7 @@
 import { LegacyQualityRedirect } from './LegacyQualityRedirect';
 import type { RouteObject } from "react-router-dom";
 import { Navigate } from "react-router-dom";
-import { CHAT_ENABLED, LEARNER_FEEDBACK_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from "@/lib/featureFlags";
+import { LEARNER_FEEDBACK_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from "@/lib/featureFlags";
 import { RequireAuth } from "@/components/feature/RequireAuth";
 import { lazyRoute } from "./lazyRoute";
 import { LearnerDashboardRedirect } from "./LearnerDashboardRedirect";
@@ -165,7 +165,6 @@ const ChooseWorkspacePage = lazyRoute(() => import("../pages/choose-workspace/pa
 const SetPasswordPage = lazyRoute(() => import("../pages/set-password/page"));
 const FundingOverviewPage = lazyRoute(() => import("../pages/finance/funding/page"));
 const GatewayReadinessPage = lazyRoute(() => import("../pages/learner/gateway/page"));
-const GeneralMessagesPage = lazyRoute(() => import("../pages/messages/page"));
 const GeneralNotificationsPage = lazyRoute(() => import("../pages/notifications/page"));
 const GeneralTasksPage = lazyRoute(() => import("../pages/tasks/page"));
 const Home = lazyRoute(() => import("../pages/home/page"));
@@ -903,10 +902,9 @@ const routes: RouteObject[] = [
     element: <SupportPage />,
   },
   {
-    // Chat disabled (audit A10). Redirect away while CHAT_ENABLED is false so a
-    // bookmarked/deep link cannot reach the known-broken chat page.
+    // Preserve retired Messages bookmarks without retaining a chat client.
     path: "/learner/messages",
-    element: CHAT_ENABLED ? <GeneralMessagesPage /> : <Navigate to="/" replace />,
+    element: <Navigate to="/" replace />,
   },
   {
     path: "/workspace/employer",
@@ -1883,9 +1881,9 @@ const routes: RouteObject[] = [
     element: <GeneralTasksPage />,
   },
   {
-    // Chat disabled (audit A10) — redirect while CHAT_ENABLED is false.
+    // Preserve retired Messages bookmarks without retaining a chat client.
     path: "/messages",
-    element: CHAT_ENABLED ? <GeneralMessagesPage /> : <Navigate to="/" replace />,
+    element: <Navigate to="/" replace />,
   },
   {
     path: "/user-guide",

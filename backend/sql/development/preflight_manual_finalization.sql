@@ -44,7 +44,7 @@ SELECT conrelid::regclass AS table_name,conname,convalidated,pg_get_constraintde
 FROM pg_constraint WHERE conrelid IN ('"Learner".manual_activity_documents'::regclass,
  '"Learner".manual_month_finalization_events'::regclass) ORDER BY 1,2;
 -- Retain these aggregate fingerprints for comparison after deployment/rollback.
-SELECT 'monthly_audit_signoffs' AS kind,count(*) AS rows,md5(coalesce(string_agg(md5(to_jsonb(t)::text),'' ORDER BY md5(to_jsonb(t)::text)),'')) AS digest FROM "Learner".monthly_audit_signoffs t
+SELECT 'monthly_audit_signoffs' AS kind,count(*) AS rows,md5(coalesce(string_agg(md5(to_jsonb(t)::text),'' ORDER BY md5(to_jsonb(t)::text)),'')) AS digest FROM "Audit".monthly_audit_signoffs t
 UNION ALL SELECT 'manual_month_finalization_events' AS kind,count(*) AS rows,md5(coalesce(string_agg(md5(to_jsonb(t)::text),'' ORDER BY md5(to_jsonb(t)::text)),'')) AS digest FROM "Learner".manual_month_finalization_events t
 UNION ALL SELECT 'learner_month_restore_points' AS kind,count(*) AS rows,md5(coalesce(string_agg(md5(to_jsonb(t)::text),'' ORDER BY md5(to_jsonb(t)::text)),'')) AS digest FROM "Learner".learner_month_restore_points t
 UNION ALL SELECT 'manual_month_restore_points' AS kind,count(*) AS rows,md5(coalesce(string_agg(md5(to_jsonb(t)::text),'' ORDER BY md5(to_jsonb(t)::text)),'')) AS digest FROM "Learner".manual_month_restore_points t

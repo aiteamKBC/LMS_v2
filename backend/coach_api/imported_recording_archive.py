@@ -33,10 +33,14 @@ class ArchiveAttempt:
 def _artifact_row(event_key, artifact_id, database):
     from . import recording_archive as storage
     with storage.connections[database].cursor() as cursor:
-        cursor.execute(f"""SELECT owner_email, graph_organizer_email, graph_event_id,
-                blob_container, blob_name, blob_size_bytes, blob_content_type
-            FROM {storage.ARTIFACTS_RELATION}
-            WHERE event_key = %s AND artifact_type = 'recording' AND graph_artifact_id = %s""",
+        cursor.execute(f"""SELECT coaches.email AS owner_email,
+                artifacts.graph_organizer_email, artifacts.graph_event_id,
+                artifacts.blob_container, artifacts.blob_name,
+                artifacts.blob_size_bytes, artifacts.blob_content_type
+            FROM {storage.ARTIFACTS_RELATION} AS artifacts
+            JOIN curriculum.coaches AS coaches ON coaches.id = artifacts.coach_id
+            WHERE artifacts.event_key = %s AND artifacts.artifact_type = 'recording'
+              AND artifacts.graph_artifact_id = %s""",
             [event_key, artifact_id])
         row = cursor.fetchone()
     if not row:

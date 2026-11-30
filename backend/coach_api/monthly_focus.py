@@ -74,12 +74,12 @@ def read_month_lectures(context, owner, assigned, month):
             coalesce(o.scheduled_end,coalesce(o.scheduled_start,s.start_datetime)
                      + s.duration_minutes * interval '1 minute') AS finish,
             s.module_catalogue_id AS module_id,s.module_title,m.title AS title,
-            s.duration_minutes,m.tutor_name,
-            coalesce(nullif(btrim(g.coach_name),''),m.coach_name) AS coach_name
+            s.duration_minutes,t.name AS tutor_name,
+            NULL::text AS coach_name
             FROM curriculum.live_sessions s
             LEFT JOIN curriculum.live_session_occurrences o ON o.live_session_id=s.id
             LEFT JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
-            LEFT JOIN curriculum.groups g ON g.group_id=m.group_id
+            LEFT JOIN curriculum.tutors t ON t.id=m.tutor_id
             WHERE s.module_catalogue_id=ANY(%s)
               AND lower(s.status) NOT IN ('cancelled','deleted','failed','superseded')
               AND (o.id IS NULL OR lower(o.status) NOT IN ('cancelled','deleted','failed','superseded'))

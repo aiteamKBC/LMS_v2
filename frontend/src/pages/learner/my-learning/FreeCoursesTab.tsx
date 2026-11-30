@@ -2,7 +2,7 @@ import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, FileText, Headphones, HelpCircle, Layers3, Loader2, PenLine, Presentation, Sparkles, Video } from 'lucide-react';
-import { fetchLearnerFreeCourse, fetchLearnerFreeCourses, markFreeCourseActivityComplete, peekLearnerFreeCourses, type FreeCourse, type FreeCourseActivity, type FreeCourseSummary } from '@/api/freeCourses';
+import { fetchLearnerFreeCourse, fetchLearnerFreeCourses, markFreeCourseActivityComplete, peekLearnerFreeCourses, type FreeCourse, type FreeCourseActivity, type FreeCourseKsbAchievement, type FreeCourseSummary } from '@/api/freeCourses';
 import type { LearnerKind } from '@/api/learnerDetail';
 import { fetchLearnerCertificateTemplate, type CertificateTemplateSummary } from '@/api/learnerCertificates';
 import { computeLocks, hasContent, isQuiz, isFreeCourseActivityCompleted } from './freeCourseAccess';
@@ -63,6 +63,30 @@ function CourseProgressBar({ done, total, label }: { done: number; total: number
         <div className={`h-full rounded-full motion-safe:transition-[width] ${percent === 100 ? 'bg-emerald-500' : 'bg-gradient-to-r from-primary-500 to-violet-400'}`} style={{ width: `${percent}%` }} />
       </div>
     </div>
+  );
+}
+
+function FreeCourseKsbSummary({ achievement }: { achievement?: FreeCourseKsbAchievement }) {
+  if (!achievement?.evidenceCount) return null;
+  const definitionCount = achievement.definitions.length;
+  return (
+    <section aria-label="Free Course KSB achievement" className="rounded-xl border border-violet-100 bg-violet-50/60 px-4 py-3 text-sm text-foreground-700">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <strong>Free Course KSB achievement</strong>
+        <span className="tabular-nums">{achievement.achievedDefinitionCount} of {definitionCount} achieved</span>
+      </div>
+      <p className="mt-1 text-xs text-foreground-500">
+        {achievement.achievedEvidenceCount} of {achievement.evidenceCount} evidence records achieved. Kept separate from programme KSB achievement.
+      </p>
+      <ul className="mt-2 flex flex-wrap gap-2">
+        {achievement.definitions.map((definition, index) => (
+          <li key={definition.standardKsbId ?? `${definition.code}:${index}`}
+            className={`rounded-full px-2 py-1 text-xs font-semibold ${definition.achieved ? 'bg-emerald-100 text-emerald-800' : 'bg-white text-foreground-600'}`}>
+            {definition.code || 'Historical KSB'}: {definition.achieved ? 'Achieved' : 'Evidence retained'}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -195,6 +219,7 @@ function FreeCourseDetail({ course, tone, kind, learnerId, activeId, isDone, onS
           {course.acceptedActualSeconds !== undefined && <p className="text-sm text-foreground-600">
             Free Course Actual: {course.acceptedActualSeconds.toLocaleString('en-GB')} seconds. Tracked separately from your main programme hours.
           </p>}
+          <FreeCourseKsbSummary achievement={course.ksbAchievement} />
         </div>
       </div>
 

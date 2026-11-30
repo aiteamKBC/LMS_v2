@@ -106,8 +106,6 @@ export const ALL_SEARCH_RESULTS: SearchResultItem[] = [
   { id: 's_141', label: 'QZ-034: Digital Marketing Ethics', subtitle: 'Digital Marketing L3 · 15 questions · Average score: 82%', icon: 'ri-questionnaire-line', category: 'quizzes', categoryLabel: 'Quizzes', href: '/quizzes/qz-034' },
 
   // Messages
-  { id: 's_150', label: 'RE: Monthly Check-in Preparation', subtitle: 'From: Martin Reeves · Sarah Mitchell · 2h ago · 3 replies', icon: 'ri-mail-line', category: 'messages', categoryLabel: 'Messages', href: '/messages/thread-023', statusBadge: 'Unread' },
-  { id: 's_151', label: 'Employer Review Scheduling', subtitle: 'From: Mark Davies · All KCC apprentices · Yesterday · 5 replies', icon: 'ri-mail-line', category: 'messages', categoryLabel: 'Messages', href: '/messages/thread-019' },
 
   // Tasks
   { id: 's_160', label: 'TASK-234: Validate OTJH entries — Cohort A', subtitle: 'Assigned to: Helen Curtis · Due: 14/06/2026 · Priority: High', icon: 'ri-task-line', category: 'tasks', categoryLabel: 'Tasks', href: '/tasks/task-234', statusBadge: 'High' },

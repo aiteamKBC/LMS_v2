@@ -1,10 +1,8 @@
 """Coach API placement queries use LearnerProfile/EnrolmentUser columns, not name properties.
 
 Database and network are prohibited. The real querysets are compiled to SQL
-without connecting (the step that raised FieldDoesNotExist for 'programme',
-'cohort' and 'group_name'). Where the same projection also names the removed
-'coach_rag' column, the test pins that as the single remaining failure: that
-field and its feature are deliberately out of scope (BLOCKED).
+without connecting. Placement names and Coach RAG are relational projections,
+not columns on the normalized Learner row.
 """
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -57,19 +55,18 @@ def run_recorded(call):
 
 
 class CaseloadDashboardProjectionTests(SimpleTestCase):
-    def test_placement_names_are_replaced_by_ids_and_only_coach_rag_remains_blocked(self):
-        with patch.object(views, 'learner_ksbs_relation_exists', return_value=False):
-            recorder, rows = run_recorded(lambda: views.fetch_caseload_dashboard_profiles('Coach@Example.test'))
+    def test_placement_names_and_coach_rag_use_canonical_sources(self):
+        recorder, rows = run_recorded(lambda: views.fetch_caseload_dashboard_profiles('Coach@Example.test'))
         fields = set(recorder.calls[0])
         self.assertTrue({'programme_id', 'cohort_id', 'group_id'} <= fields)
         self.assertTrue(PROPERTY_NAMES.isdisjoint(fields))
-        self.assertEqual(fields - concrete(LearnerProfile), {'coach_rag'})          # BLOCKED, out of scope
-        self.assertEqual(recorder.errors, ["LearnerProfile has no field named 'coach_rag'"])
+        self.assertNotIn('coach_rag', fields)
+        self.assertEqual(fields - concrete(LearnerProfile), set())
+        self.assertEqual(recorder.errors, [])
         self.assertEqual(rows, [])
 
     def test_the_projection_compiles_once_coach_rag_is_set_aside(self):
-        with patch.object(views, 'learner_ksbs_relation_exists', return_value=False):
-            recorder, _ = run_recorded(lambda: views.fetch_caseload_dashboard_profiles('coach@example.test'))
+        recorder, _ = run_recorded(lambda: views.fetch_caseload_dashboard_profiles('coach@example.test'))
         fields = [name for name in recorder.calls[0] if name != 'coach_rag']
         with patch.object(learner_coach_columns, 'learner_coach_keyed', return_value=True):
             sql = str(LearnerProfile.objects.annotate(coach_email_key=Lower(Trim('coach_email')))
@@ -81,14 +78,15 @@ class CaseloadDashboardProjectionTests(SimpleTestCase):
 
 
 class CaseFileShellProjectionTests(SimpleTestCase):
-    def test_owner_scoped_shell_uses_ids_and_only_coach_rag_remains_blocked(self):
+    def test_owner_scoped_shell_uses_canonical_ids_and_source_rag(self):
         recorder, result = run_recorded(lambda: views.fetch_case_file_shell('coach@example.test', 101))
         fields = set(recorder.calls[0])
         self.assertTrue({'programme_id', 'cohort_id', 'group_id'} <= fields)
         self.assertNotIn('coach_email', fields)  # derived query alias, never a physical column
         self.assertTrue(PROPERTY_NAMES.isdisjoint(fields))
-        self.assertEqual(fields - concrete(LearnerProfile), {'coach_rag'})
-        self.assertEqual(recorder.errors, ["LearnerProfile has no field named 'coach_rag'"])
+        self.assertNotIn('coach_rag', fields)
+        self.assertEqual(fields - concrete(LearnerProfile), set())
+        self.assertEqual(recorder.errors, [])
         self.assertEqual(result, (None, None))                                       # unchanged not-found shape
 
     def test_shell_still_filters_by_learner_and_owning_coach(self):
@@ -118,14 +116,15 @@ class CaseFileContextProjectionTests(SimpleTestCase):
         self.assertEqual(recorder.errors, [])
         self.assertIsNone(ctx.profile)
 
-    def test_full_mode_uses_ids_and_only_coach_rag_remains_blocked(self):
+    def test_full_mode_uses_ids_and_source_rag(self):
         calls = []
         _, recorder = self.context('/coach_api/coach/case-file/101/overview', False, calls)
         fields = set(calls[0])
         self.assertTrue({'programme_id', 'cohort_id', 'group_id'} <= fields)
         self.assertTrue(PROPERTY_NAMES.isdisjoint(fields))
-        self.assertEqual(fields - concrete(LearnerProfile), {'coach_rag'})
-        self.assertEqual(recorder.errors, ["LearnerProfile has no field named 'coach_rag'"])
+        self.assertNotIn('coach_rag', fields)
+        self.assertEqual(fields - concrete(LearnerProfile), set())
+        self.assertEqual(recorder.errors, [])
 
     def source_fields(self, path, profile_only):
         ctx = object.__new__(case_file.CaseFileContext)

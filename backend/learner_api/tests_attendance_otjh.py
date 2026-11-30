@@ -242,7 +242,7 @@ class AttendanceOtjhTests(SimpleTestCase):
             ('learner_monthly_signatures', "INSERT INTO Learner.learner_monthly_signatures VALUES (1,70,'2026-10','{}',1,'2026-11-01')"),
             ('learner_monthly_targets', "INSERT INTO Learner.learner_monthly_targets VALUES (70,'2026-10','locked')"),
             ('manual_month_finalization_events', "INSERT INTO Learner.manual_month_finalization_events VALUES (1,70,'2026-10','finalized')"),
-            ('monthly_audit_signoffs', "INSERT INTO Learner.monthly_audit_signoffs VALUES ('7001','2026-10',1)"),
+            ('monthly_audit_signoffs', "INSERT INTO Audit.monthly_audit_signoffs VALUES ('7001','2026-10',1)"),
         ]
         for table, sql in cases:
             with self.subTest(table=table):
@@ -255,14 +255,15 @@ class AttendanceOtjhTests(SimpleTestCase):
                 self.assertEqual(policy.aggregate_delta(facts, []), 0)
                 self.assertEqual(monthly_logs.attendance_rows(self.learner), [])
                 self.assertEqual(list(self.db.iterdump()), before)
-                self.db.execute(f'DELETE FROM Learner.{table}')
+                schema = 'Audit' if table == 'monthly_audit_signoffs' else 'Learner'
+                self.db.execute(f'DELETE FROM {schema}.{table}')
 
     def test_active_and_duplicate_audit_scopes_freeze_once_without_cross_learner_leakage(self):
         self.lecture()
         self.allocation(settings={'teamsOccurrenceId': 'O1'}, seconds=7200)
         self.db.execute("UPDATE Learner.learner_progress_entries SET reporting_month='2026-10'")
-        self.db.execute("INSERT INTO Learner.monthly_audit_signoffs VALUES ('7001','2026-10',1)")
-        self.db.execute("INSERT INTO Audit.monthly_audit_signoffs VALUES ('7001','2026-10',1),('8001','2026-10',1)")
+        self.db.execute("INSERT INTO Audit.monthly_audit_signoffs VALUES "
+                        "('7001','2026-10',1),('7001','2026-10',1),('8001','2026-10',1)")
         saved = self.saved()
         facts = self.facts()
         self.assertEqual(policy.projection(saved, facts), saved)

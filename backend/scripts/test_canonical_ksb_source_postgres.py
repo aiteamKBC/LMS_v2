@@ -252,7 +252,6 @@ def run(config):
         def install_month_locks(self):
             self.db.execute('''CREATE SCHEMA IF NOT EXISTS "Audit";
                 CREATE TABLE IF NOT EXISTS "Audit".monthly_audit_signoffs(learner_id text,report_month text,review_confirmed boolean);
-                CREATE TABLE IF NOT EXISTS "Learner".monthly_audit_signoffs(learner_id text,report_month text,review_confirmed boolean);
                 CREATE TABLE IF NOT EXISTS "Learner".learner_monthly_targets(learner_id bigint,report_month text,month_status text);
                 CREATE TABLE IF NOT EXISTS "Learner".learner_monthly_signatures(learner_id bigint,report_month text,review_confirmed boolean);
 ''')
@@ -343,7 +342,6 @@ def run(config):
             self.db.execute(sql[sql.index('CREATE OR REPLACE FUNCTION "Learner".guard_finalized_journal_month'):sql.index('CREATE OR REPLACE FUNCTION "Learner".lock_manual_finalization_event_scope')])
             self.db.execute('''CREATE SCHEMA IF NOT EXISTS "Audit";
                 CREATE TABLE IF NOT EXISTS "Audit".monthly_audit_signoffs(learner_id text,report_month text,review_confirmed boolean);
-                CREATE TABLE IF NOT EXISTS "Learner".monthly_audit_signoffs(learner_id text,report_month text,review_confirmed boolean);
                 CREATE TABLE IF NOT EXISTS "Learner".learner_monthly_targets(learner_id bigint,report_month text,month_status text);
                 CREATE TABLE IF NOT EXISTS "Learner".learner_monthly_signatures(learner_id bigint,report_month text,review_confirmed boolean);
 ''')

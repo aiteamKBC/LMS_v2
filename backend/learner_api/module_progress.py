@@ -16,6 +16,41 @@ from .progress_rules import progress_counts_as_achieved
 from old_otjh.service import ServiceError
 
 
+def progress_projection_from_rows(native, progress, assigned):
+    """Adapt Home's already-scoped rows to the shared module counter contract."""
+    components = [{
+        'componentId': str(row['id']),
+        'moduleId': str(row['module_id']),
+        'module': row.get('module_title') or '',
+        'title': row.get('title') or '',
+        'type': row.get('type') or '',
+        **({'teamsOccurrenceId': row.get('teams_occurrence_id')}
+           if row.get('teams_occurrence_id') else {}),
+        **({'teamsLiveSessionId': row.get('teams_live_session_id')}
+           if row.get('teams_live_session_id') else {}),
+        **({'teamsSessionNumber': row.get('teams_session_number')}
+           if row.get('teams_session_number') else {}),
+        **({'sessionDate': row.get('session_date')} if row.get('session_date') else {}),
+        **({'isQuiz': True, 'quizMeta': {'quizId': row.get('quiz_id')}}
+           if row.get('quiz_id') is not None else {}),
+    } for row in native]
+    entries = [{
+        'kind': row.get('kind'), 'passed': row.get('passed'),
+        'component_ref': row.get('componentId'), 'quiz_ref': row.get('quizId'),
+        'submitted_at': row.get('submittedAt'),
+    } for row in progress]
+    detail = {'components': components, 'quizAttempts': [
+        {'quizId': row.get('quizId'), 'componentId': row.get('componentId'),
+         'passed': row.get('passed')}
+        for row in progress if row.get('kind') == 'quiz'
+    ]}
+    from .retained_quiz_progress import retain_quiz_progress
+    retain_quiz_progress(detail, completed_only=True, strict=True)
+    current = [{'id': str(module_id), 'title': title or ''} for module_id, title in assigned]
+    titles = {f"current:{row['id']}": {'title': row['title']} for row in current}
+    return detail, current, entries, titles
+
+
 def read_native_progress(source, profile, *, as_of=None, compact_content=False):
     # Do not call build_learner_detail: its activation/plan/hour repairs write.
     # Reuse its authored component and retained-quiz projections directly.
@@ -29,13 +64,25 @@ def read_native_progress(source, profile, *, as_of=None, compact_content=False):
 
     assigned = effective_training_plan(source)
     modules, weeks, components = flatten_training_plan(get_training_plan(source))
+    canonical_plan = hasattr(source, '_canonical_training_plan')
     modules, weeks, components = _resolve_from_master(
         modules, weeks, components, assigned_modules=assigned, compact=True,
+        # Module counters need routing/completion identities, not KSB rows or
+        # presentation bodies.  When the normalized plan is installed, its
+        # saved component placements are the exact ownership boundary.
+        routing_only=True,
+        **({'plan_owned_only': True} if canonical_plan else {}),
         **({'compact_content': True} if compact_content else {}))
     components = _apply_programme_assignment_template(components, getattr(source, 'programme', ''))
     weeks, components = _append_week_quizzes(weeks, components, assigned_modules=assigned)
-    from .teams_attendance import annotate_attendance_completion
-    components = annotate_attendance_completion(components, profile)
+    if canonical_plan:
+        from .learner_detail import _plan_owned_placements
+        owned_component_ids = set(_plan_owned_placements(assigned)[0])
+        components = [
+            component for component in components
+            if not component.get('moduleId')
+            or str(component.get('componentId') or '') in owned_component_ids
+        ]
     progress = list(profile.progress_entries.using('enrolment').filter(deleted_at__isnull=True)
                     .exclude(kind='activity_event')
                     .values('kind', 'passed', 'component_ref', 'quiz_ref', 'submitted_at'))
@@ -46,11 +93,25 @@ def read_native_progress(source, profile, *, as_of=None, compact_content=False):
         {'quizId': row['quiz_ref'], 'componentId': row['component_ref'], 'passed': row['passed']}
         for row in progress if row['kind'] == 'quiz']}
     retain_quiz_progress(detail)
-    with connections['enrolment'].cursor() as cur:
-        current = _effective_current_subjects(cur, source.pk)
-        refs = list(dict.fromkeys([f"current:{row['id']}" for row in current] +
-                    [f"current:{row['moduleId']}" for row in components if row.get('moduleId')]))
-        _, titles = _builder_subject_metadata(cur, refs)
+    if canonical_plan:
+        detail['retiredQuizComponents'] = [
+            component for component in detail.get('retiredQuizComponents', [])
+            if not component.get('moduleId')
+            or str(component.get('componentId') or '') in owned_component_ids
+        ]
+    if canonical_plan:
+        current = [
+            {'id': str(module.get('moduleId') or ''),
+             'title': str(module.get('moduleTitle') or '')}
+            for module in assigned if module.get('moduleId')
+        ]
+        titles = {f"current:{row['id']}": {'title': row['title']} for row in current}
+    else:
+        with connections['enrolment'].cursor() as cur:
+            current = _effective_current_subjects(cur, source.pk)
+            refs = list(dict.fromkeys([f"current:{row['id']}" for row in current] +
+                        [f"current:{row['moduleId']}" for row in components if row.get('moduleId')]))
+            _, titles = _builder_subject_metadata(cur, refs)
     return detail, current, progress, titles
 
 
@@ -244,8 +305,8 @@ def learner_module_progress(request, kind, pk):
     try:
         source = model.all_learners.get(pk=pk)
         profile = LearnerProfile.objects.using('enrolment').get(enrolment_id=pk)
-        from .learning_plan import install_canonical_training_plan
-        install_canonical_training_plan(source, profile)
+        from .learning_plan import install_canonical_training_plan_progress
+        install_canonical_training_plan_progress(source, profile)
         response = JsonResponse({'modules': canonical_module_progress(source, profile)})
         response['Cache-Control'] = 'private, no-store'
         return response

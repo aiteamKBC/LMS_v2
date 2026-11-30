@@ -615,8 +615,10 @@ def learner_attendance(request, kind, learner_id):
 
     try:
         # all_learners: the default manager is scoped to apprenticeship rows.
-        from .case_file_sources import source_for_case_file
-        source = source_for_case_file(request, kind, learner_id)
+        source = None
+        if getattr(request, '_case_file_context', None) is not None:
+            from .case_file_sources import source_for_case_file
+            source = source_for_case_file(request, kind, learner_id)
         if source is None:
             source = model.all_learners.only('id', 'username', 'email', 'aptem_id').get(pk=learner_id)
     except model.DoesNotExist:
@@ -638,6 +640,10 @@ def learner_attendance(request, kind, learner_id):
             from .attendance_lectures import lecture_register
             rows = lecture_register(source)
     except Exception:
+        logger.exception('Learner attendance projection failed.', extra={
+            'learner_id': learner_id,
+            'learner_kind': kind,
+        })
         return _error('Unable to load attendance. Please try again.', 502)
 
     # Only the internal Overview projection omits history formatting. The

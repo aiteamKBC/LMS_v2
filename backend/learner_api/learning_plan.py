@@ -180,7 +180,12 @@ def install_canonical_training_plan_modules(source, profile):
     if hasattr(source, "_canonical_training_plan"):
         return source._canonical_training_plan
     source_id = getattr(source, "pk", None) or getattr(source, "id", None)
-    if source_id is None or profile.enrolment_id != source_id:
+    profile_id = profile.get("id") if isinstance(profile, dict) else profile.pk
+    enrolment_id = (
+        profile.get("enrolment_id") if isinstance(profile, dict)
+        else profile.enrolment_id
+    )
+    if source_id is None or enrolment_id != source_id:
         raise ValueError("The learner profile does not own this enrolment source.")
     using = getattr(getattr(profile, "_state", None), "db", None) or "enrolment"
     with connections[using].cursor() as cursor:
@@ -201,7 +206,7 @@ def install_canonical_training_plan_modules(source, profile):
             ORDER BY plan_module.position,plan_module.id,
                      plan_week.position,plan_week.id,
                      plan_component.position,plan_component.id
-        ''', [profile.pk])
+        ''', [profile_id])
         rows = cursor.fetchall()
 
     modules = {}
@@ -224,6 +229,104 @@ def install_canonical_training_plan_modules(source, profile):
                 "components": [],
             }
             weeks[week_pk] = week
+            module["weeks"].append(week)
+        if component_id:
+            week["components"].append({"componentId": _s(component_id)})
+    plan = list(modules.values())
+    source._canonical_training_plan = plan
+    return plan
+
+
+def install_canonical_training_plan_progress(source, profile):
+    """Attach the compact normalized ownership tree used by progress counters.
+
+    Repeated saved rows for the same module/week/component placement collapse
+    to one activity.  A component saved in two different placements remains
+    ambiguous and is excluded, matching ``_plan_owned_placements`` without
+    materialising the full editor hierarchy.
+    """
+    if hasattr(source, "_canonical_training_plan"):
+        return source._canonical_training_plan
+    source_id = getattr(source, "pk", None) or getattr(source, "id", None)
+    profile_id = profile.get("id") if isinstance(profile, dict) else profile.pk
+    enrolment_id = (
+        profile.get("enrolment_id") if isinstance(profile, dict)
+        else profile.enrolment_id
+    )
+    if source_id is None or enrolment_id != source_id:
+        raise ValueError("The learner profile does not own this enrolment source.")
+    using = getattr(getattr(profile, "_state", None), "db", None) or "enrolment"
+    with connections[using].cursor() as cursor:
+        cursor.execute('''
+            WITH placements AS (
+                SELECT plan_module.curriculum_module_id AS module_id,
+                       plan_week.curriculum_week_id AS week_id,
+                       plan_component.curriculum_component_id AS component_id,
+                       min(plan_module.position) AS module_position,
+                       min(plan_week.position) AS week_position,
+                       min(plan_component.position) AS component_position
+                FROM "Learner".learner_training_plan_modules plan_module
+                JOIN "Learner".learner_training_plan_weeks plan_week
+                  ON plan_week.plan_module_id=plan_module.id
+                JOIN "Learner".learner_training_plan_components plan_component
+                  ON plan_component.plan_week_id=plan_week.id
+                WHERE plan_module.learner_id=%s
+                  AND plan_module.curriculum_module_id IS NOT NULL
+                  AND plan_week.curriculum_week_id IS NOT NULL
+                  AND plan_component.curriculum_component_id IS NOT NULL
+                GROUP BY plan_module.curriculum_module_id,
+                         plan_week.curriculum_week_id,
+                         plan_component.curriculum_component_id
+            ), unambiguous AS (
+                SELECT component_id,min(module_id) AS module_id,
+                       min(week_id) AS week_id,min(module_position) AS module_position,
+                       min(week_position) AS week_position,
+                       min(component_position) AS component_position
+                FROM placements
+                GROUP BY component_id
+                HAVING count(*)=1
+            ), module_weeks AS (
+                SELECT plan_module.curriculum_module_id AS module_id,
+                       plan_week.curriculum_week_id AS week_id,
+                       min(plan_module.position) AS module_position,
+                       min(plan_week.position) AS week_position
+                FROM "Learner".learner_training_plan_modules plan_module
+                LEFT JOIN "Learner".learner_training_plan_weeks plan_week
+                  ON plan_week.plan_module_id=plan_module.id
+                WHERE plan_module.learner_id=%s
+                  AND plan_module.curriculum_module_id IS NOT NULL
+                GROUP BY plan_module.curriculum_module_id,
+                         plan_week.curriculum_week_id
+            )
+            SELECT module_weeks.module_id,module.title,module_weeks.week_id,week.title,
+                   unambiguous.component_id
+            FROM module_weeks
+            LEFT JOIN curriculum.modules module
+              ON module.module_catalogue_id=module_weeks.module_id
+            LEFT JOIN curriculum.weeks week
+              ON week.id=module_weeks.week_id
+            LEFT JOIN unambiguous
+              ON unambiguous.module_id=module_weeks.module_id
+             AND unambiguous.week_id=module_weeks.week_id
+            ORDER BY module_weeks.module_position,module_weeks.module_id,
+                     module_weeks.week_position,module_weeks.week_id,
+                     unambiguous.component_position,unambiguous.component_id
+        ''', [profile_id, profile_id])
+        rows = cursor.fetchall()
+
+    modules = {}
+    weeks = {}
+    for module_id, module_title, week_id, week_title, component_id in rows:
+        module = modules.setdefault(module_id, {
+            "moduleId": _s(module_id), "moduleTitle": _s(module_title), "weeks": [],
+        })
+        if not week_id:
+            continue
+        key = (module_id, week_id)
+        week = weeks.get(key)
+        if week is None:
+            week = {"weekId": _s(week_id), "weekTitle": _s(week_title), "components": []}
+            weeks[key] = week
             module["weeks"].append(week)
         if component_id:
             week["components"].append({"componentId": _s(component_id)})

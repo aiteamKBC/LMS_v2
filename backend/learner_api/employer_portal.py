@@ -667,9 +667,15 @@ def employer_absence_notifications(request, employer_id):
             .filter(employer_id=employer_id)
             .values_list("id", flat=True)
         )
+        profile_ids = list(_active_profile_ids([
+            ("apprenticeship", learner_id, source)
+            for learner_id, source in SOURCE_MODELS["apprenticeship"].all_learners
+            .filter(id__in=learner_ids)
+            .in_bulk().items()
+        ]).values())
         reports = (
             CoachAbsenceReport.objects
-            .filter(enrolment_id__in=learner_ids, recovery_method="recorded")
+            .filter(learner_profile_id__in=profile_ids, recovery_method="recorded")
             .order_by("-created_at")[:50]
         )
         items = [_recording_absence_notification(report, employer_id) for report in reports]

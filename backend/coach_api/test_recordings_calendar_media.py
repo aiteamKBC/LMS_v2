@@ -109,8 +109,11 @@ class CalendarEvidenceTests(SimpleTestCase):
             result = media.saved_calendar_attendance(record)
         self.assertEqual(result['reportCount'], 1)
         self.assertEqual(result['rows'][0]['name'], 'Actual Person')
-        self.assertEqual(cursor.execute.call_args.args[1], [OWNER, 'calendar-event', record.event_key, end, start])
+        self.assertEqual(cursor.execute.call_args.args[1], [None, OWNER, None, 'calendar-event', record.event_key, end, start])
         self.assertTrue(cursor.execute.call_args.args[0].strip().startswith('SELECT'))
+        self.assertIn('coach_id=COALESCE', cursor.execute.call_args.args[0])
+        self.assertIn('calendar_event_id IS NOT DISTINCT FROM', cursor.execute.call_args.args[0])
+        self.assertNotIn('owner_email=', cursor.execute.call_args.args[0])
         self.assertIn('OR (meeting_start_datetime', cursor.execute.call_args.args[0])
 
     def test_legacy_archive_queue_keeps_native_rows_and_excludes_calendar_only_evidence(self):
@@ -125,9 +128,11 @@ class CalendarEvidenceTests(SimpleTestCase):
         self.assertEqual(cursor.execute.call_count, 2)
         fresh, retries = cursor.execute.call_args_list
         self.assertIn("event_key not like 'coach-calendar:%%'", fresh.args[0])
-        self.assertIn("coalesce(blob_upload_error, '') = ''", fresh.args[0])
+        self.assertIn("coalesce(artifacts.blob_upload_error, '') = ''", fresh.args[0])
+        self.assertIn('coaches.email as owner_email', fresh.args[0])
+        self.assertIn('coaches.id = artifacts.coach_id', fresh.args[0])
         self.assertEqual(fresh.args[1], [12])
-        self.assertIn("coalesce(blob_upload_error, '') <> ''", retries.args[0])
+        self.assertIn("coalesce(artifacts.blob_upload_error, '') <> ''", retries.args[0])
         self.assertEqual(retries.args[1], [12])
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]['event_key'], 'mcr:1')
@@ -155,6 +160,7 @@ class CalendarEvidenceTests(SimpleTestCase):
 
     def test_existing_snapshot_store_accepts_calendar_identity_without_writing_a_booking_or_learner(self):
         record = media.calendar_record(context(), organizer=OWNER)
+        record.owner_coach_id = 'coach-1'
         artifact = views.serialize_coach_meeting_artifact('recording', {'id': 'file', 'createdDateTime': START, 'endDateTime': END})
         person = {**media.attendance_rows([report()])[0], 'id': 'actual', 'attended': True}
         with patch.object(views.router, 'db_for_write', return_value='default'), \
@@ -174,7 +180,8 @@ class CalendarEvidenceTests(SimpleTestCase):
                 self.assertIsNone(values[0])
                 self.assertEqual(values[1], record.event_key)
             else:
-                self.assertEqual(values[-1], record.event_key)
+                self.assertEqual(values[1], record.event_key)
+                self.assertEqual(values[2], record.owner_coach_id)
 
 
 class SharePointOnlyStorageTests(SimpleTestCase):
@@ -285,6 +292,10 @@ class CalendarGraphSnapshotTests(SimpleTestCase):
         self.enterContext(patch('socket.socket', side_effect=AssertionError('Live network forbidden')))
         self.enterContext(patch.object(views, 'get_graph_settings', return_value={'base_url': 'https://graph.microsoft.com/v1.0'}))
         self.enterContext(patch('curriculum_api.views.teams_online_meeting_owner_id', return_value=OWNER))
+        self.enterContext(patch(
+            'curriculum_api.recording_identities.microsoft_user',
+            return_value=OWNER,
+        ))
         self.graph = self.enterContext(patch.object(views, 'microsoft_graph_request', side_effect=self.read))
 
     def read(self, method, path, **kwargs):

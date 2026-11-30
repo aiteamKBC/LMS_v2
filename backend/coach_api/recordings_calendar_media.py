@@ -87,10 +87,16 @@ def saved_calendar_attendance(record):
     with connections[database].cursor() as cursor:
         cursor.execute('''SELECT graph_report_id,meeting_start_datetime,meeting_end_datetime,metadata,last_seen_at
             FROM "Coach".coach_meeting_attendance_reports
-            WHERE owner_email=%s AND graph_event_id=%s
+            WHERE coach_id=COALESCE(%s, (
+                SELECT id FROM curriculum.coaches
+                WHERE lower(trim(email))=lower(trim(%s)) LIMIT 1
+            )) AND calendar_event_id IS NOT DISTINCT FROM %s AND graph_event_id=%s
             AND (event_key=%s OR (meeting_start_datetime<%s AND meeting_end_datetime>%s))
             ORDER BY meeting_start_datetime,graph_report_id''',
-            [record.owner_email, record.graph_event_id, record.event_key, record.calendar_window[1], record.calendar_window[0]])
+            [getattr(record, 'owner_coach_id', None), record.owner_email,
+             getattr(record, 'pk', getattr(record, 'id', None)),
+             record.graph_event_id, record.event_key,
+             record.calendar_window[1], record.calendar_window[0]])
         rows = cursor.fetchall()
     reports, stamps, uncertain = [], [], False
     for report_id, start, end, metadata, stamp in rows:

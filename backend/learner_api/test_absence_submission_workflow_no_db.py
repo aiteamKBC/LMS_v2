@@ -133,14 +133,15 @@ class AbsenceSubmissionWorkflowTests(SimpleTestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(self.ledger.call_args.kwargs["occurrence_id"], "occ-1")
 
-    def test_legacy_recording_without_profile_is_saved_for_each_learner_type(self):
+    def test_legacy_recording_without_profile_is_rejected_for_each_learner_type(self):
         self.row.update(source="kbc-attendance", session_id="legacy-owned-session")
         self.profiles.return_value = None
         for kind in ("commercial", "apprenticeship"):
             with self.subTest(kind=kind):
                 response = self.submit(kind=kind)
-                self.assertEqual(response.status_code, 201)
-                self.assertEqual(self.calendar.create.call_args.kwargs["learner_profile_id"], 12)
+                self.assertEqual(response.status_code, 409)
+        self.reports.create.assert_not_called()
+        self.calendar.create.assert_not_called()
         self.ledger.assert_not_called()
 
     def test_missing_native_profile_returns_actionable_conflict_without_saving(self):

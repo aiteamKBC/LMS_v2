@@ -350,8 +350,7 @@ class SharedReadModelTests(TestCase):
         self.assertEqual(ReadModelEvent.objects.count(), 1)
 
     @override_settings(COACH_DASHBOARD_SHARED_READ_MODEL_ENABLED=True)
-    @patch("coach_api.dashboard_service.CoachDashboardSnapshot.objects")
-    def test_coach_reads_shared_model_before_legacy_snapshot(self, legacy_objects):
+    def test_coach_reads_shared_model(self):
         from coach_api.services.dashboard.service import CoachDashboardService
 
         put_read_model(
@@ -363,20 +362,14 @@ class SharedReadModelTests(TestCase):
 
         self.assertEqual(payload["learners"], [{"id": 7}])
         self.assertEqual(payload["readModel"]["version"], CoachDashboardService.SCHEMA_VERSION)
-        legacy_objects.filter.assert_not_called()
 
     @override_settings(READ_MODEL_DUAL_WRITE_ENABLED=True)
-    @patch("coach_api.dashboard_service.CoachDashboardSnapshot.objects")
     @patch("coach_api.services.dashboard.service.CoachDashboardService.build_live")
-    def test_coach_refresh_dual_writes_without_changing_payload_shape(self, build_live, legacy_objects):
+    def test_coach_refresh_writes_shared_model_without_changing_payload_shape(self, build_live):
         from coach_api.services.dashboard.service import CoachDashboardService
         from django.utils import timezone
 
-        refreshed_at = timezone.now()
         build_live.return_value = {"learners": [{"id": 7}], "errors": {}}
-        legacy_objects.update_or_create.return_value = (
-            SimpleNamespace(refreshed_at=refreshed_at), True,
-        )
 
         payload = CoachDashboardService("coach@example.com").refresh()
 

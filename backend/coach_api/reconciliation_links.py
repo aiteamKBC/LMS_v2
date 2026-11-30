@@ -20,7 +20,9 @@ def for_native(instance_id):
 def for_calendar(record):
     if not record or not getattr(record, "review_instance_id", None):
         return None
-    link = active_links(calendar_event_id=record.pk).select_related("overlay").first()
+    link = active_links(calendar_event_id=record.pk).select_related("overlay").defer(
+        "overlay__owner_email",
+    ).first()
     if link:
         validate_record(link, record)
     return link
@@ -34,8 +36,7 @@ def validate_record(link, record):
             or record.review_template_id != link.native_template_id
             or record.event_key != link.native_event_key or record.event_type != "mcr"
             or overlay.source_review_id != link.source_review_id or overlay.learner_id != link.learner_id
-            or overlay.event_key != f"imported-review:{link.aptem_review_id}"
-            or overlay.owner_email.casefold() != record.owner_email.casefold()):
+            or overlay.event_key != f"imported-review:{link.aptem_review_id}"):
         raise ReviewIdentityConflict("The reconciled Review association is inconsistent.")
 
 
@@ -75,7 +76,9 @@ def records_for_key(event_key, *, lock=False):
     if not event_key.startswith("imported-review:"):
         return []
     result = []
-    for link in active_links(aptem_review_id=event_key.removeprefix("imported-review:")).select_related("overlay"):
+    for link in active_links(
+        aptem_review_id=event_key.removeprefix("imported-review:"),
+    ).select_related("overlay").defer("overlay__owner_email"):
         query = CoachCalendarEvent.objects.select_for_update() if lock else CoachCalendarEvent.objects
         record = query.get(pk=link.calendar_event_id)
         validate_record(link, record)

@@ -346,14 +346,17 @@ def pending_recordings(database: str | None = None, limit: int = 50, *, event_ke
     with connections[database].cursor() as cursor:
         cursor.execute(
             f"""
-            select event_key, graph_artifact_id, owner_email, graph_organizer_email, graph_event_id
-            from {ARTIFACTS_RELATION}
-            where artifact_type = 'recording'
-              and event_key not like 'coach-calendar:%%'
-              and (blob_name is null or blob_name = '')
-              and coalesce(blob_upload_error, '') = ''
-              {"and event_key = %s" if event_key else ""}
-            order by created_datetime desc nulls last
+            select artifacts.event_key, artifacts.graph_artifact_id,
+                   coaches.email as owner_email, artifacts.graph_organizer_email,
+                   artifacts.graph_event_id
+            from {ARTIFACTS_RELATION} as artifacts
+            join curriculum.coaches as coaches on coaches.id = artifacts.coach_id
+            where artifacts.artifact_type = 'recording'
+              and artifacts.event_key not like 'coach-calendar:%%'
+              and (artifacts.blob_name is null or artifacts.blob_name = '')
+              and coalesce(artifacts.blob_upload_error, '') = ''
+              {"and artifacts.event_key = %s" if event_key else ""}
+            order by artifacts.created_datetime desc nulls last
             limit %s
             """,
             [event_key, limit] if event_key else [limit],
@@ -365,13 +368,17 @@ def pending_recordings(database: str | None = None, limit: int = 50, *, event_ke
             return pending
         cursor.execute(
             f"""
-            select event_key, graph_artifact_id, owner_email, graph_organizer_email, graph_event_id
-            from {ARTIFACTS_RELATION}
-            where artifact_type = 'recording'
-              and (blob_name is null or blob_name = '')
-              and coalesce(blob_upload_error, '') <> ''
-              {"and event_key = %s" if event_key else ""}
-            order by updated_at asc nulls first, created_datetime asc nulls first
+            select artifacts.event_key, artifacts.graph_artifact_id,
+                   coaches.email as owner_email, artifacts.graph_organizer_email,
+                   artifacts.graph_event_id
+            from {ARTIFACTS_RELATION} as artifacts
+            join curriculum.coaches as coaches on coaches.id = artifacts.coach_id
+            where artifacts.artifact_type = 'recording'
+              and (artifacts.blob_name is null or artifacts.blob_name = '')
+              and coalesce(artifacts.blob_upload_error, '') <> ''
+              {"and artifacts.event_key = %s" if event_key else ""}
+            order by artifacts.updated_at asc nulls first,
+                     artifacts.created_datetime asc nulls first
             limit %s
             """,
             [event_key, limit] if event_key else [limit],

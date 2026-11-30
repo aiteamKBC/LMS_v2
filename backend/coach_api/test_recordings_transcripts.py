@@ -153,9 +153,12 @@ class TranscriptReadTests(SimpleTestCase):
                 ('other-day', 'Wrong occurrence', START.replace(day=21), END.replace(day=21), None)]
             result = transport.local_transcript(self.record)
             query, parameters = cursor.execute.call_args.args
-            self.assertIn('owner_email=%s AND graph_event_id=%s', query)
+            self.assertIn('coach_id=COALESCE', query)
+            self.assertIn('calendar_event_id IS NOT DISTINCT FROM', query)
+            self.assertNotIn('owner_email=', query)
             self.assertNotIn('event_key=%s', query)
-            self.assertEqual(parameters, [self.context['owner'], self.context['event'], END, START])
+            self.assertEqual(parameters, [None, self.context['owner'], None,
+                                          self.context['event'], END, START])
             self.assertEqual(result['content'], 'Verified saved text')
             self.assertEqual(result['source'], 'lms')
         self.graph.assert_not_called()

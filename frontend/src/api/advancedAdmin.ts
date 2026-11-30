@@ -387,14 +387,6 @@ export const advancedAdminCompliance = (id: number, signal?: AbortSignal) =>
 export const advancedAdminComplianceFile = (id: number, documentId: string) =>
   get<{ url: string }>(`learners/${id}/compliance/${encodeURIComponent(documentId)}/open/`);
 
-export interface AdvancedAdminConversation {
-  id: number;
-  coach: string;
-  messages: { id: number; sender: string; body: string; createdAt: string }[];
-}
-export const advancedAdminMessages = (id: number, signal?: AbortSignal) =>
-  get<{ items: AdvancedAdminConversation[] }>(`learners/${id}/messages/`, signal);
-
 export interface AdvancedAdminMonthlyLog {
   month: string;
   status: string;

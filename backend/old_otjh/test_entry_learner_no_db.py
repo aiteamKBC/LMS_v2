@@ -72,7 +72,7 @@ class EntryStatusTests(SimpleTestCase):
                     self.assertEqual(response.status_code, 200)
                     self.assertEqual(body, {'classification': expected, 'enabled': True, 'required': False,
                                             'canAccess': True, 'reviewHref': '/old-otjh/months',
-                                            'supportHref': '/messages'})
+                                            'supportHref': '/learner/support'})
                     self.assertEqual(response['Cache-Control'], 'private, no-store')
                     self.assertEqual(response['Vary'], 'Cookie')
         # The session's subject id is used; browser query parameters are ignored.

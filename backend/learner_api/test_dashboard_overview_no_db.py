@@ -97,6 +97,13 @@ class OverviewAttendanceTests(LiveDeliveryFixture):
         self.kbc.assert_called_once_with(aptem_id=1001, learner_id=265,
             learner_name='Synthetic learner', learner_email='learner@example.test')
 
+    def test_verified_plan_scope_avoids_repeating_assignment_resolution(self):
+        with patch('coach_api.bulk_register.register_rows', return_value={'17': []}):
+            overview.saved_attendance_rows(
+                self.source, self.profile, now=self.now, current_module_ids=['M1'],
+            )
+        self.modules.assert_not_called()
+
     def test_adds_new_modules_for_commercial_and_apprenticeship_learners(self):
         for kind in ('commercial', 'apprenticeship'):
             with self.subTest(kind=kind):

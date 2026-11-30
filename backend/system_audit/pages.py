@@ -264,7 +264,6 @@ LEARNER = (
     ('/learner/rewards', 'learner-rewards', 'Rewards', '', ''),
     ('/learner/rewards/badge/{badgeId}', 'learner-reward-badge', 'Reward badge', 'badge', 'badgeId'),
     ('/learner/compliance-documents', 'compliance-documents', 'Compliance documents', '', ''),
-    ('/learner/messages', 'learner-messages', 'Messages', '', ''),
     ('/learner/support', 'learner-support', 'Support', '', ''),
     ('/learner/profile', 'learner-profile', 'Profile', '', ''),
 )
@@ -444,7 +443,6 @@ AUDIT = (
 PLATFORM = (
     ('/', 'root', 'Entry', '', ''),
     ('/home', 'home', 'Home', '', ''),
-    ('/messages', 'messages', 'Messages', '', ''),
     ('/starred-messages', 'starred-messages', 'Starred messages', '', ''),
     ('/notifications', 'notifications', 'Notifications', '', ''),
     ('/tasks', 'tasks', 'Tasks', '', ''),

@@ -24,7 +24,7 @@ class RuntimeTests(unittest.TestCase):
         thread = patch.object(self.runtime.threading, 'Thread')
         self.thread = thread.start(); self.addCleanup(thread.stop)
         self.thread.return_value.is_alive.return_value = True
-        self.settings = types.SimpleNamespace(CHAT_TEST_MODE=False, RUN_APP_ON_TEST_BRANCH=False)
+        self.settings = types.SimpleNamespace(RUN_APP_ON_TEST_BRANCH=False)
         self.command = Mock()
         self.CommandError = type('CommandError', (Exception,), {})
         self.connections = Mock()
@@ -68,9 +68,6 @@ class RuntimeTests(unittest.TestCase):
     def test_external_scheduler_opt_out_and_test_environments_do_not_start(self):
         with patch.dict(os.environ, {'SESSION_RESULTS_AUTOMATIC': 'false'}):
             self.assertFalse(self.runtime.start_automatic_sync())
-        self.settings.CHAT_TEST_MODE = True
-        self.assertFalse(self.runtime.start_automatic_sync())
-        self.settings.CHAT_TEST_MODE = False
         self.settings.RUN_APP_ON_TEST_BRANCH = True
         self.assertFalse(self.runtime.start_automatic_sync())
         self.settings.RUN_APP_ON_TEST_BRANCH = False

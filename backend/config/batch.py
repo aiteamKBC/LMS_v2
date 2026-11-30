@@ -21,7 +21,6 @@ ALLOWED_API_PREFIXES = (
     "/hours_test_api/",
     "/engagement_api/",
     "/enrolment_api/",
-    "/api/chat/",
     "/api/calendar/",
 )
 MAX_BATCH_REQUESTS = 40
