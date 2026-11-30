@@ -4,8 +4,9 @@ import {
   scheduleCoachCalendarEvent, scheduleDefaults, type CoachCalendarEvent,
 } from './calendarEvents';
 
-export function CoachNextReviewBookingDialog({ event, onClose, onBooked }: {
+export function CoachNextReviewBookingDialog({ event, heading, onClose, onBooked }: {
   event: CoachCalendarEvent;
+  heading?: string;
   onClose: () => void;
   onBooked: (event: CoachCalendarEvent, warning?: string) => void;
 }) {
@@ -53,7 +54,7 @@ export function CoachNextReviewBookingDialog({ event, onClose, onBooked }: {
       <form onSubmit={event => { event.preventDefault(); void save(); }}>
         <div className="flex items-start justify-between border-b border-foreground-100 px-5 py-4">
           <div><p className="text-xs font-semibold text-primary-600">Microsoft Teams booking</p>
-            <h2 id={titleId} className="mt-1 text-xl font-bold text-foreground-900">Book next {event.reviewTypeCode === 'mcm' ? 'Monthly Coaching Meeting' : 'Progress Review'}</h2></div>
+            <h2 id={titleId} className="mt-1 text-xl font-bold text-foreground-900">{heading || `Book next ${event.reviewTypeCode === 'mcm' ? 'Monthly Coaching Meeting' : 'Progress Review'}`}</h2></div>
           <button type="button" onClick={onClose} disabled={saving} aria-label="Close booking" className="rounded-lg px-3 py-1 text-xl text-foreground-500 disabled:opacity-50">×</button>
         </div>
         <div className="space-y-4 p-5">

@@ -31,6 +31,13 @@ COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install -r requirements.txt
 
+# RapidOCR downloads its models into site-packages on first use, which the
+# unprivileged app user below cannot write to. Fetch the models used for
+# scanned assignment answers now (same settings as
+# learner_api.assignment_answer_text.ocr_engine_for_answers).
+COPY verify_local_ocr.py /tmp/verify_local_ocr.py
+RUN python /tmp/verify_local_ocr.py
+
 # Uvicorn for the container only (the VPS keeps Daphne from requirements.txt).
 # Unlike Daphne it runs several worker processes on one port; [standard] adds
 # WebSocket support for chat.
@@ -38,6 +45,11 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     pip install "uvicorn[standard]==0.34.0"
 
 COPY . .
+
+# Ephemeral tutor-video tasks use these local models; API/coach code does not
+# load them. Hash verification prevents mutable upstream model replacements.
+RUN python download_tutor_video_models.py
+ENV TUTOR_VIDEO_MODEL_DIR=/opt/tutor-video/models
 
 # Run as an unprivileged user
 # and give it the folders the app writes to on local disk: media/ (quiz
@@ -50,6 +62,10 @@ RUN useradd --create-home --uid 10001 appuser \
     && mkdir -p /app/media /app/private_media \
     && chown -R appuser:appuser /app/media /app/private_media
 USER appuser
+
+# This must succeed with the real runtime permissions and no model downloads.
+# RapidOCR loads lazily: constructing the engine during build is insufficient.
+RUN python /tmp/verify_local_ocr.py --offline
 
 # Each API runs as its own ECS service on its own port, as on the VPS
 # (8001 curriculum_api ... 8009 login_api; see infrastructure/variables.tf).

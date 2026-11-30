@@ -10,7 +10,7 @@ export interface CoachingMedia {
   recordings: { id: string; state: RecordingState; startsAt?: string | null; endsAt?: string | null;
     source?: 'microsoft' | 'bunny' | null }[];
   check?: { state: 'pending' | 'complete' | 'failed'; checkedAt: string | null;
-    reason?: 'no-teams-link' | 'no-recordings-returned' };
+    reason?: 'no-teams-link' | 'no-recordings-returned'; errorCode?: string };
 }
 export interface CoachingSessionDetails {
   eventKey: string;

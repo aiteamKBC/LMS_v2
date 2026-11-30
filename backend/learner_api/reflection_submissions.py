@@ -235,7 +235,8 @@ def _submit_reflection(request):
     if submission_mode != "draft":
         if is_assignment_form:
             missing = []
-            if not assignment_answer:
+            answer_file = _dict(_dict(payload.get("monthlyAssignment")).get("answerFile")) if activity_type == "assignment" else {}
+            if not assignment_answer and not _text(answer_file.get("id")):
                 missing.append("assignmentAnswer")
             if not what_you_learned:
                 missing.append("whatYouLearned")
