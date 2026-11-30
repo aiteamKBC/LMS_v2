@@ -29,10 +29,6 @@ is remapped with the other child keys. Left alone:
 ``(learner_kind, learner_id)`` pair taken from the URL. They need no change, and
 after this run they read correctly in both spaces at once.
 
-The chat tables are ``ON UPDATE CASCADE``, so they follow the two id updates by
-themselves. Remapping them by hand afterwards would move their rows a second
-time, onto the wrong learner.
-
     python manage.py unify_learner_ids
     python manage.py unify_learner_ids --apply
 """

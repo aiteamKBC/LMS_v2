@@ -4541,7 +4541,13 @@ function ModuleBuilderContent() {
             setLearnerAssignmentTarget(null);
             if (catalogueId) setLearnerCountOverrides(previous => ({ ...previous, [catalogueId]: result.learnerCount }));
             if (catalogueId) refreshAssignedLearners?.({ scope: 'module', id: catalogueId, name: '' });
-            if (learnerAssignmentTarget) learnerDirectory?.statusStore.refresh(learnerAssignmentTarget);
+            if (learnerAssignmentTarget && learnerAssignmentTarget.scope !== 'free_course') {
+              learnerDirectory?.statusStore.refresh({
+                scope: learnerAssignmentTarget.scope,
+                id: learnerAssignmentTarget.id,
+                name: learnerAssignmentTarget.name,
+              });
+            }
             void reload({ silent: true });
           }}
         />
@@ -4579,7 +4585,13 @@ function ModuleBuilderContent() {
               setLearnerProgress(current => current
                 ? { ...current, assignedLearners: current.assignedLearners.filter(row => String(row.id) !== learnerId) }
                 : current);
-              learnerDirectory?.statusStore.refresh(learnerProgress.target);
+              if (learnerProgress.target.scope !== 'free_course') {
+                learnerDirectory?.statusStore.refresh({
+                  scope: learnerProgress.target.scope,
+                  id: learnerProgress.target.id,
+                  name: learnerProgress.target.name,
+                });
+              }
               const catalogueId = learnerAssignmentModuleIdRef.current;
               if (catalogueId) {
                 refreshAssignedLearners?.({ scope: 'module', id: catalogueId, name: '' });

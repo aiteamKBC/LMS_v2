@@ -8,7 +8,7 @@ from coach_api.completion_reminders import run
 
 
 class Command(BaseCommand):
-    help='Preview Aptem MCM/PR completion reminders. --reconcile writes inbox items; --send dispatches daily emails.'
+    help='Report that Coaching Completion persistence and reminder delivery are temporarily unavailable.'
 
     def add_arguments(self,parser):
         parser.add_argument('--since',required=True,help='Explicit rollout date YYYY-MM-DD; never backfill older meetings automatically.')

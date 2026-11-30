@@ -35,6 +35,8 @@ class MissingBookingTests(SimpleTestCase):
         self.assertIn((('graph_event_id', ''),), [tuple(call.kwargs.items()) for call in self.query.exclude.call_args_list])
         self.query.exclude.assert_any_call(status='cancelled')
         self.query.exclude.assert_any_call(sync_state='cancelled')
+        owner_key = self.manager.annotate.call_args.kwargs['owner_key']
+        self.assertIn('owner_coach__email', str(owner_key))
 
     def test_reconciled_and_imported_identities_do_not_duplicate_bookings(self):
         for field, value in [('eventKey', 'booking-1'), ('calendarEventKey', 'booking-1'),
@@ -49,16 +51,27 @@ class MissingBookingTests(SimpleTestCase):
         self.query.values_list.return_value = [(OTHER, 'booking-1', 1, 'operation-1')]
         self.assertEqual(calendar.missing_booking_owners({OWNER}, [], START, END), set())
 
-    def test_only_affected_coaches_use_the_existing_read_resolver(self):
+    def test_only_missing_bookings_use_one_bulk_canonical_projection(self):
         event = {'eventKey': 'imported-review:17:8', 'calendarEventKey': 'booking-1',
                  'reviewSource': 'aptem', 'reviewId': '8', 'meetingLink': 'https://example.test/meeting'}
-        with patch.object(views, 'collect_generated_timetable', return_value={'events': [event]}) as read, \
+        record = SimpleNamespace(owner_key=OWNER, event_key='booking-1', pk=1,
+                                 operation_id='operation-1', learner_profile_id=7,
+                                 review_template_id='', owner_name='Coach')
+        query = self.manager.select_related.return_value.annotate.return_value.filter.return_value
+        query.exclude.return_value = query
+        query.order_by.return_value = [record]
+        profiles = MagicMock()
+        profiles.filter.return_value.select_related.return_value = []
+        with patch('learner_api.models.LearnerProfile.objects', profiles), \
+             patch.object(views, 'build_catchup_calendar_event', return_value=event) as build, \
+             patch.object(views, 'review_type_fields_by_template', return_value={}), \
+             patch.object(views, 'review_titles_by_template', return_value={}), \
+             patch.object(views, 'collect_generated_timetable') as rebuild, \
              patch('coach_api.meeting_outcomes.annotate_meeting_outcomes') as outcomes:
             result = calendar.read_missing_bookings({OWNER, OTHER}, [], START, END)
             self.assertEqual(result, {OWNER: [event]})
-            read.assert_called_once_with(OWNER, start_date=START, end_date=END,
-                                         include_live_sessions=False, include_scheduler_queues=False,
-                                         include_unlinked_bookings=True)
+            build.assert_called_once()
+            rebuild.assert_not_called()
             outcomes.assert_called_once_with([event])
 
     def test_complete_preview_avoids_timetable_rebuild(self):
@@ -67,8 +80,9 @@ class MissingBookingTests(SimpleTestCase):
                 [(OWNER, REFRESHED, {'eventKey': 'booking-1'})], START, END), {})
             read.assert_not_called()
 
-    def test_resolver_failure_remains_an_error(self):
-        with patch.object(views, 'collect_generated_timetable', side_effect=DatabaseError('offline')):
+    def test_bulk_booking_read_failure_remains_an_error(self):
+        with patch.object(calendar.CoachCalendarEvent.objects, 'select_related',
+                          side_effect=DatabaseError('offline')):
             with self.assertRaises(DatabaseError):
                 calendar.read_missing_bookings({OWNER}, [], START, END)
 
@@ -90,7 +104,7 @@ class DirectoryCalendarResponseTests(SimpleTestCase):
             stack.enter_context(patch('login.permissions.authenticate_request', return_value=SimpleNamespace(role=role)))
             stack.enter_context(patch('login.permissions._accesses_of', return_value={access}))
             stack.enter_context(patch.object(views.StaffUser, 'objects', staff))
-            stack.enter_context(patch.object(views.CoachDashboardSnapshot, 'objects', snapshot))
+            stack.enter_context(patch('read_models.models.ReadModel.objects', snapshot))
             stack.enter_context(patch.object(views, 'connections', {'default': connection}))
             stack.enter_context(patch.object(views.router, 'db_for_read', return_value='default'))
             stack.enter_context(patch.object(views.logger, 'exception'))

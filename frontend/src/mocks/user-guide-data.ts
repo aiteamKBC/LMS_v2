@@ -344,23 +344,6 @@ export const USER_GUIDES: GuideSection[] = [
       { step: 5, title: 'Add to Your Personal Calendar', description: 'Click the export button to download an .ics file. Import this into Google Calendar, Outlook, or Apple Calendar to see your learning schedule alongside your personal events.', icon: 'ri-download-line', tip: 'Export your calendar weekly to stay on top of deadlines and sessions.' },
     ],
   },
-  {
-    id: 'learner-messages',
-    title: 'Messages & Communication',
-    description: 'Chat with your coach, tutor, and support team directly from the platform.',
-    icon: 'ri-message-2-line',
-    pagePath: '/learner/messages',
-    role: 'learner',
-    steps: [
-      { step: 1, title: 'View Your Messages', description: 'The Messages page shows all your conversations. The left sidebar lists your contacts (coach, tutor, support). The main area shows the selected conversation.', icon: 'ri-message-2-line' },
-      { step: 2, title: 'Start a Conversation', description: 'Click any contact to open their conversation. Type your message in the input box at the bottom and press Enter or click Send. You can also send attachments and emojis.', icon: 'ri-send-plane-line' },
-      { step: 3, title: 'Use Quick Actions', description: 'The floating action button (FAB) gives quick access to: New Message, Call, Share File, and Schedule Meeting. Click the "+" button to see all options.', icon: 'ri-add-circle-line', action: 'Click the + button' },
-      { step: 4, title: 'Make a Call', description: 'Click the phone icon in any conversation to start a voice or video call. The call modal shows call duration, mute, and end call controls.', icon: 'ri-phone-line', action: 'Click the phone icon' },
-      { step: 5, title: 'Star Important Messages', description: 'Long-press or right-click any message to star it. Starred messages appear in the Starred section for quick reference later.', icon: 'ri-star-line', tip: 'Star messages with important deadlines or instructions from your coach.' },
-      { step: 6, title: 'Use Emoji Reactions', description: 'Hover over any message and click the emoji icon to add a reaction. This is a quick way to acknowledge messages without typing a reply.', icon: 'ri-emotion-line' },
-    ],
-  },
-
   // ═══════════════════════════════════════════════════════════════
   // COACH GUIDES
   // ═══════════════════════════════════════════════════════════════

@@ -44,7 +44,6 @@ class MonthlyLogAttendanceTests(SimpleTestCase):
                 id integer,learner_id integer,report_month text,signature_data text,review_confirmed boolean,signed_at text);
             CREATE TABLE Learner.learner_monthly_targets(learner_id bigint,report_month text,month_status text);
             CREATE TABLE Learner.manual_month_finalization_events (id integer,learner_id integer,report_month text,event_type text);
-            CREATE TABLE Learner.monthly_audit_signoffs (learner_id text,report_month text,review_confirmed boolean);
             CREATE TABLE Audit.monthly_audit_signoffs (learner_id text,report_month text,review_confirmed boolean);
         ''')
         self.reader = self.enterContext(patch.object(attendance, 'query', side_effect=self.read))

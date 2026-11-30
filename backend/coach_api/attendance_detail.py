@@ -76,14 +76,14 @@ def page_components(rows):
     return result
 
 
-def historical_evidence(source, scheduled, legacy_rows=None):
+def historical_evidence(source, scheduled, learner_profile_id, legacy_rows=None):
     """Keep source identity/dedup rules; scope persisted Teams reads to history.
 
     Approved alternative occurrences must remain available as recovery evidence
     even when they are not assigned lectures in this learner's schedule.
     """
     rows = kbc_attendance_rows(source) if legacy_rows is None else legacy_rows
-    targets = canonical._approved_alternative_targets(source.id) if source.email else {}
+    targets = canonical._approved_alternative_targets(learner_profile_id) if source.email else {}
     occurrences = sorted({str(row['session_id']) for row in scheduled} |
                          {str(row['attendance_source_occurrence_id']) for row in scheduled
                           if row.get('attendance_source_occurrence_id')} |
@@ -124,7 +124,7 @@ def counted_history(source, learner_profile_id):
     # The same scoped reader as Bulk excludes cancelled/deleted occurrences.
     scheduled.extend(dict(row) for row in saved if str(row['session_id']) not in scheduled_ids
                      and row.get('scheduled_end') and row['scheduled_end'] <= now)
-    evidence = historical_evidence(source, scheduled, legacy_rows)
+    evidence = historical_evidence(source, scheduled, learner_profile_id, legacy_rows)
     # The canonical merger gives saved learner outcomes precedence over raw
     # Teams evidence, then applies recovery, confirmations and manual corrections.
     evidence.extend({**row, 'source': 'live-register', 'learner_email': source.email} for row in saved)
@@ -166,7 +166,7 @@ def detail_records(source, learner_profile_id, params):
     components = page_components([row for row, _ in selected])
     report_ids = [str(canonical.report_id(row)) for row, _ in selected if not row.get('_manual')]
     reports = {str(report.attendance_id): report for report in
-        (CoachAbsenceReport.objects.filter(enrolment_id=source.id, attendance_id__in=report_ids)
+        (CoachAbsenceReport.objects.filter(learner_profile_id=learner_profile_id, attendance_id__in=report_ids)
          .only('id', 'attendance_id', 'status', 'evidence_image_url').order_by('created_at', 'id') if report_ids else [])}
     records = []
     for row, status in selected:

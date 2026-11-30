@@ -1,4 +1,6 @@
 """Compact, paged Case File register. Never settle catch-up outcomes."""
+from datetime import datetime
+
 from django.utils import timezone
 
 
@@ -45,8 +47,30 @@ def project_register(rows, params, *, now=None):
 
 
 def read_attendance(context, params):
-    from learner_api.attendance_lectures import lecture_register
     if context.source is None:
         raise LookupError('Learner enrolment is unavailable.')
     pagination_params(params)
-    return project_register(lecture_register(context.source, learner_profile_id=context.profile.id), params)
+    if not callable(getattr(context, 'attendance_contract', None)):
+        from learner_api.attendance_lectures import lecture_register
+        return project_register(
+            lecture_register(context.source, learner_profile_id=context.profile.id), params,
+        )
+    contract = context.attendance_contract()
+    def occurrence_start(row):
+        value = row.get('occurrenceStart')
+        if not value or isinstance(value, datetime):
+            return value
+        try:
+            return datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+        except ValueError:
+            return None
+
+    rows = [{
+        'session_id': row.get('sourceId') or row.get('sessionId'),
+        'session_date': datetime.fromisoformat(row['sessionDate']).date(),
+        'session_title': row.get('sessionTitle') or '',
+        'attendance_status': row.get('status'),
+        'absence_reason': row.get('absenceReason'),
+        'scheduled_end': occurrence_start(row),
+    } for row in (contract or {}).get('history', []) if row.get('sessionDate')]
+    return project_register(rows, params)

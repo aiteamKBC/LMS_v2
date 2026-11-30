@@ -75,7 +75,6 @@ CREATE TABLE "Learner".manual_month_restore_points(id bigint,snapshot jsonb);
 CREATE TABLE "Learner".learner_monthly_targets(learner_id bigint,report_month text,month_status text);
 CREATE TABLE "Learner".learner_monthly_signatures(learner_id bigint,report_month text,signer_role text,review_confirmed boolean);
 CREATE TABLE "Audit".monthly_audit_signoffs(learner_id text,report_month text,review_confirmed boolean);
-CREATE TABLE "Learner".monthly_audit_signoffs(learner_id text,report_month text,review_confirmed boolean);
 CREATE TABLE fetching_evidence.evidence_items(evidence_id bigint,learner_id bigint,component_id bigint,
  evidence_name text,file_blob text,report_blob text,note_blob text,evidence_status text,spent_time numeric,
  completed_date date,submission_date date,created_date date);
@@ -95,7 +94,7 @@ class DocumentTests(unittest.TestCase):
         self.db.execute('''TRUNCATE "Learner".manual_activity_documents,"Learner".learner_activity_documents,
             "Learner".learner_journal_rows,"Learner".manual_month_finalization_events,
             "Learner".learner_monthly_targets,"Learner".learner_monthly_signatures,
-            "Learner".monthly_audit_signoffs,"Audit".monthly_audit_signoffs,fetching_evidence.evidence_items RESTART IDENTITY''')
+            "Audit".monthly_audit_signoffs,fetching_evidence.evidence_items RESTART IDENTITY''')
         self.db.execute('''INSERT INTO "Learner".learner_journal_rows
             (id,learner_id,aptem_id,month,category,progress_id,title,activity_date,source_ref)
             VALUES(11,1,101,'2026-01','assignment',100,'Synthetic assignment','2026-01-02','asg:7'),
@@ -202,7 +201,7 @@ class DocumentTests(unittest.TestCase):
         for table,insert in [
             ('learner_monthly_targets', "INSERT INTO \"Learner\".learner_monthly_targets VALUES(1,'2026-01','locked')"),
             ('learner_monthly_signatures', "INSERT INTO \"Learner\".learner_monthly_signatures VALUES(1,'2026-01','learner',true)"),
-            ('monthly_audit_signoffs', "INSERT INTO \"Learner\".monthly_audit_signoffs VALUES('101','2026-01',true)"),
+            ('"Audit".monthly_audit_signoffs', "INSERT INTO \"Audit\".monthly_audit_signoffs VALUES('101','2026-01',true)"),
             ('manual_month_finalization_events', "INSERT INTO \"Learner\".manual_month_finalization_events(learner_id,report_month,event_type,snapshot,snapshot_hash) VALUES(1,'2026-01','finalized','{}','hash')"),
         ]:
             doc=self.create()
@@ -213,7 +212,8 @@ class DocumentTests(unittest.TestCase):
                     with self.assertRaises(ServiceError): self.delete(doc['id'])
                     self.create(row=22,owner=2)
             finally:
-                self.db.execute(f'TRUNCATE "Learner".{table}')
+                relation = table if '.' in table else f'"Learner".{table}'
+                self.db.execute(f'TRUNCATE {relation}')
 
     def test_installed_guard_old_new_scope_and_document_month(self):
         doc=self.create()

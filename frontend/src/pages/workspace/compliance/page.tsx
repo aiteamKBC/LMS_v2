@@ -266,7 +266,7 @@ export default function EnrolmentDashboard() {
           </div>
         </div>
 
-        {/* Messages requiring action */}
+        {/* Tasks requiring action */}
         <div className="bg-background-50 rounded-xl border border-foreground-200/60 p-5">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-3">
@@ -274,12 +274,12 @@ export default function EnrolmentDashboard() {
                 <AppIcon className="ri-mail-unread-line text-sm"></AppIcon>
               </span>
               <div>
-                <h3 className="text-sm font-heading font-semibold text-foreground-900">Messages Requiring Enrolment Team Action</h3>
-                <p className="text-[11px] text-foreground-400 mt-0.5">3 unread messages from coaches, employers and MIS team</p>
+                <h3 className="text-sm font-heading font-semibold text-foreground-900">Enrolment Team Tasks</h3>
+                <p className="text-[11px] text-foreground-400 mt-0.5">3 pending tasks from coaches, employers and MIS</p>
               </div>
             </div>
-            <Link to="/messages" className="compact-action text-[12px] text-primary-600 hover:text-primary-700 font-medium">
-              Open Messages <AppIcon className="ri-arrow-right-line ml-1"></AppIcon>
+            <Link to="/tasks" className="compact-action text-[12px] text-primary-600 hover:text-primary-700 font-medium">
+              Open Tasks <AppIcon className="ri-arrow-right-line ml-1"></AppIcon>
             </Link>
           </div>
           <div className="space-y-2">
@@ -289,7 +289,7 @@ export default function EnrolmentDashboard() {
               { from: 'MIS Data Team', subject: 'ILR Batch Validation — 3 Warnings for Cohort G', preview: 'The latest ILR batch upload shows 3 validation warnings for learners in Cohort G. Planned OTJH fields are missing...', time: '9 Jun, 09:00', unread: true },
               { from: 'QA Team', subject: 'Eligibility QA Passed — Batch of 4', preview: 'QA review completed for batch ENR-2026-042. 4 of 4 eligibility cases passed. Releasing to next stage...', time: '8 Jun, 16:45', unread: false },
             ].map((msg, i) => (
-              <Link key={i} to="/messages" className={`flex items-start gap-3 p-3 rounded-lg transition-smooth cursor-pointer block ${msg.unread ? 'bg-primary-50/50 border border-primary-100/50' : 'hover:bg-background-100/50'}`}>
+              <Link key={i} to="/tasks" className={`flex items-start gap-3 p-3 rounded-lg transition-smooth cursor-pointer block ${msg.unread ? 'bg-primary-50/50 border border-primary-100/50' : 'hover:bg-background-100/50'}`}>
                 <span className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-xs font-bold ${msg.unread ? 'bg-primary-100 text-primary-700' : 'bg-foreground-100 text-foreground-400'}`}>
                   {msg.from.charAt(0)}
                 </span>

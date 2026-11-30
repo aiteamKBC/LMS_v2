@@ -40,7 +40,7 @@ RUN python /tmp/verify_local_ocr.py
 
 # Uvicorn for the container only (the VPS keeps Daphne from requirements.txt).
 # Unlike Daphne it runs several worker processes on one port; [standard] adds
-# WebSocket support for chat.
+# WebSocket support for Module Collaboration.
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install "uvicorn[standard]==0.34.0"
 

@@ -56,7 +56,7 @@ export const coachInfoSources: InfoSource[] = [
     id: 'snapshot', section: 'Dashboard', title: 'Dashboard summary & cached values',
     description: 'How the summary, learner list, upcoming meetings and risk panels are served.',
     sources: [
-      { table: '"Coach".coach_dashboard_snapshot', fields: 'owner_email, payload, schema_version, refreshed_at', purpose: 'Persisted dashboard projection for one coach, rebuilt from source records.' },
+      { table: 'public.platform_read_models', fields: 'model_key, scope_type, scope_id, payload, schema_version, built_at', purpose: 'Shared versioned dashboard projection scoped to one canonical Coach identity.' },
     ],
     explanation: 'The dashboard endpoints serve cached or persisted projections. Source tables remain authoritative; dates, hidden statuses and OTJH can be refreshed at read time. A configured shared read model is another supported read path. This snapshot is not a table to edit to correct learner records.',
     references: ['backend/coach_api/dashboard_view.py → coach_dashboard_section', 'backend/coach_api/services/dashboard/service.py → build', 'backend/coach_api/services/dashboard/sections.py'],

@@ -187,7 +187,7 @@ def start_automatic_sync():
     if any(arg in {'test', 'pytest', 'py.test'} for arg in sys.argv) or 'PYTEST_CURRENT_TEST' in os.environ:
         return False
     from django.conf import settings
-    if getattr(settings, 'CHAT_TEST_MODE', False) or getattr(settings, 'RUN_APP_ON_TEST_BRANCH', False):
+    if getattr(settings, 'RUN_APP_ON_TEST_BRANCH', False):
         return False
     with _lock:
         for current, target, name in (

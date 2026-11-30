@@ -11,7 +11,7 @@ from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
 
 
 class TrainingProjectionTests(SimpleTestCase):
-    def test_timeline_compact_facts_are_reused_by_selected_card(self):
+    def test_timeline_identity_read_limits_rich_facts_to_selected_card(self):
         from . import weekly_learning, student_activity_access, student_activity, builder_activity_dates
         detail = {'modules': ['One'], 'components': [{
             'moduleId': 'M1', 'module': 'One', 'componentId': 'C1',
@@ -28,10 +28,12 @@ class TrainingProjectionTests(SimpleTestCase):
             _subjects, selected = training.learning_facts(
                 source, {}, None, [], ['M1'], selected=True, subject_id='current:M1',
             )
-        read.assert_called_once()
+        self.assertEqual(read.call_count, 2)
         self.assertEqual(selected['components'][0]['ksbMappings'], [{'code': 'K1'}])
-        self.assertTrue(read.call_args.kwargs['compact_content'])
-        self.assertFalse(read.call_args.kwargs['identities_only'])
+        self.assertTrue(read.call_args_list[0].kwargs['identities_only'])
+        self.assertTrue(read.call_args_list[1].kwargs['compact_content'])
+        self.assertFalse(read.call_args_list[1].kwargs['identities_only'])
+        self.assertEqual(read.call_args_list[1].kwargs['assigned_modules'], [{'moduleId': 'M1'}])
 
     def test_verified_successor_uses_current_components_without_borrowing_old_completion(self):
         from copy import deepcopy

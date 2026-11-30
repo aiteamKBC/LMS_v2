@@ -14,7 +14,7 @@ from .monthly_log_attendance import read_rows as saved_attendance_hours
 from .live_attendance_reporting import AttendanceHistoryUnavailable, delivery_timeline, project_live_attendance
 
 
-def saved_attendance_rows(source, profile, *, now):
+def saved_attendance_rows(source, profile, *, now, current_module_ids=None):
     """Read saved current-plan attendance, excluding unfinished/unmarked sessions."""
     from coach_api.bulk_register import register_rows
     from old_otjh.service import ServiceError
@@ -32,14 +32,15 @@ def saved_attendance_rows(source, profile, *, now):
 
     historical = counted(kbc_attendance_rows(source), 'kbc')
     live = register_rows([SimpleNamespace(id=profile.pk, _caseload_source=source)])
-    current_modules = set(map(str, assigned_module_ids(source)))
+    current_modules = set(map(str, current_module_ids if current_module_ids is not None
+                              else assigned_module_ids(source)))
     # Historical KBC rows often have no stable curriculum id and remain visible.
     # Final-register rows do have one, so exclude rows from a previous plan
     # without deleting or rewriting the historical attendance record.
     current_live = [row for row in live[str(profile.pk)]
                     if not row.get('module_catalogue_id')
                     or str(row['module_catalogue_id']) in current_modules]
-    timeline = delivery_timeline(source.pk)
+    timeline = delivery_timeline(source.pk, learner_id=profile.pk)
     return (project_live_attendance(historical, timeline, now=now),
             project_live_attendance(counted(current_live, 'live'), timeline, now=now))
 
@@ -223,7 +224,11 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
     attendance_now = timezone.now()
     attendance_unavailable = False
     try:
-        register = saved_attendance_rows(source, profile, now=attendance_now)
+        # ``plan_module_ids`` above is the same verified canonical-plan scope
+        # used by the attendance assignment reader. Reuse it instead of making
+        # another remote round trip before filtering the saved register.
+        register = saved_attendance_rows(source, profile, now=attendance_now,
+                                         current_module_ids=ids)
     except AttendanceHistoryUnavailable:
         if not allow_partial_attendance:
             raise

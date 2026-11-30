@@ -19,7 +19,8 @@ class RecordedKsbMappingTests(SimpleTestCase):
             ATTACH DATABASE ':memory:' AS Learner;
             ATTACH DATABASE ':memory:' AS curriculum;
             CREATE TABLE Learner.learner_progress_entries (
-                id INTEGER,learner_id INTEGER,component_ref TEXT,curriculum_component_ref TEXT,deleted_at TEXT);
+                id INTEGER,learner_id INTEGER,component_ref TEXT,curriculum_component_ref TEXT,deleted_at TEXT,
+                free_course_ref TEXT,free_component_ref TEXT);
             CREATE TABLE Learner.learners (id INTEGER,programme_id TEXT,standard_ref TEXT,standard_version TEXT);
             CREATE TABLE curriculum.programmes (programme_id TEXT,standard_ref TEXT,standard_version TEXT);
             CREATE TABLE curriculum.ksb_standard_versions (standard_ref TEXT,standard_version TEXT);
@@ -33,7 +34,8 @@ class RecordedKsbMappingTests(SimpleTestCase):
             INSERT INTO curriculum.programmes VALUES ('P','S','1');
             INSERT INTO curriculum.ksb_standard_versions VALUES ('S','1'),('S','2'),('OTHER','1');
             INSERT INTO Learner.learners VALUES (17,'P',NULL,NULL),(18,'P','S','1');
-            INSERT INTO Learner.learner_progress_entries VALUES
+            INSERT INTO Learner.learner_progress_entries
+                (id,learner_id,component_ref,curriculum_component_ref,deleted_at) VALUES
                 (1,17,'C1',NULL,NULL),(2,18,'C1',NULL,NULL),(3,17,'C1',NULL,'deleted'),
                 (4,17,'OLD','C2',NULL),(5,17,'UNASSIGNED',NULL,NULL),(6,17,'C1','',NULL);
         ''')
@@ -152,7 +154,8 @@ class DashboardWeeklyTests(SimpleTestCase):
                                                [component], [('Q1', 9)], [(9, 'Quiz', 4, 10, 'mins')], []]
         baseline_connection = MagicMock()
         baseline_connection.cursor.return_value.__enter__.return_value = baseline_cursor
-        with patch.object(learner_detail, 'connections', {'enrolment': baseline_connection}):
+        with patch.object(learner_detail, 'connections', {'enrolment': baseline_connection}), \
+             patch.object(learner_detail, 'read_sql', side_effect=lambda statement, *args: statement):
             _, _, baseline = learner_detail._resolve_from_master([], [], [], assigned_modules=[{'moduleId': 'M1'}],
                 compact=True, strict=True, live_session_ids=False, week_ids=['W1'])
         self.assertEqual(baseline_cursor.execute.call_count, 6)
@@ -162,7 +165,8 @@ class DashboardWeeklyTests(SimpleTestCase):
         connection.cursor.return_value.__enter__.return_value = cursor
         metadata = {'module_titles': {'M1': 'Module'}, 'weeks': [('W1', 'M1', 'Week 1', 1, 0)],
                     'quiz_links': {'Q1': 9}, 'quiz_meta': {9: {'quizId': 9, 'title': 'Quiz', 'questions': 4, 'duration': 10, 'timeUnit': 'mins'}}}
-        with patch.object(learner_detail, 'connections', {'enrolment': connection}):
+        with patch.object(learner_detail, 'connections', {'enrolment': connection}), \
+             patch.object(learner_detail, 'read_sql', side_effect=lambda statement, *args: statement):
             _, _, components = learner_detail._resolve_from_master([], [], [], assigned_modules=[{'moduleId': 'M1'}],
                 compact=True, strict=True, live_session_ids=False, week_ids=['W1'], resolved_metadata=metadata, routing_only=True)
         self.assertEqual(cursor.execute.call_count, 1)
@@ -176,7 +180,8 @@ class DashboardWeeklyTests(SimpleTestCase):
         connection = MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor
         metadata = {'module_titles': {'M1': 'Module'}, 'weeks': [('W1', 'M1', 'Week 1', 1, 0)]}
-        with patch.object(learner_detail, 'connections', {'enrolment': connection}):
+        with patch.object(learner_detail, 'connections', {'enrolment': connection}), \
+             patch.object(learner_detail, 'read_sql', side_effect=lambda statement, *args: statement):
             _, _, components = learner_detail._resolve_from_master([], [], [], assigned_modules=[{'moduleId': 'M1'}],
                 compact=True, strict=True, live_session_ids=False, week_ids=['W1'], resolved_metadata=metadata, routing_only=True)
         self.assertEqual(components[0]['componentId'], 'C1')
@@ -259,7 +264,8 @@ class DashboardWeeklyTests(SimpleTestCase):
         cursor.fetchall.side_effect = [[('M1', 'Module')], [('W1', 'M1', 'Week 1', 1, 0), ('W2', 'M1', 'Week 2', 2, 1)], []]
         connection = MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor
-        with patch.object(learner_detail, 'connections', {'enrolment': connection}):
+        with patch.object(learner_detail, 'connections', {'enrolment': connection}), \
+             patch.object(learner_detail, 'read_sql', side_effect=lambda statement, *args: statement):
             learner_detail._resolve_from_master([], [], [], assigned_modules=[{'moduleId': 'M1'}],
                 compact=True, expected_otjh=True, live_session_ids=False, strict=True, week_ids=['W1'])
         sql, parameters = cursor.execute.call_args_list[2].args

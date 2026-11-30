@@ -136,10 +136,24 @@ class DeliveryTimelineStorageTests(TestCase):
         self.cursor([(None, None)])
         self.assertEqual(delivery_timeline(123), ('live', []))
 
-    def test_missing_history_fails_visibly_instead_of_fabricating_a_target(self):
-        self.cursor([('preferences', None)])
+    def test_missing_history_without_a_preference_preserves_live_delivery(self):
+        cursor = self.cursor([('preferences', None), None])
+        self.assertEqual(delivery_timeline(123), ('live', []))
+        self.assertEqual(cursor.execute.call_args_list[-1].args[1], [456])
+
+    def test_missing_history_with_a_preference_fails_instead_of_inventing_dates(self):
+        self.cursor([('preferences', None), ('live',)])
         with self.assertRaises(AttendanceHistoryUnavailable):
             delivery_timeline(123)
+
+    def test_verified_owner_and_storage_state_avoid_repeated_identity_queries(self):
+        cursor = self.cursor([])
+        self.assertEqual(
+            delivery_timeline(123, learner_id=456,
+                              relations=('preferences', None), state=None),
+            ('live', []),
+        )
+        cursor.execute.assert_not_called()
 
     def test_legacy_recorded_preference_needs_a_verified_date(self):
         self.cursor([('preferences', 'history'), ('lazy',)])

@@ -1,6 +1,6 @@
 # Android chat and reminder release
 
-This change adds native Android cohort group chat, private same-cohort messages, and assigned learner–coach conversations. The coach account has its own mobile inbox. Existing LMS course selection, learning and legacy chat are preserved.
+This change adds native Android cohort group chat, private same-cohort messages, and assigned learner–coach conversations. The coach account has its own mobile inbox. Existing LMS course selection and learning are preserved; this mobile subsystem is independent of the retired web chat.
 
 ## Notification behaviour
 
@@ -25,7 +25,7 @@ Push payloads contain generic wording and opaque routing/account IDs, never mess
 
 Apply through GitHub branch review, merge main, then the verified server checkout. Deploy only the reviewed merged revision. Preserve existing team source hashes and the previous frontend/APK. Build the frontend successfully before restarting LMS services.
 
-The migration adds only mobile_comms tables; it does not alter existing learner or legacy chat tables. Run the reviewed initial migration on the verified default LMS database. Keep a fresh production restore point and the deployment receipt outside this public repository.
+The migration adds only mobile_comms tables and does not alter existing learner tables. Run the reviewed initial migration on the verified default LMS database. Keep a fresh production restore point and the deployment receipt outside this public repository.
 
 Enable KBC_MOBILE_COMMS_ENABLED and KBC_MOBILE_PUSH_ENABLED through protected runtime configuration. Keep the Firebase sender credential outside GitHub and the APK. Install the supplied systemd service/timer and check its first execution. The timer runs one reconciliation/dispatch cycle, then waits one minute after it finishes; the command also holds a non-overlapping lock.
 

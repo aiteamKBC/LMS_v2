@@ -15,7 +15,7 @@ const item = { id: 'completion:1', reminderId: 1, text: 'MCM: Synthetic Learner 
   createdAt: '2026-10-24T12:00:00Z', unread: true, link: '/coach/coaching-recordings?meeting=verified-id' };
 describe('completion inbox', () => {
   afterEach(cleanup);
-  beforeEach(() => { vi.mocked(loadCompletionNotifications).mockReset().mockResolvedValue([item]); vi.mocked(updateCompletionNotifications).mockReset().mockResolvedValue(undefined); });
+  beforeEach(() => { vi.mocked(loadCompletionNotifications).mockReset().mockResolvedValue({ items: [item], available: true, message: '' }); vi.mocked(updateCompletionNotifications).mockReset().mockResolvedValue(undefined); });
   it('shows the actual coach reminders and persists read/dismiss without changing completion', async () => {
     render(<MemoryRouter><CompletionNotifications account={account} /></MemoryRouter>);
     expect(await screen.findByText(item.text)).toBeInTheDocument();
@@ -40,9 +40,17 @@ describe('completion inbox', () => {
     // StrictMode may subscribe twice; the API cache coalesces the actual HTTP read.
     expect(await screen.findByRole('alert')).toHaveTextContent('Source reminders unavailable');
     const before = vi.mocked(loadCompletionNotifications).mock.calls.length;
-    vi.mocked(loadCompletionNotifications).mockResolvedValue([item]);
+    vi.mocked(loadCompletionNotifications).mockResolvedValue({ items: [item], available: true, message: '' });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh reminders' }));
     await waitFor(() => expect(loadCompletionNotifications).toHaveBeenCalledTimes(before + 1));
+  });
+  it('shows the transparent unavailable state without an error or mutation controls', async () => {
+    vi.mocked(loadCompletionNotifications).mockResolvedValue({ items: [], available: false,
+      message: 'Completion reminders are temporarily unavailable while storage is being replaced.' });
+    render(<MemoryRouter><CompletionNotifications account={account} /></MemoryRouter>);
+    expect(await screen.findByText(/temporarily unavailable while storage/)).toHaveAttribute('role', 'status');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark as read' })).not.toBeInTheDocument();
   });
   it('distinguishes completion, signatures and an unverified association', () => {
     const view = render(<CompletionNotice completion={{ state: 'action-required', source: 'aptem' }} />);

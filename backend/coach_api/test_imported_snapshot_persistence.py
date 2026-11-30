@@ -27,6 +27,7 @@ class ImportedSnapshotPersistenceTests(SimpleTestCase):
         self.fixture.setUp()
         self.fixture.prepare('MCM')
         self.record = self.fixture.record
+        self.record.owner_coach_id = 'coach-1'
         report, detail = self.fixture.report()
         self.report = views.serialize_coach_meeting_attendance_report(report, detail)
         self.snapshot = {'artifacts': [], 'attendanceReports': [], 'attendanceTracker': {},
@@ -122,7 +123,14 @@ class ImportedSnapshotPersistenceTests(SimpleTestCase):
         self.assertEqual(report_write[5], 'report-1')
         tracker_writes = [params for sql, params in statements if 'INSERT INTO ' + views.COACH_MEETING_ATTENDANCE_RELATION + ' (' in sql]
         self.assertEqual(len(tracker_writes), 2)
-        self.assertTrue(all(params[16:18] == ['attended', 600] for params in tracker_writes))
+        self.assertTrue(all(params[14:16] == ['attended', 600] for params in tracker_writes))
+        tracker_sql = next(sql for sql, params in statements
+                           if 'INSERT INTO ' + views.COACH_MEETING_ATTENDANCE_RELATION + ' (' in sql)
+        self.assertIn('coach_id', tracker_sql)
+        self.assertIn('calendar_event_id', tracker_sql)
+        self.assertNotIn('owner_email', tracker_sql)
+        self.assertNotIn('learner_name', tracker_sql)
+        self.assertNotIn('learner_email', tracker_sql)
 
     def test_manual_handlers_refuse_response_overtaken_by_background_before_ai_or_answer_write(self):
         for family in fixtures.FAMILIES:

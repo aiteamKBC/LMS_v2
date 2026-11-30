@@ -30,7 +30,6 @@ API_PREFIXES = (
     "audit_api/",
     "engagement_api/",
     "enrolment_api/",
-    "api/chat/",
 )
 
 EXPECTED_ENDPOINT_COUNTS = {
@@ -41,7 +40,6 @@ EXPECTED_ENDPOINT_COUNTS = {
     "audit_api/": 5,
     "engagement_api/": 24,
     "enrolment_api/": 6,
-    "api/chat/": 8,
 }
 
 CONVERTER_EXAMPLES = {

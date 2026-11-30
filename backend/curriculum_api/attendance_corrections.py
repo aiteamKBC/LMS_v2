@@ -93,7 +93,14 @@ def save_correction(module_id, occurrence, source_id, roster, payload, actor):
     native = read_native_occurrences(source, module_ids=[module_id])
     if not any(str(row['session_id']) == source_id for row in native):
         raise CorrectionError('Session assignment changed. Refresh saved results.', 409)
-    lookup = dict(learner_profile_id=profile_id, source='microsoft-teams', source_id=source_id)
+    if not profile.coach_id:
+        raise CorrectionError('Learner has no canonical coach assignment.', 409)
+    lookup = dict(
+        coach_id=profile.coach_id,
+        learner_profile_id=profile_id,
+        source='microsoft-teams',
+        source_id=source_id,
+    )
     saved = CoachAttendanceSourceAdjustment.objects.select_for_update().filter(**lookup).first()
     desired = '' if action == 'reset' else action
     same = ((saved is None and action == 'reset') or

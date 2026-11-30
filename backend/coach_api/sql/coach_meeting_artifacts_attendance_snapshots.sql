@@ -1,5 +1,9 @@
+\echo 'RETIRED: this historical denormalized provisioning script must not be executed.'
+\echo 'Use the DB-owned normalized Coach schema and canonical migration history.'
+\quit
+
+-- Historical evidence follows unchanged. It is intentionally unreachable.
 -- Stores Microsoft Teams coach-meeting artifacts and attendance snapshots.
--- Run manually in Neon SQL Editor. This is intentionally not a Django migration.
 
 CREATE SCHEMA IF NOT EXISTS "Coach";
 

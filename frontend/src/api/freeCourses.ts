@@ -9,8 +9,26 @@ import type { Quiz } from './quizzes';
 //
 // Reads canonical assignments and isolated progress through learner-gated APIs.
 // The list is a lightweight summary; the canonical week/activity tree loads
-// when a course is opened. Completion is independent of programme OTJH/KSBs.
+// when a course is opened. Completion and KSB evidence remain independent of
+// programme OTJH and programme KSB achievement.
 // ============================================================================
+
+export interface FreeCourseKsbDefinitionAchievement {
+  standardKsbId: string | null;
+  code: string;
+  description: string;
+  resolved: boolean;
+  evidenceCount: number;
+  achievedEvidenceCount: number;
+  achieved: boolean;
+}
+
+export interface FreeCourseKsbAchievement {
+  evidenceCount: number;
+  achievedEvidenceCount: number;
+  achievedDefinitionCount: number;
+  definitions: FreeCourseKsbDefinitionAchievement[];
+}
 
 export type FreeCourseActivityState = 'not_started' | 'reading_viewed' | 'completed';
 
@@ -68,6 +86,7 @@ export interface FreeCourse {
   weekCount?: number;
   activityCount?: number;
   hours?: number;
+  ksbAchievement?: FreeCourseKsbAchievement;
 }
 
 export interface FreeCourseSummary {
@@ -81,6 +100,7 @@ export interface FreeCourseSummary {
   activityCount: number;
   completedActivities: number;
   progressPercentage: number;
+  ksbAchievement?: FreeCourseKsbAchievement;
   /** Compatibility metadata; navigation always uses freeCourseId. */
   moduleId?: string;
 }
@@ -123,7 +143,8 @@ export function fetchLearnerFreeCourse(
 }
 
 /** Record that the learner finished one free-course activity. Its completion is
- *  stored in an isolated table and never affects overall progress/OTJH/KSBs. */
+ *  stored in an isolated table and never affects overall progress, programme
+ *  OTJH or programme KSB achievement. */
 export async function markFreeCourseActivityComplete(kind: LearnerKind, id: string, componentId: string): Promise<void> {
   await saveFreeCourseActivityState(kind, id, componentId, 'completed');
 }
@@ -178,7 +199,7 @@ export interface FreeCourseQuizResult {
 }
 
 /** Grade a free-course quiz. On a pass the backend records completion in the
- *  isolated free-course store (never OTJH/KSBs). `answers` is keyed by question
+ *  isolated free-course store (never programme OTJH/KSBs). `answers` is keyed by question
  *  id, in the same shape the shared quiz grader expects. */
 export async function submitFreeCourseQuiz(
   kind: LearnerKind, id: string, componentId: string, answers: Record<string, unknown>, submissionId?: string,

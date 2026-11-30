@@ -40,7 +40,7 @@ import { RouteLoadingSkeleton } from './RouteLoadingSkeleton';
 /** Paths a held learner can still reach. Support and their own profile stay
  *  open: somebody who cannot book, or who thinks the date is wrong, needs a
  *  way to say so that is not "email an address they do not have". */
-const ALWAYS_OPEN = ['/messages', '/learner/messages', '/learner/support', '/profile'];
+const ALWAYS_OPEN = ['/learner/support', '/profile'];
 
 const exempt = (path: string) =>
   ALWAYS_OPEN.some(base => path === base || path.startsWith(`${base}/`));

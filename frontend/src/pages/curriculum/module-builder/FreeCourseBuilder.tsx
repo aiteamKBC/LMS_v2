@@ -74,8 +74,6 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
   const busy = useRef(false);
   const [quiz, setQuiz] = useState<{ id: number; componentId: string; revision: string } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
-  // The week editor's Add component opens the rail's component picker.
-  const [addRequest, setAddRequest] = useState(0);
   const [points, setPoints] = useState<Partial<Record<ModuleComponent['type'], number>>>({});
   const videoFiles = usePendingVideoFiles(courseId);
   const dirty = videoFiles.hasPending || Boolean(draft && stored && JSON.stringify(draft) !== JSON.stringify(stored));
@@ -401,7 +399,7 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
                     </button>
                     {open && <div className="border-t border-background-200 bg-white"><WeekComponentRail weekId={weekId} displayWeek={{ id: weekId, title: item.title }}
                       components={item.components.map(freeCourseEditorComponent)} selectedId={componentId || null} onSelectId={id => setComponentId(id || '')}
-                      onChange={changeComponents} pointsByType={points} variant="nested" selfStudyOnly allowedTypes={freeCourseTypes} addRequest={addRequest} /></div>}
+                      onChange={changeComponents} pointsByType={points} variant="nested" selfStudyOnly allowedTypes={freeCourseTypes} /></div>}
                   </div>;
                 })}
               </div>
@@ -419,12 +417,6 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
                     <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-foreground-400">Week title</span>
                     <input className={inputClass} value={week.title} onChange={event => changeWeek(weekId, { title: event.target.value })} />
                   </label>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 lg:justify-end">
-                  <button type="button" onClick={() => setAddRequest(value => value + 1)} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-primary-500 px-3 text-[11px] font-semibold text-white shadow-sm transition-smooth hover:bg-primary-600">
-                    <AppIcon className="ri-add-line"></AppIcon>
-                    Add component
-                  </button>
                 </div>
               </div>}
               {component && week ? <ComponentEditor key={component.id} component={freeCourseEditorComponent(component)} displayWeek={{ id: weekId, title: week.title }}
@@ -509,9 +501,10 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
               {statusText}
             </span>
             <button type="button" disabled={saving || Boolean(quiz)} onClick={() => { void save(); }}
+              aria-label={isNew ? 'Create free course' : dirty ? 'Save free course' : 'Free course saved'}
               className={`inline-flex h-10 items-center gap-2 rounded-lg px-5 text-[12px] font-bold text-white shadow-sm disabled:opacity-50 ${dirty || isNew ? 'bg-primary-600 hover:bg-primary-700' : 'bg-emerald-500 hover:bg-emerald-600'}`}>
               <AppIcon className={dirty || isNew ? 'ri-save-3-line' : 'ri-check-line'} />
-              {isNew ? 'Create free course' : dirty ? 'Save free course' : 'Free course saved'}
+              {isNew ? 'Create free course' : dirty ? 'Save free course' : 'Saved'}
             </button>
           </div>
         </div>}

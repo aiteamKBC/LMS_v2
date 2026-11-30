@@ -142,9 +142,16 @@ class DashboardSectionProjection(Func):
 
 def load_section(owner_email: str, section: str) -> dict | None:
     """Read the latest persisted projection without a synchronous cold rebuild."""
-    from coach_api.models import CoachDashboardSnapshot
+    from coach_api.read_model import MODEL_KEY, SCOPE_TYPE
+    from read_models.models import ReadModel
 
-    queryset = CoachDashboardSnapshot.objects.filter(owner_email=owner_email).order_by("-refreshed_at")
+    queryset = ReadModel.objects.filter(
+        model_key=MODEL_KEY,
+        scope_type=SCOPE_TYPE,
+        scope_id=owner_email,
+        schema_version=CoachDashboardService.SCHEMA_VERSION,
+        status=ReadModel.STATUS_READY,
+    ).order_by("-refreshed_at")
     if connections[queryset.db].vendor == "postgresql":
         snapshot = queryset.annotate(
             section_payload=DashboardSectionProjection("payload", section),

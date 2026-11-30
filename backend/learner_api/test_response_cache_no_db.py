@@ -55,6 +55,20 @@ class ResponseCacheTests(unittest.TestCase):
         self.assertEqual(second['X-Learner-Cache'], 'hit')
         self.assertEqual(second['Cache-Control'], 'private, no-store')
 
+    def test_learner_id_route_keyword_is_cached_with_the_verified_viewer(self):
+        @response_cache.cached_learner_read('attendance-lectures', default_ttl=30)
+        def lectures(req, kind, learner_id):
+            self.calls += 1
+            return JsonResponse({'learner': learner_id, 'n': self.calls})
+
+        first = lectures(request('/learner_api/attendance/commercial/7/lectures/'),
+                         kind='commercial', learner_id=7)
+        second = lectures(request('/learner_api/attendance/commercial/7/lectures/'),
+                          kind='commercial', learner_id=7)
+        self.assertEqual(first.content, second.content)
+        self.assertEqual(second['X-Learner-Cache'], 'hit')
+        self.assertEqual(self.calls, 1)
+
     def test_source_ksb_change_invalidates_both_role_responses(self):
         learner = request()
         coach = request(account=Account(2, 'coach'))

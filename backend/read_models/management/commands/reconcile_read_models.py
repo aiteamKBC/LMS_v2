@@ -49,6 +49,7 @@ class Command(BaseCommand):
                     scope_type=spec.scope_type,
                     scope_id__in=discovered,
                     schema_version=spec.schema_version,
+                    status=ReadModel.STATUS_READY,
                     refreshed_at__gte=cutoff,
                 ).values_list("scope_id", flat=True)
             )

@@ -155,10 +155,10 @@ def selected_rows(profiles, occurrence_id, timing):
     reports = {}
     with timing.stage('absence_reports'):
         for report in CoachAbsenceReport.objects.filter(
-                enrolment_id__in=list(report_ids), attendance_id__in=list(report_ids.values())
+                learner_profile_id__in=list(report_ids), attendance_id__in=list(report_ids.values())
         ).order_by('created_at', 'id'):
-            if str(report.attendance_id) == report_ids.get(report.enrolment_id):
-                reports[report.enrolment_id] = report
+            if str(report.attendance_id) == report_ids.get(report.learner_profile_id):
+                reports[report.learner_profile_id] = report
     result = {}
     for profile in profiles:
         key = str(profile.id)

@@ -109,8 +109,8 @@ class Command(BaseCommand):
         database = router.db_for_write(CoachCalendarEvent) or "default"
         if not dry_run and not coach_meeting_snapshot_tables_ready(database):
             message = (
-                "Snapshot tables are missing on the active database branch. "
-                "Run backend/coach_api/sql/coach_meeting_artifacts_attendance_snapshots.sql first."
+                "Canonical snapshot tables are missing on the active database branch; "
+                "stop and reconcile the branch through the DB-owned schema workflow."
             )
             if allow_missing_tables:
                 self.stdout.write(self.style.WARNING(message))

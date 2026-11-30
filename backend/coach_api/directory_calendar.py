@@ -1,9 +1,10 @@
 """Fill booked coaching meetings omitted by the bounded dashboard preview.
 
-This read never books/syncs meetings or refreshes dashboard snapshots. The
+This read never books/syncs meetings or refreshes dashboard read models. The
 normal timetable resolver retains imported-review identity and access scope.
 """
 import json
+from collections import defaultdict
 
 from django.db.models.functions import Lower, Trim
 
@@ -27,7 +28,9 @@ def missing_booking_owners(coach_emails, rows, start_date, end_date):
             (field, str(event[field])) for field in
             ('eventKey', 'calendarEventKey', 'calendarEventId', 'operationId') if event.get(field)
         )
-    bookings = (CoachCalendarEvent.objects.annotate(owner_key=Lower(Trim('owner_email')))
+    bookings = (CoachCalendarEvent.objects.annotate(
+                    owner_key=Lower(Trim('owner_coach__email')),
+                )
                 .filter(owner_key__in=sorted(coach_emails),
                         scheduled_date__range=(start_date, end_date), scheduled_time__isnull=False)
                 .exclude(graph_event_id='').exclude(status='cancelled').exclude(sync_state='cancelled')
@@ -42,17 +45,81 @@ def missing_booking_owners(coach_emails, rows, start_date, end_date):
 
 
 def read_missing_bookings(coach_emails, rows, start_date, end_date):
-    """Keep the fast preview when complete; read only affected coaches live."""
+    """Project preview-missing durable bookings with one canonical bulk read.
+
+    The old fallback rebuilt a complete timetable once for every affected
+    coach.  Apart from being needlessly sequential, that re-read the same
+    learner/review/curriculum sources many times and allowed one coach's
+    legacy row to make the whole directory calendar fail.  Durable calendar
+    bookings already contain the authoritative appointment identity and slot;
+    load them once, hydrate their canonical learner rows once, and reuse the
+    normal event serializer in bulk.
+    """
     from . import views
+    from learner_api.models import LearnerProfile
     from .meeting_outcomes import annotate_meeting_outcomes
 
-    result = {}
-    for owner in sorted(missing_booking_owners(coach_emails, rows, start_date, end_date)):
-        payload = views.collect_generated_timetable(
-            owner, start_date=start_date, end_date=end_date,
-            include_live_sessions=False, include_scheduler_queues=False, include_unlinked_bookings=True,
+    represented = {email: set() for email in coach_emails}
+    for email, _refreshed, event in rows:
+        if email not in represented:
+            continue
+        if isinstance(event, str):
+            try:
+                event = json.loads(event)
+            except (TypeError, ValueError):
+                continue
+        if not isinstance(event, dict):
+            continue
+        represented[email].update(
+            (field, str(event[field])) for field in
+            ('eventKey', 'calendarEventKey', 'calendarEventId', 'operationId') if event.get(field)
         )
-        events = payload['events']
-        annotate_meeting_outcomes(events)
-        result[owner] = events
-    return result
+
+    bookings = list(
+        CoachCalendarEvent.objects.select_related('owner_coach').annotate(
+            owner_key=Lower(Trim('owner_coach__email')),
+        ).filter(
+            owner_key__in=sorted(coach_emails),
+            scheduled_date__range=(start_date, end_date),
+            scheduled_time__isnull=False,
+        ).exclude(graph_event_id='').exclude(status='cancelled').exclude(sync_state='cancelled')
+        .order_by('scheduled_date', 'scheduled_time', 'id')
+    )
+    missing = []
+    for record in bookings:
+        owner = record.owner_key
+        identities = {
+            ('eventKey', record.event_key),
+            ('calendarEventKey', record.event_key),
+            ('calendarEventId', str(record.pk)),
+            ('operationId', str(record.operation_id)),
+        }
+        if owner in represented and not represented[owner].intersection(identities):
+            missing.append(record)
+    if not missing:
+        return {}
+
+    learner_ids = {record.learner_profile_id for record in missing}
+    profiles = {
+        profile.id: profile
+        for profile in LearnerProfile.objects.filter(id__in=sorted(learner_ids)).select_related(
+            'programme_record', 'cohort_record', 'group_record',
+        )
+    }
+    template_ids = {record.review_template_id for record in missing if record.review_template_id}
+    review_types = views.review_type_fields_by_template(template_ids)
+    review_titles = views.review_titles_by_template(template_ids)
+    result = defaultdict(list)
+    all_events = []
+    for record in missing:
+        event = views.build_catchup_calendar_event(
+            record,
+            owner_name=record.owner_name,
+            learner=profiles.get(record.learner_profile_id),
+            review_type_fields=review_types,
+            review_titles=review_titles,
+        )
+        result[record.owner_key].append(event)
+        all_events.append(event)
+    annotate_meeting_outcomes(all_events)
+    return dict(result)

@@ -48,7 +48,8 @@ class SchemaCompatibilityClosureTests(SimpleTestCase):
         self.assertNotIn('d.aptem_id', source)
 
     def test_sm06_monthly_learner_programme_comes_from_normalized_id(self):
-        with patch.object(monthly_log_sources, 'query', return_value=[]) as query:
+        with patch.object(monthly_log_sources, 'query', return_value=[]) as query, \
+             patch.object(monthly_log_sources, 'learner_coach_sql', return_value='p.coach_email'):
             self.assertEqual(monthly_log_sources.learners('coach@example.test', 'Learner'), [])
         sql = query.call_args.args[0]
         self.assertIn('programme.programme_id=u.programme_id', sql)

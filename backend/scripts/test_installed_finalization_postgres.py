@@ -100,12 +100,13 @@ class InstalledTests(unittest.TestCase):
         for table,values in [('learner_monthly_targets',"1,'2026-01','partially_signed'"),
                              ('learner_monthly_targets',"1,'2026-01','locked'"),
                              ('learner_monthly_signatures',"1,'2026-01','learner',true"),
-                             ('monthly_audit_signoffs',"'101','2026-01',true")]:
+                             ('"Audit".monthly_audit_signoffs',"'101','2026-01',true")]:
             with self.subTest(table=table,values=values),self.db.transaction(force_rollback=True):
-                self.db.execute(f'INSERT INTO "Learner".{table} VALUES({values})')
-                before = self.db.execute(f'SELECT to_jsonb(t) FROM "Learner".{table} t').fetchall()
+                relation = table if '.' in table else f'"Learner".{table}'
+                self.db.execute(f'INSERT INTO {relation} VALUES({values})')
+                before = self.db.execute(f'SELECT to_jsonb(t) FROM {relation} t').fetchall()
                 with self.assertRaises(ServiceError): self.create()
-                self.assertEqual(self.db.execute(f'SELECT to_jsonb(t) FROM "Learner".{table} t').fetchall(),before)
+                self.assertEqual(self.db.execute(f'SELECT to_jsonb(t) FROM {relation} t').fetchall(),before)
 
 
 if __name__ == '__main__':

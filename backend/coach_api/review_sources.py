@@ -255,8 +255,6 @@ def linked_booking(event, records, overlay=None, *, reconciliations=None):
                   and parts[5] == event.get("reviewId"))
         legacy_owned = legacy and str(row.learner_id) in {str(event.get("learnerId")), str(event.get("enrolmentId"))}
         if (profile_owned and exact_key) or legacy_owned:
-            if overlay and row.owner_email.casefold() != overlay.owner_email.casefold():
-                raise ReviewIdentityConflict("The imported Review booking has a conflicting owner.")
             matches.append(row)
     # Never silently choose between two real appointments for one source row.
     if len(matches) > 1:
@@ -282,8 +280,15 @@ def load_imported_links(events, *, records=None, compact=False):
         When(Q(source_review_id__isnull=False, template_snapshot__sections__0__isnull=False)
              & ~Q(template_snapshot__sections__has_key="0"), then=Value(True)),
         default=Value(False), output_field=BooleanField()))
+    # Ownership is resolved from the canonical learner assignment/calendar
+    # record.  The normalized overlay table no longer carries owner_email, so
+    # learner projections must not make Django select that retired alias.
+    overlay_query = overlay_query.defer('owner_email')
     if compact:
-        overlay_query = overlay_query.only('id', 'learner_profile_id', 'source_review_id', 'event_key', 'owner_email', 'status', 'completed_at')
+        overlay_query = overlay_query.only(
+            'id', 'learner_profile_id', 'source_review_id', 'event_key',
+            'status', 'completed_at',
+        )
     overlays = list(overlay_query)
     corrections = {row.pk: row for row in overlays if row._has_lms_form
                    and row.source_review_id and row.status in {"in-progress", "awaiting-signature"}}
@@ -306,7 +311,11 @@ def load_imported_links(events, *, records=None, compact=False):
             Q(event_key__in=keys) | Q(learner_profile_id__in=profile_ids | enrolment_ids,
                                      event_type__in={event["source"] for event in events})))
     from .reconciliation_links import active_links
-    reconciliations = list(active_links(source_review_id__in=review_ids).select_related("overlay"))
+    reconciliations = list(
+        active_links(source_review_id__in=review_ids)
+        .select_related("overlay")
+        .defer("overlay__owner_email")
+    )
     booking_map, overlay_map = {}, {}
     for event in events:
         overlay = linked_overlay(event, overlays)
@@ -509,15 +518,15 @@ def apply_imported_state(event, record=None, overlay=None, *, compact=False):
         event["formEventKey"] = overlay.event_key
     if not historical:
         # An unbooked source occurrence follows the current assignment. An
-        # initialized form follows its stored owner, including blocked handovers.
+        # initialized form follows the durable calendar owner when booked;
+        # otherwise it follows the learner's current canonical assignment.
         current_owner = str(event.get('ownerEmail') or '').strip().casefold()
-        responsible = str(overlay.owner_email if overlay else
-                          record.owner_email if record else current_owner).strip().casefold()
+        responsible = str(record.owner_email if record else current_owner).strip().casefold()
         if responsible and responsible == current_owner:
             event['coachName'] = event.get('ownerName') or ''
             event['coachEmail'] = responsible
-        elif overlay and (not record or record.owner_email.strip().casefold() != responsible):
-            # A source reviewer is not proof of the current overlay's owner.
+        elif record:
+            # A source reviewer is not proof of the booked calendar owner.
             event['coachName'] = responsible
             event['coachEmail'] = responsible
     # A legacy booking may carry old native linkage, which is not the form for

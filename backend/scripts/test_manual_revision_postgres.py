@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / 'backend'))
 
 DDL = '''
 CREATE SCHEMA "Learner";
+CREATE SCHEMA "Audit";
 CREATE SCHEMA "Last_audit";
 CREATE SCHEMA curriculum;
 CREATE TABLE curriculum.programmes(programme_id text PRIMARY KEY, name text);
@@ -38,7 +39,7 @@ CREATE TABLE "Learner".manual_month_finalization_events(
  report_month text NOT NULL, event_type text NOT NULL);
 CREATE TABLE "Learner".learner_monthly_targets(learner_id bigint,report_month text,month_status text);
 CREATE TABLE "Learner".learner_monthly_signatures(learner_id bigint,report_month text,review_confirmed boolean);
-CREATE TABLE "Learner".monthly_audit_signoffs(learner_id text,report_month text,review_confirmed boolean);
+CREATE TABLE "Audit".monthly_audit_signoffs(learner_id text,report_month text,review_confirmed boolean);
 CREATE TABLE "Last_audit".activities(
  activity_id bigint PRIMARY KEY, configured_duration_min numeric, quiz_id bigint,
  reading_type text, reading_iframe_url text, reading_text_body text);
@@ -104,7 +105,7 @@ class RevisionContractTests(unittest.TestCase):
         self.db.execute('TRUNCATE "Learner".manual_activity_hours_revision, "Learner".learner_journal_rows RESTART IDENTITY')
         self.db.execute('''TRUNCATE "Learner".manual_month_finalization_events,
             "Learner".learner_monthly_targets,"Learner".learner_monthly_signatures,
-            "Learner".monthly_audit_signoffs''')
+            "Audit".monthly_audit_signoffs''')
         self.db.execute('''INSERT INTO "Learner".learner_journal_rows
             (id,learner_id,aptem_id,month,category,activity_id,planned_hours,actual_hours,timestamp_label)
             VALUES(11,1,101,'2026-01','reading+quiz',10,0,0,''),
@@ -161,11 +162,12 @@ class RevisionContractTests(unittest.TestCase):
             ('learner_monthly_targets', "learner_id,report_month,month_status", "1,'2026-01','locked'"),
             ('learner_monthly_targets', "learner_id,report_month,month_status", "1,'2026-01','partially_signed'"),
             ('learner_monthly_signatures', "learner_id,report_month,review_confirmed", "1,'2026-01',true"),
-            ('monthly_audit_signoffs', "learner_id,report_month,review_confirmed", "'101','2026-01',true"),
+            ('"Audit".monthly_audit_signoffs', "learner_id,report_month,review_confirmed", "'101','2026-01',true"),
         ]
         for table, columns, values in closures:
             with self.subTest(table=table, values=values):
-                self.db.execute(f'INSERT INTO "Learner".{table}({columns}) VALUES({values})')
+                relation = table if '.' in table else f'"Learner".{table}'
+                self.db.execute(f'INSERT INTO {relation}({columns}) VALUES({values})')
                 for operation in (lambda: self.calculate(offset_minutes=5),
                                   lambda: self.decide(approve=True), lambda: self.decide(approve=False)):
                     with self.assertRaises(ServiceError) as error:
@@ -173,7 +175,7 @@ class RevisionContractTests(unittest.TestCase):
                     self.assertEqual(error.exception.status, 409)
                 self.assertEqual(self.history(), before)
                 self.assertEqual(self.db.execute('SELECT actual_hours FROM "Learner".learner_journal_rows WHERE id=11').fetchone()[0], 0)
-                self.db.execute(f'TRUNCATE "Learner".{table}')
+                self.db.execute(f'TRUNCATE {relation}')
 
     def test_finalization_scope_and_latest_reopen(self):
         self.db.execute('''INSERT INTO "Learner".manual_month_finalization_events

@@ -129,8 +129,22 @@ def _read_manual_module_context(module_ids, profile):
     from curriculum_api.models import ModuleAuthoringComponent, ModuleAuthoringModule
     from .attendance_lectures import ATTENDANCE_SOURCE_FIELDS, read_native_occurrences
 
-    adjustments = list(CoachAttendanceSourceAdjustment.objects.filter(learner_profile_id=profile.pk))
-    manual = list(CoachManualAttendance.objects.filter(learner_profile_id=profile.pk))
+    # The normalized adjustment ledger no longer stores the legacy coach
+    # display alias (owner_email).  Keep this learner projection on the
+    # canonical learner key and select only fields used to calculate the
+    # effective attendance state.
+    adjustments = list(CoachAttendanceSourceAdjustment.objects.filter(
+        learner_profile_id=profile.pk,
+    ).only(
+        'id', 'learner_profile_id', 'source', 'source_id', 'session_date',
+        'module_name', 'session_title', 'status', 'is_deleted', 'updated_at',
+    ))
+    manual = list(CoachManualAttendance.objects.filter(
+        learner_profile_id=profile.pk,
+    ).only(
+        'id', 'learner_profile_id', 'module_name', 'session_title',
+        'session_date', 'status', 'updated_at',
+    ))
     if not adjustments and not manual:
         return {}, [], []
     module_ids = list(module_ids)

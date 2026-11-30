@@ -73,6 +73,14 @@ class Harness:
                                                return_value=list(self.built)))
         self.manual = stack.enter_context(patch('learner_api.live_session_progress.read_manual_live_credits',
                                                 return_value=({}, [])))
+        stack.enter_context(patch('learner_api.recorded_attendance.saved_delivery_mode',
+                                  return_value='live'))
+        stack.enter_context(patch('learner_api.live_session_progress.read_completed_live_credits',
+                                  return_value=[]))
+        stack.enter_context(patch('learner_api.live_session_progress.protect_credit_hours',
+                                  side_effect=lambda source, credits: credits))
+        stack.enter_context(patch('learner_api.attendance_learning.with_learning_requirements',
+                                  side_effect=lambda source, credits, **kwargs: credits))
         return self
 
     def __exit__(self, *exc):
@@ -96,7 +104,7 @@ class ParityTests(SimpleTestCase):
                     independent = h.run(source(kind, aptem))
                     self.assertEqual(h.build.call_count, 1)
                     h.build.assert_called_once_with(h.build.call_args.args[0], module_ids=['M1', 'M2'],
-                                                    credit_projection=True)
+                                                    credit_projection=True, recorded_mode='live')
                 with Harness() as h:
                     reused = h.run(source(kind, aptem), register=list(REGISTER),
                                    register_module_ids=['M1', 'M2', 'M3'])
@@ -193,7 +201,12 @@ class HomeCallerTests(SimpleTestCase):
                 }), \
                 patch('learner_api.home_progress.canonical_learning.entries_for', return_value=[]):
             result = read_home_progress(
-                src, 'commercial', [], [], [], [('M1', 'One'), ('M2', 'Two')], date(2026, 10, 4),
+                src, 'commercial', [], [
+                    {'id': row['componentId'], 'module_id': row['moduleId'],
+                     'module_title': row['moduleId'], 'title': row['componentId'],
+                     'type': row['type'], 'quiz_id': None}
+                    for row in COMPONENTS
+                ], [], [('M1', 'One'), ('M2', 'Two')], date(2026, 10, 4),
                 attendance_module_ids=list(attendance_module_ids) if attendance_module_ids is not None else None,
                 canonical_metrics=metrics, reuse_attendance_register=reuse)
             builds = home_build.call_count + h.build.call_count
@@ -202,7 +215,7 @@ class HomeCallerTests(SimpleTestCase):
     def test_home_summary_builds_the_register_once_and_the_card_is_unchanged(self):
         reused, reused_builds = self.read(reuse=True)
         default, default_builds = self.read(reuse=False)
-        self.assertEqual((reused_builds, default_builds), (1, 2))
+        self.assertEqual((reused_builds, default_builds), (1, 1))
         self.assertEqual(reused, default)
         for key in ('actual', 'planned', 'percent', 'submitted', 'missingPlannedActivities'):
             self.assertEqual(reused['otjh'][key], default['otjh'][key], key)
@@ -227,7 +240,9 @@ class HomeCallerTests(SimpleTestCase):
             result = read_home_progress(src, 'commercial', [], [], [], [], date(2026, 10, 4),
                                         attendance_module_ids=['M1'], canonical_metrics=metrics,
                                         reuse_attendance_register=True)
-        self.assertEqual(progress.call_args.kwargs, {})          # default call shape
+        self.assertIsNone(progress.call_args.kwargs['register'])
+        self.assertEqual(progress.call_args.kwargs['register_module_ids'], ['M1'])
+        self.assertTrue(callable(progress.call_args.kwargs['read_projection']))
         self.assertIsNone(result['lectures'])
 
     def test_other_callers_keep_the_exact_default_call(self):
@@ -240,7 +255,9 @@ class HomeCallerTests(SimpleTestCase):
                                attendance_module_ids=['M1'],
                                canonical_metrics={'otjh': {'actual': 0, 'planned': 1},
                                                   'programme': {'status': 'ready'}})
-        self.assertEqual(progress.call_args.kwargs, {})
+        self.assertEqual(progress.call_args.kwargs['register'], [])
+        self.assertEqual(progress.call_args.kwargs['register_module_ids'], ['M1'])
+        self.assertTrue(callable(progress.call_args.kwargs['read_projection']))
 
 
 class GateTests(SimpleTestCase):

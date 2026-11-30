@@ -120,8 +120,6 @@ class PrefixMatchingTests(SimpleTestCase):
         # Signing in cannot require being signed in.
         self.assertFalse(is_gated("/login_api/login/"))
         self.assertFalse(is_gated("/login_api/health/"))
-        # Chat gates itself per-view (IsAuthenticated + participant checks).
-        self.assertFalse(is_gated("/api/chat/conversations/"))
         # Django's admin has its own login.
         self.assertFalse(is_gated("/django_admin/"))
         # The calendar OAuth callbacks authenticate on their signed `state`, and
