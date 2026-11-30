@@ -18,6 +18,8 @@ type Props = {
   variant?: 'straight' | 'curved';
 };
 const number = (value: number) => new Intl.NumberFormat('en-GB', { maximumFractionDigits: 1 }).format(value);
+const validHours = (value: number | null | undefined): value is number => value != null && Number.isFinite(value) && value >= 0;
+const hoursTotal = (values: number[]) => values.length ? number(values.reduce((total, value) => total + value, 0)) : '—';
 const percent = (value: number | null) => value == null ? 'Unavailable'
   : `${new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 }).format(value)}%`;
 const dateRange = (start: string, end: string) => start && end ? `${formatReviewDate(start)} – ${formatReviewDate(end)}`
@@ -125,7 +127,8 @@ function LearnerPin({ pin, learner, left, top, fieldWidth }: {
       <p>{dateRange(pin.start, pin.end)}</p>
       <dl>
         <div><dt>Activities</dt><dd>{facts ? `${facts.activities.completed} / ${facts.activities.total}` : 'Unavailable'}</dd></div>
-        <div><dt>OTJ hours</dt><dd>{hours?.actual != null ? `${number(hours.actual)} / ${hours.planned == null ? '—' : number(hours.planned)}` : 'Unavailable'}</dd></div>
+        <div><dt>OTJ hours</dt><dd>{validHours(hours?.actual) || validHours(hours?.planned)
+          ? `${validHours(hours?.actual) ? number(hours.actual) : '—'} / ${validHours(hours?.planned) ? number(hours.planned) : '—'}` : 'Unavailable'}</dd></div>
         <div><dt>Hours progress</dt><dd>{percent(pin.hoursPercent ?? null)}</dd></div>
         <div><dt>Module status</dt><dd>{journeyHoursProgress(hours).status}</dd></div>
         <div><dt>Attendance</dt><dd>{facts?.attendance ? `${facts.attendance.attended} / ${facts.attendance.total}` : 'Unavailable'}</dd></div>
@@ -350,8 +353,14 @@ export function EmployerJourneyTimeline({ employerId, learners, filtered, record
           {segments.map(({ module, pins, width, heights }, index) => {
             const known = module.entries.filter(entry => entry.percent != null);
             const average = known.length ? known.reduce((sum, entry) => sum + entry.percent!, 0) / known.length : null;
+            const activityState = average == null ? 'unavailable' : known.length !== module.entries.length ? 'partial'
+              : average >= 100 ? 'complete' : average > 0 ? 'progress' : 'not-started';
+            const activityLabel = activityState === 'complete' ? 'Activities complete' : activityState === 'progress' ? 'Activities in progress'
+              : activityState === 'not-started' ? 'Activities not started' : activityState === 'partial' ? 'Partial activity data' : 'Activity data unavailable';
             const knownHours = module.entries.filter(entry => entry.hoursPercent != null);
             const hoursAverage = knownHours.length ? knownHours.reduce((sum, entry) => sum + entry.hoursPercent!, 0) / knownHours.length : null;
+            const actualHours = module.entries.map(entry => entry.facts?.hoursProgress?.actual).filter(validHours);
+            const plannedHours = module.entries.map(entry => entry.facts?.hoursProgress?.planned).filter(validHours);
             const hoursStatuses = module.entries.map(entry => journeyHoursProgress(entry.facts?.hoursProgress).status);
             const complete = hoursStatuses.every(status => status === 'Complete');
             const started = hoursStatuses.some(status => status === 'Complete' || status === 'In progress');
@@ -362,8 +371,27 @@ export function EmployerJourneyTimeline({ employerId, learners, filtered, record
               <div className={styles.moduleMeta}><span>MODULE {String(index + 1).padStart(2, '0')}</span><span><Users size={12} />{module.entries.length}</span></div>
               <h3 title={module.title}>{module.title}</h3><p className={styles.programmes} title={[...module.programmes].join(' · ')}>{[...module.programmes].join(' · ') || 'Programme not assigned'}</p>
               <p className={styles.dates}>{dateRange(module.start, module.end)}</p>
-              <div className={styles.moduleStats}><span><strong>{percent(average)}</strong> Activity average{known.length !== module.entries.length && ` (${known.length}/${module.entries.length})`}</span></div>
-              <div className={styles.moduleStats}><span><strong>{percent(hoursAverage)}</strong> Hours average{knownHours.length !== module.entries.length && ` (${knownHours.length}/${module.entries.length})`}</span><span className={complete ? styles.completeStatus : undefined}>{complete ? <Check size={14} /> : <Circle size={13} />}{status}</span></div>
+              <div className={styles.activityCard} data-state={activityState}>
+                <span className={styles.activityStatus}>{activityState === 'complete' ? <Check size={15} aria-hidden="true" /> : <Circle size={13} aria-hidden="true" />}{activityLabel}</span>
+                <div className={styles.activityValue}><strong>{percent(average)}</strong>{' '}<span>Activity average</span></div>
+                {average != null && <>
+                  <div className={styles.activityBar} role="progressbar" aria-label={`${module.title} activity average`}
+                    aria-valuemin={0} aria-valuemax={100} aria-valuenow={average}>
+                    <span style={{ width: `${average}%` }} />
+                  </div>
+                  <div className={styles.activityBreakdown}><span>{percent(average)} done</span><span>{percent(100 - average)} remaining</span></div>
+                </>}
+                {known.length !== module.entries.length && <p className={styles.coverage}>{known.length} / {module.entries.length} learners with activity data</p>}
+              </div>
+              <div className={styles.hoursCard}>
+                <div className={styles.hoursHeading}><span>OTJ hours</span><span className={complete ? styles.completeStatus : styles.hoursStatus}>{complete ? <Check size={14} aria-hidden="true" /> : <Circle size={13} aria-hidden="true" />}{status}</span></div>
+                <div className={styles.hoursValue} aria-label="Recorded OTJ hours"><strong>{hoursTotal(actualHours)}</strong> hours recorded</div>
+                <div className={styles.hoursValue} aria-label="Planned OTJ hours"><strong>{hoursTotal(plannedHours)}</strong> hours planned</div>
+                {actualHours.length !== module.entries.length && <p className={styles.coverage}>{actualHours.length} / {module.entries.length} learners with recorded hours</p>}
+                {plannedHours.length !== module.entries.length && <p className={styles.coverage}>{plannedHours.length} / {module.entries.length} learners with planned hours</p>}
+                <div className={styles.hoursValue}><strong>{percent(hoursAverage)}</strong> Hours average</div>
+                {knownHours.length !== module.entries.length && <p className={styles.coverage}>{knownHours.length} / {module.entries.length} learners with hours data</p>}
+              </div>
               </div>
               <JourneyPinField title={module.title} pins={pins} width={width} heights={heights} laneOffset={laneOffset} layoutKey={moduleIds} curved={curved} holidays={holidays} />
             </article>;

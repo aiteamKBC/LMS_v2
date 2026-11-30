@@ -179,8 +179,10 @@ describe('employer home dashboard', () => {
 
     showPage();
     const segment = within(await screen.findByRole('article', { name: 'Module journey segment' }));
-    expect(segment.getByText(/Activity average/)).toHaveTextContent('40%');
+    expect(segment.getByText(/Activity average/).parentElement).toHaveTextContent('40%');
     expect(segment.getByText(/Hours average/)).toHaveTextContent(hoursLabel);
+    expect(segment.getByLabelText('Recorded OTJ hours')).toHaveTextContent('6 hours recorded');
+    expect(segment.getByLabelText('Planned OTJ hours')).toHaveTextContent(`${planned ?? '—'} hours planned`);
     expect(segment.getByText(planned ? 'In progress' : 'Hours unavailable')).toBeVisible();
     const pin = segment.getByRole('button', { name: /Alex Learner, Module, Activity progress 40%, In progress/ });
     expect(pin.style.left).toBeTruthy();

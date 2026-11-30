@@ -31,10 +31,28 @@
 .section .moduleHeader h3 { margin: 14px 0 10px; height: 52px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 20px; font-weight: 750; line-height: 26px; letter-spacing: -.5px; overflow-wrap: anywhere; }
 .section .programmes { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--employer-muted); margin: 0 0 3px; }
 .dates { font-size: 12px; margin: 0; color: var(--employer-muted); }
-.moduleStats { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-top: 14px; color: var(--employer-muted); font-size: 12px; }
-.moduleStats strong { color: var(--module-color); font-size: 15px; }
-.moduleStats > span:last-child { display: flex; align-items: center; gap: 2px; }
-.moduleStats > .completeStatus { align-self: center; gap: 4px; padding: 3px 8px; border-radius: 999px; background: var(--employer-success); color: var(--employer-surface); font-weight: 750; }
+.activityCard { --activity-color: var(--employer-primary); margin-top: 18px; padding: 14px; border: 1px solid var(--employer-line); border-radius: 12px; background: var(--employer-surface); }
+.activityCard[data-state='complete'] { --activity-color: var(--employer-success); border-color: color-mix(in srgb, var(--employer-success) 40%, var(--employer-line)); background: var(--employer-success-soft); }
+.activityCard[data-state='not-started'], .activityCard[data-state='unavailable'] { --activity-color: var(--employer-muted); }
+.activityCard[data-state='partial'] { --activity-color: var(--employer-warning); }
+.activityStatus { display: inline-flex; align-items: center; gap: 6px; color: var(--activity-color); font-size: 12px; font-weight: 750; line-height: 1.5; }
+.activityStatus svg { flex-shrink: 0; }
+.activityValue { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.activityValue strong { color: var(--activity-color); font-size: 29px; font-weight: 800; line-height: 1.2; letter-spacing: -1px; font-variant-numeric: tabular-nums; }
+.activityValue > span { font-size: 11px; color: var(--employer-muted); }
+.activityBar { height: 8px; margin-top: 12px; overflow: hidden; border-radius: 999px; background: var(--employer-line); }
+.activityBar > span { display: block; height: 100%; border-radius: inherit; background: var(--activity-color); }
+.activityBreakdown { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; margin-top: 8px; font-size: 11px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.activityBreakdown > span:first-child { color: var(--activity-color); font-weight: 700; }
+.activityBreakdown > span:last-child { color: var(--employer-muted); }
+.hoursCard { display: grid; gap: 7px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--employer-line); color: var(--employer-muted); font-size: 11px; }
+.hoursHeading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; }
+.hoursHeading > span:first-child { font-weight: 750; color: var(--employer-ink); }
+.hoursStatus, .completeStatus { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1.5; }
+.completeStatus { padding: 3px 8px; border-radius: 999px; background: var(--employer-success-soft); color: var(--employer-success); font-weight: 750; }
+.hoursValue strong { color: var(--employer-ink); font-size: 13px; }
+.section .coverage { margin: 0; color: var(--employer-muted); font-size: 10px; line-height: 1.5; }
+.activityCard .coverage { margin-top: 8px; }
 .pinField { position: relative; min-height: calc(224px + var(--pin-lane-offset, 0px)); flex: 1 0 auto; }
 .sharedRail { position: absolute; top: calc(73px + var(--pin-lane-offset, 0px)); inset-inline: var(--progress-inset); height: 4px; background: var(--module-color); opacity: .55; }
 .curvedRail { position: absolute; inset: 0; top: var(--pin-lane-offset, 0px); width: 100%; height: 340px; overflow: hidden; pointer-events: none; }

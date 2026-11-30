@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EmployerLearnerCard } from '@/api/employerPortal';
@@ -62,6 +62,43 @@ describe('journey module completion by planned hours', () => {
     expect(module).toHaveAttribute('data-complete', 'false');
     expect(module).toHaveTextContent('30% Hours average');
     expect(within(module).getByText('In progress', { exact: true })).toBeVisible();
+    expect(within(module).getByLabelText('Recorded OTJ hours')).toHaveTextContent('12 hours recorded');
+    expect(within(module).getByLabelText('Planned OTJ hours')).toHaveTextContent('40 hours planned');
+  });
+
+  it.each([
+    { actual: 6, planned: null, recorded: '6', target: '—' },
+    { actual: null, planned: 10, recorded: '—', target: '10' },
+    { actual: 0, planned: 0, recorded: '0', target: '0' },
+    { actual: null, planned: null, recorded: '—', target: '—' },
+  ])('retains available hour values without inventing a percentage: $actual / $planned', ({ actual, planned, recorded, target }) => {
+    const module = showModule({ actual, planned });
+    expect(within(module).getByLabelText('Recorded OTJ hours')).toHaveTextContent(`${recorded} hours recorded`);
+    expect(within(module).getByLabelText('Planned OTJ hours')).toHaveTextContent(`${target} hours planned`);
+    expect(module).toHaveTextContent('Unavailable Hours average');
+    expect(module).toHaveAttribute('data-complete', 'false');
+    fireEvent.focus(within(module).getByRole('button', { name: /Example Learner/ }));
+    const tooltip = within(screen.getByRole('tooltip'));
+    expect(tooltip.getByText('OTJ hours').nextElementSibling).toHaveTextContent(
+      actual == null && planned == null ? 'Unavailable' : `${recorded} / ${target}`,
+    );
+  });
+
+  it('shows partial group totals with the coverage of each value', () => {
+    const first = dashboardOverviewFixture(), second = dashboardOverviewFixture();
+    first.modules[0].hoursProgress = { actual: 6, planned: 10 };
+    second.modules[0].hoursProgress = { actual: null, planned: 20 };
+    const learners = [learner, { ...learner, id: 'two', name: 'Second Learner' }];
+    render(<MemoryRouter><EmployerJourneyTimeline employerId="preview" learners={learners} filtered={learners}
+      records={{ 'apprenticeship:one': { status: 'ready', data: first }, 'apprenticeship:two': { status: 'ready', data: second } }}
+      onRetry={() => {}} /></MemoryRouter>);
+    const module = screen.getByRole('article', { name: 'Module journey segment' });
+    expect(within(module).getByLabelText('Recorded OTJ hours')).toHaveTextContent('6 hours recorded');
+    expect(within(module).getByLabelText('Planned OTJ hours')).toHaveTextContent('30 hours planned');
+    expect(within(module).getByText('1 / 2 learners with recorded hours')).toBeVisible();
+    expect(within(module).queryByText(/learners with planned hours/)).not.toBeInTheDocument();
+    expect(module).toHaveTextContent('60% Hours average');
+    expect(module).toHaveAttribute('data-complete', 'false');
   });
 
   it.each([false, true])('shows one learner marker across unfinished modules, including overlapping schedules (%s)', overlap => {
