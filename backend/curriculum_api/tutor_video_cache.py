@@ -5,6 +5,7 @@ face embeddings or transcript text is stored here.
 """
 from datetime import timedelta
 from functools import lru_cache
+import logging
 import os
 
 from django.utils import timezone
@@ -13,6 +14,7 @@ from .tutor_video_policy import VERSION, binding, instant
 from .tutor_video_vision import PrivacyReview
 
 MAX_BYTES = 6 * 1024 ** 3
+log = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=1)
@@ -74,14 +76,21 @@ def restore(asset, receipt, output, heartbeat):
     expires = instant(receipt.get('cache_until'))
     if not destination or expires is None or expires <= timezone.now():
         return False
-    from botocore.exceptions import ClientError
+    from botocore.exceptions import BotoCoreError, ClientError
     bucket, key = destination
     try:
         response = _s3().get_object(Bucket=bucket, Key=key)
     except ClientError as failure:
-        if failure.response.get('Error', {}).get('Code') in ('NoSuchKey', '404'):
+        if failure.response.get('Error', {}).get('Code') in ('NoSuchKey', '404', 'AccessDenied', '403'):
+            # This least-privilege role deliberately has no ListBucket; S3
+            # can return 403 for a missing cache key. The optional cache must
+            # not strand a source which can still be revalidated and prepared.
+            log.warning('Prepared tutor cache is unavailable; the Microsoft source will be revalidated.')
             return False
         raise
+    except BotoCoreError:
+        log.warning('Prepared tutor cache could not be read; the Microsoft source will be revalidated.')
+        return False
     with response['Body'] as stream:
         if (response.get('ContentLength') != receipt.get('output_bytes')
                 or response.get('ContentLength', MAX_BYTES + 1) > MAX_BYTES

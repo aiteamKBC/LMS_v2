@@ -232,6 +232,7 @@ def process(import_id, file_obj=None, *, session_lease_id=None):
         asset.lease_until = now + timedelta(minutes=60)
         asset.status, asset.error = ('ready' if already_ready else 'uploading'), ''
         asset.save(update_fields=['lease_until', 'status', 'error', 'updated_at'])
+    failure_for_retry = None
     try:
         if already_ready:
             return asset
@@ -293,7 +294,9 @@ def process(import_id, file_obj=None, *, session_lease_id=None):
             asset.status = 'processing'
     except VideoImportError as exc:
         asset.status, asset.error = 'failed', str(exc)
-    except Exception:
+        failure_for_retry = exc
+    except Exception as exc:
+        failure_for_retry = exc
         # Do not log upstream exception text: it may contain a signed URL/key.
         logger.error('Curriculum video import %s failed unexpectedly.', asset.id)
         asset.status, asset.error = 'failed', 'The import could not finish. The original video is unchanged.'
@@ -310,9 +313,10 @@ def process(import_id, file_obj=None, *, session_lease_id=None):
                     from coach_api.recordings_bunny import publish
                     publish(asset)
             except Exception as failure:
+                failure_for_retry = failure_for_retry or failure
                 logger.warning('Recording import %s publication needs retry (%s).', asset.pk, type(failure).__name__)
                 asset.status, asset.error = 'failed', 'The recording could not be linked to its session yet. It will be retried automatically.'
-            recording_retry.schedule(asset)
+            recording_retry.schedule(asset, failure=failure_for_retry)
         asset.lease_until = None
         fields = ['status', 'error', 'lease_until', 'updated_at'] + (['scope'] if recording else [])
         asset.save(update_fields=fields)

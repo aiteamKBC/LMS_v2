@@ -8,8 +8,11 @@ mechanism for coach imports. No additional service or schema migration is needed
 ## Retry guarantees and limits
 
 - Retry state is durable in `CurriculumVideoImport.scope.recording_retry`.
-  Failures wait 1, 2, 4, 8, 16, 32 minutes, then at most one hour. There is no
-  maximum failure count. Encoding polls wait one minute.
+  Failures use exponential delays from one minute to one hour with bounded
+  per-import jitter. A provider's valid `Retry-After` is a floor, including
+  delays longer than one hour; the worker persists the deadline rather than
+  sleeping with a lease. There is no maximum lightweight import failure count.
+  Encoding polls wait one minute. The separate paid encoder has finite attempts.
 - The queue selects due work before applying its batch limit. Active leases
   remain untouched; an expired process lease can be recovered after a restart.
 - Every retry retains its import identity, original Microsoft source, occurrence,
@@ -22,6 +25,70 @@ mechanism for coach imports. No additional service or schema migration is needed
   safe; those cases require source/configuration repair or a scoped review.
 - A confirmed failed Bunny GUID is retained for repair. Automatic retries do not
   create a replacement original, delete a video, or bypass protected playback.
+
+Coaching metadata CLI commands drain jobs synchronously. They do not start daemon
+threads which would disappear at command exit while retaining leases. Web workers
+retain their existing request-triggered operation. Checks overdue by an hour are
+admitted oldest first, preventing continual foreground refreshes from starving
+saved failures. Recent work retains its existing priority and concurrency budget.
+
+## Staff and source failures
+
+Automatic discovery uses current active Tutor/Coach staff and login grants.
+Disabled accounts retain authorized historical playback. Explicit test staff IDs
+can be excluded in the reserved recording identity configuration; a newly added
+real staff member does not require a source-code list update.
+
+When a genuine LMS staff address differs from Microsoft, verify the person and
+teaching subject first. An administrator may then run
+`configure_recording_identity --staff-id ID --microsoft-user-id OBJECT_ID --verified-email ADDRESS`.
+The command verifies an enabled tenant Member, mailbox access, current staff
+grants and conflicting ownership. It stores a recording-read alias without
+changing staff/login emails, meetings, licenses or directory records. A candidate
+identity awaiting ownership/subject confirmation must not be an active alias.
+
+Changed occurrences, foreign tenants, inaccessible meetings and transient provider
+errors have distinct safe codes. A failed fresh discovery does not erase a saved
+ready Bunny recording. Permanent source problems use a daily check, rather than
+repeated expensive attempts; they do not prove a meeting was never recorded.
+Available Microsoft transcripts retry separately from video publication, with
+saved occurrence/correlation checks and without generating paid AI transcripts.
+
+## Operational recovery and cost controls
+
+The Tutors processor has three attempts per pinned revision. After a verified
+task-definition or known secret-version change, eligible operational failures can
+adopt the new revision only after ECS proves the prior encoder stopped. At most
+two revision recoveries are admitted. A new revision receives a fresh ECS
+idempotency token; an ambiguous response within that attempt reuses its persisted
+token. Privacy, source-integrity and destination reviews never gain this exception.
+
+ECS only guarantees stopped-task descriptions for at least one hour. The existing
+loop promptly captures a minimal stop receipt for recent operational failures,
+bound to the exact task, definition, region and cluster. A later release can reuse
+that witnessed stop after ECS history expires; a new attempt discards the old
+receipt. No extra service is needed. An unobserved `MISSING` task, network error
+or expired heartbeat is not a stop receipt and cannot authorize a second encoder.
+After an outage that loses all available stop evidence, the affected task requires
+operator confirmation; claiming automatic recovery in that case would be unsafe.
+
+Prepared-output cache loss or unavailable optional S3 access can fall back to a
+new, bounded source-verified processing attempt. A present but mismatched binding,
+destination, size or hash remains a privacy/integrity hold. The cache is never an
+authorization bypass.
+
+Size the always-running metadata worker independently of the disposable encoder.
+The reviewed release helper permits the existing 0.5-vCPU worker to use 1 GiB RAM
+while retaining its disk, command and role; it refuses unexpected resource shapes.
+Do not shrink the encoder or temporary disk based only on average memory metrics.
+Keep cache expiration, encoder concurrency/attempt/deadline bounds and shared-file
+deduplication. No additional queue, paid interface endpoint or AI service is
+required by these changes.
+
+Reference guidance: [Graph throttling](https://learn.microsoft.com/en-us/graph/throttling),
+[ECS idempotency](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ECS_Idempotency.html),
+[bounded retries](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel_mitigate_interaction_failure_limit_retries.html),
+and [Fargate pricing and resource minimums](https://aws.amazon.com/fargate/pricing/).
 
 ## Microsoft source resolution
 

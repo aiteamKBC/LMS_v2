@@ -52,6 +52,9 @@ the saved transcript being available and correctly correlated with the recording
   Each five minutes of progress rechecks source authorization and destination.
 - At most three CPU attempts, delayed transient retries, and immediate review for
   permanent provider/identity/privacy/disk failures limit repeated charges.
+  A verified processor/known secret-version update can recover an operational
+  failure after proof the previous task stopped, at most twice. It does not
+  reopen privacy or source-integrity holds. See `RECORDING_WORKER_RELIABILITY.md`.
 - Only after Bunny upload fails is verified output saved in a dedicated private,
   encrypted S3 bucket. The next attempt verifies binding, size and SHA-256, then
   retries upload without downloading or encoding again. Accepted Bunny uploads
@@ -59,6 +62,8 @@ the saved transcript being available and correctly correlated with the recording
 - Cache reuse expires after 24 hours; successful recovery deletes it immediately.
   One-day S3 lifecycle expiry and incomplete-upload abortion are asynchronous
   cleanup backstops. Cache loss can require a bounded full reprocessing attempt.
+  Optional-cache access/network failures permit that verified-source fallback;
+  a present cache whose binding, destination, size or hash differs stays blocked.
 - Approved layout only; unsupported frames become a neutral slate with audio.
   Fewer than 30 seconds or 50% recognized shared content holds the video for
   review. A detected face inside shared content also requires review. Size limit

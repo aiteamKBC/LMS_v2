@@ -12,6 +12,23 @@ spec.loader.exec_module(release)
 
 
 class TutorReleaseTests(unittest.TestCase):
+    def test_scheduler_memory_right_sizing_preserves_cpu_disk_command_and_dispatch_role(self):
+        source={'taskRoleArn':'dispatch-role','cpu':'512','memory':'2048','family':'scheduler',
+                'ephemeralStorage':{'sizeInGiB':50},'containerDefinitions':[{'name':'worker','cpu':0,
+                'command':['python','manage.py','process_session_results','--scheduled'],'environment':[]}]}
+        service={'taskDefinition':'current-worker'}
+        def read(service_name,action,*args):
+            return {'services':[service]} if action=='describe-services' else {'taskDefinition':source}
+        with patch.object(release,'verified_image'),patch.object(release,'aws',side_effect=read), \
+                patch.object(release,'aws_input',return_value={'taskDefinition':{'taskDefinitionArn':'new-worker'}}) as write:
+            release.start_worker({'commit':'verified','original_task_role':'original-role','dispatcher':'dispatch-role'})
+        registered=write.call_args.args[2]
+        self.assertEqual(registered['memory'],'1024')
+        self.assertEqual(registered['cpu'],'512')
+        self.assertEqual(registered['ephemeralStorage'],{'sizeInGiB':50})
+        self.assertEqual(registered['containerDefinitions'][0]['command'],source['containerDefinitions'][0]['command'])
+        self.assertEqual(registered['taskRoleArn'],'dispatch-role')
+
     def test_processor_role_cannot_read_sources_or_other_lms_files(self):
         statement = release.cache_policy()['Statement'][0]
         self.assertEqual(statement['Resource'], f'arn:aws:s3:::{release.CACHE_BUCKET}/prepared/*')

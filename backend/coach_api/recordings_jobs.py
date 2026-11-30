@@ -12,13 +12,14 @@ from types import SimpleNamespace
 from django.conf import settings
 from django.core.cache import cache
 from django.db import close_old_connections, transaction, router, connections
-from django.db.models import Q, F, Case, When, Value, IntegerField, Count, Max
+from django.db.models import Q, F, Case, When, Value, IntegerField, DateTimeField, Count, Max
 from django.utils import timezone
 
 from .models import CoachingRecordingJob
 from .recordings_calendar import _instant
 from .recordings_calendar_media import calendar_key, calendar_record, event_context, attendance_rows
-from .recordings_errors import calendar_failure
+from .recordings_errors import calendar_failure, evidence_failure
+from curriculum_api.recording_backoff import retry_delay
 
 log = logging.getLogger(__name__)
 _lock = threading.Lock()
@@ -189,6 +190,8 @@ def source_summary(job):
     checked = getattr(job, 'last_success_at', None)
     check = {'state': 'failed' if job and job.error_code else 'complete' if checked else 'pending',
              'checkedAt': checked.isoformat() if checked else None}
+    if check['state'] == 'failed':
+        check['errorCode'] = job.error_code
     if check['state'] == 'complete' and not rows:
         # An empty successful provider response is not an unfinished discovery,
         # nor proof that no recording was ever made. Keep the playback contract.
@@ -250,7 +253,12 @@ def claim_job(kinds, *, owner=None):
         if owner:
             rows = rows.filter(owner_email=owner)
         priority = Case(When(kind='calendar', then=Value(0)), When(kind='attendance', then=Value(1)), default=Value(2), output_field=IntegerField())
-        row = rows.order_by(priority, '-updated_at', 'next_run_at', 'key').first()
+        # Foreground requests stay responsive, but cannot indefinitely starve
+        # an older failed check/expired lease behind recently refreshed rows.
+        overdue = Q(next_run_at__lte=now - timedelta(hours=1))
+        age = Case(When(overdue, then=Value(0)), default=Value(1), output_field=IntegerField())
+        oldest_due = Case(When(overdue, then=F('next_run_at')), output_field=DateTimeField())
+        row = rows.order_by(age, oldest_due, priority, '-updated_at', 'next_run_at', 'key').first()
         if row is None:
             return None
         row.claim = uuid.uuid4()
@@ -305,7 +313,7 @@ def execute_job(row):
     from .recordings_calendar_sync import fetch_recordings, fetch_attendance, CalendarMeetingWithoutTeams
     from .recordings_transport import recording_accessible
     from .views import persist_coach_meeting_snapshots
-    if row.owner_email not in {coach['email'] for coach in _coaches()}:
+    if row.owner_email not in {coach['email'] for coach in _coaches(active_only=True)}:
         raise PermissionError('Coach access was revoked.')
     context = row.context
     if context['owner'] != row.owner_email:
@@ -382,9 +390,11 @@ def run_one(kinds=('calendar', 'evidence', 'attendance'), *, owner=None):
         execute_job(row)
     except Exception as error:
         status = 'failed'
-        failure = calendar_failure(error)
-        code = failure['code'] if row.kind == 'calendar' else 'access_revoked' if isinstance(error, PermissionError) else f'{row.kind}_unavailable'
-        delay = min(3600, 30 * 2 ** min(row.attempts, 6)) if failure['retryable'] else 86400
+        failure = (evidence_failure(error) if row.kind == 'evidence'
+                   else {'code': 'access_revoked', 'retryable': False} if isinstance(error, PermissionError)
+                   else calendar_failure(error))
+        code = failure['code'] if row.kind in ('calendar', 'evidence') else 'access_revoked' if isinstance(error, PermissionError) else f'{row.kind}_unavailable'
+        delay = retry_delay(row.attempts + 1, identity=row.key, minimum=30, failure=error) if failure['retryable'] else 86400
         now = timezone.now()
         deadline = now + timedelta(seconds=delay)
         database = router.db_for_write(CoachingRecordingJob) or 'default'
@@ -421,6 +431,10 @@ def _loop(kinds):
 def start_workers():
     """Start only for an explicit coaching request, never on import or in tests."""
     if (getattr(settings, 'COACH_TEST_MODE', False) or any(arg in ('test', 'pytest') for arg in sys.argv)
+            # Single-pass CLI workers drain the queue synchronously. Daemon
+            # threads would be killed at command exit, leaving ten-minute
+            # leases behind and repeatedly delaying otherwise healthy work.
+            or any(arg in ('process_session_results', 'process_coaching_recordings') for arg in sys.argv)
             or 'PYTEST_CURRENT_TEST' in os.environ
             or os.environ.get('COACH_RECORDINGS_AUTOMATIC', 'true').lower() in ('false', '0', 'off')):
         return False
