@@ -1,4 +1,4 @@
-"""Shared London working-hours policy for Review appointments."""
+"""London booking-hours policies for coach appointments."""
 
 from datetime import datetime, time, timedelta, timezone
 import re
@@ -13,6 +13,28 @@ REVIEW_BOOKING_ERROR = (
     "(Europe/London). Choose another time or duration."
 )
 REVIEW_DURATION_ERROR = "Choose a supported Review duration between 15 and 480 minutes."
+
+COACH_SESSION_DAY_START = time(9, 0)
+COACH_SESSION_START_ERROR = (
+    "Catch-up and Student Support sessions must start at or after 09:00 UK time "
+    "(Europe/London). Choose another time."
+)
+
+
+def validate_coach_session_start(session_type, scheduled_date, scheduled_time, duration_minutes, *, existing=None):
+    """Limit new/moved support slots, preserving retries of an unchanged booking."""
+    if session_type not in {"catch-up", "student-support"}:
+        return
+    if (existing is not None
+            and existing.event_type == session_type
+            and existing.status in {"scheduled", "in-progress"}
+            and (existing.scheduled_date, existing.scheduled_time, existing.duration_minutes)
+            == (scheduled_date, scheduled_time, duration_minutes)):
+        return
+    # These endpoints store London wall time; a browser offset must not shift
+    # the boundary. Do not impose the separate Review end-time/duration policy.
+    if scheduled_time < COACH_SESSION_DAY_START:
+        raise ValueError(COACH_SESSION_START_ERROR)
 
 
 def validate_review_duration(duration_minutes):
