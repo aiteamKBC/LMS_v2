@@ -138,12 +138,19 @@ def _loop():
 def start_scheduler() -> bool:
     """One scheduler thread per serving process, including after a preloaded fork."""
     global _thread
-    if os.environ.get('COACH_DASHBOARD_SNAPSHOT_SCHEDULE', 'true').strip().lower() in {'0', 'false', 'off', 'no'}:
+    configured = os.environ.get('COACH_DASHBOARD_SNAPSHOT_SCHEDULE')
+    if configured is not None and configured.strip().lower() in {'0', 'false', 'off', 'no'}:
         return False
     if any(arg in {'test', 'pytest', 'py.test'} for arg in sys.argv) or 'PYTEST_CURRENT_TEST' in os.environ:
         return False
     from django.conf import settings
-    if getattr(settings, 'CHAT_TEST_MODE', False) or getattr(settings, 'RUN_APP_ON_TEST_BRANCH', False):
+    if getattr(settings, 'RUN_APP_ON_TEST_BRANCH', False):
+        return False
+    # A development server must not start an all-coach rebuild merely because
+    # a learner opens a page.  It competes for the same remote connection pool
+    # and made ordinary learner requests wait tens of seconds.  Developers can
+    # still opt in explicitly when testing this scheduler itself.
+    if settings.DEBUG and configured is None:
         return False
     with _lock:
         if _thread is not None and _thread.is_alive():

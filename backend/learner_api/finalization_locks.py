@@ -13,19 +13,13 @@ LOCK_SQL = """SELECT pg_advisory_xact_lock(hashtextextended(
 
 ISOLATION_SQL = "SELECT current_setting('transaction_isolation') AS isolation"
 
-COMPATIBILITY_AUDIT_SIGNOFFS = '"Learner".monthly_audit_signoffs'
-ACTIVE_AUDIT_SIGNOFFS = '"Audit".monthly_audit_signoffs'
+AUDIT_SIGNOFFS = '"Audit".monthly_audit_signoffs'
 
 
-def audit_protected_months_sql(compatibility=COMPATIBILITY_AUDIT_SIGNOFFS,
-                               active=ACTIVE_AUDIT_SIGNOFFS):
-    """Return confirmed source-identity sign-off months without duplicates."""
-    sources = [f'''SELECT learner_id,report_month FROM {compatibility}
-        WHERE review_confirmed IS TRUE''']
-    if active:
-        sources.append(f'''SELECT learner_id,report_month FROM {active}
-        WHERE review_confirmed IS TRUE''')
-    return '\n        UNION\n        '.join(sources)
+def audit_protected_months_sql(relation=AUDIT_SIGNOFFS):
+    """Return confirmed source-identity sign-off months from the canonical ledger."""
+    return f'''SELECT DISTINCT learner_id,report_month FROM {relation}
+        WHERE review_confirmed IS TRUE'''
 
 
 def _require_read_committed(isolation):

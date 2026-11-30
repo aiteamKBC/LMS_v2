@@ -296,7 +296,8 @@ class MonthlySourceReadTests(SimpleTestCase):
             [('Q1', 'W1', 'M1', 'quiz', 'Quiz', '', {}, None, 0, None, False, None, False, 1)], [], []]
         connection = MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor
-        with patch.object(learner_detail, 'connections', {'enrolment': connection}):
+        with patch.object(learner_detail, 'connections', {'enrolment': connection}), \
+             patch.object(learner_detail, 'read_sql', side_effect=lambda statement, *args: statement):
             learner_detail._resolve_from_master([], [], [], assigned_modules=[{'moduleId': 'M1'}],
                 compact=True, compact_content=True, expected_otjh=True, live_session_ids=False, strict=True)
         sql, parameters = cursor.execute.call_args_list[3].args
@@ -328,7 +329,8 @@ class MonthlySourceReadTests(SimpleTestCase):
             [('W1', 'M1', 'Week 1', 1, 0), ('W2', 'M1', 'Week 2', 2, 1)], []]
         connection = MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor
-        with patch.object(learner_detail, 'connections', {'enrolment': connection}):
+        with patch.object(learner_detail, 'connections', {'enrolment': connection}), \
+             patch.object(learner_detail, 'read_sql', side_effect=lambda statement, *args: statement):
             learner_detail._resolve_from_master([], [], [], assigned_modules=[{'moduleId': 'M1'}],
                 compact=True, compact_content=True, expected_otjh=True, live_session_ids=False, strict=True)
         sql, parameters = cursor.execute.call_args_list[2].args

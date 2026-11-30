@@ -527,13 +527,25 @@ class CoachAbsenceReport(models.Model):
         (STATUS_DECLINED, "Declined"),
     ]
 
+    _canonical_owner_identity_key = "coach_id"
+    _canonical_owner_identity_attribute = "coach"
+    _canonical_learner_identity_key = "learner_id"
+    _canonical_learner_identity_attribute = "enrolment_id"
+
     attendance_id = models.BigIntegerField(unique=True)
-    owner_email = models.EmailField(max_length=255, db_index=True)
-    owner_name = models.CharField(max_length=255, blank=True)
+    coach = models.ForeignKey(
+        "learner_api.PlacementCoach",
+        db_column="coach_id",
+        on_delete=models.PROTECT,
+        related_name="+",
+        db_index=False,
+    )
+    owner_email = CalendarIdentityField()
+    owner_name = CalendarIdentityField()
     enrolment_id = models.IntegerField(db_index=True, db_column='learner_id')
     learner_id = legacy_field_alias("enrolment_id")
-    learner_name = models.CharField(max_length=255)
-    learner_email = models.EmailField(max_length=255, blank=True)
+    learner_name = CalendarIdentityField()
+    learner_email = CalendarIdentityField()
     session_title = models.CharField(max_length=255)
     session_date = models.DateField(db_index=True)
     session_time = models.TimeField(null=True, blank=True)
@@ -554,11 +566,52 @@ class CoachAbsenceReport(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    objects = CalendarManager()
+
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        if "coach_id" in field_names:
+            instance._original_coach_id = instance.coach_id
+        return instance
+
+    def prepare_owner(self, *, using):
+        if self.coach_id:
+            return
+        from learner_api.models import PlacementCoach
+
+        email = str(self.__dict__.get("_pending_owner_email") or "").strip()
+        owners = list(
+            PlacementCoach.objects.using(using).filter(email__iexact=email)[:2]
+        ) if email else []
+        if len(owners) != 1:
+            raise ValueError("A unique canonical absence-report coach is required.")
+        self.coach_id = owners[0].pk
+        self._meta.get_field("coach").set_cached_value(self, owners[0])
+
+    def save(self, *args, **kwargs):
+        using = kwargs.get("using") or self._state.db or "default"
+        if self._state.adding:
+            self.prepare_owner(using=using)
+        else:
+            original = getattr(self, "_original_coach_id", None)
+            if original is None:
+                original = type(self).objects.using(using).values_list(
+                    "coach_id", flat=True
+                ).get(pk=self.pk)
+            if self.coach_id != original:
+                raise ValueError("The original absence-report coach cannot be changed.")
+        if kwargs.get("update_fields") is not None:
+            kwargs["update_fields"] = set(kwargs["update_fields"]) - set(ALIASES)
+        result = super().save(*args, **kwargs)
+        self._original_coach_id = self.coach_id
+        return result
+
     class Meta:
         db_table = _table_name('coach_test_absence_reports', 'Coach"."coach_absence_report')
         ordering = ["-session_date", "learner_name"]
         indexes = [
-            models.Index(fields=["owner_email", "status", "-session_date"], name="coach_abs_owner_status_idx"),
+            models.Index(fields=["coach", "status", "-session_date"], name="coach_abs_owner_status_idx"),
             models.Index(fields=["enrolment_id", "-session_date"], name="coach_abs_learner_date_idx"),
         ]
         constraints = [

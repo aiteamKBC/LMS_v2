@@ -96,5 +96,5 @@ export const LEARNER_KB_QUICK_LINKS = [
   { label: 'Training Plan', href: '/learner/training-plan', icon: 'ri-road-map-line' },
   { label: 'Gateway Readiness', href: '/learner/gateway', icon: 'ri-flag-line' },
   { label: 'Support Hub', href: '/learner/support', icon: 'ri-customer-service-2-line' },
-  { label: 'Messages', href: '/learner/messages', icon: 'ri-mail-line' },
+  { label: 'Support', href: '/learner/support', icon: 'ri-customer-service-2-line' },
 ];

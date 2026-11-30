@@ -29,8 +29,11 @@ from .subject_dates import schedule_read_scope
 from . import canonical_learning as canonical
 from .journal_sources import learner_journal_view, enabled as journal_enabled
 from .learner_detail import SOURCE_MODELS
-from .learning_plan import (CANONICAL_TRAINING_PLAN_PREFETCH, effective_training_plan,
-                            install_canonical_training_plan, request_preset_cache)
+from .learning_plan import (
+    effective_training_plan,
+    install_canonical_training_plan_modules,
+    request_preset_cache,
+)
 from .progress_rules import progress_counts_as_achieved
 from .activity_requirements import has_required_hours
 from .projection_performance import projection_stage, local_catalogue_trace
@@ -713,12 +716,11 @@ def load_context(source, owner, subject_id=None, *, purpose='catalogue', records
     source._canonical_profile = owner
     with projection_stage('profile'):
         profile = (LearnerProfile.objects.only('id', 'enrolment_id', 'email')
-                   .filter(pk=owner['id'], enrolment_id=source.pk)
-                   .prefetch_related(CANONICAL_TRAINING_PLAN_PREFETCH).first())
+                   .filter(pk=owner['id'], enrolment_id=source.pk).first())
     if profile is None:
         raise ServiceError('The consolidated learner identity needs review.', 'identity_review_required', 409)
     source._case_file_profile = profile
-    install_canonical_training_plan(source, profile)
+    install_canonical_training_plan_modules(source, profile)
     with projection_stage('assignments'):
         assigned = list(source._canonical_training_plan or [])
         if getattr(source, '_learner_plan_only', False):
@@ -1234,7 +1236,7 @@ def my_learning(request,kind,pk,subject_id=None,resource=None):
     except ServiceError as error:
         return JsonResponse({'error':str(error)},status=error.status)
     except DatabaseError as exc:
-        logger.error(
+        logger.exception(
             "my_learning_query_failed kind=%s resource=%s type=%s sqlstate=%s",
             kind,
             resource or "catalogue",

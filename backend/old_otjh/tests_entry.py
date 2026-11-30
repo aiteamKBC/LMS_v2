@@ -82,7 +82,7 @@ class LearnerEntryTests(SimpleTestCase):
             with self.subTest(path=path):
                 self.assertIsNone(refusal(path, account()))
         self.summary.assert_not_called()
-        for path in ('/login_api/logout/', '/login_api/learner-entry/', '/api/chat/conversations/',
+        for path in ('/login_api/logout/', '/login_api/learner-entry/',
                      '/audit_api/old-otjh/me/summary/'):
             self.assertIsNone(refusal(path, account()))
 

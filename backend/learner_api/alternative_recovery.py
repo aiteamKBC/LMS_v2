@@ -369,22 +369,31 @@ def approved_alternative_guests(
     if current_emails_by_enrolment is not None:
         if not current_emails_by_enrolment:
             return defaultdict(set)
-        reports_query = reports_query.filter(enrolment_id__in=current_emails_by_enrolment)
-    reports = list(reports_query.values("enrolment_id", "learner_email", "catchup_event_key"))
+        profile_ids = LearnerProfile.objects.using(database).filter(
+            enrolment_id__in=current_emails_by_enrolment
+        ).values_list('id', flat=True)
+        reports_query = reports_query.filter(enrolment_id__in=profile_ids)
+    # learner_email was a denormalized display alias and is not part of the
+    # current absence ledger.  Resolve the current canonical profile email for
+    # every approved learner instead of reading a stale snapshot column.
+    reports = list(reports_query.order_by().values("enrolment_id", "catchup_event_key"))
     if not reports:
         return defaultdict(set)
-    current_emails = current_emails_by_enrolment
-    if current_emails is None:
-        current_emails = {
-            profile.enrolment_id: str(profile.email or "").strip().casefold()
-            for profile in LearnerProfile.objects.using(database).filter(
-                enrolment_id__in=[report["enrolment_id"] for report in reports]
-            ).only('enrolment_id', 'email')
-        }
+    profiles = LearnerProfile.objects.using(database).filter(
+        id__in=[report["enrolment_id"] for report in reports]
+    ).only('id', 'enrolment_id', 'email')
+    current_emails = {
+        profile.id: (
+            current_emails_by_enrolment.get(profile.enrolment_id, '')
+            if current_emails_by_enrolment is not None
+            else str(profile.email or '').strip().casefold()
+        )
+        for profile in profiles
+    }
     guests = defaultdict(set)
     for report in reports:
         occurrence_id = alternative_occurrence_id(report["catchup_event_key"])
-        email = current_emails.get(report["enrolment_id"]) or str(report["learner_email"] or "").strip().casefold()
+        email = current_emails.get(report["enrolment_id"])
         if occurrence_id and email:
             guests[occurrence_id].add(email)
     return guests

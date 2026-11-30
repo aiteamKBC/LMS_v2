@@ -134,7 +134,7 @@ class SchedulerStartTests(SimpleTestCase):
             self.assertFalse(scheduler.start_scheduler())
         thread.assert_not_called()
 
-    @override_settings(CHAT_TEST_MODE=False, RUN_APP_ON_TEST_BRANCH=False)
+    @override_settings(RUN_APP_ON_TEST_BRANCH=False, DEBUG=False)
     def test_serving_process_starts_exactly_one_thread(self):
         with patch.object(scheduler.sys, "argv", ["daphne"]), \
                 patch.dict("os.environ", {}, clear=False) as env, \
@@ -146,6 +146,16 @@ class SchedulerStartTests(SimpleTestCase):
             self.assertTrue(scheduler.start_scheduler())
         thread.assert_called_once()
         self.assertTrue(thread.call_args.kwargs["daemon"])
+
+    @override_settings(RUN_APP_ON_TEST_BRANCH=False, DEBUG=True)
+    def test_development_does_not_start_all_coach_refresh(self):
+        with patch.object(scheduler.sys, "argv", ["daphne"]), \
+                patch.dict("os.environ", {}, clear=False) as env, \
+                patch("coach_api.dashboard_snapshot_scheduler.threading.Thread") as thread:
+            env.pop("PYTEST_CURRENT_TEST", None)
+            env.pop("COACH_DASHBOARD_SNAPSHOT_SCHEDULE", None)
+            self.assertFalse(scheduler.start_scheduler())
+        thread.assert_not_called()
 
     def test_asgi_wrapper_starts_only_for_http(self):
         calls = []

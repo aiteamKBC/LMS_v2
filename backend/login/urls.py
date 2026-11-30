@@ -41,7 +41,6 @@ urlpatterns = [
     restricted_path('advanced-admin/learners/<int:profile_id>/enrolment/', advanced_admin.learner_enrolment, name='advanced-admin-learner-enrolment'),
     restricted_path('advanced-admin/learners/<int:profile_id>/compliance/', advanced_admin.learner_compliance, name='advanced-admin-learner-compliance'),
     restricted_path('advanced-admin/learners/<int:profile_id>/compliance/<uuid:document_id>/open/', advanced_admin.learner_compliance_file, name='advanced-admin-learner-compliance-file'),
-    restricted_path('advanced-admin/learners/<int:profile_id>/messages/', advanced_admin.learner_messages, name='advanced-admin-learner-messages'),
     restricted_path('advanced-admin/learners/<int:profile_id>/monthly-logs/', advanced_admin.learner_monthly_logs, name='advanced-admin-learner-monthly-logs'),
     restricted_path('advanced-admin/learners/<int:profile_id>/evidence/', advanced_admin.learner_evidence, name='advanced-admin-learner-evidence'),
     restricted_path('advanced-admin/learners/<int:profile_id>/legacy-assignments/', advanced_admin.learner_legacy_assignments, name='advanced-admin-learner-legacy-assignments'),

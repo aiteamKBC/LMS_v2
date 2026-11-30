@@ -35,7 +35,7 @@ export const roleNotifications: Record<string, RoleNotification[]> = {
   ],
   admin: [
     { id: 1, text: 'Security alert: Multiple failed login attempts from IP 203.45.67.89', time: '15 minutes ago', unread: true, type: 'security', category: 'Security', link: '/admin/access-logs' },
-    { id: 2, text: 'QA failure: Evidence pack EV-2024-442 requires urgent action', time: '2 hours ago', unread: true, type: 'qa', category: 'QA', link: '/messages' },
+    { id: 2, text: 'QA failure: Evidence pack EV-2024-442 requires urgent action', time: '2 hours ago', unread: true, type: 'qa', category: 'QA', link: '/tasks' },
     { id: 3, text: 'ILR submission deadline in 4 days — data export ready', time: '3 hours ago', unread: true, type: 'compliance', category: 'Compliance', link: '/mis/data-quality' },
     { id: 4, text: 'Invitation delivery failed for 2 new employer accounts', time: 'Yesterday', unread: false, type: 'email', category: 'Email', link: '/admin/notifications' },
     { id: 5, text: 'New organisation added: Ashford Accounting LLP', time: 'Yesterday', unread: false, type: 'org', category: 'Organisations', link: '/users' },
@@ -47,7 +47,7 @@ export const roleNotifications: Record<string, RoleNotification[]> = {
   ],
   tutor: [
     { id: 1, text: '14 assignment submissions ready for marking in Module 7', time: '1 hour ago', unread: true, type: 'marking', category: 'Marking', link: '/tutor/assignment-marking' },
-    { id: 2, text: 'Sophie Williams queried PESTLE analysis task — respond needed', time: '2 hours ago', unread: true, type: 'message', category: 'Messages', link: '/messages' },
+    { id: 2, text: 'Sophie Williams queried PESTLE analysis task — response needed', time: '2 hours ago', unread: true, type: 'task', category: 'Tasks', link: '/tasks' },
     { id: 3, text: 'Quiz results for Week 3: Average score 74% across 18 learners', time: 'Yesterday', unread: false, type: 'quiz', category: 'Quiz', link: '/tutor/quiz-results' },
     { id: 4, text: 'Session recording uploaded successfully: Module 4 PESTLE', time: 'Yesterday', unread: false, type: 'resource', category: 'Resources', link: '/tutor/resources' },
     { id: 5, text: 'KSB validation pending: 6 evidence items from Cohort B', time: '2 days ago', unread: true, type: 'ksb', category: 'KSB', link: '/tutor/ksb-validation' },

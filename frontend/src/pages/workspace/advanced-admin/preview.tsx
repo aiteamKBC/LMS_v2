@@ -11,7 +11,7 @@ import ReadOnlyLearning from './ReadOnlyLearning';
 import ReviewSections, { type RecordTab } from './ReviewSections';
 import { assignedAssessments } from './learningAssignments';
 import { previewNavigation, previewSection } from './previewNavigation';
-import { PreviewCalendar, PreviewCompliance, PreviewEnrolment, PreviewHome, PreviewMessages, PreviewMonthlyLogs } from './PreviewExtra';
+import { PreviewCalendar, PreviewCompliance, PreviewEnrolment, PreviewHome, PreviewMonthlyLogs } from './PreviewExtra';
 
 const tabForSection: Record<string, RecordTab> = {
   'monthly-submission': 'assessments',
@@ -24,7 +24,6 @@ const titleForSection: Record<string, string> = {
   'monthly-coaching': 'Monthly Coaching Meeting', 'progress-reviews': 'Progress Review',
   reviews: 'Reviews', attendance: 'Attendance', evidence: 'Evidence',
   calendar: 'Calendar', enrolment: 'My Enrolment', compliance: 'Compliance documents',
-  messages: 'Messages',
 };
 
 export default function AdvancedAdminLearnerPreview() {
@@ -74,7 +73,6 @@ export default function AdvancedAdminLearnerPreview() {
         {section === 'enrolment' && <PreviewEnrolment learnerId={id} />}
         {section === 'monthly-logs' && <PreviewMonthlyLogs learnerId={id} />}
         {section === 'compliance' && <PreviewCompliance learnerId={id} />}
-        {section === 'messages' && <PreviewMessages learnerId={id} />}
       </>}
     </div>
   </WorkspaceShell>;

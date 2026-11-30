@@ -461,10 +461,23 @@ def learner_absence_reports(request, kind, learner_id):
 
     learner_email = str(getattr(learner, "email", "") or "").strip()
     learner_name = str(getattr(learner, "username", "") or "").strip() or learner_email
+    try:
+        # Reports belong to the permanent Learner.learners identity, not the
+        # route/source id from enrolment.Created_users.
+        active = (learner_profile_for_source(learner, learner_id, active_only=True)
+                  or learner_profile_for_source(learner, learner_id))
+    except Exception:
+        logger.exception("Could not load the learner profile for %s learner %s", kind, learner_id)
+        return _error("Could not load your learner profile. Please retry.", 502)
+    profile_id = int(active.id) if active is not None else None
 
     if request.method == "GET":
         try:
-            reports = CoachAbsenceReport.objects.filter(enrolment_id=learner_id).order_by("-created_at")
+            reports = (
+                CoachAbsenceReport.objects.filter(enrolment_id=profile_id).order_by("-created_at")
+                if profile_id is not None
+                else CoachAbsenceReport.objects.none()
+            )
             results = [_serialize(report) for report in reports]
             missed_sessions = _fetch_missed_sessions(learner, learner_id, meetings=True, kind=kind) if request.GET.get('scope') == 'meetings' else _fetch_missed_sessions(learner, learner_id)
         except Exception:
@@ -569,7 +582,7 @@ def learner_absence_reports(request, kind, learner_id):
     try:
         existing = CoachAbsenceReport.objects.filter(attendance_id=attendance_id)
         if existing.exists():
-            return _existing_report_response(existing.first(), learner_id)
+            return _existing_report_response(existing.first(), profile_id)
     except Exception:
         logger.exception("Could not check for an existing absence report for %s learner %s", kind, learner_id)
         return _error("Could not check your existing absence reports. Please retry.", 502)
@@ -589,16 +602,8 @@ def learner_absence_reports(request, kind, learner_id):
     except (TypeError, ValueError):
         attendance_rate = None
 
-    try:
-        # A learner whose profile is not marked active (e.g. paused) still owns
-        # their lectures: the active profile wins, but any linked one will do.
-        active = (learner_profile_for_source(learner, learner_id, active_only=True)
-                  or learner_profile_for_source(learner, learner_id))
-    except Exception:
-        logger.exception("Could not load the learner profile for %s learner %s", kind, learner_id)
-        return _error("Could not load your learner profile. Please retry.", 502)
-    if original_occurrence_id and active is None:
-        return _error('This live-session absence could not be linked to your learner profile.', 409)
+    if active is None:
+        return _error('This absence could not be linked to your learner profile.', 409)
     if recovery_method == ALTERNATIVE_METHOD:
         try:
             alternative = validate_alternative_occurrence(
@@ -660,12 +665,12 @@ def learner_absence_reports(request, kind, learner_id):
                 if validate_alternative_occurrence(original_occurrence_id, target_occurrence_id) is None:
                     raise RecoveryPlanError('That alternative session is no longer eligible. Choose another option.')
             save_stage = "RPT"
-            previous_absences = CoachAbsenceReport.objects.filter(enrolment_id=learner_id).count()
+            previous_absences = CoachAbsenceReport.objects.filter(enrolment_id=profile_id).count()
             report = CoachAbsenceReport.objects.create(
                 attendance_id=attendance_id,
                 owner_email=owner_email,
                 owner_name=owner_name,
-                enrolment_id=learner_id,
+                enrolment_id=profile_id,
                 learner_name=learner_name,
                 learner_email=learner_email,
                 session_title=session_title,
@@ -727,7 +732,7 @@ def learner_absence_reports(request, kind, learner_id):
         except Exception:
             existing = None
         if existing is not None:
-            return _existing_report_response(existing, learner_id)
+            return _existing_report_response(existing, profile_id)
         return _save_failure(save_stage, exc)
     except Exception as exc:
         if blob_name:

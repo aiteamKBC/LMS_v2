@@ -15,10 +15,8 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
 
 django_application = get_asgi_application()
 
-from channels.auth import AuthMiddlewareStack
-from channels.routing import ProtocolTypeRouter, URLRouter
+from channels.routing import ProtocolTypeRouter
 
-from chat.routing import websocket_urlpatterns
 from curriculum_api.country_calendar_scheduler import CountryCalendarASGI
 from coach_api.dashboard_snapshot_scheduler import CoachDashboardSnapshotASGI
 from config.health import with_health_check
@@ -29,6 +27,11 @@ from learner_api.monthly_actual_scheduler import MonthlyActualASGI
 from curriculum_api.module_collaboration_consumer import ModuleCollaborationASGI
 
 
+async def websocket_not_found(_scope, _receive, send):
+    """Close WebSocket paths not owned by Module Collaboration."""
+    await send({'type': 'websocket.close', 'code': 4404})
+
+
 # Outermost: requests in progress, reported for auto scaling
 # (config/load_metric.py; health checks start it but aren't counted).
 # Next: /health/ answers for the load balancer before Django, host
@@ -37,6 +40,6 @@ application = with_load_metric(with_health_check(ProtocolTypeRouter(
     {
         'http': CountryCalendarASGI(CoachDashboardSnapshotASGI(
             MonthlyActualASGI(CatchupReminderASGI(SessionSyncASGI(django_application))))),
-        'websocket': ModuleCollaborationASGI(AuthMiddlewareStack(URLRouter(websocket_urlpatterns))),
+        'websocket': ModuleCollaborationASGI(websocket_not_found),
     }
 )))

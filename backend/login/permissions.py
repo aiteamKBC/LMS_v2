@@ -554,7 +554,7 @@ def _learner_progress_gate(view, *, kwarg, query_param, body_field, allow_staff,
             return view(request, *args, **kwargs)
 
         # OPTIONS is a CORS/preflight probe: it carries no identity and returns no
-        # data, and ChatCorsMiddleware answers real cross-origin preflights before
+        # data, and ApiCorsMiddleware answers real cross-origin preflights before
         # the view is reached. Leave it to the view. GET and HEAD are now
         # ownership-scoped below, exactly like writes: reading another learner's
         # record by changing the id in the URL is the A5 read-path IDOR

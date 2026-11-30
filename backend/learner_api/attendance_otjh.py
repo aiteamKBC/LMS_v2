@@ -21,10 +21,7 @@ def protected_months(profile_ids, read, table=None):
     original_read = read
     from .finalization_locks import audit_protected_months_sql
     if table is not None:
-        audit_scopes = audit_protected_months_sql(
-            table('monthly_audit_signoffs', 'Learner'),
-            table('monthly_audit_signoffs', 'Audit'),
-        )
+        audit_scopes = audit_protected_months_sql(table('monthly_audit_signoffs', 'Audit'))
         def read(sql, params):
             for name in ('learner_monthly_signatures', 'learner_monthly_targets', 'learners',
                          'manual_month_finalization_events', 'monthly_audit_signoffs'):

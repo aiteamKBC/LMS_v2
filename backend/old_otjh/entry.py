@@ -26,7 +26,7 @@ def entry_state(account):
     # so existing learners open the LMS whatever their signature status.
     return {'classification': 'existing' if existing else 'new',
             'enabled': service.enabled(), 'required': False, 'canAccess': True,
-            'reviewHref': '/old-otjh/months', 'supportHref': '/messages'}
+            'reviewHref': '/old-otjh/months', 'supportHref': '/learner/support'}
 
 
 @login_required

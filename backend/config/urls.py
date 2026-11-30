@@ -61,7 +61,6 @@ urlpatterns = [
     # otherwise be served the SPA index before a request reaches Django.
     path('login_api/hr-integrations/', include('integrations.urls')),
     path('login_api/', include('login.urls')),
-    path('api/chat/', include('chat.urls')),
     path('api/calendar/', include('learner_api.calendar_urls')),
     # Keep the original QMS paths for existing clients. The deployed dashboard
     # uses the coach_api alias above because the public edge does not forward

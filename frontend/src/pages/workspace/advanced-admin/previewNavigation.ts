@@ -8,7 +8,7 @@ const sections: Record<string, string> = {
   'learner-progress-reviews': 'progress-reviews', 'learner-reviews': 'reviews',
   'learner-attendance': 'attendance', 'learner-evidence': 'evidence',
   'learner-calendar': 'calendar', 'learner-onboarding': 'enrolment',
-  'learner-compliance-documents': 'compliance', 'learner-messages': 'messages',
+  'learner-compliance-documents': 'compliance',
 };
 
 export function previewSection(value: string | undefined): string {
@@ -26,6 +26,6 @@ export function previewNavigation(learnerId: number): SidebarNavItem[] {
   });
   return [
     { id: 'advanced-admin-record', label: 'Learner record', icon: 'ri-arrow-left-line', href: `/workspace/advanced-admin/learners/${learnerId}/learning` },
-    ...learnerNavItems.map(convert),
+    ...learnerNavItems.filter(item => item.id !== 'learner-messages').map(convert),
   ];
 }

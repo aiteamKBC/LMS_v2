@@ -25,8 +25,8 @@ data. Deleting a decorator because this exists would re-open exactly that.
 
 Either identity counts, matching ``enrolment_api.auth``: the platform's own
 ``kbc_session`` cookie, or a Django ``contrib.auth`` session, so the admin site
-and the chat app's Django-session users are not locked out of endpoints they
-could already reach. A Django-auth user carries no platform role, so it settles
+and Django admin session users are not locked out of endpoints they could
+already reach. A Django-auth user carries no platform role, so it settles
 the session question and is not subject to the role one -- it is an operator
 signed into the admin site.
 
@@ -129,10 +129,6 @@ ANY = None
 #:     check. All of it is reached *before* there is a session; gating it would
 #:     make the door require the key it hands out. It runs its own throttling
 #:     and lockout, and its token endpoints validate a single-use signed token.
-#: ``/api/chat/``
-#:     Already gated properly per-view (``IsAuthenticated`` plus participant
-#:     checks on every conversation and message route). Its two ``AllowAny``
-#:     routes are the session bootstrap itself -- the same reasoning as above.
 #: ``/api/calendar/``
 #:     The Google and Microsoft calendar OAuth callbacks, and nothing else --
 #:     the learner's actual calendar data is under ``/learner_api/``, which is

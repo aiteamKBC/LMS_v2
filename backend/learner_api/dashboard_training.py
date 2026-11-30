@@ -51,25 +51,35 @@ def learning_facts(source, owner, profile, records, ids, *, selected=False, subj
 
     assigned = [{'moduleId': mid} for mid in ids]
     context = getattr(source, '_training_identity_native', None)
-    if selected and context is not None:
-        # The timeline's compact read is already learner-scoped and includes
-        # the KSB/progress facts used by its selected card.  Rebuilding it here
-        # repeated the component, quiz, progress and retained-quiz graph.
-        native = deepcopy(context)
-    else:
-        if selected:
+    if selected:
+        if context is None:
             all_ids = getattr(source, '_training_module_ids', ids)
-            context = build_learning_content_summary(source, source.pk, learning_summary=True,
-                assigned_modules=[{'moduleId': mid} for mid in all_ids], strict=True, identities_only=True)
+            context = build_learning_content_summary(
+                source, source.pk, learning_summary=True,
+                assigned_modules=[{'moduleId': mid} for mid in all_ids],
+                strict=True, identities_only=True,
+            )
             source._training_identity_native = context
-        progress = {'progress': (context.get('quizAttempts', []), context.get('videoProgress', []), context.get('componentProgress', []))} if selected else {}
-        native = build_learning_content_summary(source, source.pk, learning_summary=True,
-                                      assigned_modules=assigned, strict=True,
-                                      identities_only=False, compact_content=True,
-                                      **progress)
+        # The global identity read owns retained-quiz deduplication and saved
+        # progress. Fetch rich component/KSB facts only for the selected module.
+        native = build_learning_content_summary(
+            source, source.pk, learning_summary=True,
+            assigned_modules=assigned, strict=True,
+            identities_only=False, compact_content=True,
+            progress=(context.get('quizAttempts', []), context.get('videoProgress', []),
+                      context.get('componentProgress', [])),
+        )
+    else:
+        # The timeline needs component identities and completion only. Reading
+        # every component body and KSB mapping made this endpoint exceed the
+        # browser's 45-second request deadline for larger plans.
+        native = build_learning_content_summary(
+            source, source.pk, learning_summary=True,
+            assigned_modules=assigned, strict=True, identities_only=True,
+        )
     if not selected:
         source._training_identity_native = deepcopy(native)
-    elif context is not native and context is not None:
+    elif context is not None:
         # Reconcile retained quizzes against the WHOLE assignment identity set.
         # Local uniqueness could otherwise credit an ambiguous historical quiz.
         rich = {c.get('componentId'): c for c in native.get('components', []) if c.get('componentId')}

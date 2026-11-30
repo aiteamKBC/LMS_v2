@@ -212,7 +212,7 @@ def read_home_progress(
     # calculation (including retained quizzes and live attendance).
     if metrics and (metrics.get('programme') or {}).get('status') in {'ready', 'empty'}:
         from .models import LearnerProfile
-        from .module_progress import canonical_module_progress, read_native_progress
+        from .module_progress import canonical_module_progress, progress_projection_from_rows
         from .student_activity_access import student_activity_available
         from .student_activity_data import summarize_activities
         owner = owner or canonical_learning.require_profile(source.pk)
@@ -228,7 +228,8 @@ def read_home_progress(
                 source.pk, summarize_activities, owner=owner, records=student_records,
                 include_totals=False, include_ledger=False,
             ) if student_activity_available(source.aptem_id) else None
-            detail, current, entries, titles = read_native_progress(source, profile, compact_content=True)
+            detail, current, entries, titles = progress_projection_from_rows(
+                native, progress, assigned)
             return activity, detail, current, entries, titles
 
         modules = canonical_module_progress(source, profile, read_projection=read_projection,

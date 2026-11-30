@@ -47,8 +47,8 @@ class MonthlyActualEligibilityTests(SimpleTestCase):
     def test_protects_every_signature_and_both_audit_signoff_stores(self):
         policy = eligible()
         self.assertIn('"Learner".learner_monthly_signatures', policy)
-        self.assertIn('"Learner".monthly_audit_signoffs', policy)
         self.assertIn('"Audit".monthly_audit_signoffs', policy)
+        self.assertNotIn('"Learner".monthly_audit_signoffs', policy)
         self.assertNotIn('review_confirmed', policy)
         self.assertNotIn("source_ref LIKE", policy)
 

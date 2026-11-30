@@ -105,7 +105,7 @@ export const MAY_NEXT_ACTION = {
   impact: 'Prepares you for July',
   icon: 'ri-user-voice-line',
   actionLabel: 'View Feedback',
-  actionUrl: '/learner/messages',
+  actionUrl: '/learner/support',
 };
 
 export const JUNE_NEXT_ACTION = {

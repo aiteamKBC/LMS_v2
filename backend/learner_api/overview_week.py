@@ -464,7 +464,7 @@ def read_overview_subjects(source, profile):
     return sorted(subjects.values(), key=lambda row: (row['title'].casefold(), row['id']))
 
 
-def component_sql(ksb_mappings, *, builder_columns=False):
+def component_sql(ksb_mappings, *, builder_columns=False, learner_owned=False):
     """The plan's undeleted components (in undeleted or no weeks).
 
     ``builder_columns`` also selects what ``read_builder_activity_dates`` reads
@@ -473,7 +473,24 @@ def component_sql(ksb_mappings, *, builder_columns=False):
     modules) it still skips.
     """
     extra = (f''',c.week_id AS builder_week_id,{COMPONENT_SCHEDULE_SETTINGS} AS builder_settings,
+            c.settings_json->>'teamsOccurrenceId' AS teams_occurrence_id,
+            c.settings_json->>'teamsLiveSessionId' AS teams_live_session_id,
+            c.settings_json->>'teamsSessionNumber' AS teams_session_number,
+            c.settings_json->>'sessionDate' AS session_date,
             row_number() OVER (ORDER BY {COMPONENT_ORDER}) AS builder_order''' if builder_columns else '')
+    owned = ''' AND EXISTS (
+                SELECT 1 FROM "Learner".learners owned_learner
+                JOIN "Learner".learner_training_plan_modules owned_module
+                  ON owned_module.learner_id=owned_learner.id
+                 AND owned_module.curriculum_module_id=c.module_catalogue_id
+                JOIN "Learner".learner_training_plan_weeks owned_week
+                  ON owned_week.plan_module_id=owned_module.id
+                 AND owned_week.curriculum_week_id=c.week_id
+                JOIN "Learner".learner_training_plan_components owned_component
+                  ON owned_component.plan_week_id=owned_week.id
+                 AND owned_component.curriculum_component_id=c.id
+                WHERE owned_learner.enrolment_id=%s
+            )''' if learner_owned else ''
     return f'''SELECT c.id,c.module_catalogue_id AS module_id,m.title AS module_title,c.title,c.type,c.expected_otjh AS expected_hours,
             w.title AS section_title,c.settings_json->>'dueTiming' AS due_timing,
             {ksb_mappings} AS ksb_mappings,
@@ -482,7 +499,7 @@ def component_sql(ksb_mappings, *, builder_columns=False):
             FROM curriculum.components c JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id
             LEFT JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
             WHERE c.module_catalogue_id=ANY(%s) AND {visible_child_sql('c')}
-              AND (w.id IS NULL OR {visible_week_sql('w')})'''
+              AND (w.id IS NULL OR {visible_week_sql('w')}){owned}'''
 
 
 def builder_components(native):
@@ -553,7 +570,9 @@ def read_week(source, now=None, *, home_kind=None, dashboard_kind=None, home_sum
         # The compact home projection returns no KSB codes, so skip the per-component lookup.
         ksb_mappings = ("'[]'::jsonb" if home_summary or monthly_hours_only
                         else component_ksb_mappings_sql('c'))
-        cur.execute(component_sql(ksb_mappings, builder_columns=home_summary), [module_ids])
+        cur.execute(component_sql(
+            ksb_mappings, builder_columns=home_summary, learner_owned=home_summary,
+        ), [module_ids, *([source.pk] if home_summary else [])])
         native = rows(cur)
         # Match My Learning's delivery calendar, including undated lesson titles,
         # empty teaching weeks and cohort holidays.

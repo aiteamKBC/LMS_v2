@@ -58,21 +58,30 @@ def refresh_catchup_attendance(event_key):
     if not learner_attended_catchup(event_key):
         return
     reports = list(CoachAbsenceReport.objects.filter(catchup_event_key=event_key, status='approved'))
+    from .models import LearnerProfile
+    source_ids_by_profile = dict(
+        LearnerProfile.objects.filter(id__in=[report.enrolment_id for report in reports])
+        .values_list('id', 'enrolment_id')
+    )
+    source_ids = [source_id for source_id in source_ids_by_profile.values() if source_id is not None]
     with transaction.atomic(), connections['default'].cursor() as cursor:
         from curriculum_api.live_session_absences import complete_reported_catchup
         from curriculum_api.models import LiveSessionAbsence
         complete_reported_catchup(
             database=router.db_for_write(LiveSessionAbsence) or 'default',
             event_key=event_key,
-            source_learner_ids=[report.learner_id for report in reports],
+            source_learner_ids=source_ids,
         )
         for report in reports:
+            source_learner_id = source_ids_by_profile.get(report.enrolment_id)
+            if source_learner_id is None:
+                continue
             cursor.execute('''SELECT d.learner_id,d.session_id FROM "Learner".learner_attendance_details d
                 JOIN "Learner".learners l ON l.id=d.learner_id
-                WHERE l.enrolment_id=%s AND lower(btrim(l.email))=%s AND d.source='microsoft_teams' ''',
-                [report.learner_id, str(event.learner_email or '').strip().casefold()])
+                WHERE l.id=%s AND lower(btrim(l.email))=%s AND d.source='microsoft_teams' ''',
+                [report.enrolment_id, str(event.learner_email or '').strip().casefold()])
             for attendance_learner_id, session_id in cursor.fetchall():
-                if _kbc_attendance_report_id(f'{report.learner_id}:teams:{session_id}') != report.attendance_id:
+                if _kbc_attendance_report_id(f'{source_learner_id}:teams:{session_id}') != report.attendance_id:
                     continue
                 cursor.execute('''UPDATE "Learner".learner_attendance_details
                     SET catchup_completed=true,
@@ -123,7 +132,7 @@ class ReportNotFound(Exception):
     pass
 
 
-def check_report_can_take_catchup(learner_id, report_id, *, lock=False, enforce_change_cutoff=False, event_key=''):
+def check_report_can_take_catchup(learner_profile_id, report_id, *, lock=False, enforce_change_cutoff=False, event_key=''):
     """The learner's live absence report a catch-up may (re)make up, or raise.
 
     With ``enforce_change_cutoff`` (a learner's own change), a booked catch-up
@@ -134,7 +143,7 @@ def check_report_can_take_catchup(learner_id, report_id, *, lock=False, enforce_
     from .catchup_outcomes import learner_attended_catchup
     from .coach_availability import CATCHUP_CHANGE_CLOSED_MESSAGE, catchup_change_closed
     query = CoachAbsenceReport.objects.select_for_update() if lock else CoachAbsenceReport.objects
-    report = query.filter(pk=report_id, enrolment_id=learner_id).first()
+    report = query.filter(pk=report_id, enrolment_id=learner_profile_id).first()
     if not report or report.status == 'declined':
         raise ReportNotFound()
     # A completed catch-up the learner missed can be replaced by a new booking.
@@ -160,8 +169,10 @@ def link_report_to_catchup(learner, mirror, learner_id, report_id, event_key, *,
     """Make ``event_key`` the catch-up that recovers this absence report (one transaction)."""
     from coach_api.models import CoachAbsenceReport
     from .absence_reports import _catchup_booking
+    if mirror is None:
+        raise ReportNotFound()
     with transaction.atomic():
-        report = check_report_can_take_catchup(learner_id, report_id, lock=True,
+        report = check_report_can_take_catchup(mirror.id, report_id, lock=True,
                                                enforce_change_cutoff=enforce_change_cutoff, event_key=event_key)
         replaced_key = report.catchup_event_key if report.catchup_event_key != event_key else ''
         _catchup_booking(learner, mirror, event_key, report.session_date, lock=True, for_report_id=report.pk)

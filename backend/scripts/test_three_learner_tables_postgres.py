@@ -171,6 +171,7 @@ def main():
         def test_monthly_and_otjh_queries_keep_credit_and_canonical_deduplication(self):
             from learner_api import monthly_log_attendance as monthly, attendance_otjh as otjh
             db.execute('CREATE SCHEMA curriculum')
+            db.execute('CREATE SCHEMA "Audit"')
             for statement in (
                 '''CREATE TABLE curriculum.live_session_learner_attendance
                     (occurrence_id text,live_session_id text,module_catalogue_id text,
@@ -186,7 +187,7 @@ def main():
                     learner_id bigint,report_month text,month_status text)''',
                 '''CREATE TABLE "Learner".manual_month_finalization_events(id integer,learner_id bigint,
                     report_month text,event_type text)''',
-                '''CREATE TABLE "Learner".monthly_audit_signoffs(learner_id text,report_month text,review_confirmed boolean)''',
+                '''CREATE TABLE "Audit".monthly_audit_signoffs(learner_id text,report_month text,review_confirmed boolean)''',
             ):
                 db.execute(statement)
             for field, datatype in {

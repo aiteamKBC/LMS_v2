@@ -97,6 +97,11 @@ def recent_candidates(profiles, assignments, limit, state):
 
 def recent_attendance(profiles, assignments):
     source_ids = [p._caseload_source.id for p in profiles if getattr(p, '_caseload_source', None) is not None]
+    source_id_by_profile_id = {
+        p.id: p._caseload_source.id
+        for p in profiles if getattr(p, '_caseload_source', None) is not None
+    }
+    profile_ids = list(source_id_by_profile_id)
     result = {str(p.id): [] for p in profiles}
     if not source_ids:
         return result
@@ -112,11 +117,13 @@ def recent_attendance(profiles, assignments):
             ORDER BY p.id''', [source_ids, EVENT])
         for row in canonical.dict_rows(cursor):
             confirmations[row['enrolment_id']][row['lecture_id']] = row
-    for row in CoachAbsenceReport.objects.filter(enrolment_id__in=source_ids,
+    for row in CoachAbsenceReport.objects.filter(enrolment_id__in=profile_ids,
             status=CoachAbsenceReport.STATUS_APPROVED, recovery_method=ALTERNATIVE_METHOD).only(
                 'enrolment_id', 'attendance_id', 'catchup_event_key', 'session_date'):
-        targets[row.enrolment_id][str(row.attendance_id)] = alternative_occurrence_id(row.catchup_event_key)
-        report_days[row.enrolment_id].add(row.session_date)
+        source_id = source_id_by_profile_id.get(row.enrolment_id)
+        if source_id is not None:
+            targets[source_id][str(row.attendance_id)] = alternative_occurrence_id(row.catchup_event_key)
+            report_days[source_id].add(row.session_date)
     for learner, occurrence in LiveSessionAbsence.objects.filter(source_learner_id__in=source_ids,
             recovery_method='catch-up', recovery_status=LiveSessionAbsence.RECOVERY_COMPLETED).values_list(
                 'source_learner_id', 'occurrence_id'):

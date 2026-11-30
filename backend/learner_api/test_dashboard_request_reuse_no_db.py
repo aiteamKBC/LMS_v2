@@ -11,9 +11,11 @@ class PresetCacheTests(SimpleTestCase):
 
     def test_installed_cache_reads_the_group_preset_once(self):
         from . import learning_plan
+        from .learning_plans.infrastructure import assignment_reads
         source = self.learner(_plan_preset_cache={})
         with patch.object(learning_plan, 'placement_ids', return_value={'group_id': 'G-ID'}), \
-             patch.object(learning_plan, '_group_module_ids', return_value=['M1', 'M2']) as preset:
+             patch.object(assignment_reads, 'placement_ids', return_value={'group_id': 'G-ID'}), \
+             patch.object(assignment_reads, '_group_module_ids', return_value=['M1', 'M2']) as preset:
             first = learning_plan._effective_plan_ids(source, learning_plan.request_preset_cache(source))
             second = learning_plan._effective_plan_ids(source, learning_plan.request_preset_cache(source))
         preset.assert_called_once_with('', '', group_id='G-ID')
@@ -25,9 +27,11 @@ class PresetCacheTests(SimpleTestCase):
 
     def test_without_an_installed_cache_each_resolution_is_independent(self):
         from . import learning_plan
+        from .learning_plans.infrastructure import assignment_reads
         source = self.learner()
         with patch.object(learning_plan, 'placement_ids', return_value={'group_id': 'G-ID'}), \
-             patch.object(learning_plan, '_group_module_ids', return_value=['M1']) as preset:
+             patch.object(assignment_reads, 'placement_ids', return_value={'group_id': 'G-ID'}), \
+             patch.object(assignment_reads, '_group_module_ids', return_value=['M1']) as preset:
             learning_plan._effective_plan_ids(source, learning_plan.request_preset_cache(source))
             learning_plan._effective_plan_ids(source, learning_plan.request_preset_cache(source))
         self.assertEqual(preset.call_count, 2)

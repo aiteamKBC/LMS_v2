@@ -8,6 +8,18 @@ ALIASES = {'owner_email': ('owner', 'email'), 'owner_name': ('owner', 'name'),
            'learner_email': ('learner', 'email'), 'learner_name': ('learner', 'full_name')}
 
 
+def _identity_key(model, kind):
+    """Return the canonical FK column used by a projection-only identity field."""
+    default = 'owner_coach_id' if kind == 'owner' else 'learner_id'
+    return getattr(model, f'_canonical_{kind}_identity_key', default)
+
+
+def _identity_attribute(model, kind):
+    """Return the model attribute backing a canonical identity lookup."""
+    default = 'owner_coach' if kind == 'owner' else 'learner_profile_id'
+    return getattr(model, f'_canonical_{kind}_identity_attribute', default)
+
+
 class CalendarIdentityCol(Col):
     def as_sql(self, compiler, connection):
         from learner_api.models import LearnerProfile, PlacementCoach
@@ -15,7 +27,7 @@ class CalendarIdentityCol(Col):
         source = PlacementCoach if kind == 'owner' else LearnerProfile
         table = connection.ops.quote_name(source._meta.db_table)
         outer = compiler.quote_name_unless_alias(self.alias or self.target.model._meta.db_table)
-        key = 'owner_coach_id' if kind == 'owner' else 'learner_id'
+        key = _identity_key(self.target.model, kind)
         return f'(SELECT calendar_identity."{attribute}" FROM {table} calendar_identity WHERE calendar_identity.id={outer}."{key}")', ()
 
 
@@ -34,14 +46,18 @@ class CalendarIdentityDescriptor:
             return instance.__dict__['_pending_' + name] or ''
         kind, attribute = ALIASES[name]
         if kind == 'owner':
-            if not instance.owner_coach_id:
+            owner_attribute = _identity_attribute(type(instance), kind)
+            owner_id_attribute = _identity_key(type(instance), kind)
+            if not getattr(instance, owner_id_attribute, None):
                 return instance.__dict__.get('_pending_' + name, '')
-            record = instance.owner_coach
+            record = getattr(instance, owner_attribute)
         else:
             from learner_api.models import LearnerProfile
-            if not instance.learner_profile_id:
+            learner_id_attribute = _identity_attribute(type(instance), kind)
+            learner_id = getattr(instance, learner_id_attribute, None)
+            if not learner_id:
                 return ''
-            record = LearnerProfile.objects.using(instance._state.db or 'default').only('full_name', 'email').get(pk=instance.learner_profile_id)
+            record = LearnerProfile.objects.using(instance._state.db or 'default').only('full_name', 'email').get(pk=learner_id)
         return getattr(record, attribute, '') or ''
 
     def __set__(self, instance, value):
