@@ -35,6 +35,16 @@ def is_visual_upgrade(asset):
     return bool(asset.scope.get('previous_live_import_id') and asset.scope.get('tutor_render_revision') in SUPPORTED_VISUAL_REVISIONS)
 
 
+def verify_visual_source(asset, source_sha256):
+    if not is_visual_upgrade(asset):
+        return
+    from .live_recording_migration import checked_previous
+    from .tutor_video_vision import PrivacyReview
+    previous = checked_previous(asset)
+    if previous.scope['tutor_video_receipt']['source_sha256'] != source_sha256:
+        raise PrivacyReview('visual_upgrade_source_hash_changed')
+
+
 def queue_visual_upgrade(asset, *, expected_video_id, source_sha256, task_definition):
     from django.db import transaction
     from .models import CurriculumVideoImport

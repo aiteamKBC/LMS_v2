@@ -201,3 +201,15 @@ class TutorVisualRebuildTests(TestCase):
             scope={**first.scope, 'previous_live_import_id': str(first.pk), 'tutor_render_revision': 'unknown'})
         first.scope['live_replacement_import_id'] = str(child.pk); first.save(update_fields=['scope'])
         with self.assertRaises(VideoImportError): replacement_import(self.asset)
+
+    def test_changed_microsoft_bytes_cannot_replace_a_reviewed_ready_source(self):
+        from .tutor_video_rebuild import verify_visual_source
+        from .tutor_video_vision import PrivacyReview
+        candidate = self.queue()
+        verify_visual_source(candidate, 'a'*64)
+        with self.assertRaises(PrivacyReview) as failure:
+            verify_visual_source(candidate, 'c'*64)
+        self.assertEqual(failure.exception.review_code, 'visual_upgrade_source_hash_changed')
+        self.asset.refresh_from_db()
+        self.assertEqual(self.asset.status, 'ready')
+        self.assertEqual(self.asset.video_id, VIDEO)

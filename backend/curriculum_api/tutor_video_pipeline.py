@@ -113,6 +113,7 @@ def recoverable_upload(asset, client, output, receipt, remember, heartbeat):
 
 def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda receipt: None):
     from .tutor_video_evidence import current_recording, evidence
+    from .tutor_video_rebuild import verify_visual_source
     from .live_recording_transfer import original_stream
     from coach_api.views import microsoft_graph_token
     import cv2
@@ -122,6 +123,7 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
     allow_content_faces = shared_content_faces_allowed()
     if previous:
         validate_shared_content_receipt(previous, allow_faces=allow_content_faces)
+        verify_visual_source(asset, previous.get('source_sha256'))
     cv2.setNumThreads(2)
     recording = current_recording(asset)
     client = BunnyStream(asset.library_id)
@@ -161,6 +163,7 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
                     heartbeat()
         source_bytes = source.stat().st_size
         source_hash = sha256(source, heartbeat)
+        verify_visual_source(asset, source_hash)
         download_seconds = time.monotonic() - downloaded_at
         crop_started = time.monotonic()
         offset = 0
