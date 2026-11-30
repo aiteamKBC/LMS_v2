@@ -7,7 +7,7 @@ import numpy as np
 
 from .tutor_video_vision import (
     CameraTracker, PrivacyReview, crop, geometry, shared_layout,
-    shared_content_faces_allowed,
+    shared_content_faces_allowed, validate_shared_content_receipt,
 )
 
 
@@ -105,6 +105,24 @@ class TutorVideoVisionTests(unittest.TestCase):
                 self.assertFalse(shared_content_faces_allowed())
         with patch.dict('os.environ', {'TUTOR_VIDEO_ALLOW_SHARED_CONTENT_FACES': 'true'}):
             self.assertTrue(shared_content_faces_allowed())
+
+    def test_stricter_retry_cannot_reuse_a_portrait_permitting_cached_output(self):
+        receipt = {'shared_content_face_policy': 'allow'}
+        with self.assertRaises(PrivacyReview) as failure:
+            validate_shared_content_receipt(receipt)
+        self.assertEqual(failure.exception.review_code, 'prepared_shared_content_policy_changed')
+        validate_shared_content_receipt(receipt, allow_faces=True)
+
+    def test_strict_and_legacy_prepared_outputs_remain_usable_for_either_policy(self):
+        for receipt in ({}, {'shared_content_face_policy': 'review'}):
+            for allowed in (False, True):
+                with self.subTest(receipt=receipt, allowed=allowed):
+                    validate_shared_content_receipt(receipt, allow_faces=allowed)
+
+    def test_unknown_cached_content_policy_is_held(self):
+        for allowed in (False, True):
+            with self.subTest(allowed=allowed), self.assertRaises(PrivacyReview):
+                validate_shared_content_receipt({'shared_content_face_policy': 'unknown'}, allow_faces=allowed)
 
     def test_next_frame_cannot_retain_a_previous_camera_or_change_returned_pixels(self):
         tracker,frame=self.tracker(),self.frame()

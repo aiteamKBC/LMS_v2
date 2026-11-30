@@ -44,6 +44,13 @@ def shared_content_faces_allowed():
     return os.environ.get('TUTOR_VIDEO_ALLOW_SHARED_CONTENT_FACES', '').strip().lower() == 'true'
 
 
+def validate_shared_content_receipt(receipt, *, allow_faces=False):
+    """A stricter retry must not reuse bytes prepared under a looser policy."""
+    policy = receipt.get('shared_content_face_policy', 'review')
+    if policy not in ('review', 'allow') or (policy == 'allow' and not allow_faces):
+        raise PrivacyReview('prepared_shared_content_policy_changed')
+
+
 def shared_layout(frame, layout):
     import cv2
     x, y, w, h = layout['screen']
