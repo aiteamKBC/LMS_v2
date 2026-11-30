@@ -135,10 +135,17 @@ def verify_live_playback(asset, client):
         raise VideoImportError('LiveSessions protected playback has not been verified; historical playback is retained.')
     if video.get('videoLibraryId') is not None and str(video['videoLibraryId']) != asset.library_id:
         raise VideoImportError('The protected player returned a different library.')
-    if client.verify_embed(url, referrer=os.environ.get('APP_URL') or os.environ.get('FRONTEND_URL') or '') is not True:
+    verify_options = {'referrer': os.environ.get('APP_URL') or os.environ.get('FRONTEND_URL') or ''}
+    if tutor_upgrade and asset.library_id != live_library_id():
+        # A corrected render must not impose LiveSessions security settings on
+        # an existing materials library used by unrelated courses.
+        verify_options['require_token_rejection'] = False
+    if client.verify_embed(url, **verify_options) is not True:
         raise VideoImportError('The signed LiveSessions player could not be verified.')
     asset.scope = {**asset.scope, 'live_playback_verified_video_id': asset.video_id,
         'live_playback_verified_library_id': asset.library_id}
+    if tutor_upgrade and asset.library_id != live_library_id():
+        asset.scope['playback_verification_policy'] = 'existing_library'
     asset.save(update_fields=['scope', 'updated_at'])
 
 

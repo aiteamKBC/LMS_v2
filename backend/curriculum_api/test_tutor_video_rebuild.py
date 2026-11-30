@@ -142,6 +142,8 @@ class TutorVisualRebuildTests(TestCase):
         live.assert_not_called()
         self.assertEqual(replacement.scope['live_playback_verified_video_id'], replacement.video_id)
         self.assertEqual(replacement.scope['live_playback_verified_library_id'], '798153')
+        self.assertEqual(replacement.scope['playback_verification_policy'], 'existing_library')
+        self.assertIs(client.verify_embed.call_args.kwargs['require_token_rejection'], False)
 
     def test_invalid_protected_player_never_marks_replacement_verified(self):
         replacement = self.queue(); replacement.status = 'ready'; replacement.video_id = '22222222-2222-4222-8222-222222222222'
