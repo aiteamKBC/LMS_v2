@@ -117,15 +117,34 @@ def migrated_review_coach_sign(request, review_id):
     payload = _payload(request)
     if payload is None:
         return JsonResponse({"detail": "Invalid JSON object."}, status=400)
+    retry_log = payload.get('retryMonthlyLogSignature', False)
+    if type(retry_log) is not bool:
+        return JsonResponse({"detail": "retryMonthlyLogSignature must be a boolean."}, status=400)
+    is_mcm = definition.get('template', {}).get('reviewTypeCode') == 'aptem_mcm'
+    if retry_log and (not is_mcm or 'signature' in payload):
+        return JsonResponse({"detail": "Retry uses the saved MCM signature."}, status=400)
     with transaction.atomic():
         overlay = _locked_overlay(owner, definition, lock_calendar=True)
         if not overlay:
             return JsonResponse({"detail": "Migrated review association mismatch."}, status=409)
         try:
-            check_revision(overlay, payload)
-            _sign_and_complete(overlay, "advisor", account=account, signature=payload.get("signature"))
+            if not retry_log:
+                check_revision(overlay, payload)
+                _sign_and_complete(overlay, "advisor", account=account, signature=payload.get("signature"))
+            saved = overlay.migrated_signatures.filter(role='advisor', signer_account_id=account.pk).first()
+            if retry_log and not saved:
+                raise ValueError("There is no saved coach MCM signature to retry.")
         except ValueError as exc:
             return JsonResponse({"detail": str(exc)}, status=409)
+    if is_mcm and saved:
+        from . import mcm_monthly_log
+        synced = mcm_monthly_log.sync(overlay.learner_id,
+                                    definition.get('instance', {}).get('targetDate'),
+                                    saved.signature, saved.signer_name)
+        from coach_api.views import _imported_review_definition
+        updated = _imported_review_definition(owner, review_id)
+        updated['coachMonthlyLog'] = synced
+        return JsonResponse(updated)
     return _response(owner, review_id)
 
 

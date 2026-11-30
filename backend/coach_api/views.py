@@ -15474,10 +15474,20 @@ def _review_learner_identity(learner):
 
 def _coach_review_instance_definition(instance_row):
     definition = curriculum_review_instances.review_instance_form_definition(instance_row)
+    if (definition.get('template', {}).get('reviewTypeCode') == REVIEW_TYPE_CODE_MCM
+            and definition.get('signatures', {}).get('advisor', {}).get('signed')):
+        from . import mcm_monthly_log
+        definition['coachMonthlyLog'] = mcm_monthly_log.status(
+            instance_row.get('learner_id'), instance_row.get('target_date'))
     learner = LearnerProfile.objects.filter(pk=instance_row.get("learner_id")).only(
-        "full_name", "email", "programme", "programme_id",
+        "full_name", "email", "programme", "programme_id", "enrolment_id",
     ).first()
     definition.update(_review_learner_identity(learner))
+    if definition.get('template', {}).get('reviewTypeCode') == REVIEW_TYPE_CODE_MCM and learner and learner.enrolment_id:
+        from .mcm_monthly_log import reporting_month
+        month = reporting_month(instance_row.get('target_date'))
+        if month:
+            definition['monthlyLogPreview'] = {'learnerId': learner.enrolment_id, 'month': month}
     record = _review_instance_calendar_record(instance_row)
     if record and record.event_key and (record.meeting_link or record.graph_web_link):
         definition["calendarMeeting"] = {
@@ -15998,6 +16008,14 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
         ),
         "historicalReview": review,
     }
+    if migrated_form and review_type_code == 'aptem_mcm' and signatures['advisor']['signed']:
+        from . import mcm_monthly_log
+        definition['coachMonthlyLog'] = mcm_monthly_log.status(profile_id, target_date)
+    if migrated_form and review_type_code == 'aptem_mcm' and learner.enrolment_id:
+        from .mcm_monthly_log import reporting_month
+        month = reporting_month(target_date)
+        if month:
+            definition['monthlyLogPreview'] = {'learnerId': learner.enrolment_id, 'month': month}
     if migrated_form:
         from coach_api.migrated_summary_binding import answer_version
         from coach_api.migrated_summary_generation import summary_binding_response
@@ -17397,6 +17415,21 @@ def coach_review_instance_signature(request, instance_id):
     role = clean_text(payload.get("role")).lower()
     if role != "advisor":
         return JsonResponse({"detail": "A coach may only sign as the coach."}, status=403)
+    retry_log = payload.get('retryMonthlyLogSignature', False)
+    if type(retry_log) is not bool:
+        return JsonResponse({"detail": "retryMonthlyLogSignature must be a boolean."}, status=400)
+    if retry_log:
+        if 'signature' in payload:
+            return JsonResponse({"detail": "Retry uses the saved MCM signature."}, status=400)
+        definition = _coach_review_instance_definition(instance_row)
+        saved = definition.get('signatures', {}).get('advisor', {})
+        if definition.get('template', {}).get('reviewTypeCode') != REVIEW_TYPE_CODE_MCM or not saved.get('signed'):
+            return JsonResponse({"detail": "There is no signed MCM Monthly Log to retry."}, status=409)
+        from . import mcm_monthly_log
+        definition['coachMonthlyLog'] = mcm_monthly_log.sync(
+            instance_row.get('learner_id'), instance_row.get('target_date'),
+            saved.get('signature'), saved.get('signedName'))
+        return JsonResponse(definition)
     owner_email = authenticated_coach_email(request)
     try:
         result = curriculum_review_instances.record_review_instance_signature(
@@ -17406,12 +17439,18 @@ def coach_review_instance_signature(request, instance_id):
         )
     except ValueError as exc:
         return JsonResponse({"detail": str(exc)}, status=400)
-    # No mirror call here: record_review_instance_signature owns the calendar
-    # projection for every signature, in the same transaction as the status
-    # change. One canonical transition, one mirror.
-    return JsonResponse(_coach_review_instance_definition(
-        curriculum_review_instances.get_review_instance(instance_row["id"])
-    ))
+    # The canonical review/calendar transaction has committed. Monthly Logs is
+    # a separate reporting write; a failure must leave the MCM signed and be
+    # visible to the coach for a retry using the saved mark.
+    definition = _coach_review_instance_definition(
+        curriculum_review_instances.get_review_instance(instance_row["id"]))
+    if definition.get('template', {}).get('reviewTypeCode') == REVIEW_TYPE_CODE_MCM:
+        from . import mcm_monthly_log
+        saved = result.get('signatures', {}).get('advisor', {})
+        definition['coachMonthlyLog'] = mcm_monthly_log.sync(
+            instance_row.get('learner_id'), instance_row.get('target_date'),
+            saved.get('signature'), saved.get('signedName'))
+    return JsonResponse(definition)
 
 
 def _sync_calendar_record_to_review_instance_status(instance_row: dict) -> None:
