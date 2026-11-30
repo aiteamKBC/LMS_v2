@@ -7,7 +7,7 @@ from unittest.mock import patch
 from django.db import connection
 from django.test import TestCase
 
-from coach_api.models import CoachDashboardSnapshot
+from read_models.models import ReadModel
 from coach_api.services.dashboard.sections import DashboardSectionProjection, load_section, project_section
 
 
@@ -28,13 +28,17 @@ class DashboardPostgresProjectionTests(TestCase):
                                      "status": "scheduled", "scheduledDate": "2026-09-21", "meetingLink": "https://example.invalid/join"}],
                          "summary": {"mcrRows": 1}, "reviewGenerationIssues": []}, "errors": {},
         }
-        CoachDashboardSnapshot.objects.create(owner_email="coach-a@example.invalid", payload=self.payload, schema_version=19)
-        CoachDashboardSnapshot.objects.create(owner_email="coach-b@example.invalid", payload={"learners": [{"id": "other-coach"}]}, schema_version=19)
+        ReadModel.objects.create(model_key="coach.dashboard", scope_type="coach", scope_id="coach-a@example.invalid",
+                                 payload=self.payload, schema_version=23, status=ReadModel.STATUS_READY)
+        ReadModel.objects.create(model_key="coach.dashboard", scope_type="coach", scope_id="coach-b@example.invalid",
+                                 payload={"learners": [{"id": "other-coach"}]}, schema_version=23,
+                                 status=ReadModel.STATUS_READY)
 
     def test_postgres_and_python_projections_match_and_preserve_null_zero_missing_and_array_order(self):
         for section in ("summary", "learners", "risk", "meetings"):
             with self.subTest(section=section), self.assertNumQueries(1):
-                actual = CoachDashboardSnapshot.objects.filter(owner_email="coach-a@example.invalid").annotate(
+                actual = ReadModel.objects.filter(model_key="coach.dashboard", scope_type="coach",
+                                                  scope_id="coach-a@example.invalid").annotate(
                     projected=DashboardSectionProjection("payload", section),
                 ).values_list("projected", flat=True).get()
             self.assertEqual(actual, project_section(self.payload, section))
@@ -43,8 +47,10 @@ class DashboardPostgresProjectionTests(TestCase):
 
     def test_empty_or_null_arrays_remain_small_valid_sections(self):
         for payload in ({}, {"learners": None, "meetings": {"events": None}, "marking": {"items": None}}):
-            CoachDashboardSnapshot.objects.filter(owner_email="coach-a@example.invalid").update(payload=payload)
-            result = CoachDashboardSnapshot.objects.filter(owner_email="coach-a@example.invalid").annotate(
+            ReadModel.objects.filter(model_key="coach.dashboard", scope_type="coach",
+                                     scope_id="coach-a@example.invalid").update(payload=payload)
+            result = ReadModel.objects.filter(model_key="coach.dashboard", scope_type="coach",
+                                              scope_id="coach-a@example.invalid").annotate(
                 projected=DashboardSectionProjection("payload", "summary"),
             ).values_list("projected", flat=True).get()
             self.assertEqual(result["learners"], [])

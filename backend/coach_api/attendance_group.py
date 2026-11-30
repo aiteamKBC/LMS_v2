@@ -67,8 +67,8 @@ def group_contracts(profiles):
         JOIN "Learner".learner_training_plan_modules m ON m.learner_id=l.id
     ), eligible AS (
         SELECT DISTINCT assigned.id, assigned.email, cm.module_catalogue_id
-        FROM assigned JOIN curriculum.modules cm ON cm.module_catalogue_id=assigned.module_id
-        WHERE (cm.deleted_at IS NULL OR COALESCE(cm.deleted_via_parent, '') <> '')
+        FROM assigned JOIN curriculum.modules cm ON cm.module_catalogue_id=assigned.curriculum_module_id
+        WHERE lower(btrim(coalesce(cm.status, 'active'))) NOT IN ('inactive', 'archived')
           AND coalesce(assigned.email,'')<>''
     ) '''
     native_sql = canonical.NATIVE_OCCURRENCES_SQL.replace(
@@ -89,9 +89,9 @@ def group_contracts(profiles):
         for row in canonical.dict_rows(cur):
             confirmations[row['enrolment_id']][row['lecture_id']] = row
     for report in CoachAbsenceReport.objects.filter(
-            enrolment_id__in=profile_ids, status=CoachAbsenceReport.STATUS_APPROVED,
+            learner_profile_id__in=profile_ids, status=CoachAbsenceReport.STATUS_APPROVED,
             recovery_method=ALTERNATIVE_METHOD):
-        source_id = source_id_by_profile_id.get(report.enrolment_id)
+        source_id = source_id_by_profile_id.get(report.learner_profile_id)
         if source_id is not None:
             targets[source_id][str(report.attendance_id)] = alternative_occurrence_id(report.catchup_event_key)
     for learner_id, occurrence_id in LiveSessionAbsence.objects.filter(

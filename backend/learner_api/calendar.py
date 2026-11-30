@@ -782,7 +782,7 @@ def alternative_recovery_events_for_learner(learner_id):
 
     events = []
     reports = CoachAbsenceReport.objects.filter(
-        enrolment_id=learner_id,
+        learner_profile_id=learner_id,
         status=CoachAbsenceReport.STATUS_APPROVED,
         recovery_method=ALTERNATIVE_METHOD,
     ).only(

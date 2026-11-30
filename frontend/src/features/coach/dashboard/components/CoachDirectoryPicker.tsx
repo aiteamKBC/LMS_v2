@@ -160,7 +160,7 @@ export function CoachDirectoryPicker({ onSelect, onDirectoryLoaded }: {
           <ChartPanel title="Current workload" subtitle="Active learners compared with evidence awaiting marking"><ResponsiveContainer width="100%" height="100%"><BarChart data={chartData}>{commonChart}<Legend wrapperStyle={{ fontSize: 10 }} /><Bar dataKey="activeLearners" name="Active learners" fill="#1098ad" radius={[3, 3, 0, 0]} /><Bar dataKey="pendingMarking" name="Pending marking" fill="#ed3434" radius={[3, 3, 0, 0]} /></BarChart></ResponsiveContainer></ChartPanel>
           <ChartPanel title="Progress review performance" subtitle="Required vs completed vs overdue · 12 weeks"><ResponsiveContainer width="100%" height="100%"><BarChart data={chartData}>{commonChart}<Legend wrapperStyle={{ fontSize: 10 }} /><Bar dataKey="prRequired" name="Required" fill="#a9b4c7" /><Bar dataKey="prCompleted" name="Completed" fill="#18a558" /><Bar dataKey="prOverdue" name="Overdue" fill="#ed3434" /></BarChart></ResponsiveContainer></ChartPanel>
           <ChartPanel title="MCM performance" subtitle="Required vs completed vs overdue · 4 weeks"><ResponsiveContainer width="100%" height="100%"><BarChart data={chartData}>{commonChart}<Legend wrapperStyle={{ fontSize: 10 }} /><Bar dataKey="mcmRequired" name="Required" fill="#a9b4c7" /><Bar dataKey="mcmCompleted" name="Completed" fill="#1098ad" /><Bar dataKey="mcmOverdue" name="Overdue" fill="#ed3434" /></BarChart></ResponsiveContainer></ChartPanel>
-        </div> : <div className={styles.analyticsEmpty}>Performance charts will appear after coach dashboard snapshots are available.</div>}
+        </div> : <div className={styles.analyticsEmpty}>Performance charts will appear when coach metrics are available.</div>}
       </>}
     </section>
   );

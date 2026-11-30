@@ -33,19 +33,19 @@ class TranscriptChanged(ValueError):
 
 def backup_one(database, identity, container):
     """Lock one source snapshot and publish its pointer only after a full readback."""
-    event_key, artifact_id, owner, _ = identity
+    event_key, artifact_id, coach_id, _ = identity
     with transaction.atomic(using=database), connections[database].cursor() as cursor:
         cursor.execute(f'''SELECT CASE WHEN octet_length(transcript_vtt)<=%s THEN transcript_vtt END
             FROM {RELATION} WHERE {PENDING}
-            AND event_key=%s AND graph_artifact_id=%s AND owner_email=%s
-            FOR UPDATE SKIP LOCKED''', [MAX_BYTES, event_key, artifact_id, owner])
+            AND event_key=%s AND graph_artifact_id=%s AND coach_id=%s
+            FOR UPDATE SKIP LOCKED''', [MAX_BYTES, event_key, artifact_id, coach_id])
         row = cursor.fetchone()
         if row is None:
             return 'busy'
         if not row[0] or not row[0].lstrip('\ufeff').startswith('WEBVTT'):
             raise InvalidSavedTranscript('The saved source is oversized or is not WebVTT.')
         payload = row[0].encode('utf-8')
-        identity_hash = sha256(json.dumps([event_key, artifact_id, owner], ensure_ascii=True).encode()).hexdigest()
+        identity_hash = sha256(json.dumps([event_key, artifact_id, coach_id], ensure_ascii=True).encode()).hexdigest()
         digest = sha256(payload).hexdigest()
         # Immutable names make a retry safe after an upload succeeds but the
         # transaction fails. No existing source object is overwritten/deleted.
@@ -60,9 +60,9 @@ def backup_one(database, identity, container):
         cursor.execute(f'''UPDATE {RELATION} SET transcript_blob_container=%s,
             transcript_blob_name=%s,transcript_blob_size_bytes=%s,
             transcript_blob_uploaded_at=%s,transcript_blob_error='',updated_at=%s
-            WHERE {PENDING} AND event_key=%s AND graph_artifact_id=%s AND owner_email=%s
+            WHERE {PENDING} AND event_key=%s AND graph_artifact_id=%s AND coach_id=%s
             AND transcript_vtt=%s''',
-            [container, name, len(payload), timezone.now(), timezone.now(), event_key, artifact_id, owner, row[0]])
+            [container, name, len(payload), timezone.now(), timezone.now(), event_key, artifact_id, coach_id, row[0]])
         if cursor.rowcount != 1:
             raise TranscriptChanged('The selected transcript changed; its pointer was not published.')
     return 'verified'
@@ -106,7 +106,7 @@ class Command(BaseCommand):
             filters = ' AND event_key IN (' + ','.join(['%s'] * len(keys)) + ')'
             params.extend(keys)
         with connection.cursor() as cursor:
-            cursor.execute(f'''SELECT event_key,graph_artifact_id,owner_email,octet_length(transcript_vtt)
+            cursor.execute(f'''SELECT event_key,graph_artifact_id,coach_id,octet_length(transcript_vtt)
                 FROM {RELATION} WHERE {PENDING}{filters}
                 ORDER BY event_key,graph_artifact_id LIMIT %s''', [*params, options['limit']])
             selected = cursor.fetchall()

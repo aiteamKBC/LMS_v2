@@ -17,7 +17,7 @@ class CanonicalCoachIdentityReadTests(SimpleTestCase):
 
     def test_meeting_attendance_projection_clears_legacy_default_ordering(self):
         query = (
-            CoachAbsenceReport.objects.filter(enrolment_id=125)
+            CoachAbsenceReport.objects.filter(learner_profile_id=125)
             .order_by()
             .values_list('attendance_id', flat=True)
         )
@@ -27,7 +27,7 @@ class CanonicalCoachIdentityReadTests(SimpleTestCase):
     def test_calendar_recovery_projection_selects_only_canonical_fields(self):
         query = (
             CoachAbsenceReport.objects.filter(
-                enrolment_id=125,
+                learner_profile_id=125,
                 status=CoachAbsenceReport.STATUS_APPROVED,
                 recovery_method='alternative',
             )
@@ -48,11 +48,11 @@ class CanonicalCoachIdentityReadTests(SimpleTestCase):
 
     def test_full_report_projects_identity_from_canonical_foreign_keys(self):
         query = CoachAbsenceReport.objects.filter(
-            owner_email__iexact='coach@example.test', enrolment_id=125,
+            owner_email__iexact='coach@example.test', learner_profile_id=125,
         )
         sql = str(query.query).lower()
         self.assert_canonical_projection(query)
-        self.assertIn('coach_absence_report"."coach_id', sql)
-        self.assertIn('coach_absence_report"."learner_id', sql)
+        self.assertIn('"coach_id"', sql)
+        self.assertIn('"learner_id"', sql)
         self.assertIn('curriculum"."coaches', sql)
         self.assertIn('learner"."learners', sql)

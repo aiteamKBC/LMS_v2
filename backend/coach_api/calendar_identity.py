@@ -92,18 +92,18 @@ class CalendarQuerySet(AuditedQuerySet):
         return super().defer(*(f for f in fields if f not in ALIASES))
 
     def update(self, **kwargs):
-        if set(kwargs) & (set(ALIASES) | {'owner_coach', 'owner_coach_id'}):
+        if set(kwargs) & (set(ALIASES) | {'owner_coach', 'owner_coach_id', 'coach', 'coach_id'}):
             raise ValueError('Calendar identity is read-only after creation.')
         return super().update(**kwargs)
 
     def bulk_update(self, objs, fields, batch_size=None):
-        if set(fields) & (set(ALIASES) | {'owner_coach', 'owner_coach_id'}):
+        if set(fields) & (set(ALIASES) | {'owner_coach', 'owner_coach_id', 'coach', 'coach_id'}):
             raise ValueError('Calendar identity is read-only after creation.')
         return super().bulk_update(objs, fields, batch_size=batch_size)
 
     def bulk_create(self, objs, **kwargs):
         objs = list(objs)
-        if set(kwargs.get('update_fields') or ()) & (set(ALIASES) | {'owner_coach', 'owner_coach_id'}):
+        if set(kwargs.get('update_fields') or ()) & (set(ALIASES) | {'owner_coach', 'owner_coach_id', 'coach', 'coach_id'}):
             raise ValueError('Calendar identity is read-only after creation.')
         for obj in objs:
             obj.prepare_owner(using=self.db)
@@ -112,6 +112,8 @@ class CalendarQuerySet(AuditedQuerySet):
 
 class CalendarManager(models.Manager.from_queryset(CalendarQuerySet)):
     def get_queryset(self):
+        available = {field.name for field in self.model._meta.private_fields}
         return super().get_queryset().annotate(**{
-            '_calendar_' + name: models.F(name) for name in ALIASES
+            '_calendar_' + name: models.F(name)
+            for name in ALIASES if name in available
         })

@@ -166,7 +166,7 @@ def detail_records(source, learner_profile_id, params):
     components = page_components([row for row, _ in selected])
     report_ids = [str(canonical.report_id(row)) for row, _ in selected if not row.get('_manual')]
     reports = {str(report.attendance_id): report for report in
-        (CoachAbsenceReport.objects.filter(enrolment_id=learner_profile_id, attendance_id__in=report_ids)
+        (CoachAbsenceReport.objects.filter(learner_profile_id=learner_profile_id, attendance_id__in=report_ids)
          .only('id', 'attendance_id', 'status', 'evidence_image_url').order_by('created_at', 'id') if report_ids else [])}
     records = []
     for row, status in selected:

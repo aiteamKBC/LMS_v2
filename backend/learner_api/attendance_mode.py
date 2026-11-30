@@ -91,6 +91,22 @@ def read_mode(source, kind):
     return _payload(state, manager_available=bool(_manager(source)))
 
 
+def read_mode_context(source, kind, *, learner_id):
+    """Read the mode and delivery-history capabilities once for a verified owner."""
+    del kind
+    from .live_attendance_reporting import CHANGES
+
+    with connections['enrolment'].cursor() as cur:
+        cur.execute('SELECT to_regclass(%s),to_regclass(%s)', [TABLE, CHANGES])
+        preferences, changes = cur.fetchone()
+        state = _state(cur, learner_id) if preferences else None
+    return (
+        _payload(state, available=bool(preferences), manager_available=bool(_manager(source))),
+        state,
+        (preferences, changes),
+    )
+
+
 def _send_request(source, kind, state):
     learner_id = canonical_learner_id(source)
     if state['learner_id'] != learner_id:

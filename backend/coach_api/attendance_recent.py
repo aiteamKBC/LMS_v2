@@ -117,10 +117,10 @@ def recent_attendance(profiles, assignments):
             ORDER BY p.id''', [source_ids, EVENT])
         for row in canonical.dict_rows(cursor):
             confirmations[row['enrolment_id']][row['lecture_id']] = row
-    for row in CoachAbsenceReport.objects.filter(enrolment_id__in=profile_ids,
+    for row in CoachAbsenceReport.objects.filter(learner_profile_id__in=profile_ids,
             status=CoachAbsenceReport.STATUS_APPROVED, recovery_method=ALTERNATIVE_METHOD).only(
-                'enrolment_id', 'attendance_id', 'catchup_event_key', 'session_date'):
-        source_id = source_id_by_profile_id.get(row.enrolment_id)
+                'learner_profile_id', 'attendance_id', 'catchup_event_key', 'session_date'):
+        source_id = source_id_by_profile_id.get(row.learner_profile_id)
         if source_id is not None:
             targets[source_id][str(row.attendance_id)] = alternative_occurrence_id(row.catchup_event_key)
             report_days[source_id].add(row.session_date)

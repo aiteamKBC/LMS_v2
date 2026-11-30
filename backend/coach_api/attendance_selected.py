@@ -52,10 +52,10 @@ def selected_rows(profiles, occurrence_id, timing):
     reports, targets = {}, defaultdict(dict)
     with timing.stage('absence_reports'):
         for report in CoachAbsenceReport.objects.filter(
-                enrolment_id__in=profile_ids, attendance_id__in=list(report_ids.values())).order_by('created_at', 'id'):
-            if str(report.attendance_id) != report_ids.get(report.enrolment_id):
+                learner_profile_id__in=profile_ids, attendance_id__in=list(report_ids.values())).order_by('created_at', 'id'):
+            if str(report.attendance_id) != report_ids.get(report.learner_profile_id):
                 continue
-            source_id = source_id_by_profile_id[report.enrolment_id]
+            source_id = source_id_by_profile_id[report.learner_profile_id]
             reports[source_id] = report
             if report.status == CoachAbsenceReport.STATUS_APPROVED and report.recovery_method == ALTERNATIVE_METHOD:
                 targets[source_id][str(report.attendance_id)] = alternative_occurrence_id(report.catchup_event_key)

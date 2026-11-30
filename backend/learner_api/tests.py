@@ -804,7 +804,7 @@ class LearnerAttendanceEndpointTests(SimpleTestCase):
             clear=True,
         ):
             profiles.filter.return_value.values_list.return_value = [learner_profile_id]
-            adjustments.filter.return_value = []
+            adjustments.filter.return_value.only.return_value = []
             response = learner_attendance.__wrapped__(
                 RequestFactory().get('/learner_api/attendance/apprenticeship/19/'),
                 'apprenticeship',

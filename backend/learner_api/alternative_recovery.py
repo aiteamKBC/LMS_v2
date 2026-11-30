@@ -354,6 +354,69 @@ def alternative_target_details(
     return data
 
 
+def alternative_target_details_bulk(
+    event_keys,
+    *,
+    include_join_url: bool = False,
+    database: str = "enrolment",
+) -> dict[str, dict | None]:
+    """Resolve recovery targets with one query per canonical delivery table."""
+    occurrence_by_key = {
+        str(event_key): alternative_occurrence_id(event_key)
+        for event_key in event_keys
+        if event_key and alternative_occurrence_id(event_key)
+    }
+    if not occurrence_by_key:
+        return {}
+
+    occurrences = {
+        str(row.id): row
+        for row in LiveSessionOccurrence.objects.using(database).filter(
+            pk__in=set(occurrence_by_key.values())
+        ).only(
+            "id", "live_session_id", "session_number", "scheduled_start",
+            "scheduled_end", "status", "join_url",
+        )
+    }
+    sessions = {
+        str(row.id): row
+        for row in LiveSession.objects.using(database).filter(
+            pk__in={row.live_session_id for row in occurrences.values()}
+        ).only("id", "module_catalogue_id", "module_title", "join_url")
+    }
+    modules = {}
+    for module in _recovery_modules(database).filter(
+        module_catalogue_id__in={row.module_catalogue_id for row in sessions.values()}
+    ):
+        modules.setdefault(str(module.module_catalogue_id), module)
+
+    result = {}
+    for event_key, occurrence_id in occurrence_by_key.items():
+        occurrence = occurrences.get(str(occurrence_id))
+        session = sessions.get(str(occurrence.live_session_id)) if occurrence else None
+        module = modules.get(str(session.module_catalogue_id)) if session else None
+        if occurrence is None or session is None or module is None:
+            result[event_key] = None
+            continue
+        start, end = _local(occurrence.scheduled_start), _local(occurrence.scheduled_end)
+        data = {
+            "id": occurrence.id,
+            "title": f"{session.module_title or module.title or 'Live session'} â€” Session {occurrence.session_number}",
+            "dateIso": start.date().isoformat(),
+            "startTime": start.strftime("%H:%M"),
+            "endTime": end.strftime("%H:%M") if end else "",
+            "groupId": str(module.group_id or ""),
+            "group": module._group_display_name or "",
+            "cohortId": str(module.cohort_id or ""),
+            "cohort": module._cohort_display_name or "",
+            "status": occurrence.status,
+        }
+        if include_join_url and _active(occurrence.status) and _future_instant(occurrence.scheduled_end):
+            data["joinUrl"] = occurrence.join_url or session.join_url or ""
+        result[event_key] = data
+    return result
+
+
 def approved_alternative_guests(
     database: str = "enrolment", current_emails_by_enrolment: dict[int, str] | None = None,
     *, occurrence_ids=None,
@@ -372,15 +435,15 @@ def approved_alternative_guests(
         profile_ids = LearnerProfile.objects.using(database).filter(
             enrolment_id__in=current_emails_by_enrolment
         ).values_list('id', flat=True)
-        reports_query = reports_query.filter(enrolment_id__in=profile_ids)
+        reports_query = reports_query.filter(learner_profile_id__in=profile_ids)
     # learner_email was a denormalized display alias and is not part of the
     # current absence ledger.  Resolve the current canonical profile email for
     # every approved learner instead of reading a stale snapshot column.
-    reports = list(reports_query.order_by().values("enrolment_id", "catchup_event_key"))
+    reports = list(reports_query.order_by().values("learner_profile_id", "catchup_event_key"))
     if not reports:
         return defaultdict(set)
     profiles = LearnerProfile.objects.using(database).filter(
-        id__in=[report["enrolment_id"] for report in reports]
+        id__in=[report["learner_profile_id"] for report in reports]
     ).only('id', 'enrolment_id', 'email')
     current_emails = {
         profile.id: (
@@ -393,7 +456,7 @@ def approved_alternative_guests(
     guests = defaultdict(set)
     for report in reports:
         occurrence_id = alternative_occurrence_id(report["catchup_event_key"])
-        email = current_emails.get(report["enrolment_id"])
+        email = current_emails.get(report["learner_profile_id"])
         if occurrence_id and email:
             guests[occurrence_id].add(email)
     return guests

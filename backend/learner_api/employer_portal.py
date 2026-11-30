@@ -649,7 +649,7 @@ def employer_absence_notifications(request, employer_id):
         ]).values())
         reports = (
             CoachAbsenceReport.objects
-            .filter(enrolment_id__in=profile_ids, recovery_method="recorded")
+            .filter(learner_profile_id__in=profile_ids, recovery_method="recorded")
             .order_by("-created_at")[:50]
         )
         items = [_recording_absence_notification(report, employer_id) for report in reports]

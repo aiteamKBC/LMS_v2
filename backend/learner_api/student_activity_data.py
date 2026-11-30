@@ -331,15 +331,28 @@ def read_audit_hour_totals_bulk(cursor, aptem_ids):
                   if str(value or '').strip().isdigit() and int(str(value).strip()) > 0})
     if not ids:
         return {}
-    cursor.execute('''SELECT l.aptem_id,
-        (SELECT sum(t.target_hours) FROM "Learner".learner_monthly_targets t
-          WHERE t.learner_id=l.id) AS planned,
-        coalesce((SELECT sum(p.actual_seconds) / 3600.0
-          FROM "Learner".learner_progress_entries p
-          WHERE p.learner_id=l.id AND p.deleted_at IS NULL AND p.accepted IS TRUE
-            AND ''' + canonical_learning.main_programme_progress_sql('p') + '''),0) AS actual
-        FROM "Learner".learners l WHERE l.aptem_id=ANY(%s)
-          AND (SELECT count(*) FROM "Learner".learners other WHERE other.aptem_id=l.aptem_id)=1
+    cursor.execute('''WITH eligible AS (
+          SELECT aptem_id,min(id) AS learner_id
+            FROM "Learner".learners
+           WHERE aptem_id=ANY(%s)
+           GROUP BY aptem_id HAVING count(*)=1
+        ), planned AS (
+          SELECT t.learner_id,sum(t.target_hours) AS hours
+            FROM "Learner".learner_monthly_targets t
+            JOIN eligible e ON e.learner_id=t.learner_id
+           GROUP BY t.learner_id
+        ), actual AS (
+          SELECT p.learner_id,sum(p.actual_seconds) / 3600.0 AS hours
+            FROM "Learner".learner_progress_entries p
+            JOIN eligible e ON e.learner_id=p.learner_id
+           WHERE p.deleted_at IS NULL AND p.accepted IS TRUE
+             AND ''' + canonical_learning.main_programme_progress_sql('p') + '''
+           GROUP BY p.learner_id
+        )
+        SELECT e.aptem_id,planned.hours,coalesce(actual.hours,0)
+          FROM eligible e
+          LEFT JOIN planned ON planned.learner_id=e.learner_id
+          LEFT JOIN actual ON actual.learner_id=e.learner_id
         ''', [ids])
     return {int(item[0]): {
         'audit_tp_planned': round(float(item[1]), 2) if item[1] is not None else None,
@@ -354,15 +367,19 @@ def read_evidenced_ksb_counts_bulk(cursor, aptem_ids):
                   if str(value or '').strip().isdigit() and int(str(value).strip()) > 0})
     if not ids:
         return {}
-    cursor.execute('''SELECT l.aptem_id,count(DISTINCT k.ksb_code)
-        FROM "Learner".learners l
+    cursor.execute('''WITH eligible AS (
+          SELECT aptem_id,min(id) AS learner_id
+            FROM "Learner".learners
+           WHERE aptem_id=ANY(%s)
+           GROUP BY aptem_id HAVING count(*)=1
+        )
+        SELECT e.aptem_id,count(DISTINCT k.ksb_code)
+        FROM eligible e
         LEFT JOIN "Learner".learner_progress_entries p
-          ON p.learner_id=l.id AND p.deleted_at IS NULL AND p.accepted IS TRUE
+          ON p.learner_id=e.learner_id AND p.deleted_at IS NULL AND p.accepted IS TRUE
         LEFT JOIN ''' + official_progress_relation() + ''' k ON k.progress_id=p.id''' + and_not_excluded('k', getattr(cursor, 'db', None)) + '''
-        WHERE l.aptem_id=ANY(%s)
-          AND (p.id IS NULL OR ''' + canonical_learning.main_programme_progress_sql('p') + ''')
-          AND (SELECT count(*) FROM "Learner".learners other WHERE other.aptem_id=l.aptem_id)=1
-        GROUP BY l.aptem_id''', [ids])
+        WHERE p.id IS NULL OR ''' + canonical_learning.main_programme_progress_sql('p') + '''
+        GROUP BY e.aptem_id''', [ids])
     return {int(item[0]): int(item[1]) for item in cursor.fetchall()}
 
 

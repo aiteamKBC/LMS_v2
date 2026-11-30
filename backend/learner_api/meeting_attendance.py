@@ -117,7 +117,7 @@ def meeting_attendance(request, kind, learner_id):
         # projection reads only the stable attendance key.
         reports = {
             str(value)
-            for value in CoachAbsenceReport.objects.filter(enrolment_id=profile.id)
+            for value in CoachAbsenceReport.objects.filter(learner_profile_id=profile.id)
             .order_by()
             .values_list('attendance_id', flat=True)
         }

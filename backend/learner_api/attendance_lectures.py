@@ -31,6 +31,7 @@ from .replaced_teams_attendance import REPLACED_ATTENDANCE_LATERAL_SQL
 from .module_placement_sql import module_tutor_name_sql
 from .attendance_assignments import assigned_module_ids as effective_assigned_module_ids
 from .weekly_read_cache import reuse_weekly_read
+from .response_cache import cached_learner_read
 
 log = logging.getLogger(__name__)
 ATTENDANCE_SOURCE_FIELDS = ('id', 'username', 'email', 'aptem_id', 'employer_id', 'learner_type',
@@ -561,7 +562,7 @@ def attendance_read_contract(source, *, learner_profile_id, register=None, manua
     for component in components:
         by_module.setdefault(component['module_catalogue_id'], []).append(component)
     reports = {str(report.attendance_id): report for report in
-               (CoachAbsenceReport.objects.filter(enrolment_id=learner_profile_id)
+               (CoachAbsenceReport.objects.filter(learner_profile_id=learner_profile_id)
                 .only('id', 'attendance_id', 'status', 'evidence_image_url', 'created_at')
                 .order_by('created_at', 'id') if not compact else [])}
     history = []
@@ -588,6 +589,7 @@ def attendance_read_contract(source, *, learner_profile_id, register=None, manua
             'startTime': row['session_start_time'].strftime('%H:%M') if row.get('session_start_time') else '',
             'rawStatus': 'cancelled' if cancelled else (row.get('raw_attendance_status') or row['attendance_status']),
             'effectiveStatus': status, 'status': outcome, 'counted': counted,
+            'absenceReason': row.get('absence_reason') or None,
             'legacyAmbiguity': row.get('legacy_ambiguity', []),
             'absenceReport': {'id': str(report.id), 'status': report.status,
                               'url': getattr(report, 'evidence_image_url', '') or None} if report else None,
@@ -677,7 +679,7 @@ def _approved_alternative_targets(learner_id):
     from coach_api.models import CoachAbsenceReport
     from .alternative_recovery import ALTERNATIVE_METHOD, alternative_occurrence_id
     reports = CoachAbsenceReport.objects.filter(
-        enrolment_id=learner_id, status=CoachAbsenceReport.STATUS_APPROVED, recovery_method=ALTERNATIVE_METHOD,
+        learner_profile_id=learner_id, status=CoachAbsenceReport.STATUS_APPROVED, recovery_method=ALTERNATIVE_METHOD,
     ).order_by().values_list('attendance_id', 'catchup_event_key')
     return {str(attendance_id): alternative_occurrence_id(key) for attendance_id, key in reports}
 
@@ -850,14 +852,21 @@ def read_legacy_metadata(source, register):
     return metadata, activities
 
 
-def read_native_components(source, module_refs=None, *, monthly=False):
+def read_native_components(source, module_refs=None, *, monthly=False,
+                           verified_module_refs=False):
     # Only modules represented by a Teams lecture need activity bundles. Keep
     # direct progress for Recent Activity even on a historical-only register.
     if module_refs is not None and not module_refs:
         return [], [] if monthly else _direct_progress_records(source.id)
     with connections['enrolment'].cursor() as cur:
-        cur.execute(ATTENDANCE_SUBJECTS_SQL, [effective_assigned_module_ids(source)])
-        modules = [row[0] for row in cur.fetchall() if module_refs is None or row[0] in module_refs]
+        if module_refs is None or not verified_module_refs:
+            cur.execute(ATTENDANCE_SUBJECTS_SQL, [effective_assigned_module_ids(source)])
+            modules = [row[0] for row in cur.fetchall()
+                       if module_refs is None or row[0] in module_refs]
+        else:
+            # The register already scoped these module identities through the
+            # learner's effective plan. Do not repeat that assignment read.
+            modules = list(dict.fromkeys(module_refs))
         description = "''::text" if monthly else 'c.description'
         mappings = "'[]'::jsonb" if monthly else component_ksb_mappings_sql('c')
         mapped_codes = "NULL::jsonb" if monthly else component_ksb_codes_sql('c')
@@ -1181,8 +1190,32 @@ def _mark_missed_catchups(lectures, reported):
 def read_workspace(source, kind, *, monthly=None, monthly_occurrences=None,
                    module_ids=None, learner_profile_id=None,
                    occurrence_ids=None):
-    from .attendance_mode import read_mode
+    from .attendance_mode import read_mode, read_mode_context
     from .live_attendance_reporting import delivery_timeline, project_live_attendance
+    profile = getattr(source, '_case_file_profile', None)
+    if profile is None and getattr(source, '_meta', None):
+        from .models import LearnerProfile
+        profiles = list(LearnerProfile.objects.filter(enrolment_id=source.id)[:2])
+        if len(profiles) != 1:
+            raise ValueError('Attendance requires one canonical learner profile.')
+        profile = profiles[0]
+        owner = {'id': profile.pk, 'enrolment_id': profile.enrolment_id}
+        source._case_file_profile = profile
+        source._canonical_profile = owner
+        from .dashboard_tabs import install_request_caches
+        from .learning_plan import install_canonical_training_plan_module_ids
+        install_request_caches(source)
+        install_canonical_training_plan_module_ids(source, owner)
+    mode = timeline = None
+    if monthly is None and profile is not None:
+        mode, mode_state, relations = read_mode_context(source, kind, learner_id=profile.pk)
+        timeline = delivery_timeline(source.id, learner_id=profile.pk,
+                                     relations=relations, state=mode_state)
+    elif monthly is None:
+        # Synthetic/offline callers retain the established independently mocked
+        # boundaries; production sources always use the verified scope above.
+        mode = read_mode(source, kind)
+        timeline = delivery_timeline(source.id)
     register_options = {}
     if module_ids is not None:
         register_options['module_ids'] = module_ids
@@ -1192,6 +1225,11 @@ def read_workspace(source, kind, *, monthly=None, monthly_occurrences=None,
         register_options['occurrence_ids'] = occurrence_ids
     if monthly is not None:
         register_options['teams_only'] = True
+    if profile is not None:
+        register_options['credit_projection'] = True
+        register_options['learner_profile_id'] = profile.pk
+        if mode is not None:
+            register_options['recorded_mode'] = mode['mode']
     register = lecture_register(source, **register_options)
     if monthly is not None:
         register = [row for row in register if row.get('source') == 'microsoft-teams' and row['session_date'].isoformat().startswith(monthly)]
@@ -1201,7 +1239,13 @@ def read_workspace(source, kind, *, monthly=None, monthly_occurrences=None,
             register = [row for row in register if (session_key(row), row['session_date'].isoformat()) in monthly_occurrences]
     metadata, activities = ({}, []) if monthly is not None else read_legacy_metadata(source, register)
     native_modules = {row['module_catalogue_id'] for row in register if row.get('source') == 'microsoft-teams'}
-    components, progress = read_native_components(source, native_modules, monthly=True) if monthly is not None else read_native_components(source, native_modules)
+    components, progress = (
+        read_native_components(source, native_modules, monthly=True,
+                               verified_module_refs=True)
+        if monthly is not None else
+        read_native_components(source, native_modules,
+                               verified_module_refs=True)
+    )
     lectures = build_lectures(register, metadata, activities, components, kind, source.id)
     if monthly is not None:
         # Register normalization precedes clipping: replacement/catch-up outcomes
@@ -1225,7 +1269,7 @@ def read_workspace(source, kind, *, monthly=None, monthly_occurrences=None,
         _mark_missed_catchups(lectures, reported)
         return {'lectures': lectures}
     attendance_now = timezone.now()
-    reporting_register = project_live_attendance(register, delivery_timeline(source.id), now=attendance_now)
+    reporting_register = project_live_attendance(register, timeline, now=attendance_now)
     live_outcomes = {f"{session_key(row)}-{row['session_date'].isoformat()}": attendance_outcome(row, attendance_now)
                      for row in reporting_register}
     for lecture in lectures:
@@ -1233,7 +1277,6 @@ def read_workspace(source, kind, *, monthly=None, monthly_occurrences=None,
     # Include every current assignment, even when it has no attendance row yet.
     # Historical/source-only modules remain available through the lecture list.
     assigned_modules = read_assigned_modules(source)
-    mode = read_mode(source, kind)
     from .learner_coach_columns import owner_coach_sql
 
     with connections['enrolment'].cursor() as cur:
@@ -1310,6 +1353,7 @@ def read_workspace(source, kind, *, monthly=None, monthly_occurrences=None,
 @require_GET
 @learner_self_or_staff(kwarg='learner_id')
 @journal_sources.learner_journal_view
+@cached_learner_read('attendance-lectures', default_ttl=30)
 def attendance_lectures(request, kind, learner_id):
     model = SOURCE_MODELS.get(kind)
     if model is None:

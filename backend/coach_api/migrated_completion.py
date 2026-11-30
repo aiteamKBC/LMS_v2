@@ -138,6 +138,7 @@ def sign(overlay, role, *, account, signature):
         raise ValueError("The signed-in account needs a display name before signing.")
     return MigratedReviewSignature.objects.create(
         overlay=overlay, role=role, signer_account_id=account.pk,
+        signer_account_link_id=account.pk,
         signer_name=name, signer_email=account.email or "",
         signature=signature, signed_at=timezone.now(),
     )

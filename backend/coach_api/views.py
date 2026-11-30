@@ -8,6 +8,7 @@ import hashlib
 import threading
 from html import escape
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 # `time` below is datetime.time, so the sleep function is imported under its own
 # name to avoid shadowing it.
@@ -37,6 +38,7 @@ from django.views.decorators.http import require_GET, require_POST, require_http
 from coach_api.auth import (
     attributed_write_view,
     authenticated_coach_email,
+    authenticated_coach_id,
     coach_access_required,
     is_coach_view_as,
 )
@@ -49,7 +51,7 @@ from coach_api.cache.learners import (
     get_cached_caseload,
     release_caseload_lock,
 )
-from coach_api.models import CoachAbsenceReport, CoachAttendanceSourceAdjustment, CoachCalendarEvent, CoachCalendarSequence, CoachDashboardSnapshot, CoachManualAttendance, ImportedReviewInstance
+from coach_api.models import CoachAbsenceReport, CoachAttendanceSourceAdjustment, CoachCalendarEvent, CoachCalendarSequence, CoachManualAttendance, ImportedReviewInstance
 from coach_api.review_attendance_policy import is_review_event
 from coach_api import imported_booking_state
 from coach_api.migrated_reviews import (
@@ -1931,6 +1933,9 @@ def attach_caseload_source_rows(rows) -> None:
             enrolment_rows=enrolment_rows,
         )
         setattr(row, "_caseload_source", source)
+        # The normalized schema has no approved Coach-RAG persistence. Preserve
+        # the response field without fabricating a duplicate learner column.
+        setattr(row, "coach_rag", None)
         aptem_id = row_aptem_id(row, source)
         setattr(row, "_caseload_contract", contracts.get(aptem_id) if aptem_id else None)
 
@@ -1966,23 +1971,28 @@ def fetch_caseload_learner_profiles(owner_email: str) -> list[LearnerProfile | S
 
 
 def fetch_caseload_learner_profiles_by_ids(owner_email: str, profile_ids: list[int]):
-    """Load the existing full caseload shape for one authorised page only."""
+    """Load the lean canonical profile shell for one authorised page only.
+
+    Programme, KSB, OTJH, attendance and recent-activity values are overlaid
+    by the existing bulk readers in ``coach_caseload``. Prefetching every
+    progress entry and nested quiz answer here duplicated those readers and
+    made a five-row page exceed the database statement timeout.
+    """
     if not profile_ids:
         return []
     requested_owner = normalize_email(owner_email)
-    learner_alias = get_learner_db_alias()
-    prefetches = [
-        "ksb_standard__definitions", "plan_modules__weeks__components",
-        "progress_entries__ksb_links", "progress_entries__quiz_answers__correct_answers",
-        "progress_entries__quiz_answers__chosen_answers",
-    ]
-    if learner_activity_events_relation_exists(learner_alias):
-        prefetches.append("activity_events")
     rows_by_id = {
         int(row.id): row
         for row in LearnerProfile.objects.annotate(coach_email_key=Lower(Trim("coach_email"))).filter(
             coach_email_key=requested_owner, id__in=profile_ids,
-        ).prefetch_related(*prefetches)
+        ).only(
+            "id", "full_name", "email", "programme_id", "programme_status",
+            "cohort_id", "group_id", "lifecycle_status", "completed_hours",
+            "target_hours", "minimum_hours", "planned_hours", "progress_hours",
+            "progress_variance", "otjh_status", "coach_name", "coach_email",
+            "start_date", "end_date", "gateway_review_date", "learner_type",
+            "enrolment_id", "aptem_id",
+        )
         if clean_text(row.username)
     }
     rows = [rows_by_id[profile_id] for profile_id in profile_ids if profile_id in rows_by_id]
@@ -2031,11 +2041,6 @@ def fetch_all_learner_profiles(programme: str | None = None, cohort: str | None 
 def fetch_caseload_dashboard_profiles(owner_email: str) -> list[LearnerProfile]:
     """Return a lean learner snapshot for the coach dashboard first paint."""
     requested_owner = normalize_email(owner_email)
-    learner_alias = get_learner_db_alias()
-    dashboard_prefetches = [
-        "ksb_standard__definitions",
-        "plan_modules__weeks__components",
-    ]
     queryset = (
         LearnerProfile.objects.annotate(coach_email_key=Lower(Trim("coach_email")))
         .filter(coach_email_key=requested_owner)
@@ -2058,7 +2063,6 @@ def fetch_caseload_dashboard_profiles(owner_email: str) -> list[LearnerProfile]:
             "otjh_status",
             "coach_name",
             "coach_email",
-            "coach_rag",
             "start_date",
             "end_date",
             "gateway_review_date",
@@ -2066,10 +2070,6 @@ def fetch_caseload_dashboard_profiles(owner_email: str) -> list[LearnerProfile]:
             "enrolment_id",
             "aptem_id",
         )
-        # For current_week_label(): a few extra batched queries (one per
-        # related table, not one per learner) rather than a lazy per-row
-        # fetch the first time each learner's .training_plan is touched.
-        .prefetch_related(*dashboard_prefetches)
         .order_by("full_name", "id")
     )
     rows = [row for row in queryset if clean_text(row.username)]
@@ -2131,11 +2131,16 @@ def caseload_dashboard_progress_projections(rows, *, ksb_rows=None) -> dict[int,
     """
     rows = list(rows or [])
     ksb_rows = rows if ksb_rows is None else list(ksb_rows or [])
+    fallback_ids = {
+        int(row.id) for row in ksb_rows if getattr(row, "id", None) is not None
+    }
     completed_codes = caseload_completed_ksb_codes(ksb_rows)
     latest_activities = caseload_latest_learning_activities(rows)
     projections = {}
     for row in rows:
-        target_codes = set(ksb_target_lookup(row.ksbs))
+        target_codes = (
+            set(ksb_target_lookup(row.ksbs)) if int(row.id) in fallback_ids else set()
+        )
         achieved_codes = completed_codes.get(int(row.id), set()) & target_codes
         target_count = len(target_codes)
         completed_count = len(achieved_codes)
@@ -2193,7 +2198,7 @@ def fetch_case_file_shell(owner_email: str, learner_id: int):
         .only(
             "id", "full_name", "email", "enrolment_id", "aptem_id", "learner_type",
             "programme_id", "programme_status", "cohort_id", "group_id", "lifecycle_status",
-            "coach_name", "coach_email", "coach_rag", "start_date", "end_date",
+            "coach_name", "coach_email", "start_date", "end_date",
             "gateway_review_date",
         )
         .first()
@@ -2212,6 +2217,7 @@ def fetch_case_file_shell(owner_email: str, learner_id: int):
             )
             .first()
         )
+    profile.coach_rag = None
     return profile, source
 
 
@@ -3122,68 +3128,24 @@ def caseload_canonical_metrics(rows, *, learner_workspace=False) -> dict[int, di
 
 def caseload_canonical_attendance(rows) -> dict[int, dict]:
     """Return the exact combined attendance summaries used by learner pages."""
-    work = [
-        (int(row.id), getattr(row, "_caseload_source", None))
-        for row in rows or []
+    scoped = [
+        row for row in rows or []
         if getattr(row, "_caseload_source", None) is not None
     ]
-    if not work:
+    if not scoped:
         return {}
-    sources_by_profile = dict(work)
-    from learner_api.attendance_lectures import lecture_register
-
-    def summarize(profile_id, source, records=None):
-        try:
-            return _summarize_attendance(lecture_register(source, records=records))
-        except Exception as exc:
-            logger.warning("Could not read canonical coach attendance for learner %s: %s", profile_id, exc)
-            return None
-        finally:
-            close_old_connections()
-
-    aptem_work = [
-        (profile_id, source) for profile_id, source in work
-        if student_activity_available(getattr(source, "aptem_id", None))
-    ]
+    from .attendance_group import group_contracts
     result = {}
-    if aptem_work:
-        identities = [
-            {"aptem_id": source.aptem_id, "learner_id": source.id,
-             "learner_name": getattr(source, "username", "") or "",
-             "learner_email": getattr(source, "email", "") or ""}
-            for _, source in aptem_work
-        ]
-        kbc_rows = fetch_kbc_attendance_rows_bulk(identities)
-        emails = [item["learner_email"] for item in identities if item["learner_email"]]
-        teams_rows = fetch_verified_teams_attendance_rows(learner_emails=emails) if emails else []
-        profile_by_enrolment = {int(source.id): profile_id for profile_id, source in aptem_work}
-        combined_by_profile = {profile_id: [] for profile_id, _ in aptem_work}
-        for item in kbc_rows:
-            profile_id = profile_by_enrolment.get(int(item["learner_id"]))
-            if profile_id is not None:
-                combined_by_profile[profile_id].append({**item, "source": "kbc-attendance"})
-        for item in teams_rows:
-            enrolment_id = to_int(item.get("enrolment_id"))
-            profile_id = profile_by_enrolment.get(enrolment_id) if enrolment_id is not None else None
-            if profile_id is not None:
-                combined_by_profile[profile_id].append({**item, "source": "microsoft-teams"})
-        for profile_id, items in combined_by_profile.items():
-            unique = {}
-            for item in items:
-                updated_at = item.get("updated_at")
-                if updated_at and timezone.is_naive(updated_at):
-                    item = {**item, "updated_at": timezone.make_aware(updated_at, datetime_timezone.utc)}
-                key = (item.get("source"), str(item.get("occurrence_id") or item.get("session_id")), item.get("session_date"))
-                previous = unique.get(key)
-                if previous is None or item.get("attendance_status") in {"present", "late"}:
-                    unique[key] = item
-            summary = summarize(profile_id, sources_by_profile[profile_id], list(unique.values()))
-            if summary is not None:
-                result[profile_id] = summary
-
-    other_results = [(profile_id, summarize(profile_id, source))
-                     for profile_id, source in work if (profile_id, source) not in aptem_work]
-    result.update({profile_id: summary for profile_id, summary in other_results if summary is not None})
+    for profile_id, contract in group_contracts(scoped).items():
+        counted = [row for row in contract.get("history", []) if row.get("counted")]
+        metrics = build_attendance_metrics_from_detail_rows([{
+            "session_date": row.get("sessionDate"),
+            "session_start_time": row.get("startTime"),
+            "attendance_status": row.get("status"),
+            "absence_reason": row.get("absenceReason"),
+        } for row in counted])
+        metrics["attendanceRate"] = contract.get("summary", {}).get("attendanceRate")
+        result[int(profile_id)] = metrics
     return result
 
 
@@ -3613,8 +3575,9 @@ def serialize_caseload_learner(
     # docstring). /learner_api/learner-detail/<kind>/<pk>/ queries the latter
     # table directly, so callers that only had row.id would 404 against it.
     enrolment_id = str(row.enrolment_id) if getattr(row, "enrolment_id", None) else None
-    current_week = current_week_label(row)
-    components_target = components_target_to_date(row)
+    schedule_source = getattr(row, "_caseload_source", None) or row
+    current_week = current_week_label(schedule_source)
+    components_target = components_target_to_date(schedule_source)
 
     return apply_latest_learning_activity({
         "id": str(row.id),
@@ -3736,8 +3699,12 @@ def serialize_caseload_dashboard_learner(row: LearnerProfile | SimpleNamespace) 
     cohort_id = re.sub(r"[^a-z0-9]+", "-", cohort_name.lower()).strip("-") or "unassigned"
     learner_type = "commercial" if clean_text(getattr(row, "learner_type", "")).casefold() == "commercial" else "apprenticeship"
     enrolment_id = str(row.enrolment_id) if getattr(row, "enrolment_id", None) else None
-    current_week = current_week_label(row)
-    components_target = components_target_to_date(row)
+    # The dashboard source rows are loaded in one canonical enrolment query.
+    # Reading these values from LearnerProfile would lazy-load the full
+    # training-plan relation once per learner after the lean `.only()` query.
+    schedule_source = getattr(row, "_caseload_source", None) or row
+    current_week = current_week_label(schedule_source)
+    components_target = components_target_to_date(schedule_source)
 
     return {
         "id": str(row.id),
@@ -3825,8 +3792,9 @@ def serialize_attendance_source_learner(row: LearnerProfile) -> dict:
     program_status = get_lms_row_program_status(row)
     learner_type = "commercial" if clean_text(getattr(row, "learner_type", "")).casefold() == "commercial" else "apprenticeship"
     enrolment_id = str(row.enrolment_id) if getattr(row, "enrolment_id", None) else None
-    current_week = current_week_label(row)
-    components_target = components_target_to_date(row)
+    schedule_source = getattr(row, "_caseload_source", None) or row
+    current_week = current_week_label(schedule_source)
+    components_target = components_target_to_date(schedule_source)
 
     return {
         "id": str(row.id),
@@ -4045,8 +4013,8 @@ def training_plan_component_count(training_plan) -> int:
 
 
 def monthly_target_training_plan(row: LearnerProfile | SimpleNamespace):
-    plan = getattr(row, "training_plan", None)
     source = getattr(row, "_caseload_source", None)
+    plan = [] if source is not None else getattr(row, "training_plan", None)
     if source is None:
         return plan
 
@@ -4811,7 +4779,12 @@ def build_monthly_activity_learner(
     attendance_rows: list[dict] | None = None,
     expected_otjh_by_component_id: dict[str, float] | None = None,
 ) -> dict:
-    progress_entries = [entry for entry in list_or_empty(row.training_plan_progress) if isinstance(entry, dict)]
+    progress_entries = [
+        entry for entry in list_or_empty(
+            getattr(row, "_monthly_activity_progress", None)
+            if hasattr(row, "_monthly_activity_progress") else row.training_plan_progress
+        ) if isinstance(entry, dict)
+    ]
     activity_entries = learner_activity_feed_entries(row)
     monthly_progress = [entry for entry in progress_entries if entry_is_between(entry, start_date, end_date)]
     monthly_feed = [entry for entry in activity_entries if entry_is_between(entry, start_date, end_date)]
@@ -5034,6 +5007,47 @@ def build_monthly_activity_learner(
     }
 
 
+def monthly_activity_progress_by_profile(rows) -> dict[int, list[dict]]:
+    """Read only normalized progress facts consumed by Monthly Activity."""
+    profile_ids = [int(row.id) for row in rows if getattr(row, "id", None)]
+    result: dict[int, list[dict]] = defaultdict(list)
+    if not profile_ids:
+        return result
+    entries = (
+        LearnerProgressEntry.objects.filter(
+            learner_id__in=profile_ids, deleted_at__isnull=True,
+        ).exclude(kind="activity_event").filter(
+            Q(free_course_ref__isnull=True) | Q(free_course_ref=""),
+            Q(free_component_ref__isnull=True) | Q(free_component_ref=""),
+        ).prefetch_related("ksb_links").order_by("learner_id", "submitted_at", "id")
+    )
+    for entry in entries:
+        result[int(entry.learner_id)].append({
+            "id": str(entry.id),
+            "kind": entry.kind,
+            "moduleId": entry.module_ref,
+            "moduleTitle": entry.module_title,
+            "weekId": entry.week_ref,
+            "weekTitle": entry.week_title,
+            "componentId": entry.component_ref,
+            "componentTitle": entry.component_title,
+            "componentType": entry.component_type,
+            "quizId": entry.quiz_ref,
+            "passed": entry.passed,
+            "feedback": entry.feedback,
+            "reportedTime": entry.reported_time,
+            "claimedSeconds": entry.claimed_seconds,
+            "verifiedSeconds": entry.verified_seconds,
+            "startedAt": entry.started_at.isoformat() if entry.started_at else "",
+            "submittedAt": entry.submitted_at.isoformat() if entry.submitted_at else "",
+            "declaredCompletedAt": (
+                entry.declared_completed_at.isoformat() if entry.declared_completed_at else ""
+            ),
+            "ksbs": [link.ksb_code for link in entry.ksb_links.all()],
+        })
+    return result
+
+
 def fetch_evidence_file_queue(owner_email: str) -> tuple[list[dict], list[dict]]:
     active_rows = fetch_caseload_learner_profiles(owner_email)
     caseload_learners = [
@@ -5113,7 +5127,7 @@ def fetch_evidence_file_queue(owner_email: str) -> tuple[list[dict], list[dict]]
 
 
 def update_learner_coach_rag(learner_id: int, coach_rag: str | None) -> bool:
-    return LearnerProfile.objects.filter(id=learner_id).update(coach_rag=coach_rag) > 0
+    return False
 
 
 def attendance_risk_from_rate(rate: int | None) -> str | None:
@@ -7876,11 +7890,11 @@ def stored_coach_meeting_summary(record: CoachCalendarEvent) -> dict | None:
                 SELECT current_summary, status, generated_at, edited_at, edited_by, model, error,
                        graph_event_id, transcript_artifact_id, transcript_hash
                 FROM {COACH_MEETING_SUMMARIES_RELATION}
-                WHERE event_key = %s AND calendar_event_id = %s AND owner_email = %s
+                WHERE event_key = %s AND calendar_event_id = %s AND coach_id = %s
                   AND learner_id IS NOT DISTINCT FROM %s
                 LIMIT 1
                 """,
-                [record.event_key, record.pk, clean_email(record.owner_email), record.learner_profile_id],
+                [record.event_key, record.pk, record.owner_coach_id, record.learner_profile_id],
             )
             row = cursor.fetchone()
     except Exception:
@@ -7957,10 +7971,11 @@ def stored_coach_meeting_snapshot(record: CoachCalendarEvent, *, database=None, 
                     last_seen_at,
                     graph_event_id
                 FROM {COACH_MEETING_ARTIFACTS_RELATION}
-                WHERE event_key = %s
+                WHERE event_key = %s AND coach_id = %s
+                  AND calendar_event_id IS NOT DISTINCT FROM %s
                 ORDER BY COALESCE(end_datetime, created_datetime) DESC NULLS LAST, updated_at DESC
                 """,
-                [record.event_key],
+                [record.event_key, record.owner_coach_id, record.pk],
             )
             artifact_rows = cursor.fetchall()
 
@@ -7976,10 +7991,11 @@ def stored_coach_meeting_snapshot(record: CoachCalendarEvent, *, database=None, 
                     metadata,
                     last_seen_at
                 FROM {COACH_MEETING_ATTENDANCE_REPORTS_RELATION}
-                WHERE event_key = %s AND graph_event_id = %s
+                WHERE event_key = %s AND graph_event_id = %s AND coach_id = %s
+                  AND calendar_event_id IS NOT DISTINCT FROM %s
                 ORDER BY COALESCE(meeting_end_datetime, meeting_start_datetime) DESC NULLS LAST, updated_at DESC
                 """,
-                [record.event_key, record.graph_event_id],
+                [record.event_key, record.graph_event_id, record.owner_coach_id, record.pk],
             )
             report_rows = cursor.fetchall()
 
@@ -8001,11 +8017,12 @@ def stored_coach_meeting_snapshot(record: CoachCalendarEvent, *, database=None, 
                     raw_data,
                     synced_at
                 FROM {COACH_MEETING_ATTENDANCE_RELATION}
-                WHERE event_key = %s
+                WHERE event_key = %s AND coach_id = %s
+                  AND calendar_event_id IS NOT DISTINCT FROM %s
                   AND is_current = true
                 ORDER BY expected DESC, role ASC, display_name ASC, id ASC
                 """,
-                [record.event_key],
+                [record.event_key, record.owner_coach_id, record.pk],
             )
             attendance_rows = cursor.fetchall()
     except Exception:
@@ -8161,7 +8178,8 @@ def stored_coach_meeting_transcript(record: CoachCalendarEvent, artifact_id: str
                 f"""
                 SELECT transcript_vtt, transcript_content_type
                 FROM {COACH_MEETING_ARTIFACTS_RELATION}
-                WHERE event_key = %s
+                WHERE event_key = %s AND coach_id = %s
+                  AND calendar_event_id IS NOT DISTINCT FROM %s
                   AND artifact_type = 'transcript'
                   AND graph_artifact_id = %s
                   AND transcript_vtt <> ''
@@ -8439,7 +8457,7 @@ def ensure_coach_meeting_summary(
                 WHERE event_key = %s
                 LIMIT 1
                 """,
-                [record.event_key],
+                [record.event_key, record.owner_coach_id, record.pk],
             )
             existing = cursor.fetchone()
     except Exception:
@@ -8480,11 +8498,10 @@ def ensure_coach_meeting_summary(
                 INSERT INTO {COACH_MEETING_SUMMARIES_RELATION} AS summary_target (
                     calendar_event_id,
                     event_key,
-                    owner_email,
+                    coach_id,
                     graph_event_id,
                     event_type,
-                    learner_profile_id,
-                    learner_name,
+                    learner_id,
                     transcript_artifact_id,
                     transcript_hash,
                     ai_summary,
@@ -8497,17 +8514,16 @@ def ensure_coach_meeting_summary(
                     updated_at
                 )
                 VALUES (
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, %s, %s,
                     %s::jsonb, %s::jsonb, %s, %s, %s, %s, %s, %s
                 )
                 ON CONFLICT (event_key)
                 DO UPDATE SET
                     calendar_event_id = EXCLUDED.calendar_event_id,
-                    owner_email = EXCLUDED.owner_email,
+                    coach_id = EXCLUDED.coach_id,
                     graph_event_id = EXCLUDED.graph_event_id,
                     event_type = EXCLUDED.event_type,
-                    learner_profile_id = EXCLUDED.learner_profile_id,
-                    learner_name = EXCLUDED.learner_name,
+                    learner_id = EXCLUDED.learner_id,
                     transcript_artifact_id = EXCLUDED.transcript_artifact_id,
                     transcript_hash = EXCLUDED.transcript_hash,
                     ai_summary = EXCLUDED.ai_summary,
@@ -8535,11 +8551,10 @@ def ensure_coach_meeting_summary(
                 [
                     getattr(record, "id", None),
                     record.event_key,
-                    clean_email(record.owner_email),
+                    record.owner_coach_id,
                     clean_text(record.graph_event_id),
                     clean_text(record.event_type).lower(),
                     getattr(record, "learner_profile_id", None),
-                    clean_text(record.learner_name),
                     transcript["artifactId"],
                     transcript_hash,
                     coach_meeting_snapshot_json(summary, {}),
@@ -8611,13 +8626,21 @@ def persist_coach_meeting_snapshots(
 
     synced_at = timezone.now()
     calendar_event_id = getattr(record, "id", None)
-    owner_email = clean_email(record.owner_email)
+    coach_id = getattr(record, "owner_coach_id", None)
+    if not coach_id:
+        from learner_api.models import PlacementCoach
+        coach_ids = list(
+            PlacementCoach.objects.using(database)
+            .filter(email__iexact=record.owner_email)
+            .values_list("id", flat=True)[:2]
+        )
+        if len(coach_ids) != 1:
+            return {"stored": False, "reason": "canonical_coach_identity_unavailable"}
+        coach_id = coach_ids[0]
     graph_organizer_email = clean_email(record.graph_organizer_email or record.owner_email)
     graph_event_id = clean_text(record.graph_event_id)
     event_type = clean_text(record.event_type).lower()
     learner_profile_id = getattr(record, "learner_profile_id", None)
-    learner_name = clean_text(record.learner_name)
-    learner_email = clean_email(record.learner_email)
     transcript_columns_ready = coach_meeting_artifact_transcript_columns_ready(database)
 
     try:
@@ -8670,7 +8693,7 @@ def persist_coach_meeting_snapshots(
                     INSERT INTO {COACH_MEETING_ARTIFACTS_RELATION} (
                         calendar_event_id,
                         event_key,
-                        owner_email,
+                        coach_id,
                         graph_organizer_email,
                         graph_event_id,
                         artifact_type,
@@ -8692,7 +8715,7 @@ def persist_coach_meeting_snapshots(
                     ON CONFLICT (event_key, artifact_type, graph_artifact_id)
                     DO UPDATE SET
                         calendar_event_id = EXCLUDED.calendar_event_id,
-                        owner_email = EXCLUDED.owner_email,
+                        coach_id = EXCLUDED.coach_id,
                         graph_organizer_email = EXCLUDED.graph_organizer_email,
                         graph_event_id = EXCLUDED.graph_event_id,
                         call_id = EXCLUDED.call_id,
@@ -8707,7 +8730,7 @@ def persist_coach_meeting_snapshots(
                     [
                         calendar_event_id,
                         record.event_key,
-                        owner_email,
+                        coach_id,
                         graph_organizer_email,
                         graph_event_id,
                         artifact_type,
@@ -8732,7 +8755,7 @@ def persist_coach_meeting_snapshots(
                     INSERT INTO {COACH_MEETING_ATTENDANCE_REPORTS_RELATION} (
                         calendar_event_id,
                         event_key,
-                        owner_email,
+                        coach_id,
                         graph_organizer_email,
                         graph_event_id,
                         graph_report_id,
@@ -8751,7 +8774,7 @@ def persist_coach_meeting_snapshots(
                     ON CONFLICT (event_key, graph_report_id)
                     DO UPDATE SET
                         calendar_event_id = EXCLUDED.calendar_event_id,
-                        owner_email = EXCLUDED.owner_email,
+                        coach_id = EXCLUDED.coach_id,
                         graph_organizer_email = EXCLUDED.graph_organizer_email,
                         graph_event_id = EXCLUDED.graph_event_id,
                         meeting_start_datetime = EXCLUDED.meeting_start_datetime,
@@ -8766,7 +8789,7 @@ def persist_coach_meeting_snapshots(
                     [
                         calendar_event_id,
                         record.event_key,
-                        owner_email,
+                        coach_id,
                         graph_organizer_email,
                         graph_event_id,
                         graph_report_id,
@@ -8787,9 +8810,11 @@ def persist_coach_meeting_snapshots(
                 SET is_current = false,
                     updated_at = %s
                 WHERE event_key = %s
+                  AND coach_id = %s
+                  AND calendar_event_id IS NOT DISTINCT FROM %s
                   AND is_current = true
                 """,
-                [synced_at, record.event_key],
+                [synced_at, record.event_key, coach_id, calendar_event_id],
             )
 
             for index, row in enumerate(attendance_tracker.get("tracker") or [], start=1):
@@ -8803,13 +8828,11 @@ def persist_coach_meeting_snapshots(
                         calendar_event_id,
                         event_key,
                         participant_key,
-                        owner_email,
+                        coach_id,
                         graph_organizer_email,
                         graph_event_id,
                         event_type,
-                        learner_profile_id,
-                        learner_name,
-                        learner_email,
+                        learner_id,
                         role,
                         display_name,
                         email,
@@ -8827,20 +8850,18 @@ def persist_coach_meeting_snapshots(
                         updated_at
                     )
                     VALUES (
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                         %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb,
                         true, %s, %s
                     )
                     ON CONFLICT (event_key, participant_key)
                     DO UPDATE SET
                         calendar_event_id = EXCLUDED.calendar_event_id,
-                        owner_email = EXCLUDED.owner_email,
+                        coach_id = EXCLUDED.coach_id,
                         graph_organizer_email = EXCLUDED.graph_organizer_email,
                         graph_event_id = EXCLUDED.graph_event_id,
                         event_type = EXCLUDED.event_type,
-                        learner_profile_id = EXCLUDED.learner_profile_id,
-                        learner_name = EXCLUDED.learner_name,
-                        learner_email = EXCLUDED.learner_email,
+                        learner_id = EXCLUDED.learner_id,
                         role = EXCLUDED.role,
                         display_name = EXCLUDED.display_name,
                         email = EXCLUDED.email,
@@ -8861,13 +8882,11 @@ def persist_coach_meeting_snapshots(
                         calendar_event_id,
                         record.event_key,
                         participant_key,
-                        owner_email,
+                        coach_id,
                         graph_organizer_email,
                         graph_event_id,
                         event_type,
                         learner_profile_id,
-                        learner_name,
-                        learner_email,
                         clean_text(row.get("role")).lower() or "attendee",
                         clean_text(row.get("displayName") or row.get("name")),
                         clean_email(row.get("email")),
@@ -9496,7 +9515,8 @@ def coach_timetable_event_summary(request, event_key):
                     edited_by = %s,
                     updated_at = %s
                 WHERE event_key = %s
-                  AND lower(owner_email) = lower(%s)
+                  AND coach_id = %s
+                  AND calendar_event_id IS NOT DISTINCT FROM %s
                 """,
                 [
                     coach_meeting_snapshot_json(summary, {}),
@@ -9505,7 +9525,8 @@ def coach_timetable_event_summary(request, event_key):
                     editor,
                     now,
                     record.event_key,
-                    owner_email,
+                    record.owner_coach_id,
+                    record.pk,
                 ],
             )
             updated = cursor.rowcount
@@ -9522,7 +9543,8 @@ def coach_timetable_event_summary(request, event_key):
                         edited_by = %s,
                         updated_at = %s
                     WHERE event_key = %s
-                      AND lower(owner_email) = lower(%s)
+                      AND coach_id = %s
+                      AND calendar_event_id IS NOT DISTINCT FROM %s
                     """,
                     [
                         coach_meeting_snapshot_json(summary, {}),
@@ -9531,7 +9553,8 @@ def coach_timetable_event_summary(request, event_key):
                         editor,
                         now,
                         record.event_key,
-                        owner_email,
+                        record.owner_coach_id,
+                        record.pk,
                     ],
                 )
                 updated = cursor.rowcount
@@ -12035,6 +12058,7 @@ def coach_timetable_book_event(request):
     try:
         payload = parse_json_body(request)
         owner_email = authenticated_coach_email(request)
+        owner_id = authenticated_coach_id(request)
         validator = ObjectValidator(payload)
         learner_id = validator.integer("learnerId", required=True, minimum=1)
         # Deliberately narrower than BOOKED_EVENT_TITLES: onboarding reviews
@@ -12069,8 +12093,8 @@ def coach_timetable_book_event(request):
             return None
         report = CoachAbsenceReport.objects.filter(
             pk=absence_report_id,
-            owner_email__iexact=owner_email,
-            enrolment_id=learner.id,
+            coach_id=owner_id,
+            learner_profile_id=learner.id,
         ).first()
         if not report:
             raise LearnerCalendarConflict("Missed lecture not found in this coach caseload.")
@@ -12222,8 +12246,8 @@ def coach_timetable_book_event(request):
                 # learner_id is the canonical Learner.learners profile pk.
                 report = CoachAbsenceReport.objects.select_for_update().filter(
                     pk=absence_report_id,
-                    owner_email__iexact=owner_email,
-                    enrolment_id=learner.id,
+                    coach_id=owner_id,
+                    learner_profile_id=learner.id,
                 ).first()
                 if not report:
                     raise LearnerCalendarConflict("Missed lecture not found in this coach caseload.")
@@ -13114,7 +13138,6 @@ def coach_manual_attendance(request, record_id=None):
         "status": status,
     }
     if record is None:
-        source = getattr(profile, "_caseload_source", None)
         # Identical retries reuse a record; ambiguous entries remain separate.
         existing = CoachManualAttendance.objects.filter(
             learner_profile_id=int(learner["id"]), **values).order_by("id").first()
@@ -13122,8 +13145,8 @@ def coach_manual_attendance(request, record_id=None):
             return JsonResponse(serialize_manual_attendance(existing), status=200)
         record = CoachManualAttendance.objects.create(
             owner_email=owner_email,
+            coach_id=profile.coach_id,
             learner_profile_id=int(learner["id"]),
-            enrolment_id=getattr(source, "id", None),
             learner_name=learner["name"],
             learner_email=learner.get("email") or "",
             created_by=owner_email,
@@ -13166,7 +13189,12 @@ def coach_source_attendance(request):
     if not any(row.get('source') == source_name and str(row.get('session_id')) == source_id for row in register):
         return JsonResponse({"detail": "Attendance source does not belong to this learner register."}, status=404)
 
-    lookup = {"learner_profile_id": int(learner_id), "source": source_name, "source_id": source_id}
+    lookup = {
+        "coach_id": profile.coach_id,
+        "learner_profile_id": int(learner_id),
+        "source": source_name,
+        "source_id": source_id,
+    }
     if request.method == "DELETE":
         CoachAttendanceSourceAdjustment.objects.update_or_create(
             **lookup,
@@ -13315,7 +13343,9 @@ def caseload_counts_by_coach(coach_emails: set[str]) -> dict[str, dict[str, int]
     # server-side cursor it opens ("portal does not exist"). Three short columns
     # for the coached learners is a small result set to hold.
     rows = (
-        LearnerProfile.objects.annotate(coach_email_key=Lower(Trim("coach_email")))
+        LearnerProfile.objects.annotate(
+            coach_email_key=Lower(Trim("coach_record__email")),
+        )
         .filter(coach_email_key__in=sorted(coach_emails))
         .values_list("coach_email_key", "programme_status", "full_name")
     )
@@ -13336,10 +13366,10 @@ def coach_performance_metrics_by_coach(
 ) -> dict[str, dict]:
     """Summarise coach performance from the authoritative learner sources.
 
-    Attendance and OTJH remain compact values in the dashboard snapshot. PR and
-    MCM figures come from ``Learner.reviews`` and pending work comes from the
-    assignment marking table; neither may be inferred from generated calendar
-    events in a snapshot.
+    Attendance and OTJH remain compact values in the shared dashboard read
+    model. PR and MCM figures come from ``Learner.reviews`` and pending work
+    comes from the assignment marking table; neither may be inferred from
+    generated calendar events in a read-model payload.
     """
     if not coach_emails:
         return {}
@@ -13349,28 +13379,35 @@ def coach_performance_metrics_by_coach(
     mcm_start = today - timedelta(weeks=4)
     # Production model names use Django's schema-qualified ``Schema\".\"table``
     # convention and therefore need the same outer quotes Django adds.
-    table = f'"{CoachDashboardSnapshot._meta.db_table}"'
-    database = router.db_for_read(CoachDashboardSnapshot)
+    from coach_api.read_model import MODEL_KEY, SCOPE_TYPE
+    from coach_api.services.dashboard.service import CoachDashboardService
+    from read_models.models import ReadModel
 
-    # Do not select ``payload`` into Python. A single snapshot can contain
+    table = '"platform_read_models"'
+    database = router.db_for_read(ReadModel)
+
+    # Do not select ``payload`` into Python. A single projection can contain
     # hundreds of full review-event objects; transferring and decoding all
-    # snapshots made this directory request hit the 60-second DB timeout. Let
+    # projections made this directory request hit the 60-second DB timeout. Let
     # Postgres expand the JSONB and return only the small aggregate row.
     sql = f"""
         WITH selected AS (
-            SELECT lower(trim(owner_email)) AS email, payload
+            SELECT lower(trim(scope_id)) AS email, payload
               FROM {table}
-             WHERE lower(trim(owner_email)) = ANY(%s)
+             WHERE model_key = %s AND scope_type = %s AND schema_version = %s
+               AND status = 'ready' AND lower(trim(scope_id)) = ANY(%s)
         ), coach_profiles AS (
-            SELECT lower(trim(coach_email)) AS email,
-                   id AS profile_id,
-                   enrolment_id,
-                   learner_type,
-                   full_name,
-                   programme_status
-              FROM "Learner".learners
-             WHERE lower(trim(coach_email)) = ANY(%s)
-               AND nullif(trim(full_name), '') IS NOT NULL
+            SELECT lower(trim(coaches.email)) AS email,
+                   learners.id AS profile_id,
+                   learners.enrolment_id,
+                   learners.learner_type,
+                   learners.full_name,
+                   learners.programme_status
+              FROM "Learner".learners AS learners
+              JOIN curriculum.coaches AS coaches
+                ON coaches.id = learners.coach_id
+             WHERE lower(trim(coaches.email)) = ANY(%s)
+               AND nullif(trim(learners.full_name), '') IS NOT NULL
         ), learner_profiles AS (
             SELECT email, profile_id, enrolment_id, learner_type
               FROM coach_profiles
@@ -13458,6 +13495,7 @@ def coach_performance_metrics_by_coach(
     progress_review_types = [value.casefold() for value in REVIEW_TYPES["progress-review"]]
     monthly_review_types = [value.casefold() for value in REVIEW_TYPES["monthly-coaching"]]
     params = [
+        MODEL_KEY, SCOPE_TYPE, CoachDashboardService.SCHEMA_VERSION,
         sorted(coach_emails),
         sorted(coach_emails),
         progress_review_types, monthly_review_types,
@@ -13513,8 +13551,8 @@ def coach_directory_calendar(request):
 
     The overview used to call the full timetable endpoint once per coach. Each
     call rebuilds live sessions and review schedules from Curriculum, so the
-    page waited for the slowest of twenty-plus expensive requests. Dashboard
-    snapshots hold a bounded preview; filter their JSON in PostgreSQL, then
+    page waited for the slowest of twenty-plus expensive requests. The shared
+    read models hold a bounded preview; filter their JSON in PostgreSQL, then
     use the normal timetable read only for coaches with missing bookings.
     """
     validator = ObjectValidator(request.GET)
@@ -13547,13 +13585,18 @@ def coach_directory_calendar(request):
         if not coach_emails:
             return JsonResponse({"calendars": [], "missingCoaches": []})
 
-        table = f'"{CoachDashboardSnapshot._meta.db_table}"'
-        database = router.db_for_read(CoachDashboardSnapshot)
+        from coach_api.read_model import MODEL_KEY, SCOPE_TYPE
+        from coach_api.services.dashboard.service import CoachDashboardService
+        from read_models.models import ReadModel
+
+        table = '"platform_read_models"'
+        database = router.db_for_read(ReadModel)
         sql = f"""
             WITH selected AS (
-                SELECT lower(trim(owner_email)) AS email, payload, refreshed_at
+                SELECT lower(trim(scope_id)) AS email, payload, refreshed_at
                   FROM {table}
-                 WHERE lower(trim(owner_email)) = ANY(%s)
+                 WHERE model_key = %s AND scope_type = %s AND schema_version = %s
+                   AND status = 'ready' AND lower(trim(scope_id)) = ANY(%s)
             ), event_rows AS (
                 SELECT selected.email,
                        selected.refreshed_at,
@@ -13567,19 +13610,22 @@ def coach_directory_calendar(request):
                          ) FROM 1 FOR 10)::date
                        END AS event_date
                   FROM selected
-                  CROSS JOIN LATERAL jsonb_array_elements(
+                  LEFT JOIN LATERAL jsonb_array_elements(
                       coalesce(selected.payload->'meetings'->'events', '[]'::jsonb)
-                  ) AS event
+                  ) AS event ON TRUE
             )
             SELECT email, refreshed_at, event
               FROM event_rows
-             WHERE event_date BETWEEN %s AND %s
+             WHERE event IS NULL OR event_date BETWEEN %s AND %s
              ORDER BY email, event_date,
                       coalesce(event->>'scheduledTime', '99:99'),
                       coalesce(event->>'learner', event->>'title', '')
         """
         with connections[database].cursor() as cursor:
-            cursor.execute(sql, [sorted(coach_emails), start_date, end_date])
+            cursor.execute(sql, [
+                MODEL_KEY, SCOPE_TYPE, CoachDashboardService.SCHEMA_VERSION,
+                sorted(coach_emails), start_date, end_date,
+            ])
             rows = cursor.fetchall()
         from .directory_calendar import read_missing_bookings
         current_bookings = read_missing_bookings(coach_emails, rows, start_date, end_date)
@@ -13595,6 +13641,9 @@ def coach_directory_calendar(request):
     events_by_email: dict[str, list[dict]] = {email: [] for email in coach_emails}
     refreshed_by_email: dict[str, datetime] = {}
     for email, refreshed_at, event in rows:
+        if event is None:
+            refreshed_by_email[email] = refreshed_at
+            continue
         if isinstance(event, str):
             try:
                 event = json.loads(event)
@@ -13605,26 +13654,31 @@ def coach_directory_calendar(request):
         events_by_email.setdefault(email, []).append(event)
         refreshed_by_email[email] = refreshed_at
 
-    snapshot_emails = {
-        clean_text(value).casefold()
-        for value in CoachDashboardSnapshot.objects.annotate(
-            owner_email_key=Lower(Trim("owner_email")),
-        ).filter(
-            owner_email_key__in=sorted(coach_emails),
-        ).values_list("owner_email_key", flat=True)
-        if clean_text(value)
-    }
+    # The LEFT LATERAL row above also represents a ready model with no events,
+    # so a second read-model query is unnecessary.
+    read_model_emails = set(refreshed_by_email)
     for email, events in current_bookings.items():
-        # The fallback concerns individual coaching bookings. Keep the existing
-        # curriculum-session projection and replace coaching rows, never append
-        # a second copy of a reconciled/imported Review.
-        live_events = [event for event in events_by_email[email] if event.get('source') == 'live-session']
-        events_by_email[email] = sorted([*live_events, *events], key=lambda event: (
+        # The bulk fallback contains only identities absent from the preview,
+        # so merge it rather than replacing the other coaching/review rows.
+        # Identity-based replacement also protects callers/tests passing a
+        # stale preview row with the same key as the fresher durable booking.
+        merged: dict[str, dict] = {}
+        anonymous: list[dict] = []
+        for event in [*events_by_email[email], *events]:
+            identity = clean_text(
+                event.get('eventKey') or event.get('calendarEventKey')
+                or event.get('calendarEventId') or event.get('operationId')
+            )
+            if identity:
+                merged[identity] = event
+            else:
+                anonymous.append(event)
+        events_by_email[email] = sorted([*merged.values(), *anonymous], key=lambda event: (
             event.get('scheduledDate') or event.get('date') or event.get('targetDate') or '',
             event.get('scheduledTime') or '', event.get('eventKey') or '',
         ))
         refreshed_by_email[email] = timezone.now()
-        snapshot_emails.add(email)
+        read_model_emails.add(email)
     return JsonResponse({
         "calendars": [
             {
@@ -13636,9 +13690,9 @@ def coach_directory_calendar(request):
                 ),
             }
             for email in sorted(coach_emails)
-            if email in snapshot_emails
+            if email in read_model_emails
         ],
-        "missingCoaches": sorted(coach_emails - snapshot_emails),
+        "missingCoaches": sorted(coach_emails - read_model_emails),
     })
 
 
@@ -13855,10 +13909,12 @@ def coach_monthly_activity(request):
         start_date, end_date, month_label, month_key = parse_month_bounds(request.GET.get("month"))
     except ValidationError as exc:
         return validation_error_response(exc)
-    refresh_live_snapshots = request_prefers_live_caseload_snapshots(request)
-
     try:
-        rows = fetch_caseload_learner_profiles(owner_email)
+        rows = fetch_caseload_dashboard_profiles(owner_email)
+        monthly_progress = monthly_activity_progress_by_profile(rows)
+        canonical_metrics = caseload_canonical_metrics(rows, learner_workspace=True)
+        for row in rows:
+            row._monthly_activity_progress = monthly_progress.get(int(row.id), [])
         timetable_payload = collect_generated_timetable(
             owner_email,
             # Attendance is loaded from its dedicated projection below, and
@@ -13874,7 +13930,11 @@ def coach_monthly_activity(request):
         active_pairs = [
             (row, learner)
             for row in rows
-            for learner in [serialize_caseload_learner(row, refresh_live_snapshots=refresh_live_snapshots)]
+            for learner in [apply_canonical_learner_metrics(
+                apply_otjh_to_date_metrics(serialize_caseload_dashboard_learner(row)),
+                canonical_metrics.get(int(row.id)),
+                learner_workspace=True,
+            )]
             if learner.get("enrollmentStatus") == "active"
         ]
         # Curriculum is the attendance source of truth: live-session
@@ -14049,47 +14109,8 @@ def coach_caseload(request):
             offset = (page - 1) * page_size
             profile_ids = list(queryset.order_by(primary_sort, "full_name", "id").values_list("id", flat=True)[offset:offset + page_size])
             rows = fetch_caseload_learner_profiles_by_ids(owner_email, profile_ids)
-            # Two serializer projections used to repeat remote curriculum SQL
-            # per learner. They are identical calculations, but their inputs
-            # can be collected from this already-selected page: expected OTJH
-            # is one component-id query, and authored KSBs are one lookup per
-            # distinct programme/assigned-plan shape rather than per learner.
-            page_component_ids = [
-                clean_text(entry.component_ref)
-                for row in rows
-                for entry in (
-                    row.progress_entries.all()
-                    if getattr(row, "progress_entries", None) is not None
-                    else []
-                )
-                if clean_text(entry.component_ref)
-            ]
-            expected_otjh_by_component = curriculum_expected_otjh_by_component_id(page_component_ids)
-            curriculum_ksb_cache: dict[tuple, list[dict]] = {}
-            curriculum_ksbs_by_profile: dict[int, list[dict]] = {}
-            for row in rows:
-                plan = getattr(row, "training_plan", [])
-                source = getattr(row, "_caseload_source", None)
-                programme = clean_text(getattr(source, "programme", None) or getattr(row, "programme", None))
-                module_ids = tuple(
-                    clean_text(module.get("moduleId") or module.get("moduleCatalogueId"))
-                    for module in plan
-                    if isinstance(module, dict)
-                    and clean_text(module.get("moduleId") or module.get("moduleCatalogueId"))
-                )
-                cache_key = (programme.casefold(), module_ids)
-                if cache_key not in curriculum_ksb_cache:
-                    curriculum_ksb_cache[cache_key] = current_curriculum_ksb_items_for_learner(
-                        row, source=source, training_plan=plan,
-                    )
-                curriculum_ksbs_by_profile[int(row.id)] = curriculum_ksb_cache[cache_key]
             learners = [
-                serialize_caseload_learner(
-                    row,
-                    refresh_live_snapshots=refresh_live_snapshots,
-                    expected_otjh_by_component_id=expected_otjh_by_component,
-                    curriculum_ksbs=curriculum_ksbs_by_profile[int(row.id)],
-                )
+                apply_otjh_to_date_metrics(serialize_caseload_dashboard_learner(row))
                 for row in rows
             ]
             total_pages = (total + page_size - 1) // page_size if total else 0
@@ -14125,22 +14146,47 @@ def coach_caseload(request):
             finally:
                 close_old_connections()
 
-        audit_totals = run_optional(caseload_audit_hour_totals)
-        ksb_counts = run_optional(caseload_evidenced_ksb_counts)
-        if paginated:
-            canonical_metrics = run_optional(lambda rows: caseload_canonical_metrics(rows, learner_workspace=True))
-        else:
-            canonical_metrics = run_optional(caseload_canonical_metrics)
+        enrichments = {
+            "audit": caseload_audit_hour_totals,
+            "canonical": (
+                (lambda selected: caseload_canonical_metrics(selected, learner_workspace=True))
+                if paginated else caseload_canonical_metrics
+            ),
+        }
         # Paginated rows use the shared OLD/Aptem vs NEW/Curriculum resolver
         # below. Loading imported Aptem history here as well duplicated review
         # I/O and could not improve the selected source's result.
-        review_history = run_optional(dashboard_review_history) if not paginated else {}
-        latest_activities = run_optional(caseload_latest_learning_activities) if paginated else {}
+        if paginated:
+            enrichments["latest"] = caseload_latest_learning_activities
+        else:
+            enrichments["ksb"] = caseload_evidenced_ksb_counts
+            enrichments["reviews"] = dashboard_review_history
+        with ThreadPoolExecutor(max_workers=min(4, len(enrichments))) as pool:
+            futures = {
+                name: pool.submit(run_optional, reader)
+                for name, reader in enrichments.items()
+            }
+            enrichment_results = {
+                name: future.result() for name, future in futures.items()
+            }
+        audit_totals = enrichment_results.get("audit", {})
+        ksb_counts = enrichment_results.get("ksb", {})
+        canonical_metrics = enrichment_results.get("canonical", {})
+        review_history = enrichment_results.get("reviews", {})
+        latest_activities = enrichment_results.get("latest", {})
         aptem_by_profile = caseload_aptem_ids(rows)
         for row, learner in zip(rows, learners):
             apply_audit_hour_totals(learner, audit_totals.get(int(row.id)))
             apply_evidenced_ksb_count(learner, ksb_counts.get(int(row.id)))
             learner_metrics = canonical_metrics.get(int(row.id))
+            if paginated and learner_metrics is not None and "_ksb_evidence_sources" in learner_metrics:
+                evidenced_codes = {
+                    clean_text(code).upper()
+                    for source in learner_metrics.get("_ksb_evidence_sources") or []
+                    for code in source.get("codes") or []
+                    if clean_text(code)
+                }
+                apply_evidenced_ksb_count(learner, len(evidenced_codes))
             apply_canonical_learner_metrics(learner, learner_metrics, learner_workspace=paginated)
             apply_canonical_ksb_evidence(learner, learner_metrics, getattr(getattr(row, "_caseload_source", None), "aptem_id", None))
             apply_aptem_variance_status(learner, aptem_by_profile.get(int(row.id)))
@@ -14220,10 +14266,10 @@ def coach_caseload_coach_rag(request, learner_id):
     )
 
     if request.method == "GET":
-        row = learner_queryset.values_list("coach_rag", flat=True).first()
-        if row is None and not learner_queryset.exists():
+        enrolment_id = learner_queryset.values_list("enrolment_id", flat=True).first()
+        if enrolment_id is None:
             return JsonResponse({"detail": "Learner not found."}, status=404)
-        return JsonResponse({"id": str(learner_id), "coachRag": format_coach_rag_value(row)})
+        return JsonResponse({"id": str(learner_id), "coachRag": None, "available": False})
 
     try:
         payload = parse_json_body(request)
@@ -14236,21 +14282,14 @@ def coach_caseload_coach_rag(request, learner_id):
     except ValidationError as exc:
         return validation_error_response(exc)
 
-    try:
-        updated = learner_queryset.update(coach_rag=coach_rag) > 0
-    except Exception:  # noqa: BLE001
-        logger.exception("coach_rag_update_failed coach_account_id=%s learner_id=%s", owner_email, learner_id)
-        return coach_error(
-            request,
-            code="database_unavailable",
-            message="Unable to update coach RAG.",
-            status=503,
-        )
-
-    if not updated:
+    if not learner_queryset.exists():
         return JsonResponse({"detail": "Learner not found."}, status=404)
-
-    return JsonResponse({"id": str(learner_id), "coachRag": format_coach_rag_value(coach_rag)})
+    return coach_error(
+        request,
+        code="coach_rag_unavailable",
+        message="Coach RAG is temporarily unavailable in the normalized schema.",
+        status=503,
+    )
 
 
 @coach_access_required
@@ -14260,41 +14299,44 @@ def coach_attendance(request):
     owner_email = authenticated_coach_email(request)
 
     try:
-        caseload_rows = fetch_attendance_caseload_rows(owner_email)
+        # Current-week/target labels come from the canonical Learner source
+        # attached immediately below; the full normalized plan graph is not an
+        # attendance input and can exceed the statement timeout for this page.
+        caseload_rows = fetch_attendance_caseload_rows(owner_email, include_plan=False)
         attach_caseload_source_rows(caseload_rows)
         attendance_audit_totals = caseload_audit_hour_totals(caseload_rows)
-        attendance_ksb_counts = caseload_evidenced_ksb_counts(caseload_rows)
         attendance_canonical_metrics = caseload_canonical_metrics(caseload_rows)
-        caseload_learners = [
-            learner
-            for learner in [
-                apply_canonical_learner_metrics(
-                    apply_evidenced_ksb_count(
-                        apply_audit_hour_totals(
-                            serialize_attendance_source_learner(row),
-                            attendance_audit_totals.get(int(row.id)),
-                        ),
-                        attendance_ksb_counts.get(int(row.id)),
-                    ),
-                    attendance_canonical_metrics.get(int(row.id)),
-                )
-                for row in caseload_rows
-            ]
-            if should_include_in_attendance_page(learner)
-        ]
+        caseload_learners = []
+        for row in caseload_rows:
+            metrics = attendance_canonical_metrics.get(int(row.id))
+            learner = apply_audit_hour_totals(
+                serialize_attendance_source_learner(row),
+                attendance_audit_totals.get(int(row.id)),
+            )
+            if metrics is not None and "_ksb_evidence_sources" in metrics:
+                evidenced_codes = {
+                    clean_text(code).upper()
+                    for source in metrics.get("_ksb_evidence_sources") or []
+                    for code in source.get("codes") or []
+                    if clean_text(code)
+                }
+                apply_evidenced_ksb_count(learner, len(evidenced_codes))
+            apply_canonical_learner_metrics(learner, metrics)
+            if should_include_in_attendance_page(learner):
+                caseload_learners.append(learner)
         apply_curriculum_attendance_placements(caseload_learners, caseload_rows)
         active_learners = [
             learner for learner in caseload_learners if should_include_in_attendance_metrics(learner)
         ]
-        from learner_api.attendance_lectures import attendance_read_contract
+        from .attendance_group import group_contracts
+        attendance_contracts = group_contracts(caseload_rows)
         canonical_by_profile = {}
         canonical_history = []
         attendance_records = []
         for profile in caseload_rows:
-            source = getattr(profile, '_caseload_source', None)
-            if source is None:
+            contract = attendance_contracts.get(str(profile.id))
+            if contract is None:
                 continue
-            contract = attendance_read_contract(source, learner_profile_id=profile.id)
             canonical_by_profile[int(profile.id)] = contract['summary']
             attendance_records.extend(contract['recentAttendance'])
             canonical_history.extend(contract['history'])
@@ -14454,17 +14496,78 @@ def fetch_absence_report_attendance_rates(learner_ids: list[int], learner_emails
     return {"by_id": by_id, "by_email": by_email}
 
 
+def fetch_absence_report_attendance_data(profiles, reports) -> dict:
+    """Read report metrics from the persisted canonical register in bulk."""
+    relevant_ids = {int(report.learner_profile_id) for report in reports}
+    scoped_profiles = [profile for profile in profiles if int(profile.id) in relevant_ids]
+    commercial_rows, enrolment_rows = fetch_source_schedule_rows(scoped_profiles)
+    for profile in scoped_profiles:
+        profile._caseload_source = resolve_caseload_source_row(
+            profile,
+            commercial_rows=commercial_rows,
+            enrolment_rows=enrolment_rows,
+        )
+
+    from .bulk_register import group_contracts
+    contracts = group_contracts([
+        profile for profile in scoped_profiles
+        if getattr(profile, "_caseload_source", None) is not None
+    ])
+    by_id = {}
+    by_email = {}
+    history_by_id = {}
+    for profile in scoped_profiles:
+        contract = contracts.get(str(profile.id))
+        if not contract:
+            continue
+        rate = contract.get("summary", {}).get("attendanceRate")
+        by_id[int(profile.id)] = rate
+        email_key = normalize_email(profile.email)
+        if email_key:
+            by_email[email_key] = rate
+        history_by_id[int(profile.id)] = contract.get("history", [])
+
+    missing_ids = relevant_ids - by_id.keys()
+    missing_emails = {
+        normalize_email(report.learner_email)
+        for report in reports
+        if normalize_email(report.learner_email)
+        and normalize_email(report.learner_email) not in by_email
+    }
+    connection = connections[router.db_for_read(LearnerAbsence) or "default"]
+    if find_existing_relation(connection, ('"Learner"."Absence"',)) and (missing_ids or missing_emails):
+        query = Q()
+        if missing_ids:
+            query |= Q(learner_profile_id__in=missing_ids)
+        if missing_emails:
+            query |= Q(learner_email__in=missing_emails)
+        for row in LearnerAbsence.objects.filter(query).values(
+            "learner_profile_id", "learner_email", "present", "absent"
+        ):
+            present, absent = to_int(row["present"]), to_int(row["absent"])
+            total = present + absent
+            rate = percentage(present, total) if total else None
+            learner_id = to_int(row["learner_profile_id"])
+            email_key = normalize_email(row["learner_email"])
+            if learner_id and learner_id not in by_id:
+                by_id[learner_id] = rate
+            if email_key and email_key not in by_email:
+                by_email[email_key] = rate
+
+    return {"by_id": by_id, "by_email": by_email, "history_by_id": history_by_id}
+
+
 def count_previous_absences_from_detail_rows(rows: list[dict], before_date: date | None) -> int:
     seen = set()
     previous_absences = 0
     for row in rows:
-        parsed_date = parse_date_value(row.get("session_date"))
+        parsed_date = parse_date_value(row.get("session_date") or row.get("sessionDate"))
         session_date = parsed_date.date() if isinstance(parsed_date, datetime) else parsed_date
         row_key = (
             clean_text(row.get("learner_id")),
             normalize_email(row.get("learner_email")),
             format_iso_date(session_date),
-            clean_text(row.get("session_start_time")),
+            clean_text(row.get("session_start_time") or row.get("startTime")),
         )
         if row_key in seen:
             continue
@@ -14473,7 +14576,8 @@ def count_previous_absences_from_detail_rows(rows: list[dict], before_date: date
             before_date
             and session_date
             and session_date < before_date
-            and normalize_attendance_detail_status(row.get("attendance_status")) == "absent"
+            and normalize_attendance_detail_status(row.get("attendance_status") or row.get("status")) == "absent"
+            and row.get("counted", True) is not False
         ):
             previous_absences += 1
     return previous_absences
@@ -14513,18 +14617,14 @@ def serialize_absence_report(
     learner=None,
     attendance_rate_override=None,
     previous_absences_override=None,
+    alternative_session_override=...,
 ) -> dict:
-    learner_snapshot = (
-        serialize_caseload_learner(learner, refresh_live_snapshots=False)
-        if learner
-        else {}
-    )
     reported_by = clean_text(report.reported_by)
     if reported_by not in {"Learner", "Employer", "Coach"}:
         reported_by = "Learner"
     attendance_rate = attendance_rate_override
     if attendance_rate is None:
-        attendance_rate = report.attendance_rate if report.attendance_rate is not None else learner_snapshot.get("attendanceRate") or 0
+        attendance_rate = report.attendance_rate if report.attendance_rate is not None else 0
     status = normalize_absence_report_status(report.status)
     evidence_url = resolve_read_url(
         report.evidence_image_url,
@@ -14534,10 +14634,12 @@ def serialize_absence_report(
             settings.AZURE_REJECTED_CONTAINER,
         },
     )
-    alternative_session = None
-    if report.recovery_method == 'alternative':
+    alternative_session = alternative_session_override
+    if alternative_session is ... and report.recovery_method == 'alternative':
         from learner_api.alternative_recovery import alternative_target_details
         alternative_session = alternative_target_details(report.catchup_event_key)
+    elif alternative_session is ...:
+        alternative_session = None
     return {
         "id": str(report.id),
         "learnerId": str(report.learner_id),
@@ -14545,7 +14647,7 @@ def serialize_absence_report(
         "initials": build_initials(report.learner_name),
         "email": report.learner_email or None,
         "programme": clean_text(getattr(learner, "programme", None)) or "--",
-        "cohort": learner_snapshot.get("cohortName") or "--",
+        "cohort": clean_text(getattr(learner, "cohort", None)) or "--",
         "sessionTitle": report.session_title,
         "sessionDate": report.session_date.isoformat(),
         "sessionTime": report.session_time.strftime("%H:%M") if report.session_time else "--",
@@ -14576,9 +14678,9 @@ def serialize_absence_report(
 @coach_access_required
 def coach_absence_reports(request):
     owner_email = authenticated_coach_email(request)
+    owner_id = authenticated_coach_id(request)
     active_rows = fetch_owner_active_learner_profiles(owner_email)
     active_ids = {int(row.id) for row in active_rows}
-    active_emails = {normalize_email(row.email) for row in active_rows if normalize_email(row.email)}
     active_map = build_learner_profile_map(active_rows)
 
     if request.method == "PATCH":
@@ -14596,8 +14698,12 @@ def coach_absence_reports(request):
             validator.check()
         except ValidationError as exc:
             return validation_error_response(exc)
-        report = CoachAbsenceReport.objects.filter(id=report_id, owner_email__iexact=owner_email).first()
-        if not report or (report.enrolment_id not in active_ids and normalize_email(report.learner_email) not in active_emails):
+        report = CoachAbsenceReport.objects.filter(
+            id=report_id,
+            coach_id=owner_id,
+            learner_profile_id__in=active_ids,
+        ).first()
+        if not report:
             return JsonResponse({"detail": "Absence report not found."}, status=404)
         moved_blob = None
         try:
@@ -14654,43 +14760,68 @@ def coach_absence_reports(request):
             except Exception:
                 recovery_warning = 'Decision saved. Attendance register update needs retry.'
                 logger.warning('Catch-up register refresh needs retry for report %s', report.pk)
-        attendance_rates = fetch_absence_report_attendance_rates([report.enrolment_id], [report.learner_email])
-        attendance_rate = attendance_rates["by_id"].get(report.enrolment_id)
+        report_profiles = list(
+            LearnerProfile.objects.filter(id=report.learner_profile_id)
+            .select_related("programme_record", "cohort_record", "group_record")
+            .only(
+                "id", "email", "enrolment_id", "programme_id", "cohort_id", "group_id",
+                "lifecycle_status", "learner_type", "programme_record__name",
+                "cohort_record__cohort_name", "group_record__group_name",
+            )
+        )
+        active_map.update(build_learner_profile_map(report_profiles))
+        attendance_data = fetch_absence_report_attendance_data(report_profiles, [report])
+        attendance_rate = attendance_data["by_id"].get(report.learner_profile_id)
         if attendance_rate is None:
-            attendance_rate = attendance_rates["by_email"].get(normalize_email(report.learner_email))
-        detail_data = fetch_attendance_detail_summary_data([report.enrolment_id], [report.learner_email])
-        detail_rows = detail_data["recordsById"].get(report.enrolment_id) or detail_data["records"].get(normalize_email(report.learner_email), [])
-        previous_absences = count_previous_absences_from_detail_rows(detail_rows, report.session_date)
-        return JsonResponse({"item": serialize_absence_report(report, active_map.get(report.enrolment_id), attendance_rate, previous_absences), "warning": recovery_warning})
+            attendance_rate = attendance_data["by_email"].get(normalize_email(report.learner_email))
+        history = attendance_data["history_by_id"].get(report.learner_profile_id)
+        previous_absences = (
+            count_previous_absences_from_detail_rows(history, report.session_date)
+            if history is not None
+            else None
+        )
+        return JsonResponse({"item": serialize_absence_report(report, active_map.get(report.learner_profile_id), attendance_rate, previous_absences), "warning": recovery_warning})
 
     if request.method != "GET":
         return JsonResponse({"detail": "Method not allowed."}, status=405)
 
-    records = CoachAbsenceReport.objects.filter(owner_email__iexact=owner_email).order_by("-session_date", "learner_name")
-    records = [
-        report for report in records
-        if report.enrolment_id in active_ids or normalize_email(report.learner_email) in active_emails
-    ]
-    attendance_rates = fetch_absence_report_attendance_rates(
-        [report.enrolment_id for report in records],
-        [report.learner_email for report in records],
+    records = list(CoachAbsenceReport.objects.filter(
+        coach_id=owner_id,
+        learner_profile_id__in=active_ids,
+    ).order_by("-session_date", "learner_name"))
+    report_profile_ids = {report.learner_profile_id for report in records}
+    report_profiles = list(
+        LearnerProfile.objects.filter(id__in=report_profile_ids & active_ids)
+        .select_related("programme_record", "cohort_record", "group_record")
+        .only(
+            "id", "email", "enrolment_id", "programme_id", "cohort_id", "group_id",
+            "lifecycle_status", "learner_type", "programme_record__name",
+            "cohort_record__cohort_name", "group_record__group_name",
+        )
     )
-    attendance_detail_data = fetch_attendance_detail_summary_data(
-        [report.enrolment_id for report in records],
-        [report.learner_email for report in records],
-    )
+    active_map.update(build_learner_profile_map(report_profiles))
+    attendance_data = fetch_absence_report_attendance_data(report_profiles, records)
+    from learner_api.alternative_recovery import alternative_target_details_bulk
+    alternative_sessions = alternative_target_details_bulk({
+        report.catchup_event_key for report in records
+        if report.recovery_method == "alternative" and report.catchup_event_key
+    })
     items = [
         serialize_absence_report(
             report,
-            active_map.get(report.enrolment_id),
-            attendance_rates["by_id"].get(report.enrolment_id)
-            if attendance_rates["by_id"].get(report.enrolment_id) is not None
-            else attendance_rates["by_email"].get(normalize_email(report.learner_email)),
-            count_previous_absences_from_detail_rows(
-                attendance_detail_data["recordsById"].get(report.enrolment_id)
-                or attendance_detail_data["records"].get(normalize_email(report.learner_email), []),
-                report.session_date,
+            active_map.get(report.learner_profile_id),
+            attendance_data["by_id"].get(report.learner_profile_id)
+            if attendance_data["by_id"].get(report.learner_profile_id) is not None
+            else attendance_data["by_email"].get(normalize_email(report.learner_email)),
+            (
+                count_previous_absences_from_detail_rows(
+                    attendance_data["history_by_id"][report.learner_profile_id],
+                    report.session_date,
+                )
+                if report.learner_profile_id in attendance_data["history_by_id"]
+                else None
             ),
+            alternative_sessions.get(report.catchup_event_key),
         )
         for report in records
     ]
@@ -14706,12 +14837,28 @@ def coach_absence_reports(request):
     })
 
 
-MARKING_QUEUE_COLUMNS = """
+MARKING_QUEUE_LEARNER_NAME_SQL = """
+    (SELECT owner.full_name FROM "Learner".learners owner
+      WHERE owner.id=learning_reflection_submissions.learner_id
+        AND owner.learner_type=learning_reflection_submissions.learner_kind)
+"""
+
+MARKING_QUEUE_PROGRAMME_NAME_SQL = """
+    (SELECT programme.name
+       FROM "Learner".learners owner
+       LEFT JOIN curriculum.programmes programme
+         ON programme.programme_id=owner.programme_id
+      WHERE owner.id=learning_reflection_submissions.learner_id
+        AND owner.learner_type=learning_reflection_submissions.learner_kind)
+"""
+
+MARKING_QUEUE_COLUMNS = f"""
     id, learner_kind,
     (SELECT owner.enrolment_id FROM "Learner".learners owner
       WHERE owner.id=learning_reflection_submissions.learner_id
         AND owner.learner_type=learning_reflection_submissions.learner_kind) AS learner_id,
-    learner_name, programme_name,
+    {MARKING_QUEUE_LEARNER_NAME_SQL} AS learner_name,
+    {MARKING_QUEUE_PROGRAMME_NAME_SQL} AS programme_name,
     activity_type, activity_id, activity_title, module_title,
     week_title, planned_otjh, status, learning_reflection,
     ksb_codes, ksb_weights, ksb_explanations, confidence_before, confidence_after,
@@ -15031,7 +15178,8 @@ def coach_marking_queue(request, submission_id=None):
         base_params.append(date_to + timedelta(days=1))
     if search_filter:
         base_clauses.append(
-            "(learner_name ilike %s or activity_title ilike %s or module_title ilike %s or week_title ilike %s)"
+            f"({MARKING_QUEUE_LEARNER_NAME_SQL} ilike %s or activity_title ilike %s "
+            "or module_title ilike %s or week_title ilike %s)"
         )
         search_pattern = f"%{search_filter}%"
         base_params.extend([search_pattern] * 4)

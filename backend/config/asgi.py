@@ -18,7 +18,6 @@ django_application = get_asgi_application()
 from channels.routing import ProtocolTypeRouter
 
 from curriculum_api.country_calendar_scheduler import CountryCalendarASGI
-from coach_api.dashboard_snapshot_scheduler import CoachDashboardSnapshotASGI
 from config.health import with_health_check
 from config.load_metric import with_load_metric
 from curriculum_api.session_sync_runtime import SessionSyncASGI
@@ -38,8 +37,8 @@ async def websocket_not_found(_scope, _receive, send):
 # validation or the scheduler wrappers run (see config/health.py).
 application = with_load_metric(with_health_check(ProtocolTypeRouter(
     {
-        'http': CountryCalendarASGI(CoachDashboardSnapshotASGI(
-            MonthlyActualASGI(CatchupReminderASGI(SessionSyncASGI(django_application))))),
+        'http': CountryCalendarASGI(
+            MonthlyActualASGI(CatchupReminderASGI(SessionSyncASGI(django_application)))),
         'websocket': ModuleCollaborationASGI(websocket_not_found),
     }
 )))

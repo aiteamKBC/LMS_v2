@@ -255,7 +255,7 @@ def _existing_report_response(existing, learner_id):
     The first attempt may have been saved after the proxy had already given up
     on it. Another learner's report for the same key remains a conflict.
     """
-    if str(existing.enrolment_id) != str(learner_id):
+    if str(existing.learner_profile_id) != str(learner_id):
         return _error("An absence report already exists for this session.", 409)
     return JsonResponse(_serialize(existing), status=200)
 
@@ -474,7 +474,7 @@ def learner_absence_reports(request, kind, learner_id):
     if request.method == "GET":
         try:
             reports = (
-                CoachAbsenceReport.objects.filter(enrolment_id=profile_id).order_by("-created_at")
+                CoachAbsenceReport.objects.filter(learner_profile_id=profile_id).order_by("-created_at")
                 if profile_id is not None
                 else CoachAbsenceReport.objects.none()
             )
@@ -665,12 +665,12 @@ def learner_absence_reports(request, kind, learner_id):
                 if validate_alternative_occurrence(original_occurrence_id, target_occurrence_id) is None:
                     raise RecoveryPlanError('That alternative session is no longer eligible. Choose another option.')
             save_stage = "RPT"
-            previous_absences = CoachAbsenceReport.objects.filter(enrolment_id=profile_id).count()
+            previous_absences = CoachAbsenceReport.objects.filter(learner_profile_id=profile_id).count()
             report = CoachAbsenceReport.objects.create(
                 attendance_id=attendance_id,
                 owner_email=owner_email,
                 owner_name=owner_name,
-                enrolment_id=profile_id,
+                learner_profile_id=profile_id,
                 learner_name=learner_name,
                 learner_email=learner_email,
                 session_title=session_title,

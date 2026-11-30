@@ -114,15 +114,11 @@ GETs. Query counts must also remain bounded as row counts grow.
    python manage.py rebuild_read_model --model coach.dashboard --scope-type coach --scope-id coach@example.com
    ```
 
-5. Compare legacy and shared payloads for the same Coach, including create, update,
-   delete, transaction rollback, repeated events, Redis outage, and worker restart.
-6. Enable `COACH_DASHBOARD_SHARED_READ_MODEL_ENABLED=true` behind the deployment
-   feature flag for test accounts/canary traffic, then expand gradually.
-7. On any mismatch, turn only the shared-read flag off. The API immediately falls
-   back to the existing snapshot/live query path.
-
-Do not remove `coach_dashboard_snapshot` until the Production canary has passed the
-same parity and performance budget for an agreed observation period.
+5. Compare shared payloads with live canonical sources for the same Coach,
+   including create, update, delete, transaction rollback, repeated events,
+   Redis outage, and worker restart.
+6. Observe the shared-read path for parity and performance. The retired
+   `coach_dashboard_snapshot` table is not an available fallback.
 
 ## Learner Home staged rollout
 

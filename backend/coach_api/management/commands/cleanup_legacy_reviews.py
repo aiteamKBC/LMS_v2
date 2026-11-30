@@ -93,8 +93,7 @@ def has_external_linkage(record):
 
 class Command(BaseCommand):
     help = (
-        "Cancel the external Teams meetings for the legacy MCM/Progress Review "
-        "calendar rows, then delete those rows and their local dependencies."
+        "Retired historical cleanup command; retained only as audit evidence."
     )
 
     def add_arguments(self, parser):
@@ -351,6 +350,20 @@ class Command(BaseCommand):
     # ---------------------------------------------------------------- handle
 
     def handle(self, *args, **options):
+        raise CommandError(
+            "cleanup_legacy_reviews is retired. The normalized schema no longer "
+            "contains its 2026-09-13 backup relation, and this command must not "
+            "cancel Teams meetings or delete historical review evidence."
+        )
+
+        # Historical implementation retained below as recovery/audit evidence.
+        raise CommandError(
+            "This legacy cleanup command is retired because its required backup relation "
+            "is no longer part of the normalized Coach schema. Historical audit evidence "
+            "is preserved; no local or Microsoft changes were attempted."
+        )
+
+        # Historical implementation retained below for audit/recovery evidence.
         apply_changes = options["apply"]
         cancel_external = options["cancel_external"]
         dry_run = options["dry_run"] or not (apply_changes or cancel_external)

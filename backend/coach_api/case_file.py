@@ -77,14 +77,21 @@ class CaseFileContext:
         self.profile_only = profile_only
         fields = PROFILE_FIELDS if profile_only else (
             *PROFILE_FIELDS, 'cohort_id', 'lifecycle_status',
-            'coach_name', 'coach_email', 'coach_rag', 'start_date', 'end_date', 'gateway_review_date')
+            'coach_name', 'coach_email', 'start_date', 'end_date', 'gateway_review_date')
         self.profile = (LearnerProfile.objects
                         .annotate(coach_email_key=Lower(Trim('coach_email')))
                         .filter(id=learner_id, coach_email_key=self.coach)
                         .only(*fields).first())
+        if self.profile is not None:
+            self.profile.coach_rag = None
         self.responses = {}
         self._source_loaded = False
         self._source = None
+        self._attendance_contract = None
+        self._attendance_contract_loaded = False
+        self._attendance_register = None
+        self._attendance_register_loaded = False
+        self._attendance_lock = Lock()
         self.stage_measurements = []
         self._stage_lock = Lock()
 
@@ -115,6 +122,7 @@ class CaseFileContext:
                     self._source.learning_plan = self._source._weekly_learning_plan
                 if self._source is not None:
                     self._source._case_file_profile = self.profile
+                    self.profile.coach_rag = None
             self._source_loaded = True
         return self._source
 
@@ -122,6 +130,33 @@ class CaseFileContext:
     def kind(self):
         raw = getattr(self.source, 'learner_type', None) or self.profile.learner_type
         return 'commercial' if str(raw or '').strip().casefold() == 'commercial' else 'apprenticeship'
+
+    def attendance_contract(self):
+        """Canonical attendance once per Case-file request, through the bulk reader."""
+        if not self._attendance_contract_loaded:
+            with self._attendance_lock:
+                if not self._attendance_contract_loaded:
+                    if self.source is not None:
+                        from .attendance_group import group_contracts
+                        self.profile._caseload_source = self.source
+                        self._attendance_contract = group_contracts([self.profile]).get(str(self.profile.id))
+                    self._attendance_contract_loaded = True
+        return self._attendance_contract
+
+    def attendance_register(self):
+        """Persisted normalized live-session rows for module completion reuse."""
+        if not self._attendance_register_loaded:
+            with self._attendance_lock:
+                if not self._attendance_register_loaded:
+                    if self.source is not None:
+                        from .bulk_register import learner_rows
+                        self._attendance_register = learner_rows(
+                            self.source, learner_profile_id=self.profile.id,
+                        )
+                    else:
+                        self._attendance_register = []
+                    self._attendance_register_loaded = True
+        return self._attendance_register
 
     def read(self, path, params=None):
         key = (path, tuple(sorted((params or {}).items())))
@@ -389,11 +424,34 @@ def build_overview(context):
     """Programme totals and a small module picker; measures load on selection."""
     from learner_api.module_progress import canonical_module_progress, compact_module_progress
     from .overview_modules import read_overview_catalogue, project_overview_index
+
+    def progress():
+        if not isinstance(context, CaseFileContext):
+            return canonical_module_progress(context.source, context.profile)
+        from .learning_plan_projection import canonical_progress_facts, read_journey
+        read_journey(context)
+        register = context.attendance_register()
+        # learner_rows is scoped by the saved normalized register. Its rows can
+        # legitimately be empty for an assigned module with no occurrences, so
+        # the assignment projection (not returned rows) is the coverage proof.
+        module_ids = set(context._learning_plan_facts[2]['_assigned_ids'])
+        return canonical_module_progress(
+            context.source,
+            context.profile,
+            read_projection=lambda: canonical_progress_facts(context),
+            register=register,
+            register_module_ids=module_ids,
+        )
+
     parts = context.parallel({
-        'progress': lambda: canonical_module_progress(context.source, context.profile),
+        'progress': progress,
         'learning': lambda: read_overview_learning(context),
         # Read the established attendance projection without catch-up writes.
-        'attendance': lambda: context.payload('summary').get('attendance') or {},
+        'attendance': lambda: (
+            (context.attendance_contract() or {}).get('summary', {})
+            if isinstance(context, CaseFileContext)
+            else context.payload('summary').get('attendance') or {}
+        ),
         'catalogue': lambda: read_overview_catalogue(context),
     })
     metrics, _ = parts['learning']
@@ -487,8 +545,8 @@ def build_header_summary(context, learner_id):
         return [{key: value for key, value in event.items() if key in fields} for event in events]
 
     def attendance():
-        value = context.payload('summary').get('attendance')
-        return {key: value for key, value in value.items() if key != 'sessionHistory'} if value else None
+        contract = context.attendance_contract()
+        return dict(contract['summary']) if contract else None
 
     readers = {'metrics': metrics, 'attendance': attendance, 'nextSession': next_session, 'reviews': reviews}
     parts = context.parallel({name: lambda name=name, reader=reader: read(name, reader)

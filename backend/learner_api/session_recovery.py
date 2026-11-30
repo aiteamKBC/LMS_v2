@@ -60,7 +60,7 @@ def refresh_catchup_attendance(event_key):
     reports = list(CoachAbsenceReport.objects.filter(catchup_event_key=event_key, status='approved'))
     from .models import LearnerProfile
     source_ids_by_profile = dict(
-        LearnerProfile.objects.filter(id__in=[report.enrolment_id for report in reports])
+        LearnerProfile.objects.filter(id__in=[report.learner_profile_id for report in reports])
         .values_list('id', 'enrolment_id')
     )
     source_ids = [source_id for source_id in source_ids_by_profile.values() if source_id is not None]
@@ -73,13 +73,13 @@ def refresh_catchup_attendance(event_key):
             source_learner_ids=source_ids,
         )
         for report in reports:
-            source_learner_id = source_ids_by_profile.get(report.enrolment_id)
+            source_learner_id = source_ids_by_profile.get(report.learner_profile_id)
             if source_learner_id is None:
                 continue
             cursor.execute('''SELECT d.learner_id,d.session_id FROM "Learner".learner_attendance_details d
                 JOIN "Learner".learners l ON l.id=d.learner_id
                 WHERE l.id=%s AND lower(btrim(l.email))=%s AND d.source='microsoft_teams' ''',
-                [report.enrolment_id, str(event.learner_email or '').strip().casefold()])
+                [report.learner_profile_id, str(event.learner_email or '').strip().casefold()])
             for attendance_learner_id, session_id in cursor.fetchall():
                 if _kbc_attendance_report_id(f'{source_learner_id}:teams:{session_id}') != report.attendance_id:
                     continue
