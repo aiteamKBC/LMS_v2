@@ -782,6 +782,18 @@ describe('Module Builder delivery catalogue', { timeout: 15000 }, () => {
       .toHaveAttribute('href', '/curriculum/groups/GROUP-1?groupName=Group+A&edit=1');
   });
 
+  it('shows the corrected group and follows its id after a rename or reassignment', async () => {
+    modules = modules.map(module => module.id === 'MOD-1' ? { ...module, groupId: 'GROUP-1', group: '' } : module);
+    const view = await renderCatalogue();
+    const { default: ModuleBuilder } = await import('../page');
+    for (const [groupId, group] of [['GROUP-1', 'G1-W'], ['GROUP-1', 'Renamed'], ['GROUP-NEW', 'G2']]) {
+      modules = modules.map(module => module.id === 'MOD-1' ? { ...module, groupId, group } : module);
+      view.rerender(<MemoryRouter initialEntries={['/curriculum/module-builder']}><ModuleBuilder /></MemoryRouter>);
+      await waitFor(() => expect(cardFor('Data Foundations').getByRole('link', { name: group }))
+        .toHaveAttribute('href', `/curriculum/groups/${groupId}?groupName=${group}&edit=1`));
+    }
+  });
+
   it('puts the delivery workspace in the named action bar', async () => {
     await renderCatalogue();
     const card = cardFor('Data Foundations');

@@ -221,9 +221,6 @@ LMS_SOURCES = (
     # Learner.
     _source('evidence_file', 'evidence_files', schema='Learner', created='uploaded_at', creator='uploaded_by',
             using='enrolment'),
-    _source('monthly_report', 'learner_monthly_reports', schema='Learner', created='submitted_at',
-            created_action='recorded', updated='updated_at', using='enrolment'),
-
     # Engagement.
     _source('engagement_event', 'events', schema='Engagement', **_STAMPED),
     _source('flash_card_deck', 'flash_card_decks', schema='Engagement', **_STAMPED),

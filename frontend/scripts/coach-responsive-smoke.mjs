@@ -132,7 +132,7 @@ const page = {
 const routes = ['/workspace/coach', '/coach/caseload', '/coach/case-files', '/coach/attendance',
   '/coach/absence-reports', '/coach/catchup-queue', '/coach/marking-queue', '/coach/ai-marking',
   '/coach/monthly-coaching', '/coach/timetable', '/coach/monthly-cycle', '/coach/progress-reviews',
-  '/coach/ksb-impact', '/coach/otjh-reports', '/coach/monthly-reports', '/coach/evidence-validation',
+  '/coach/ksb-impact', '/coach/otjh-reports', '/coach/evidence-validation',
   '/coach/audit-trail', '/coach/reports'];
 routes.push('/coach/attendance/42');
 routes.push('/coach/learner-case-file', '/coach/marking-queue/example', '/coach/meetings/mcr%3Aexample',

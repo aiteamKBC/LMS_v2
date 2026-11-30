@@ -1,6 +1,5 @@
 """Administrators can operate a selected learner without changing identities."""
 import json
-from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -105,25 +104,6 @@ class AdminLearnerActionTests(SimpleTestCase):
             request = self.factory.post('/', data=json.dumps({'learnerId': 56}), content_type='application/json')
             self.assertEqual(reflection_ai.generate_learning_statements(request).status_code, 403)
             generate.assert_not_called()
-
-    def test_monthly_report_keeps_admin_name_and_does_not_replace_learner_signature(self):
-        from learner_api import monthly_reports as reports
-        request = self.factory.post('/', data=json.dumps({
-            'monthKey': '2026-08', 'learnedSummary': 'Reviewed this month.',
-            'signature': 'data:image/png;base64,admin', 'signedName': 'Learner', 'saveSignature': True,
-        }), content_type='application/json')
-        with patch.object(reports, 'connections') as connections, \
-             patch.object(reports.transaction, 'atomic', return_value=nullcontext()), \
-             patch.object(reports, '_row_to_report', return_value={'saved': True}):
-            cursor = connections.__getitem__.return_value.cursor.return_value.__enter__.return_value
-            response = reports.monthly_reports(request, kind='commercial', pk=56)
-        self.assertEqual(response.status_code, 201)
-        # Only the report is written, never the reusable signature on Created_users.
-        cursor.execute.assert_called_once()
-        parameters = cursor.execute.call_args.args[1]
-        self.assertEqual(parameters[2], '56')
-        self.assertEqual(parameters[-1], 'Administrator')
-        self.assertEqual(json.loads(self.audit.call_args.kwargs['reason'])['learnerId'], 56)
 
     def test_admin_can_save_a_subject_completion_for_the_selected_learner(self):
         from learner_api import student_activity

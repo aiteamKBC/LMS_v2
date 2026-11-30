@@ -13,7 +13,6 @@ import {
   advancedAdminCoachingReviews,
   advancedAdminQuality, advancedAdminReviews, advancedAdminReviewPdf,
   advancedAdminEligibility,
-  advancedAdminMonthlyReports,
   advancedAdminAuditAssignments, advancedAdminAuditAssignmentDocument, advancedAdminAuditAssignmentMark,
   advancedAdminAuditAssignmentSourceMark,
   type AdvancedAdminAttendance, type AdvancedAdminEvidence,
@@ -22,7 +21,6 @@ import {
   type AdvancedAdminSubmission,
   type AdvancedAdminQuality, type AdvancedAdminReview,
   type AdvancedAdminEligibility,
-  type AdvancedAdminMonthlyReport,
   type AdvancedAdminAuditAssignment,
   type AdvancedAdminLearner,
 } from '@/api/advancedAdmin';
@@ -63,7 +61,7 @@ export interface AssignedAssessment {
   achievedKsbCodes?: string[];
 }
 
-export type RecordTab = 'lectures' | 'eligibility' | 'inclusion' | 'assessments' | 'evidence' | 'reviews' | 'monthly';
+export type RecordTab = 'lectures' | 'eligibility' | 'inclusion' | 'assessments' | 'evidence' | 'reviews';
 export default function ReviewSections({ learnerId, learner, readOnly = false, initialTab = 'lectures', selectedTab, showTabs = true, reviewFamily }: {
   learnerId: number; assigned: AssignedAssessment[]; readOnly?: boolean;
   learner?: AdvancedAdminLearner;
@@ -78,7 +76,6 @@ export default function ReviewSections({ learnerId, learner, readOnly = false, i
   const [reviews, setReviews] = useState<{ pr: AdvancedAdminReview[]; mcm: AdvancedAdminReview[] }>({ pr: [], mcm: [] });
   const [coachingReviews, setCoachingReviews] = useState<{ pr: AdvancedAdminReview[]; mcm: AdvancedAdminReview[] }>({ pr: [], mcm: [] });
   const [eligibility, setEligibility] = useState<{ native: AdvancedAdminEligibility[]; imported: AdvancedAdminReview[] }>({ native: [], imported: [] });
-  const [monthlyReports, setMonthlyReports] = useState<AdvancedAdminMonthlyReport[]>([]);
   const [auditAssignments, setAuditAssignments] = useState<AdvancedAdminAuditAssignment[]>([]);
   const [inclusionLoaded, setInclusionLoaded] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -106,14 +103,13 @@ export default function ReviewSections({ learnerId, learner, readOnly = false, i
     setCoaching([]); setQuality({ tutor: [], lecture: [] });
     setReviews({ pr: [], mcm: [] });
     setEligibility({ native: [], imported: [] });
-    setMonthlyReports([]); setAuditAssignments([]);
+    setAuditAssignments([]);
     setErrors({});
     const fetches = [
       ['assessments', advancedAdminSubmissions(learnerId, controller.signal), (items: AdvancedAdminSubmission[]) => setSubmissions(items)],
       ['evidence', advancedAdminEvidence(learnerId, controller.signal), (items: AdvancedAdminEvidence[]) => setEvidence(items)],
       ['attendance', advancedAdminAttendance(learnerId, controller.signal), (items: AdvancedAdminAttendance[]) => setAttendance(items)],
       ['coaching', advancedAdminCoachingSessions(learnerId, controller.signal), (items: AdvancedAdminCoachingSession[]) => setCoaching(items)],
-      ['monthlyReports', advancedAdminMonthlyReports(learnerId, controller.signal), (items: AdvancedAdminMonthlyReport[]) => setMonthlyReports(items)],
       ['auditAssignments', advancedAdminAuditAssignments(learnerId, controller.signal), (items: AdvancedAdminAuditAssignment[]) => setAuditAssignments(items)],
     ] as const;
     Promise.all(fetches.map(async ([key, promise, assign]) => {
@@ -233,7 +229,6 @@ export default function ReviewSections({ learnerId, learner, readOnly = false, i
     { id: 'assessments', label: 'Assignments & Marking', count: auditAssignments.length },
     { id: 'evidence', label: 'Evidence', count: evidence.length },
     { id: 'reviews', label: 'PR & MCM', count: reviews.pr.length + reviews.mcm.length },
-    { id: 'monthly', label: 'Monthly reports', count: monthlyReports.length },
   ] as const;
 
   return <div className="space-y-6">
@@ -251,16 +246,6 @@ export default function ReviewSections({ learnerId, learner, readOnly = false, i
         errors={{ assessments: errors.assessments, auditAssignments: errors.auditAssignments }}
         onMark={save} onMarkAssignment={saveAuditAssignment} onMarkAssignmentSource={saveAuditSource}
         onOpenAssignmentDocument={(id, part) => { void openAssignmentDocument(id, part); }} />
-    </section>
-    <section id="advanced-panel-monthly" role={showTabs ? 'tabpanel' : undefined} aria-labelledby={showTabs ? 'advanced-tab-monthly' : undefined} hidden={activeTab !== 'monthly'} className="space-y-3">
-      <h2 id="advanced-monthly-reports" className="text-xl font-semibold">Monthly reports</h2>
-      {errors.monthlyReports && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-700">{errors.monthlyReports}</p>}
-      {monthlyReports.map(report => <details key={report.id} className="rounded-2xl border bg-white p-5 text-sm"><summary className="cursor-pointer font-semibold">{report.monthLabel || monthLabel(report.month)} · {report.status}</summary>
-        <div className="mt-3 space-y-2"><p>{report.learnedSummary}</p><p>Submitted: {day(report.submittedAt)}{report.signedName && ` · Signed by ${report.signedName}`}</p>
-          {report.attachments?.length > 0 && <p>Attachments: {report.attachments.map(file => file.filename || file.name || 'Evidence file').join(', ')}. Open approved files in Evidence below.</p>}
-        </div>
-      </details>)}
-      {!loading && !errors.monthlyReports && monthlyReports.length === 0 && <p className="rounded-xl border bg-white p-4 text-sm">No monthly reports recorded.</p>}
     </section>
     <section id="advanced-panel-eligibility" role={showTabs ? 'tabpanel' : undefined} aria-labelledby={showTabs ? 'advanced-tab-eligibility' : undefined} hidden={activeTab !== 'eligibility'} className="space-y-3">
       <h2 id="advanced-eligibility" className="text-xl font-semibold">Eligibility Review</h2>

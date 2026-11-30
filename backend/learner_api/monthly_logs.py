@@ -43,8 +43,11 @@ def _effective_month_status(target_status, signer_roles):
     return max((target_status, signature_status), key=MONTH_STATUS_RANK.get)
 
 
-def _status_state(target_status='open', signer_roles=()):
-    month_status = _effective_month_status(target_status, signer_roles)
+def _status_state(target_status=None, signer_roles=()):
+    # A persisted canonical target status is authoritative. Eligible signature
+    # roles are only a compatibility fallback for targetless LMS-monthly rows.
+    month_status = (target_status if target_status in MONTH_STATUS_RANK
+                    else _effective_month_status('open', signer_roles))
     return {'month_status': month_status, 'locked': month_status == 'locked',
             'locked_at': None, 'unlocked_at': None, 'unlocked_by': None}
 
@@ -69,6 +72,7 @@ def _canonical_status_rows(owner, months):
                    bool_or(signer_role='coach') AS coach_signed
             FROM "Learner".learner_monthly_signatures
             WHERE learner_id=%s AND report_month=ANY(%s) AND review_confirmed IS TRUE
+              AND source_system='lms' AND source_ref LIKE 'lms-monthly:%%'
               AND signer_role IN ('learner','coach')
             GROUP BY report_month
         )
@@ -241,7 +245,7 @@ def lock_state(learner_id, month):
         WHERE learner_id=%s AND report_month=%s AND audit_version=%s
           AND review_confirmed IS TRUE AND signer_role IN ('learner','coach')''',
         [f'lms:{learner_id}', month, VERSION])
-    return _status_state('open', [row['signer_role'] for row in rows])
+    return _status_state(None, [row['signer_role'] for row in rows])
 
 
 def lock_states(learner_id, months, *, canonical_owner=None):
@@ -272,7 +276,7 @@ def lock_states(learner_id, months, *, canonical_owner=None):
         roles_by_month[record['report_month']].append(record['signer_role'])
     for month, roles in roles_by_month.items():
         if month in result:
-            result[month] = _status_state('open', roles)
+            result[month] = _status_state(None, roles)
     return result
 
 
@@ -514,6 +518,28 @@ def _canonical_signature_scope(learner, owner):
     return source_learner_id, programme_key
 
 
+def _confirmed_monthly_signature(owner_id, month, role):
+    rows = old_repo.query('''SELECT id,signature_url,snapshot_digest,capture_method
+        FROM "Learner".learner_monthly_signatures
+        WHERE learner_id=%s AND report_month=%s AND signer_role=%s
+          AND review_confirmed IS TRUE AND source_system='lms'
+          AND source_ref LIKE 'lms-monthly:%%'
+        ORDER BY signed_at DESC NULLS LAST,id DESC LIMIT 1''', [owner_id, month, role])
+    return rows[0] if rows else None
+
+
+def _same_monthly_signature(existing, signature_url, snapshot_digest):
+    return bool(existing and existing.get('signature_url') == signature_url
+                and existing.get('snapshot_digest') == snapshot_digest)
+
+
+def _signature_conflict():
+    raise old.ServiceError(
+        'A different confirmed signature already exists for this monthly log.',
+        'signature_conflict', 409,
+    )
+
+
 def mirror_mcm_learner_signature(learner, month, signature, name):
     """Copy a learner's MCM signature into that MCM's monthly log.
 
@@ -587,7 +613,7 @@ def _mirror_mcm_signature_locked(learner, month, signature, name):
                  signature_url,signature_data,capture_method,signed_at,snapshot_digest,
                  source_system,source_ref,source_learner_id,programme_key)
                 VALUES (%s,%s,'learner',%s,true,%s,%s,'mcm',now(),%s,'lms',%s,%s,%s)
-                ON CONFLICT (source_learner_id,programme_key,report_month,signer_role) DO NOTHING
+                ON CONFLICT DO NOTHING
                 RETURNING id''',
                 [owner['id'], month, signed_name, signature, capture, snapshot_digest, source_ref,
                  source_learner_id, programme_key])
@@ -607,8 +633,12 @@ def _mirror_mcm_signature_locked(learner, month, signature, name):
                 RETURNING id''',
                 [learner_key, source_ref, month, signed_name, capture, snapshot_digest, VERSION])
         if not inserted:
-            # An unconfirmed imported row can occupy the unique key. DO NOTHING
-            # preserves that record, but it is not a successful learner sign-off.
+            if canonical.enabled(learner['id']):
+                existing = _confirmed_monthly_signature(owner['id'], month, 'learner')
+                if existing:
+                    return {'status': 'already-synced', 'month': month}
+            # An unconfirmed imported row can occupy a unique key. DO NOTHING
+            # preserves it, but does not turn it into a successful MCM copy.
             raise old.ServiceError('The Monthly Log signature was not saved. Please try again from Monthly Logs.')
 
     return {'status': 'synced', 'month': month, 'snapshot_digest': snapshot_digest}
@@ -801,10 +831,18 @@ def sign(request, learner_id, month):
         include_open = request.GET.get('workflow') == 'mcm'
         report = detail_data(learner, month, include_open=include_open)
         signer_role = 'learner' if role == 'learner' else 'coach'
-        if report['student_signature' if signer_role == 'learner' else 'coach_signature']:
+        signature_url = 'data:image/png;base64,' + base64.b64encode(image).decode('ascii')
+        if (not canonical.enabled(learner_id)
+                and report['student_signature' if signer_role == 'learner' else 'coach_signature']):
             return JsonResponse(report)
-        if report.get('month_status') == 'locked':
-            raise old.ServiceError('This monthly log is permanently locked.', 'month_locked', 409)
+        existing = None
+        if canonical.enabled(learner_id):
+            owner = canonical.profile(learner_id)
+            existing = _confirmed_monthly_signature(owner['id'], month, signer_role)
+            if existing:
+                if _same_monthly_signature(existing, signature_url, data.get('snapshot_digest')):
+                    return JsonResponse(report)
+                _signature_conflict()
         if report['snapshot_digest'] != data.get('snapshot_digest'):
             raise old.ServiceError('Activities have changed. Review the updated month before signing.', 'record_changed', 409)
         name = request.login_account.display_name or request.login_account.email
@@ -815,19 +853,32 @@ def sign(request, learner_id, month):
             'rows': report['rows'], 'profile': report.get('profile'),
             'actor_account_id': request.login_account.id, 'capture_method': data['capture_method']}, default=str)
         if canonical.enabled(learner_id):
-            owner = canonical.profile(learner_id)
+            if report.get('month_status') == 'locked':
+                raise old.ServiceError('This monthly log is permanently locked.', 'month_locked', 409)
             from .monthly_actual_cache import require_actuals_for_signing
             require_actuals_for_signing(owner['id'], month)
             source_learner_id, programme_key = _canonical_signature_scope(learner, owner)
-            old_repo.query('''INSERT INTO "Learner".learner_monthly_signatures
+            inserted = old_repo.query('''INSERT INTO "Learner".learner_monthly_signatures
                 (learner_id,report_month,signer_role,signer_name,review_confirmed,signature_url,
                  signature_data,capture_method,signed_at,snapshot_digest,source_system,source_ref,
                  source_learner_id,programme_key)
                 VALUES (%s,%s,%s,%s,true,%s,%s,%s,now(),%s,'lms',%s,%s,%s)
-                ON CONFLICT (source_learner_id,programme_key,report_month,signer_role) DO NOTHING''',
-                [owner['id'], month, signer_role, name, json.loads(capture)['url'], capture,
+                ON CONFLICT DO NOTHING RETURNING id''',
+                [owner['id'], month, signer_role, name, signature_url, capture,
                  data['capture_method'], report['snapshot_digest'], key, source_learner_id, programme_key])
+            if not inserted:
+                existing = _confirmed_monthly_signature(owner['id'], month, signer_role)
+                if _same_monthly_signature(existing, signature_url, report['snapshot_digest']):
+                    return JsonResponse(detail_data(learner, month, include_open=include_open))
+                if existing:
+                    _signature_conflict()
+                raise old.ServiceError(
+                    'The Monthly Log signature was not saved. Please try again from Monthly Logs.',
+                    'signature_not_saved', 409,
+                )
         else:
+            if report.get('month_status') == 'locked':
+                raise old.ServiceError('This monthly log is permanently locked.', 'month_locked', 409)
             old_repo.query(f'''INSERT INTO {old_repo.SIGNOFFS}
             (learner_id, programme_key, report_month, signer_role, signer_name,
              review_confirmed, signature_data, signed_at, snapshot_hash, audit_version)

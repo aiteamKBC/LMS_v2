@@ -6,12 +6,11 @@ import argparse
 import json
 import math
 import os
-from pathlib import Path
 import re
-from urllib.parse import urlsplit
+from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import psycopg
-
 
 BACKEND = Path(__file__).resolve().parents[1]
 VIEW_NAMES = ('inclusion_plan_months', 'inclusion_time_progress')
@@ -40,7 +39,14 @@ def connect_development():
     if (parsed.hostname != 'ep-odd-grass-ab4t9q2o-pooler.eu-west-2.aws.neon.tech'
             or parsed.path != '/neondb'):
         raise RuntimeError('Connection is not the approved Development endpoint.')
-    conn = psycopg.connect(url, connect_timeout=12)
+    # Match application settings: the shell-form Development URL currently
+    # carries a non-libpq channel_binding token, so remove only that transport
+    # hint while retaining the exact verified host/database identity guard.
+    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    query.pop('channel_binding', None)
+    clean_url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path,
+                            urlencode(query), parsed.fragment))
+    conn = psycopg.connect(clean_url, connect_timeout=12)
     conn.read_only = True
     try:
         conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')

@@ -1,11 +1,11 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { showCurriculumConfirm } from '@/components/feature/CurriculumSweetAlert';
 import { curriculumNavItems } from '@/mocks/navigation';
 import {
-  CurriculumApiError, createFreeCourseQuiz, fetchFreeCourseAuthoringCourse, unlinkFreeCourseQuiz,
+  CurriculumApiError, createFreeCourseAuthoring, createFreeCourseQuiz, fetchFreeCourseAuthoringCatalogue, fetchFreeCourseAuthoringCourse, unlinkFreeCourseQuiz,
   updateFreeCourseAuthoring, type FreeCourseAuthoringDocument, type FreeCourseAuthoringWeek,
 } from '@/lib/curriculumApi';
 import { ComponentEditor, WeekComponentRail } from '../shared/components/weekAuthoringLazy';
@@ -19,10 +19,48 @@ const QuizEditor = lazy(() => import('../quiz-xml/edit/QuizEditorPanel').then(mo
 const inputClass = 'w-full rounded-lg border border-background-200 bg-white px-3 py-2 text-sm outline-none focus:border-primary-400';
 const freeCourseTypes = ['reading', 'video', 'podcast', 'powerpoint', 'quiz', 'assignment'] as const;
 
-/** Module Builder tools, backed exclusively by the independent Free Course document. */
+/** The course details "+ Free course" passes in before the course exists. */
+export interface FreeCourseDraftDetails {
+  courseName: string;
+  description: string;
+  isForSale: boolean;
+  price: string;
+  coverImageUrl: string;
+  /** Empty weeks to open with (from the drawer's Weeks field). */
+  weeks?: number;
+}
+
+/** `?freeCourse=new`: a course that is not saved yet; the first save creates it. */
+export const NEW_FREE_COURSE_ID = 'new';
+
+function newCourseDocument(details?: Partial<FreeCourseDraftDetails>): FreeCourseAuthoringDocument {
+  return {
+    schemaVersion: '', scope: 'course', revision: '',
+    course: {
+      courseId: '', courseName: details?.courseName || '', description: details?.description || '',
+      coverImageUrl: details?.coverImageUrl || '', displayOrder: 0, courseType: 'free',
+      isForSale: Boolean(details?.isForSale), price: details?.isForSale ? details?.price || '' : null, currency: 'GBP',
+    },
+    weeks: [],
+    integrity: { status: 'ok', issues: [], legacyQuizReferenceCount: 0 },
+  };
+}
+
+function requestKey(prefix: string) {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Module Builder tools, backed exclusively by the independent Free Course document.
+ * With courseId `new` it opens the same screen for a course that does not exist
+ * yet: the backend refuses an empty course, so the first save creates it with
+ * its content and the screen moves to the saved course.
+ */
 export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [params] = useSearchParams();
+  const isNew = courseId === NEW_FREE_COURSE_ID;
   const returnTo = freeCourseReturnTo(params.get('returnTo'));
   const [stored, setStored] = useState<FreeCourseAuthoringDocument | null>(null);
   const [draft, setDraft] = useState<FreeCourseAuthoringDocument | null>(null);
@@ -36,6 +74,8 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
   const busy = useRef(false);
   const [quiz, setQuiz] = useState<{ id: number; componentId: string; revision: string } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  // The week editor's Add component opens the rail's component picker.
+  const [addRequest, setAddRequest] = useState(0);
   const [points, setPoints] = useState<Partial<Record<ModuleComponent['type'], number>>>({});
   const videoFiles = usePendingVideoFiles(courseId);
   const dirty = videoFiles.hasPending || Boolean(draft && stored && JSON.stringify(draft) !== JSON.stringify(stored));
@@ -43,6 +83,17 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
   const component = week?.components.find(item => item.id === componentId);
 
   useEffect(() => {
+    if (isNew) {
+      const details = (location.state as { freeCourseDraft?: Partial<FreeCourseDraftDetails> } | null)?.freeCourseDraft;
+      const empty = newCourseDocument(details);
+      const count = Math.min(100, Math.max(1, Math.trunc(Number(details?.weeks) || 1)));
+      const weeks = Array.from({ length: count }, (_, index) => newFreeCourseWeek(index));
+      setStored(empty);
+      setDraft({ ...empty, weeks });
+      setWeekId(weeks[0].freeCourseWeekId);
+      setLoading(false);
+      return undefined;
+    }
     const controller = new AbortController();
     setLoading(true);
     setError('');
@@ -55,7 +106,9 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not load this free course.');
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [courseId, retry]);
+    // location.state is read once, when the new course opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [courseId, retry, isNew]);
 
   useEffect(() => {
     let active = true;
@@ -100,10 +153,19 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
     setSaving(true);
     setError('');
     try {
-      let saved = await updateFreeCourseAuthoring(courseId, {
-        ...freeCourseSaveInput(stored, draft),
-        importVideoComponentIds: component?.type === 'video' && !videoFiles.files[component.id] ? [component.id] : [],
-      });
+      const input = freeCourseSaveInput(stored, draft);
+      let saved = isNew
+        ? await createFreeCourseAuthoring({
+          expectedRevision: (await fetchFreeCourseAuthoringCatalogue()).revision,
+          clientId: requestKey('course-client'),
+          course: input.course,
+          weeks: input.weeks,
+        }, requestKey('create'))
+        : await updateFreeCourseAuthoring(courseId, {
+          ...input,
+          importVideoComponentIds: component?.type === 'video' && !videoFiles.files[component.id] ? [component.id] : [],
+        });
+      const savedCourseId = saved.course.courseId;
       const weekIndex = draft.weeks.findIndex(item => item.freeCourseWeekId === weekId);
       const componentIndex = week?.components.findIndex(item => item.id === componentId) ?? -1;
       setStored(saved);
@@ -113,16 +175,22 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
       const mapping = saved.clientIdMap?.components;
       videoFiles.remapIds(mapping && typeof mapping === 'object'
         ? Object.fromEntries(Object.entries(mapping).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {});
-      await videoFiles.uploadSaved('free_course', courseId, saved.weeks.flatMap(item => item.components), () => {}, {
+      await videoFiles.uploadSaved('free_course', savedCourseId, saved.weeks.flatMap(item => item.components), () => {}, {
         fields: () => ({ expectedRevision: saved.revision }),
         onResponse: data => {
           const document = data.course as FreeCourseAuthoringDocument | undefined;
-          if (!document?.revision || document.course.courseId !== courseId) throw new Error('The MP4 response could not confirm the saved course. Reopen the course before retrying.');
+          if (!document?.revision || document.course.courseId !== savedCourseId) throw new Error('The MP4 response could not confirm the saved course. Reopen the course before retrying.');
           saved = document;
           setStored(document); setDraft(document);
         },
       });
       setSavedNotice('Free course saved');
+      if (isNew) {
+        // The course exists now: continue on its own address, as Edit components opens it.
+        const next = new URLSearchParams(params);
+        next.set('freeCourse', savedCourseId);
+        navigate(`/curriculum/module-builder?${next.toString()}`, { replace: true });
+      }
     } catch (reason) {
       const code = reason instanceof CurriculumApiError && reason.data && typeof reason.data === 'object' && 'code' in reason.data ? reason.data.code : undefined;
       setError(reason instanceof CurriculumApiError && reason.status === 409 && (!code || code === 'stale_revision')
@@ -140,7 +208,7 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
       // A new activity cannot claim another activity's canonical quiz.
       delete settings.linkedQuizId;
       return { id: item.id, freeCourseWeekId: week.freeCourseWeekId, type: item.type,
-        title: item.title, description: item.description, expectedOtjh: 0, points: item.points,
+        title: item.title, description: item.description, expectedOtjh: Math.max(0, Number(item.expectedOtjh) || 0), points: item.points,
         reflectionRequired: item.reflectionRequired, workplaceEvidenceRequired: item.workplaceEvidenceRequired,
         tutorValidationRequired: item.tutorValidationRequired, displayOrder: index, settings };
     }) });
@@ -197,36 +265,168 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not read the image.'); }
   };
 
+  // Same layout as the module editor in Module Builder (header with totals,
+  // Course structure, week editor, Week readiness, save bar), on the free
+  // course's own data. Module-only parts (programme, KSB source, Teams, Week
+  // Points, Sessions & Recordings) are not shown: free courses have none.
+  const totalComponents = draft?.weeks.reduce((sum, item) => sum + item.components.length, 0) || 0;
+  const totalOtjh = draft?.weeks.reduce((sum, item) => sum + item.components.reduce((hours, part) => hours + Number(part.expectedOtjh || 0), 0), 0) || 0;
+  const totalPoints = draft?.weeks.reduce((sum, item) => sum + item.components.reduce((points, part) => points + Number(part.points || 0), 0), 0) || 0;
+  const weekOtjh = week ? week.components.reduce((hours, part) => hours + Number(part.expectedOtjh || 0), 0) : 0;
+  const weekPoints = week ? week.components.reduce((points, part) => points + Number(part.points || 0), 0) : 0;
+  const readiness = week ? [
+    { label: 'Components', ready: week.components.length > 0, value: week.components.length ? `${week.components.length} added` : 'Missing' },
+    { label: 'Title', ready: Boolean(week.title.trim()), value: week.title.trim() ? 'Set' : 'Missing' },
+    { label: 'Status', ready: week.status === 'active', value: week.status === 'active' ? 'Active' : 'Inactive' },
+  ] : [];
+  const readyPercent = readiness.length ? Math.round(readiness.filter(item => item.ready).length / readiness.length * 100) : 0;
+  const metrics = [
+    { label: 'Weeks', value: String(draft?.weeks.length || 0), icon: 'ri-stack-line' },
+    { label: 'Components', value: String(totalComponents), icon: 'ri-layout-grid-line' },
+    { label: 'OTJH', value: totalOtjh.toFixed(1), icon: 'ri-time-line' },
+    { label: 'Points', value: String(totalPoints), icon: 'ri-trophy-line' },
+  ];
+  const statusText = saving ? 'Saving...' : isNew ? 'Not saved yet: add at least one component, then create the course' : dirty ? 'Unsaved changes' : savedNotice || 'All changes saved';
+  const addWeek = () => {
+    if (!draft) return;
+    const next = newFreeCourseWeek(draft.weeks.length);
+    setDraft({ ...draft, weeks: [...draft.weeks, next] }); setWeekId(next.freeCourseWeekId); setComponentId('');
+  };
+
   return <PendingVideoFilesContext.Provider value={videoFiles}><FreeCourseVideoScopeContext.Provider value={courseId}><WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio"
-    pageTitle="Module Builder" pageSubtitle="Free course authoring workspace" userName="Rachel Myers" userRole="Curriculum Designer">
-    <div className="min-h-[calc(100vh-96px)] bg-background-100 px-3 py-4 sm:px-5 lg:px-6">
+    pageTitle="Module Builder" pageSubtitle={`${draft?.course.courseName || 'Free course'} - authoring workspace`} userName="Rachel Myers" userRole="Curriculum Designer">
+    <div className="min-h-[calc(100vh-96px)] bg-background-100 px-3 pb-24 pt-4 sm:px-5 lg:px-6">
       <div className="mx-auto flex max-w-[1840px] flex-col gap-4">
-        <header className="flex flex-col items-stretch gap-3 rounded-xl border border-background-200 bg-white p-4 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
-          <button type="button" disabled={saving} onClick={() => { void back(); }} className="shrink-0 self-start rounded-lg bg-primary-600 px-4 py-2 text-sm font-bold text-white sm:self-auto">Back to free courses</button>
-          <div className="min-w-0 sm:flex-1"><p className="text-xs font-bold text-primary-700">Module Builder · Free course</p><h1 className="break-words text-xl font-bold">{draft?.course.courseName || 'Free course'}</h1></div>
-          {draft && <><span role="status" className="text-xs text-foreground-500">{saving ? 'Saving...' : dirty ? 'Unsaved changes' : savedNotice || 'All changes saved'}</span>
-            <button type="button" disabled={saving} onClick={() => { void save(); }} className="rounded-lg bg-primary-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">Save changes</button></>}
-        </header>
+        <div className="rounded-2xl border border-foreground-200/70 bg-background-50 shadow-sm">
+          <div className="flex flex-col gap-3 px-4 py-3 xl:flex-row xl:items-center xl:justify-between lg:px-5">
+            <div className="flex min-w-0 items-center gap-3">
+              <button type="button" disabled={saving} onClick={() => { void back(); }} className="inline-flex h-10 shrink-0 items-center gap-2 rounded-lg bg-primary-600 px-4 text-[12px] font-bold text-white shadow-sm shadow-primary-500/20 transition-smooth hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-primary-200 focus:ring-offset-1">
+                <AppIcon className="ri-arrow-left-line text-base"></AppIcon>
+                Back to free courses
+              </button>
+              <div className="min-w-0 border-l border-background-200 pl-3">
+                <h2 className="max-w-[calc(100vw-180px)] truncate text-lg font-heading font-bold text-foreground-950 lg:max-w-[760px]">{draft?.course.courseName || 'Free course'}</h2>
+                <p className="mt-0.5 text-[12px] text-foreground-500">Free course · Independent self-study</p>
+              </div>
+            </div>
+            <div role="group" aria-label="Course totals" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {metrics.map(metric => (
+                <div key={metric.label} className="min-w-[78px] rounded-lg border border-background-200 bg-background-100/50 px-2.5 py-1.5">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-foreground-400">
+                    <AppIcon className={`${metric.icon} text-[12px]`}></AppIcon>{metric.label}
+                  </div>
+                  <div className="mt-0.5 text-[15px] font-heading font-bold text-foreground-950">{metric.value}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+          {draft && <fieldset disabled={saving || Boolean(quiz)} className="m-0 grid min-w-0 gap-2 border-0 border-t border-background-200 bg-background-100/30 px-4 py-2.5 sm:grid-cols-2 lg:grid-cols-4 lg:px-5">
+            <label className="block min-w-0">
+              <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-foreground-400">Course name</span>
+              <input className={inputClass} placeholder="Name this free course" value={draft.course.courseName} onChange={event => changeCourse({ courseName: event.target.value })} />
+            </label>
+            <label className="block min-w-0">
+              <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-foreground-400">Description</span>
+              <input className={inputClass} placeholder="What learners get from this course" value={draft.course.description} onChange={event => changeCourse({ description: event.target.value })} />
+            </label>
+            <div className="min-w-0">
+              <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-foreground-400">Course pricing</span>
+              <div className="flex items-center gap-2">
+                <label className="flex shrink-0 items-center gap-2 text-[12px] font-semibold text-foreground-800"><input type="checkbox" checked={draft.course.isForSale} onChange={event => changeCourse({ isForSale: event.target.checked })} className="h-4 w-4 accent-primary-600" />For sale</label>
+                {draft.course.isForSale
+                  ? <input className={inputClass} aria-label="Price (GBP)" placeholder="Price in £, e.g. 49.99" inputMode="decimal" value={draft.course.price || ''} onChange={event => changeCourse({ price: event.target.value })} />
+                  : <span className="text-[11px] text-foreground-500">No sale price</span>}
+              </div>
+            </div>
+            <div className="min-w-0">
+              <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-foreground-400">Cover image</span>
+              <div className="flex items-center gap-2">
+                {draft.course.coverImageUrl && <img src={draft.course.coverImageUrl} alt="Course cover" className="h-9 w-14 shrink-0 rounded object-cover" />}
+                <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-primary-200 bg-primary-50 px-3 text-[11px] font-bold text-primary-700 hover:bg-primary-100">
+                  <AppIcon className="ri-upload-2-line" />{draft.course.coverImageUrl ? 'Change image' : 'Upload image'}
+                  <input type="file" accept="image/*" className="sr-only" onChange={event => { void uploadCover(event.target.files?.[0]); event.target.value = ''; }} />
+                </label>
+                {draft.course.coverImageUrl && <button type="button" onClick={() => changeCourse({ coverImageUrl: '' })} className="text-[11px] font-semibold text-red-700 underline">Remove</button>}
+              </div>
+            </div>
+          </fieldset>}
+        </div>
+
         {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}
           {!draft && !loading && <button type="button" onClick={() => setRetry(value => value + 1)} className="ml-3 underline">Retry</button>}</div>}
         {loading && <p role="status">Loading free course...</p>}
+
         {draft && <fieldset disabled={saving || Boolean(quiz)} className="m-0 min-w-0 border-0 p-0">
-          <div className="grid items-start gap-4 xl:grid-cols-[380px_minmax(0,1fr)_290px]">
-            <section aria-label="Course structure" className="rounded-xl border border-background-200 bg-white p-3">
-              <div className="mb-3 flex items-center justify-between"><h2 className="font-bold">Course structure</h2><span className="text-xs text-foreground-500">{draft.weeks.length} weeks</span></div>
-              {draft.weeks.map((item, index) => <div key={item.freeCourseWeekId} className="mb-2 overflow-hidden rounded-lg border border-background-200">
-                <button type="button" aria-expanded={weekId === item.freeCourseWeekId} onClick={() => { setWeekId(item.freeCourseWeekId); setComponentId(''); }} className="flex w-full items-center gap-2 bg-primary-50 p-3 text-left text-sm font-bold">
-                  <AppIcon className="ri-calendar-line text-primary-600" /><span className="min-w-0 flex-1">{index + 1}. {item.title}</span><span className="text-xs">{item.components.length}</span>
-                </button>
-                {weekId === item.freeCourseWeekId && <WeekComponentRail weekId={weekId} displayWeek={{ id: weekId, title: item.title }}
-                  components={item.components.map(freeCourseEditorComponent)} selectedId={componentId || null} onSelectId={id => setComponentId(id || '')}
-                  onChange={changeComponents} pointsByType={points} variant="nested" selfStudyOnly allowedTypes={freeCourseTypes} />}
-              </div>)}
-              <button type="button" onClick={() => { const next = newFreeCourseWeek(draft.weeks.length); setDraft({ ...draft, weeks: [...draft.weeks, next] }); setWeekId(next.freeCourseWeekId); setComponentId(''); }}
-                className="mt-2 w-full rounded-lg border border-dashed border-primary-300 p-3 text-sm font-bold text-primary-700">+ Add week</button>
-              <button type="button" onClick={() => setImportOpen(true)} className="mt-2 w-full rounded-lg border border-primary-200 p-3 text-sm font-bold text-primary-700">Add weeks from library</button>
-            </section>
-            <div className="min-w-0">
+          <div className="grid items-start gap-4 xl:grid-cols-[360px_minmax(0,1fr)_300px]">
+            <aside aria-label="Course structure" className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-foreground-200/70 bg-background-50 shadow-sm">
+              <div className="shrink-0 border-b border-background-200 bg-background-50 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-[13px] font-heading font-bold text-foreground-950">Course structure</h3>
+                    <p className="mt-0.5 text-[11px] text-foreground-500">Weeks, in order</p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button type="button" onClick={() => setImportOpen(true)} title="Add a whole new week, built from a saved week template" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-primary-200 bg-primary-50 px-2.5 text-[11px] font-bold text-primary-700 transition-smooth hover:bg-primary-100">
+                      <AppIcon className="ri-folder-open-line"></AppIcon>
+                      From template
+                    </button>
+                    <button type="button" onClick={addWeek} className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-primary-500 px-3 text-[11px] font-bold text-white transition-smooth hover:bg-primary-600">
+                      <AppIcon className="ri-add-line"></AppIcon>
+                      Week
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-2 grid grid-cols-3 gap-2">
+                  {[['Items', String(totalComponents)], ['OTJH', totalOtjh.toFixed(1)], ['Points', String(totalPoints)]].map(([label, value]) => (
+                    <div key={label} className="rounded-lg border border-background-200 bg-white px-2.5 py-1.5">
+                      <p className="text-[9px] font-bold uppercase tracking-wide text-foreground-400">{label}</p>
+                      <p className="text-[13px] font-bold text-foreground-900">{value}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-2 overflow-auto p-3">
+                {draft.weeks.length === 0 && <p className="rounded-lg border border-dashed border-background-300 px-3 py-6 text-center text-[12px] text-foreground-500">No weeks yet. Add a week or one from a template.</p>}
+                {draft.weeks.map((item, index) => {
+                  const open = weekId === item.freeCourseWeekId;
+                  const hours = item.components.reduce((sum, part) => sum + Number(part.expectedOtjh || 0), 0);
+                  return <div key={item.freeCourseWeekId} className={`overflow-hidden rounded-xl border ${open ? 'border-primary-300 bg-primary-50/40 shadow-sm' : 'border-background-200 bg-white'}`}>
+                    <button type="button" aria-expanded={open} onClick={() => { setWeekId(item.freeCourseWeekId); setComponentId(''); }} className="flex w-full items-start gap-2.5 p-3 text-left">
+                      <AppIcon className={`${open ? 'ri-arrow-down-s-line' : 'ri-arrow-right-s-line'} mt-1 text-foreground-400`} />
+                      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-primary-600 text-[11px] font-bold text-white">{index + 1}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[12.5px] font-bold text-foreground-900">{item.title || `Week ${index + 1}`}</span>
+                        <span className="mt-1 block text-[10px] text-foreground-500">{item.components.length} components • {hours.toFixed(1)}h{item.status === 'inactive' ? ' • Inactive' : ''}</span>
+                      </span>
+                    </button>
+                    {open && <div className="border-t border-background-200 bg-white"><WeekComponentRail weekId={weekId} displayWeek={{ id: weekId, title: item.title }}
+                      components={item.components.map(freeCourseEditorComponent)} selectedId={componentId || null} onSelectId={id => setComponentId(id || '')}
+                      onChange={changeComponents} pointsByType={points} variant="nested" selfStudyOnly allowedTypes={freeCourseTypes} addRequest={addRequest} /></div>}
+                  </div>;
+                })}
+              </div>
+            </aside>
+
+            <div className="min-w-0 space-y-4">
+              {week && <div className="grid gap-3 rounded-2xl border border-foreground-200/60 bg-background-50 px-4 py-3 shadow-sm lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:px-5">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex rounded-full bg-primary-100 px-2.5 py-1 text-[10px] font-bold text-primary-700">Week {draft.weeks.indexOf(week) + 1}</span>
+                    <span className="rounded-full bg-background-100 px-2.5 py-1 text-[10px] font-bold text-foreground-500">{week.components.length} components</span>
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-700">{weekOtjh.toFixed(1)}h OTJH</span>
+                  </div>
+                  <label className="mt-1.5 block">
+                    <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-foreground-400">Week title</span>
+                    <input className={inputClass} value={week.title} onChange={event => changeWeek(weekId, { title: event.target.value })} />
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+                  <button type="button" onClick={() => setAddRequest(value => value + 1)} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-primary-500 px-3 text-[11px] font-semibold text-white shadow-sm transition-smooth hover:bg-primary-600">
+                    <AppIcon className="ri-add-line"></AppIcon>
+                    Add component
+                  </button>
+                </div>
+              </div>}
               {component && week ? <ComponentEditor key={component.id} component={freeCourseEditorComponent(component)} displayWeek={{ id: weekId, title: week.title }}
                 onChange={patch => changeWeek(weekId, { components: week.components.map(item => item.id === component.id ? freeCourseComponentChange(item, patch) : item) })}
                 onBack={() => setComponentId('')} groupOptions={[]} rulePoints={points[component.type as ModuleComponent['type']]}
@@ -237,9 +437,20 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
                   {Boolean(component.settings.linkedQuizId) && <button type="button" onClick={() => { void unlinkQuiz(); }} className="ml-2 text-sm text-red-700 underline">Unlink quiz</button>}
                   <label className="flex gap-2 text-sm"><input type="checkbox" checked={Boolean(component.settings.manualUnlock)} onChange={event => changeWeek(weekId, { components: week.components.map(item => item.id === component.id ? { ...item, settings: { ...item.settings, manualUnlock: event.target.checked } } : item) })} />Manual unlock</label>
                 </div>} />
-                : week && <section className="space-y-4 rounded-xl border border-background-200 bg-white p-5">
-                  <h2 className="font-bold">Week overview</h2>
-                  <label className="block text-sm font-semibold">Week title<input className={inputClass} value={week.title} onChange={event => changeWeek(weekId, { title: event.target.value })} /></label>
+                : week && <section className="space-y-4 rounded-2xl border border-foreground-200/60 bg-background-50 p-5 shadow-sm">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-foreground-400">Week at a glance</p>
+                    <p className="mt-1 text-[12px] text-foreground-500">Select a part on the rail to edit it.</p>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3">
+                    {[['Parts', String(week.components.length), 'ri-checkbox-blank-circle-line'], ['OTJH', String(weekOtjh), 'ri-timer-line'], ['Points', String(weekPoints), 'ri-trophy-line']].map(([label, value, icon]) => (
+                      <div key={label} className="rounded-xl border border-background-200 bg-white p-4">
+                        <AppIcon className={`${icon} text-foreground-500`} />
+                        <p className="mt-1 text-2xl font-black text-foreground-950">{value}</p>
+                        <p className="text-[10px] font-bold uppercase tracking-wide text-foreground-500">{label}</p>
+                      </div>
+                    ))}
+                  </div>
                   <label className="block text-sm font-semibold">Summary<textarea className={inputClass} rows={4} value={week.summary} onChange={event => changeWeek(weekId, { summary: event.target.value })} /></label>
                   <label className="block text-sm font-semibold">Status<select className={inputClass} value={week.status} onChange={event => changeWeek(weekId, { status: event.target.value as 'active' | 'inactive' })}><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
                   <div className="flex flex-wrap gap-3">
@@ -252,18 +463,59 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
                   </div>
                 </section>}
             </div>
-            <section aria-label="Course settings" className="space-y-4 rounded-xl border border-background-200 bg-white p-4">
-              <h2 className="font-bold">Course settings</h2>
-              <label className="block text-sm font-semibold">Course name<input className={inputClass} placeholder="Name this free course" value={draft.course.courseName} onChange={event => changeCourse({ courseName: event.target.value })} /></label>
-              <label className="block text-sm font-semibold">Description<textarea className={inputClass} rows={4} value={draft.course.description} onChange={event => changeCourse({ description: event.target.value })} /></label>
-              {draft.course.coverImageUrl && <img src={draft.course.coverImageUrl} alt="Course cover" className="h-32 w-full rounded-lg object-cover" />}
-              <label className="block text-sm font-semibold">Cover image<input type="file" accept="image/*" className="mt-1 w-full text-xs" onChange={event => { void uploadCover(event.target.files?.[0]); event.target.value = ''; }} /></label>
-              {draft.course.coverImageUrl && <button type="button" onClick={() => changeCourse({ coverImageUrl: '' })} className="text-xs text-red-700 underline">Remove cover image</button>}
-              <label className="flex gap-2 text-sm font-semibold"><input type="checkbox" checked={draft.course.isForSale} onChange={event => changeCourse({ isForSale: event.target.checked })} />Available for sale</label>
-              {draft.course.isForSale && <label className="block text-sm font-semibold">Price (GBP)<input className={inputClass} placeholder="e.g. 49.99" inputMode="decimal" value={draft.course.price || ''} onChange={event => changeCourse({ price: event.target.value })} /></label>}
-            </section>
+
+            {week && <aside aria-label="Week readiness" className="overflow-hidden rounded-2xl border border-foreground-200/70 bg-background-50 shadow-sm xl:sticky xl:top-4">
+              <div className="border-b border-background-200 bg-background-50 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-foreground-400">Week readiness</p>
+                    <h3 className="mt-1 truncate text-sm font-heading font-bold text-foreground-950">{week.title || `Week ${draft.weeks.indexOf(week) + 1}`}</h3>
+                  </div>
+                  <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${readyPercent === 100 ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>{readyPercent}%</span>
+                </div>
+              </div>
+              <div className="space-y-4 p-4">
+                <div className="space-y-2">
+                  {readiness.map(item => (
+                    <div key={item.label} className="flex items-center justify-between gap-3 rounded-lg border border-background-200 bg-background-50 px-3 py-2">
+                      <div className="flex items-center gap-2">
+                        <span className={`grid h-6 w-6 place-items-center rounded-full ${item.ready ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
+                          <AppIcon className={item.ready ? 'ri-check-line' : 'ri-error-warning-line'}></AppIcon>
+                        </span>
+                        <span className="text-[11px] font-bold text-foreground-700">{item.label}</span>
+                      </div>
+                      <span className="text-[10px] font-semibold text-foreground-500">{item.value}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {[['Points', String(weekPoints)], ['OTJH', `${weekOtjh.toFixed(1)} h`]].map(([label, value]) => (
+                    <div key={label} className="rounded-xl border border-background-200 bg-white p-3">
+                      <p className="text-[9px] font-bold uppercase tracking-wide text-foreground-400">{label}</p>
+                      <p className="mt-1 text-xl font-black text-foreground-950">{value}</p>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[11px] leading-5 text-foreground-500">Free courses carry no KSB mapping. An active week needs at least one component before the course can be saved.</p>
+              </div>
+            </aside>}
           </div>
         </fieldset>}
+
+        {draft && <div className="fixed inset-x-0 bottom-0 z-30 border-t border-background-200 bg-white/95 px-4 py-3 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] backdrop-blur lg:left-[240px]">
+          <div className="mx-auto flex max-w-[1840px] flex-wrap items-center justify-between gap-3">
+            <span role="status" className="inline-flex items-center gap-2 text-[12px] font-semibold text-foreground-600">
+              <AppIcon className={saving ? 'ri-loader-4-line animate-spin' : dirty || isNew ? 'ri-error-warning-line text-amber-600' : 'ri-checkbox-circle-line text-emerald-600'} />
+              {statusText}
+            </span>
+            <button type="button" disabled={saving || Boolean(quiz)} onClick={() => { void save(); }}
+              className={`inline-flex h-10 items-center gap-2 rounded-lg px-5 text-[12px] font-bold text-white shadow-sm disabled:opacity-50 ${dirty || isNew ? 'bg-primary-600 hover:bg-primary-700' : 'bg-emerald-500 hover:bg-emerald-600'}`}>
+              <AppIcon className={dirty || isNew ? 'ri-save-3-line' : 'ri-check-line'} />
+              {isNew ? 'Create free course' : dirty ? 'Save free course' : 'Free course saved'}
+            </button>
+          </div>
+        </div>}
+
         {importOpen && draft && <WeekTemplateImportModal courseType="free" scope={{ programmeId: '', programmeName: '' }} onClose={() => setImportOpen(false)} onImport={(template, count) => {
           if (template.components.some(item => item.type === 'live-session')) throw new Error('Choose self-study content for this free course.');
           const added = Array.from({ length: count }, (_, index) => {

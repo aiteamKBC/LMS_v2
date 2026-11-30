@@ -1,10 +1,13 @@
-"""Attribute existing ledger seconds; never award or copy Free Course hours.
+"""Independent Free Course actual-hours projection.
 
-The ledger's relational Free Course references identify historical attribution.
-The original ledger remains the sole source for acceptance and actual seconds.
+Completed, active rows in ``learner_free_course_progress`` are the only state
+that can award Free Course actual. The authored component allocation supplies
+the exact decimal hours. Main programme progress is deliberately absent from
+this reader so the historical Free Course ledger can be retired independently.
 """
-from django.db import DatabaseError, connections
+from decimal import Decimal, InvalidOperation
 
+from django.db import DatabaseError, connections
 
 INCLUSION_COURSES = frozenset(
     f'FREECOURSE-KBC-INC-M{number:02d}-20260917' for number in range(1, 8))
@@ -22,41 +25,32 @@ REMAINING_COURSES = frozenset({'FREECOURSE-MM-MOD-202608229EA79025AB55'})
 # Retained for historical audit tooling; runtime scopes to assigned canonical IDs.
 SUPPORTED_COURSES = INCLUSION_COURSES | ADDITIONAL_COURSES | REMAINING_COURSES
 
-# Keep every historical identity here, including deleted and unenrolled entries.
-# Each consumer retains its own eligibility rules (hours versus attempt history).
-MAPPINGS_SQL = '''SELECT id AS old_progress_id,learner_id,
-    free_course_ref AS free_course_id,free_component_ref AS free_component_id
-    FROM "Learner".learner_progress_entries
-    WHERE free_course_ref IS NOT NULL AND free_component_ref IS NOT NULL'''
-
-HOURS_SQL = f'''SELECT m.free_course_id,m.free_component_id,p.actual_seconds,p.id,m.identity_count
-    FROM (
-        SELECT old_progress_id,learner_id,free_course_id,free_component_id,
-            count(*) OVER (PARTITION BY old_progress_id) AS identity_count
-        FROM ({MAPPINGS_SQL}) identities
-    ) m
-    JOIN "Learner".learner_progress_entries p
-      ON p.id=m.old_progress_id AND p.learner_id=m.learner_id
+HOURS_SQL = '''SELECT progress.free_course_ref,progress.component_ref,
+        component.expected_otjh
+    FROM "Learner".learner_free_course_progress progress
+    JOIN "Learner".learners learner ON learner.id=progress.learner_id
+    JOIN "Learner".learner_free_courses assignment
+      ON assignment.learner_id=progress.learner_id
+     AND assignment.free_course_ref=progress.free_course_ref
     JOIN curriculum.free_programme_components component
-      ON component.id=m.free_component_id AND component.deleted_at IS NULL
+      ON component.id=progress.component_ref
+     AND component.deleted_at IS NULL
     JOIN curriculum.free_course_weeks week
-      ON week.id=component.free_module_id AND week.course_id=m.free_course_id
-      AND week.deleted_at IS NULL AND week.status='active'
-    WHERE m.learner_id=%s AND m.free_course_id=ANY(%s)
-      AND p.deleted_at IS NULL AND p.accepted IS TRUE
-      AND p.actual_seconds IS NOT NULL
-      AND EXISTS (SELECT 1 FROM "Learner".learner_free_courses enrollment
-          WHERE enrollment.learner_id=m.learner_id
-            AND enrollment.free_course_ref=m.free_course_id)
-    ORDER BY m.old_progress_id'''
+      ON week.id=component.free_module_id
+     AND week.course_id=progress.free_course_ref
+     AND week.deleted_at IS NULL AND week.status='active'
+    JOIN curriculum.free_courses course
+      ON course.id=week.course_id AND course.status='active'
+    WHERE progress.learner_id=%s
+      AND progress.free_course_ref=ANY(%s)
+      AND progress.is_completed IS TRUE
+      AND progress.status='active'
+      AND progress.deleted_at IS NULL
+    ORDER BY progress.free_course_ref,progress.component_ref'''
 
 
 def accepted_activity_seconds(learner_id, course_ids):
-    """Read assigned canonical activities once, independent of completion flags.
-
-    All assigned canonical courses are eligible for ledger attribution. Courses
-    without mapped ledger entries contribute no hours; no catalogue ID allowlist.
-    """
+    """Return independent actual seconds for assigned active components."""
     selected = sorted(set(course_ids))
     if not selected:
         return {}
@@ -66,15 +60,18 @@ def accepted_activity_seconds(learner_id, course_ids):
 
 
 def activity_seconds(rows):
-    """Sum distinct ledger entries; reject reuse or conflicting attribution."""
+    """Convert exact authored hours to seconds without float arithmetic."""
     result = {}
-    seen = set()
-    for course_id, component_id, seconds, progress_id, identity_count in rows:
+    for course_id, component_id, expected_otjh in rows:
         key = (course_id, component_id)
-        if identity_count != 1 or seconds < 0:
-            raise DatabaseError('Ambiguous or invalid Free Course hours attribution.')
-        if progress_id in seen:
-            raise DatabaseError('Repeated ledger identity in Free Course hours attribution.')
-        seen.add(progress_id)
-        result[key] = result.get(key, 0) + int(seconds)
+        if key in result:
+            raise DatabaseError('Repeated Free Course progress identity.')
+        try:
+            hours = Decimal(str(expected_otjh))
+            seconds = hours * Decimal(3600)
+        except (InvalidOperation, TypeError, ValueError):
+            raise DatabaseError('Invalid Free Course expected hours.') from None
+        if not hours.is_finite() or hours < 0 or seconds != seconds.to_integral_value():
+            raise DatabaseError('Invalid Free Course expected hours.')
+        result[key] = int(seconds)
     return result

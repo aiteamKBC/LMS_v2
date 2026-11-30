@@ -152,6 +152,16 @@ class LearningPlanMeetingsTestCase(SimpleTestCase):
         self.assertEqual(totals['meetingHours'], 0)
         self.assertEqual(totals['totalHours'], 102.0)
 
+    def test_free_course_plan_is_a_separate_subtotal_for_every_learner_type(self):
+        modules = [{'hours': 10}, {'hours': 6, 'isFreeCourse': True}]
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind):
+                totals = _totals(modules, kind=kind)
+                self.assertEqual(totals['moduleHours'], 10)
+                self.assertEqual(totals['freeCourseHours'], 6)
+                self.assertEqual(totals['plannedFreeCourseHours'], 6)
+                self.assertEqual(totals['totalHours'], 10)
+
     def test_parse_day_accepts_the_formats_created_users_actually_holds(self):
         self.assertEqual(_parse_day('2026-08-03'), date(2026, 8, 3))
         self.assertEqual(_parse_day('03/08/2026'), date(2026, 8, 3))

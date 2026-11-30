@@ -7,12 +7,12 @@ import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import patch
 
 from django.db import DatabaseError, IntegrityError, close_old_connections, connections
 from django.test import Client, TransactionTestCase
-
-from learner_api.models import StaffUser, PlacementCoach, LearnerProfile
+from learner_api.models import LearnerProfile, PlacementCoach, StaffUser
 from login.identity import ensure_account
 from login.models import LoginAccount, LoginSession
 from login.sessions import COOKIE_NAME, issue_session
@@ -21,10 +21,10 @@ from .models import CoachCalendarEvent, CoachCalendarSequence
 
 
 class CoachCalendarRaceTests(TransactionTestCase):
-    databases = {"default", "enrolment"}
+    databases: ClassVar[set[str]] = {"default", "enrolment"}
     # Avoid Django's PostgreSQL TRUNCATE list pulling in the unrelated legacy
     # chat -> auth_user FK. This suite cleans its unmanaged login/staff rows.
-    available_apps = ["coach_api"]
+    available_apps: ClassVar[list[str]] = ["coach_api"]
     reset_sequences = True
 
     def setUp(self):
@@ -73,7 +73,12 @@ class CoachCalendarRaceTests(TransactionTestCase):
         LoginSession.objects.filter(account_id=self.account.id).delete()
         LoginAccount.objects.filter(id=self.account.id).delete()
         StaffUser.objects.filter(id=self.staff.id).delete()
-        LearnerProfile.objects.using('default').filter(pk=self.learner_record.pk).delete()
+        # LearnerProfile is an unmanaged canonical row. ORM deletion walks every
+        # unmanaged Learner relation, most of which intentionally aren't part
+        # of this focused disposable calendar schema; remove only this synthetic
+        # identity after its managed calendar dependants have been cleared.
+        with connections['default'].cursor() as cursor:
+            cursor.execute('DELETE FROM "Learner".learners WHERE id = %s', [self.learner_record.pk])
         PlacementCoach.objects.using('default').filter(pk__in=[self.owner.id,self.other_owner.id]).delete()
         super().tearDown()
 

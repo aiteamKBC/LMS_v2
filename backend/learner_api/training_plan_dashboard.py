@@ -253,7 +253,8 @@ def contract_plan(source, contract):
 
 def _canonical_actual_rows(owner, records=None):
     totals = defaultdict(lambda: {'hours': 0, 'count': 0})
-    for record in records if records is not None else canonical_learning.entries_for(owner):
+    source = records if records is not None else canonical_learning.entries_for(owner)
+    for record in canonical_learning.main_programme_records(source):
         if not canonical_learning.counts_as_actual(record):
             continue
         for allocation in canonical_learning.allocations(record):

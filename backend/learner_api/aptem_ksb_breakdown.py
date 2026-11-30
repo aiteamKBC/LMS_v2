@@ -48,7 +48,8 @@ def read_breakdown(connection, learner_id, *, code=None):
         sql = ('''WITH canonical AS (
                 SELECT p.id,p.learner_id,p.component_title,p.activity_status,
                     p.accepted,p.deleted_at,p.source_system,p.component_type,
-                    p.kind,p.module_title,p.submitted_at,p.reporting_ended_at
+                    p.kind,p.module_title,p.submitted_at,p.reporting_ended_at,
+                    p.free_course_ref,p.free_component_ref
                 FROM "Learner".learner_progress_entries p
                 WHERE p.learner_id=%s AND p.deleted_at IS NULL
             )

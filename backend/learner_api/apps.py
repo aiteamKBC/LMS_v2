@@ -44,7 +44,6 @@ class LearnerApiConfig(AppConfig):
         # Those are the actions an audit is asked about after the fact; the
         # records above are only what the actions left behind.
         register_enrolment_journey_records()
-        # And what the learner themselves submits: monthly reports and evidence
-        # files. Raw tables whose write paths record themselves; this only
-        # declares what they may keep.
+        # And what the learner themselves submits: evidence files, plus the
+        # presentation metadata needed by retained historical audit revisions.
         register_learner_records()

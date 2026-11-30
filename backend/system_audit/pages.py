@@ -181,7 +181,6 @@ COACH = (
     ('/coach/monthly-logs', 'monthly-logs', 'Monthly logs', '', ''),
     ('/coach/monthly-logs/{learnerId}', 'monthly-log-learner', 'Monthly log: one learner', 'learner', 'learnerId'),
     ('/coach/monthly-logs/{learnerId}/{month}', 'monthly-log-month', 'Monthly log: one month', 'learner', 'learnerId'),
-    ('/coach/monthly-reports', 'monthly-reports', 'Monthly reports', '', ''),
     ('/coach/meetings', 'meetings', 'Meetings', '', ''),
     ('/coach/meetings/{eventKey}', 'meeting-detail', 'Meeting', 'meeting', 'eventKey'),
     ('/coach/progress-reviews', 'progress-reviews', 'Progress reviews', '', ''),

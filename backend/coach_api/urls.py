@@ -17,7 +17,6 @@ from . import monthly_logs
 from . import extra_activities
 from . import presentations
 from . import lms_support_tickets
-from .monthly_reports import coach_monthly_report_detail, coach_monthly_reports
 from .support_tickets import (
     coach_support_ticket_notes,
     coach_support_ticket_status,
@@ -171,10 +170,6 @@ urlpatterns = [
     path('coach/attendance/source', coach_source_attendance, name='coach-source-attendance'),
     path('coach/absence-reports', coach_absence_reports, name='coach-absence-reports'),
     path('coach/evidence-awaiting-review', coach_evidence_awaiting_review, name='coach-evidence-awaiting-review'),
-    # The learners' end-of-month reports. The detail route is declared first;
-    # the bare list route would otherwise never be reached for a report id.
-    path('coach/monthly-reports/<uuid:report_id>', coach_monthly_report_detail, name='coach-monthly-report-detail'),
-    path('coach/monthly-reports', coach_monthly_reports, name='coach-monthly-reports'),
     path('coach/support-tickets', coach_support_tickets, name='coach-support-tickets'),
     path('coach/lms-support-tickets', lms_support_tickets.collection),
     path('coach/lms-support-tickets/<uuid:ticket_id>', lms_support_tickets.detail),

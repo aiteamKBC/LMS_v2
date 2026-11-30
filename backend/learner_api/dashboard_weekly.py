@@ -36,7 +36,7 @@ def recorded_ksbs(owner, component_ids):
         return {}
     from .progress_cache import value
     sql = f'''WITH canonical AS MATERIALIZED (
-        SELECT p.id,p.learner_id,
+        SELECT p.id,p.learner_id,p.free_course_ref,p.free_component_ref,
             coalesce(nullif(p.curriculum_component_ref,''),nullif(p.component_ref,'')) AS component_id
         FROM "Learner".learner_progress_entries p
         WHERE p.learner_id=%s AND p.deleted_at IS NULL

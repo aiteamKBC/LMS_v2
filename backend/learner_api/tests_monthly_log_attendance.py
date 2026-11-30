@@ -22,6 +22,7 @@ class MonthlyLogAttendanceTests(SimpleTestCase):
         self.db.executescript('''
             ATTACH DATABASE ':memory:' AS curriculum;
             ATTACH DATABASE ':memory:' AS Learner;
+            ATTACH DATABASE ':memory:' AS Audit;
             CREATE TABLE curriculum.live_session_learner_attendance (
                 occurrence_id text,live_session_id text,module_catalogue_id text,learner_profile_id integer,
                 attendance_status text,attended_seconds integer);
@@ -44,6 +45,7 @@ class MonthlyLogAttendanceTests(SimpleTestCase):
             CREATE TABLE Learner.learner_monthly_targets(learner_id bigint,report_month text,month_status text);
             CREATE TABLE Learner.manual_month_finalization_events (id integer,learner_id integer,report_month text,event_type text);
             CREATE TABLE Learner.monthly_audit_signoffs (learner_id text,report_month text,review_confirmed boolean);
+            CREATE TABLE Audit.monthly_audit_signoffs (learner_id text,report_month text,review_confirmed boolean);
         ''')
         self.reader = self.enterContext(patch.object(attendance, 'query', side_effect=self.read))
         self.owner = {'id': 70, 'enrolment_id': 7, 'learner_type': 'apprenticeship'}

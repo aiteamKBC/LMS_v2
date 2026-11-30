@@ -43,6 +43,10 @@ class MonthlyLogsProjectionTests(SimpleTestCase):
             self.assertEqual(call.args[1], [70])
             self.assertNotRegex(call.args[0].upper(), r'\b(INSERT|UPDATE|DELETE|CREATE)\b')
             self.assertIn('GROUP BY', call.args[0])
+        signature_sql = next(call.args[0] for call in reads.call_args_list
+                             if 'learner_monthly_signatures' in call.args[0])
+        self.assertIn("source_system='lms'", signature_sql)
+        self.assertIn("source_ref LIKE 'lms-monthly:%%'", signature_sql)
         return result
 
     def test_one_and_twelve_months_use_three_projection_reads_and_one_supplement_read(self):

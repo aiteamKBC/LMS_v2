@@ -86,6 +86,7 @@ def _progress(learner):
         JOIN "Learner".learners l ON l.id=p.learner_id
         LEFT JOIN curriculum.quizzes q ON q.id::text=p.quiz_ref AND p.kind='quiz'
         WHERE l.enrolment_id=%s AND p.component_link_source IN ('direct','quiz_ref')
+          AND p.free_course_ref IS NULL AND p.free_component_ref IS NULL
           AND p.kind<>'activity_event' AND p.submitted_at IS NOT NULL
         ORDER BY p.submitted_at,p.id''', [learner['id']])
     result = []

@@ -175,8 +175,10 @@ def run(config):
                 CREATE TABLE "Learner".learners(id bigint PRIMARY KEY,programme_id text,standard_ref text,standard_version text);
                 INSERT INTO "Learner".learners VALUES (1,'P1','ST0612','1.0'),(2,'P2','ST0612','2.0'),(3,'P3',NULL,NULL);
                 CREATE TABLE "Learner".learner_progress_entries(id bigint PRIMARY KEY,learner_id bigint,
-                    accepted boolean,activity_status text,deleted_at timestamptz);
-                INSERT INTO "Learner".learner_progress_entries VALUES
+                    accepted boolean,activity_status text,deleted_at timestamptz,
+                    free_course_ref text,free_component_ref text);
+                INSERT INTO "Learner".learner_progress_entries
+                    (id,learner_id,accepted,activity_status,deleted_at) VALUES
                     (1,1,true,'started',NULL),(2,1,true,'completed',NULL),
                     (3,1,false,'completed',NULL),(4,1,true,'completed',now()),(5,2,true,'completed',NULL),
                     (6,3,true,'completed',NULL);

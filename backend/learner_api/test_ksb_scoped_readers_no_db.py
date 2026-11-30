@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 from .aptem_ksb_breakdown import read_breakdown
 from .ksb_domain import point_counts_sql
+from .ksb_write_scope import _scope_rows
 
 
 class LearnerScopedKsbReaderTests(TestCase):
@@ -43,3 +44,14 @@ class LearnerScopedKsbReaderTests(TestCase):
         sql, params = cursor.execute.call_args.args
         self.assertEqual(params, [407, 'K1'])
         self.assertIn('WHERE k.ksb_code=%s', sql)
+
+    def test_curriculum_sync_never_selects_free_course_progress(self):
+        cursor = MagicMock()
+        cursor.fetchall.return_value = []
+
+        _scope_rows(cursor, ['component-1'])
+
+        sql, params = cursor.execute.call_args.args
+        self.assertEqual(params, [['component-1']])
+        self.assertIn('p.free_course_ref IS NULL', sql)
+        self.assertIn('p.free_component_ref IS NULL', sql)

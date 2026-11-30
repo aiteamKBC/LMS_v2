@@ -1,4 +1,5 @@
 """Canonical Free Course state, independent of timestamps and archive lifecycle."""
+from django.db import transaction
 from django.db.models.functions import Coalesce
 
 from .models import FREE_PROGRESS_ACTIVE, LearnerFreeCourseProgress
@@ -57,4 +58,14 @@ def save_activity_state(learner_id, component_ref, free_course_ref, activity_sta
 
 
 def save_completion(learner_id, component_ref, free_course_ref, completed_at):
-    return save_activity_state(learner_id, component_ref, free_course_ref, 'completed', completed_at)
+    from .free_course_ksbs import project_configured_evidence
+
+    with transaction.atomic(using='enrolment'):
+        saved = save_activity_state(
+            learner_id, component_ref, free_course_ref, 'completed', completed_at,
+        )
+        if saved:
+            # Run on retries too: this safely backfills a mapping introduced
+            # after completion and remains idempotent.
+            project_configured_evidence(learner_id, component_ref, free_course_ref)
+        return saved

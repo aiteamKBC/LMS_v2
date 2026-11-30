@@ -13,16 +13,17 @@ class ProgressHourTotalsTests(unittest.TestCase):
             CREATE TABLE Learner.learners(id INTEGER PRIMARY KEY, aptem_id INTEGER);
             CREATE TABLE Learner.learner_progress_entries(
                 id INTEGER,learner_id INTEGER,actual_seconds INTEGER,accepted BOOLEAN,
-                deleted_at TEXT,canonical_activity_key TEXT);
+                deleted_at TEXT,canonical_activity_key TEXT,
+                free_course_ref TEXT,free_component_ref TEXT);
             CREATE TABLE Learner.learner_monthly_targets(learner_id INTEGER,target_hours NUMERIC);
             CREATE TABLE Learner.learner_activity_reporting_segments(
                 progress_id INTEGER,learner_id INTEGER,actual_seconds INTEGER);
             INSERT INTO Learner.learners VALUES(1,101),(2,202),(3,303),(4,303);
             INSERT INTO Learner.learner_progress_entries VALUES
-                (10,1,3600,1,NULL,'same'),(11,1,1800,1,NULL,'same'),
-                (12,1,7200,0,NULL,'rejected'),(13,1,9000,1,'deleted','deleted'),
-                (14,1,NULL,1,NULL,'unknown'),(20,2,7200,1,NULL,'other'),
-                (30,3,3600,1,NULL,'ambiguous');
+                (10,1,3600,1,NULL,'same',NULL,NULL),(11,1,1800,1,NULL,'same',NULL,NULL),
+                (12,1,7200,0,NULL,'rejected',NULL,NULL),(13,1,9000,1,'deleted','deleted',NULL,NULL),
+                (14,1,NULL,1,NULL,'unknown',NULL,NULL),(15,1,7200,1,NULL,'free','FREE','FC'),
+                (20,2,7200,1,NULL,'other',NULL,NULL),(30,3,3600,1,NULL,'ambiguous',NULL,NULL);
             INSERT INTO Learner.learner_monthly_targets VALUES(1,12.5),(2,20);
             INSERT INTO Learner.learner_activity_reporting_segments VALUES(10,1,99999);
         ''')

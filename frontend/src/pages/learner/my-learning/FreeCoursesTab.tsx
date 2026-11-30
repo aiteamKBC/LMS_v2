@@ -193,7 +193,7 @@ function FreeCourseDetail({ course, tone, kind, learnerId, activeId, isDone, onS
             </div>
           )}
           {course.acceptedActualSeconds !== undefined && <p className="text-sm text-foreground-600">
-            Previously accepted time: {course.acceptedActualSeconds.toLocaleString('en-GB')} seconds. Already included in your recorded hours.
+            Free Course Actual: {course.acceptedActualSeconds.toLocaleString('en-GB')} seconds. Tracked separately from your main programme hours.
           </p>}
         </div>
       </div>

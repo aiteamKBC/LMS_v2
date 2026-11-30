@@ -15,7 +15,7 @@ class FreeCourseAttemptSQLTests(TestCase):
         self.addCleanup(self.connection.close)
         self.addCleanup(self.connection.rollback)
 
-    def test_canonical_and_valid_legacy_attempts_keep_their_scores_and_dates(self):
+    def test_only_canonical_free_course_attempts_supply_runtime_history(self):
         rows = [dict(id=str(UUID(int=i)),learner_id=501 if i != 3 else 502,
                      free_component_ref='COMP' if i != 2 else None,source_activity_fk=91 if i == 2 else None,
                      score_percent=60+i,passed=False,completed=False,submitted_at='2026-10-01T12:00:00Z')
@@ -34,9 +34,9 @@ class FreeCourseAttemptSQLTests(TestCase):
             sql = sql.replace(table,name)
             ctes.append(f'{name} AS (SELECT * FROM jsonb_populate_recordset(NULL::{table},%s::jsonb))')
             params.append(Jsonb(records))
-        result = self.connection.execute('WITH '+','.join(ctes)+' '+sql,params+[501,'COMP','COMP']).fetchall()
-        self.assertEqual([row[0] for row in result],[UUID(int=2),UUID(int=1)])
-        self.assertEqual([int(row[1]) for row in result],[62,61])
+        result = self.connection.execute('WITH '+','.join(ctes)+' '+sql,params+[501,'COMP']).fetchall()
+        self.assertEqual([row[0] for row in result],[UUID(int=1)])
+        self.assertEqual([int(row[1]) for row in result],[61])
         self.assertTrue(all(row[4].isoformat()=='2026-10-01T12:00:00+00:00' for row in result))
 
     def test_manually_installed_attempt_constraint_matches_recording_migration(self):

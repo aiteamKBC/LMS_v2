@@ -2,14 +2,25 @@
 import os
 import threading
 import unittest
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import psycopg
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import RequestFactory
+from django.db import close_old_connections, connections
+from inspect import unwrap
 
 # Deployed Development table/constraint/index/trigger contract from the read-only audit.
 DDL = r'''
 CREATE SCHEMA "Learner";
-CREATE TABLE "Learner".learners (id bigint PRIMARY KEY);
-INSERT INTO "Learner".learners VALUES (70),(71);
+CREATE SCHEMA "Audit";
+CREATE SCHEMA enrolment;
+CREATE TABLE enrolment."Created_users" (id bigint PRIMARY KEY);
+INSERT INTO enrolment."Created_users" VALUES (7),(8);
+CREATE TABLE "Learner".learners (id bigint PRIMARY KEY,aptem_id text);
+INSERT INTO "Learner".learners VALUES (70,'7001'),(71,'7101');
 CREATE TABLE "Learner".learner_monthly_targets (
     learner_id bigint NOT NULL,
     report_month varchar NOT NULL,
@@ -48,6 +59,8 @@ CREATE TABLE "Learner".learner_monthly_signatures (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     learner_id bigint NOT NULL,
     report_month varchar NOT NULL,
+    CONSTRAINT learner_monthly_signatures_report_month_check
+      CHECK (report_month::text ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
     signer_role text NOT NULL CHECK (signer_role IN ('learner','coach')),
     signer_name text NOT NULL DEFAULT '',
     signature_data text,
@@ -80,6 +93,9 @@ CREATE TABLE "Learner".learner_monthly_signatures (
 );
 CREATE INDEX learner_monthly_signatures_monthly_target_idx
 ON "Learner".learner_monthly_signatures (monthly_target_id)
+WHERE monthly_target_id IS NOT NULL;
+CREATE UNIQUE INDEX learner_monthly_signatures_target_role_uniq
+ON "Learner".learner_monthly_signatures (monthly_target_id,signer_role)
 WHERE monthly_target_id IS NOT NULL;
 CREATE INDEX learner_monthly_signatures_confirmed_learner_month_idx
 ON "Learner".learner_monthly_signatures (learner_id,report_month)
@@ -207,6 +223,21 @@ CREATE TRIGGER trg_guard_locked_monthly_signatures BEFORE DELETE OR UPDATE
 ON "Learner".learner_monthly_signatures FOR EACH ROW EXECUTE FUNCTION "Learner".guard_locked_monthly_signatures();
 CREATE TRIGGER trg_guard_new_month_status BEFORE INSERT
 ON "Learner".learner_monthly_targets FOR EACH ROW EXECUTE FUNCTION "Learner".guard_new_month_status();
+
+CREATE VIEW "Learner".monthly_audit_signoffs AS
+SELECT id,source_learner_id AS learner_id,programme_key,report_month,signer_role,
+ signer_name,review_confirmed,signature_data,signed_at,signature_source_type,
+ signature_source_document_id,signature_source_document_name,
+ signature_source_review_date,signature_extraction_method,
+ snapshot_digest AS snapshot_hash,audit_version,created_at,updated_at
+FROM "Learner".learner_monthly_signatures;
+
+CREATE TABLE "Audit".monthly_audit_signoffs (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ learner_id text NOT NULL,programme_key text NOT NULL,report_month text NOT NULL,
+ signer_role text NOT NULL,review_confirmed boolean NOT NULL DEFAULT false,
+ signature_data text
+);
 '''
 
 
@@ -226,6 +257,8 @@ class PostgreSQLContractCase(unittest.TestCase):
         cls.db.close()
 
     def setUp(self):
+        self.db.execute('DROP SCHEMA IF EXISTS enrolment CASCADE')
+        self.db.execute('DROP SCHEMA IF EXISTS "Audit" CASCADE')
         self.db.execute('DROP SCHEMA IF EXISTS "Learner" CASCADE')
         self.db.execute(DDL)
 
@@ -308,6 +341,23 @@ class MonthlyLogStatusPostgresTests(PostgreSQLContractCase):
             self.db.execute('DELETE FROM "Learner".learner_monthly_targets WHERE id=%s',[target])
         self.assertEqual(self.db.execute('SELECT learner_id,monthly_target_id FROM "Learner".learner_monthly_signatures WHERE id=%s',[signature]).fetchone(),(70,target))
 
+    def test_month_format_and_cross_learner_target_link_are_rejected(self):
+        target = self.target()
+        with self.assertRaises(psycopg.errors.CheckViolation):
+            self.sign('learner', month='2026-13')
+        self.db.execute('''ALTER TABLE "Learner".learner_monthly_signatures
+            DISABLE TRIGGER trg_link_monthly_log_signature''')
+        try:
+            with self.assertRaises(psycopg.errors.ForeignKeyViolation):
+                self.db.execute('''INSERT INTO "Learner".learner_monthly_signatures
+                  (learner_id,report_month,signer_role,review_confirmed,source_system,source_ref,
+                   source_learner_id,programme_key,monthly_target_id)
+                  VALUES (71,'2026-10','learner',true,'lms','lms-monthly:cross-owner',
+                          '7101','programme-10',%s)''', [target])
+        finally:
+            self.db.execute('''ALTER TABLE "Learner".learner_monthly_signatures
+                ENABLE TRIGGER trg_link_monthly_log_signature''')
+
     def test_mcm_and_audit_signatures_remain_unlinked_and_do_not_set_status(self):
         self.target()
         _,mcm=self.sign('learner',source_ref='lms-mcm:70:2026-10:x',programme='mcm')
@@ -347,6 +397,192 @@ class MonthlyLogStatusPostgresTests(PostgreSQLContractCase):
         first=self.target(programme=10); _,linked=self.sign('learner'); self.assertEqual(linked,first)
         with self.assertRaises(psycopg.errors.RaiseException): self.target(programme=11)
         self.assertEqual(self.db.execute("SELECT count(*) FROM \"Learner\".learner_monthly_targets WHERE learner_id=70 AND report_month='2026-10'").fetchone()[0],1)
+
+
+class MonthlyLogApplicationWriterTests(PostgreSQLContractCase):
+    owner = {'id': 70, 'enrolment_id': 7, 'aptem_id': '7001', 'programme_id': '10'}
+    learner = {'id': 7, 'aptem_id': '7001', 'name': 'Synthetic learner',
+               '_profile': owner, 'programme': 'Synthetic programme'}
+
+    def request(self, role, content=b'signature'):
+        request = RequestFactory().post('/', {
+            'snapshot_digest': 'digest', 'confirmed': 'true', 'capture_method': 'draw',
+            'signature': SimpleUploadedFile('signature.png', content, content_type='image/png'),
+        })
+        request.login_account = SimpleNamespace(
+            id=7 if role == 'learner' else 8, role=role,
+            display_name=role.title(), email=f'{role}@example.invalid',
+        )
+        request.test_role = role
+        return request
+
+    def detail(self, _learner, month, **_kwargs):
+        with connections['enrolment'].cursor() as cursor:
+            cursor.execute('''SELECT month_status FROM "Learner".learner_monthly_targets
+                WHERE learner_id=%s AND report_month=%s''', [self.owner['id'], month])
+            target = cursor.fetchone()
+            cursor.execute('''SELECT signer_role,signature_url FROM "Learner".learner_monthly_signatures
+                WHERE learner_id=%s AND report_month=%s AND review_confirmed IS TRUE
+                ORDER BY signed_at,id''', [self.owner['id'], month])
+            signatures = dict(cursor.fetchall())
+        status = target[0] if target else None
+        return {
+            'source': 'lms', 'rows': [], 'profile': None, 'snapshot_digest': 'digest',
+            'student_signature': ({'url': signatures['learner']} if 'learner' in signatures else None),
+            'coach_signature': ({'url': signatures['coach']} if 'coach' in signatures else None),
+            'month_status': status or 'open', 'locked': status == 'locked',
+        }
+
+    def invoke(self, role, content=b'signature'):
+        from learner_api import monthly_logs
+        request = self.request(role, content)
+        with patch.object(monthly_logs, 'scope', return_value=(self.learner, role)), \
+             patch.object(monthly_logs.storage, 'sanitize', return_value=content), \
+             patch.object(monthly_logs, 'detail_data', side_effect=self.detail), \
+             patch.object(monthly_logs.canonical, 'enabled', return_value=True), \
+             patch.object(monthly_logs.canonical, 'profile', return_value=self.owner), \
+             patch.object(monthly_logs.canonical, 'require_profile', return_value=self.owner), \
+             patch('learner_api.monthly_actual_cache.require_actuals_for_signing'):
+            return unwrap(monthly_logs.sign)(request, 7, '2026-10')
+
+    def test_actual_learner_and_coach_endpoints_share_persisted_status(self):
+        self.target()
+        self.assertEqual(self.invoke('learner').status_code, 200)
+        self.assertEqual(self.status(), 'partially_signed')
+        self.assertEqual(self.invoke('coach', b'coach-signature').status_code, 200)
+        self.assertEqual(self.status(), 'locked')
+        rows = self.db.execute('''SELECT signer_role,monthly_target_id FROM
+          "Learner".learner_monthly_signatures ORDER BY signer_role''').fetchall()
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(target_id is not None for _, target_id in rows))
+
+    def test_confirmed_retry_is_idempotent_but_conflicting_content_is_rejected(self):
+        from old_otjh.service import ServiceError
+        self.target(); self.invoke('learner', b'original')
+        self.assertEqual(self.invoke('learner', b'original').status_code, 200)
+        with self.assertRaises(ServiceError) as conflict:
+            self.invoke('learner', b'different')
+        self.assertEqual((conflict.exception.code, conflict.exception.status), ('signature_conflict', 409))
+        row = self.db.execute('''SELECT count(*),signature_url FROM "Learner".learner_monthly_signatures
+          GROUP BY signature_url''').fetchone()
+        self.assertEqual(row, (1, 'data:image/png;base64,b3JpZ2luYWw='))
+
+    def test_unconfirmed_legacy_and_target_role_conflicts_never_report_success(self):
+        from old_otjh.service import ServiceError
+        for source, programme in (('7001', 'lms:7'), ('legacy-alias', 'legacy-programme')):
+            with self.subTest(source=source):
+                self.setUp()
+                self.target()
+                self.db.execute('''INSERT INTO "Learner".learner_monthly_signatures
+                  (learner_id,report_month,signer_role,review_confirmed,source_system,source_ref,
+                   source_learner_id,programme_key)
+                  VALUES (70,'2026-10','learner',false,'lms','lms-monthly:blocker',%s,%s)''',
+                  [source,programme])
+                with self.assertRaises(ServiceError) as blocked:
+                    self.invoke('learner')
+                self.assertEqual((blocked.exception.code, blocked.exception.status), ('signature_not_saved', 409))
+                self.assertEqual(self.db.execute('''SELECT count(*) FROM "Learner".learner_monthly_signatures
+                  WHERE review_confirmed IS TRUE''').fetchone()[0], 0)
+
+    def test_mcm_writer_remains_unlinked_idempotent_and_status_neutral(self):
+        from learner_api import monthly_logs
+        self.target()
+        with patch.object(monthly_logs, 'detail_data', side_effect=self.detail), \
+             patch.object(monthly_logs.canonical, 'enabled', return_value=True), \
+             patch.object(monthly_logs.canonical, 'profile', return_value=self.owner), \
+             patch('learner_api.monthly_actual_cache.require_actuals_for_signing'):
+            first = monthly_logs.mirror_mcm_learner_signature(
+                self.learner, '2026-10', 'data:image/png;base64,bWNt', 'Learner')
+            second = monthly_logs.mirror_mcm_learner_signature(
+                self.learner, '2026-10', 'data:image/png;base64,bWNt', 'Learner')
+        self.assertEqual(first['status'], 'synced')
+        self.assertEqual(second['status'], 'already-synced')
+        self.assertEqual(self.status(), 'open')
+        self.assertEqual(self.db.execute('''SELECT count(*) FROM "Learner".learner_monthly_signatures
+          WHERE monthly_target_id IS NULL AND source_ref LIKE 'lms-mcm:%' ''').fetchone()[0], 1)
+
+    def test_audit_and_mcm_are_excluded_from_status_but_targetless_monthly_is_retained(self):
+        from learner_api import monthly_logs
+        self.target()
+        self.sign('learner', source_system='audit', source_ref='historical', programme='audit')
+        self.sign('coach', source_ref='lms-mcm:historical', programme='mcm')
+        with patch.object(monthly_logs.canonical, 'enabled', return_value=True), \
+             patch.object(monthly_logs.canonical, 'profile', return_value=self.owner):
+            self.assertEqual(monthly_logs.lock_state(7, '2026-10')['month_status'], 'open')
+        self.sign('learner', month='2026-09', source_ref='lms-monthly:unlinked')
+        with patch.object(monthly_logs.canonical, 'enabled', return_value=True), \
+             patch.object(monthly_logs.canonical, 'profile', return_value=self.owner):
+            self.assertEqual(monthly_logs.lock_state(7, '2026-09')['month_status'], 'partially_signed')
+
+    def test_active_and_duplicate_audit_sources_protect_once_without_cross_learner_leakage(self):
+        from learner_api.finalization_locks import signed_scopes
+        self.db.execute('''INSERT INTO "Learner".learner_monthly_signatures
+          (learner_id,report_month,signer_role,review_confirmed,source_system,source_ref,
+           source_learner_id,programme_key)
+          VALUES (70,'2026-10','learner',true,'audit','historical','7001','audit:key')''')
+        self.db.execute('''INSERT INTO "Audit".monthly_audit_signoffs
+          (learner_id,programme_key,report_month,signer_role,review_confirmed,signature_data)
+          VALUES ('7001','audit:key','2026-10','learner',true,'saved'),
+                 ('7101','other','2026-11','learner',true,'saved')''')
+        with connections['enrolment'].cursor() as cursor:
+            protected = signed_scopes(cursor, [(70,'2026-10'),(70,'2026-11'),(71,'2026-11')])
+        self.assertEqual(protected, {(70,'2026-10'),(71,'2026-11')})
+
+    def test_endpoint_failure_after_insert_rolls_back_signature_and_status(self):
+        from learner_api import monthly_logs
+        from old_otjh.service import ServiceError
+        self.target(); calls = 0
+        def fail_after_insert(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                raise ServiceError('Synthetic response failure', 'synthetic', 503)
+            return self.detail(*args, **kwargs)
+        request = self.request('learner')
+        with patch.object(monthly_logs, 'scope', return_value=(self.learner, 'learner')), \
+             patch.object(monthly_logs.storage, 'sanitize', return_value=b'signature'), \
+             patch.object(monthly_logs, 'detail_data', side_effect=fail_after_insert), \
+             patch.object(monthly_logs.canonical, 'enabled', return_value=True), \
+             patch.object(monthly_logs.canonical, 'profile', return_value=self.owner), \
+             patch.object(monthly_logs.canonical, 'require_profile', return_value=self.owner), \
+             patch('learner_api.monthly_actual_cache.require_actuals_for_signing'):
+            with self.assertRaises(ServiceError):
+                unwrap(monthly_logs.sign)(request, 7, '2026-10')
+        self.assertEqual(self.db.execute('SELECT count(*) FROM "Learner".learner_monthly_signatures').fetchone()[0], 0)
+        self.assertEqual(self.status(), 'open')
+
+    def test_actual_endpoint_concurrency_is_safe_for_both_and_same_roles(self):
+        from learner_api import monthly_logs
+        for roles, expected_count, expected_status in (
+                (('learner','coach'), 2, 'locked'),
+                (('learner','learner'), 1, 'partially_signed')):
+            with self.subTest(roles=roles):
+                self.setUp(); self.target(); barrier = threading.Barrier(2); errors = []
+                def worker(role):
+                    close_old_connections()
+                    try:
+                        request = self.request(role, role.encode())
+                        barrier.wait()
+                        unwrap(monthly_logs.sign)(request, 7, '2026-10')
+                    except Exception as error:
+                        errors.append(error)
+                    finally:
+                        close_old_connections()
+                with patch.object(monthly_logs, 'scope', side_effect=lambda request, *_args:
+                                  (self.learner, request.test_role)), \
+                     patch.object(monthly_logs.storage, 'sanitize', side_effect=lambda uploaded: uploaded.read()), \
+                     patch.object(monthly_logs, 'detail_data', side_effect=self.detail), \
+                     patch.object(monthly_logs.canonical, 'enabled', return_value=True), \
+                     patch.object(monthly_logs.canonical, 'profile', return_value=self.owner), \
+                     patch.object(monthly_logs.canonical, 'require_profile', return_value=self.owner), \
+                     patch('learner_api.monthly_actual_cache.require_actuals_for_signing'):
+                    threads = [threading.Thread(target=worker, args=(role,)) for role in roles]
+                    for thread in threads: thread.start()
+                    for thread in threads: thread.join(10)
+                self.assertFalse(errors)
+                self.assertTrue(all(not thread.is_alive() for thread in threads))
+                self.assertEqual(self.db.execute('SELECT count(*) FROM "Learner".learner_monthly_signatures').fetchone()[0], expected_count)
+                self.assertEqual(self.status(), expected_status)
 
 
 if __name__ == '__main__':

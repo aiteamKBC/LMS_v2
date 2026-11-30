@@ -62,6 +62,18 @@ def _ledger_row(staff_id, key, *, lock=False):
         return next(iter(_rows(cursor)), None)
 
 
+def _idempotency_available():
+    """Whether the create replay ledger exists on this database.
+
+    The new curriculum database has no curriculum.free_course_authoring_idempotency
+    table, and the owner keeps it that way (no new tables). Without it a create
+    still runs in one transaction; it only loses replay of a retried request.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute("select to_regclass('curriculum.free_course_authoring_idempotency') is not null")
+        return bool(cursor.fetchone()[0])
+
+
 def _purge_expired_idempotency():
     """Bound lazy retention cleanup to avoid an unbounded delete on a request."""
     with connection.cursor() as cursor:
@@ -144,8 +156,8 @@ class FreeCourseWriteSession:
     def insert_course(self, course_id, course, courses, now):
         self._cursor.execute(
             "insert into curriculum.free_courses "
-            "(id,course_name,description,cover_image_url,display_order,week_count,component_count,total_otjh,created_at,updated_at,course_type,is_for_sale,price,currency) "
-            "values (%s,%s,%s,%s,%s,0,0,0,%s,%s,%s,%s,%s,%s)",
+            "(id,course_name,description,cover_image_url,display_order,week_count,component_count,created_at,updated_at,course_type,is_for_sale,price,currency) "
+            "values (%s,%s,%s,%s,%s,0,0,%s,%s,%s,%s,%s,%s)",
             [course_id, course["course_name"], course["description"], course["cover_image_url"],
              max((row.get("display_order") or 0 for row in courses), default=-1) + 1,
              now, now, course["course_type"], course["is_for_sale"], course["price"], course["currency"]],
@@ -173,9 +185,11 @@ class FreeCourseWriteSession:
         )
 
     def set_course_totals(self, raw_weeks, component_count, total_otjh, now, course_id):
+        # total_otjh is no longer stored on the course (the column was dropped);
+        # the weeks carry it and readers sum them.
         self._cursor.execute(
-            "update curriculum.free_courses set week_count=%s,component_count=%s,total_otjh=%s,updated_at=%s where id=%s",
-            [len(raw_weeks), component_count, total_otjh, now, course_id],
+            "update curriculum.free_courses set week_count=%s,component_count=%s,updated_at=%s where id=%s",
+            [len(raw_weeks), component_count, now, course_id],
         )
 
     def complete_create(self, course_id, document, etag, location, claimed):
@@ -218,7 +232,7 @@ class FreeCourseWriteSession:
 
     def refresh_course_totals(self, now, course_id):
         self._cursor.execute(
-            "update curriculum.free_courses c set week_count=s.w,component_count=s.n,total_otjh=s.h,updated_at=case when c.week_count<>s.w or c.component_count<>s.n or c.total_otjh<>s.h then %s else c.updated_at end from (select count(distinct w.id)::int w,count(p.id)::int n,coalesce(sum(p.expected_otjh),0) h from curriculum.free_course_weeks w left join curriculum.free_programme_components p on p.free_module_id=w.id and p.deleted_at is null where w.course_id=%s and w.deleted_at is null) s where c.id=%s",
+            "update curriculum.free_courses c set week_count=s.w,component_count=s.n,updated_at=case when c.week_count<>s.w or c.component_count<>s.n then %s else c.updated_at end from (select count(distinct w.id)::int w,count(p.id)::int n from curriculum.free_course_weeks w left join curriculum.free_programme_components p on p.free_module_id=w.id and p.deleted_at is null where w.course_id=%s and w.deleted_at is null) s where c.id=%s",
             [now, course_id, course_id],
         )
 

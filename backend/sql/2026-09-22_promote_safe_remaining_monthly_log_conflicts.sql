@@ -3,7 +3,7 @@
 -- manually overridden activity date.
 --
 -- This script is intentionally narrower than the first promotion script:
---   * it is scoped to the same 13 Aptem IDs and August 2026;
+--   * it is scoped to canonical owners resolved from the agreed Aptem cohort and August 2026;
 --   * it requires exactly one live canonical LMS-material match per source row;
 --   * it moves a canonical row to the reconstructed month only when both the
 --     old and new months are open and the date is not a manual override;
@@ -19,7 +19,8 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '10min';
 
-LOCK TABLE structured_manual_activities.manual_learner_activities
+LOCK TABLE "Learner".monthly_log_provisional_rows,
+           structured_manual_activities.manual_learner_activities
   IN SHARE ROW EXCLUSIVE MODE;
 
 CREATE TEMP TABLE _monthly_log_safe_meta ON COMMIT DROP AS
@@ -40,9 +41,12 @@ WITH provisional AS (
               THEN (p.payload->>'activity_date')::date ELSE NULL END AS candidate_date,
          CASE WHEN p.payload->>'activity_time' ~ '^\\d{2}:\\d{2}(:\\d{2})?$'
               THEN (p.payload->>'activity_time')::time ELSE NULL END AS candidate_time
-  FROM structured_manual_activities.monthly_log_provisional_rows p
+  FROM "Learner".monthly_log_provisional_rows p
+  JOIN "Learner".learners owner
+    ON owner.id = p.learner_id
+   AND owner.aptem_id = p.aptem_id
   WHERE p.status = 'provisional'
-    AND p.aptem_id = ANY (ARRAY[
+    AND owner.aptem_id = ANY (ARRAY[
       4605,4778,4737,4937,4765,4579,4275,
       4336,4124,4445,4626,4841,4002
     ]::bigint[])
@@ -50,6 +54,7 @@ WITH provisional AS (
 ), matched AS (
   SELECT p.id AS provisional_id,
          p.run_id AS source_run_id,
+         p.learner_id,
          p.aptem_id,
          p.month AS provisional_month,
          p.source_ref,
@@ -79,15 +84,15 @@ SELECT matched.*,
        (matched.provisional_month = matched.canonical_month) AS same_month,
        EXISTS (
          SELECT 1
-         FROM structured_manual_activities.manual_month_finalization_events f
-         WHERE f.aptem_id = matched.aptem_id
+         FROM "Learner".manual_month_finalization_events f
+         WHERE f.learner_id = matched.learner_id
            AND f.report_month = matched.provisional_month
            AND f.event_type = 'finalized'
        ) AS provisional_month_finalized,
        EXISTS (
          SELECT 1
-         FROM structured_manual_activities.manual_month_finalization_events f
-         WHERE f.aptem_id = matched.aptem_id
+         FROM "Learner".manual_month_finalization_events f
+         WHERE f.learner_id = matched.learner_id
            AND f.report_month = matched.canonical_month
            AND f.event_type = 'finalized'
        ) AS canonical_month_finalized
@@ -364,10 +369,12 @@ SELECT c.*,
 FROM _monthly_log_safe_changes c
 WHERE c.match_count = 1;
 
-UPDATE structured_manual_activities.monthly_log_provisional_rows p
+UPDATE "Learner".monthly_log_provisional_rows p
 SET status = 'promoted', updated_at = now()
 FROM _monthly_log_safe_promotable c
 WHERE p.id = c.provisional_id
+  AND p.learner_id = c.learner_id
+  AND p.aptem_id = c.aptem_id
   AND c.month_safe
   AND c.planned_safe
   AND c.actual_safe
@@ -433,11 +440,12 @@ WHERE NOT EXISTS (
 SELECT
   count(*) FILTER (WHERE status = 'promoted') AS promoted_total,
   count(*) FILTER (WHERE status = 'provisional') AS provisional_remaining
-FROM structured_manual_activities.monthly_log_provisional_rows
-WHERE aptem_id = ANY (ARRAY[
+FROM "Learner".monthly_log_provisional_rows
+WHERE learner_id IN (
+  SELECT id FROM "Learner".learners WHERE aptem_id = ANY (ARRAY[
   4605,4778,4737,4937,4765,4579,4275,
   4336,4124,4445,4626,4841,4002
-]::bigint[])
+]::bigint[]))
   AND month <= '2026-08';
 
 SELECT reason, count(*)

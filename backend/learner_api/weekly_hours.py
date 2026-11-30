@@ -13,7 +13,7 @@ def module_activity_hours(records, modules):
         title = clean_text(module.get('title')).casefold()
         if title:
             ids_by_title[title].append(str(module['id']))
-    for record in records:
+    for record in canonical_learning.main_programme_records(records):
         if not canonical_learning.counts_as_actual(record):
             continue
         module_id = str(record.get('module_ref') or '').strip()

@@ -100,6 +100,7 @@ def register(
     label='',
     href='',
     record_href='',
+    history_only=False,
 ):
     """Declare a table as audited.
 
@@ -113,6 +114,9 @@ def register(
     Trail. Curriculum declares all of it in ``versioning``; everything else
     declares it here, at the point of registration, so a newly-wired record type
     arrives with a name and a place rather than as a primary key on a blank row.
+    ``history_only`` retains that presentation metadata for revisions already
+    stored in the Audit Trail without registering a source table for future
+    ingestion.
 
     * ``title`` / ``title_join`` / ``title_fallback`` -- the record's own name.
       One column or several: a coaching meeting is named by whose it is and what
@@ -159,12 +163,13 @@ def register(
             f'{entity_type}: these columns are read but not collected: {sorted(unknown)}'
         )
 
-    versioning.VERSIONED_TABLES[table] = {
-        'entity_type': entity_type,
-        'key': key,
-        'title': title,
-        'using': using,
-    }
+    if not history_only:
+        versioning.VERSIONED_TABLES[table] = {
+            'entity_type': entity_type,
+            'key': key,
+            'title': title,
+            'using': using,
+        }
     versioning.SNAPSHOT_COLUMNS[entity_type] = tuple(columns)
     versioning.ENTITY_TYPES.add(entity_type)
     if redact:

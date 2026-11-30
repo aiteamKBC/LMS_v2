@@ -5002,6 +5002,77 @@ export function deleteFreeCourseAuthoring(courseId: string, expectedRevision: st
   );
 }
 
+/** Learner counts and archive state for the Free courses tab (curriculum.free_courses.status). */
+export interface FreeCourseCatalogueSummary {
+  learnerCounts: Record<string, number>;
+  archivedCourseIds: string[];
+  /** False on a database whose free_courses table has no status column. */
+  archiveAvailable: boolean;
+}
+
+export function fetchFreeCourseCatalogueSummary(signal?: AbortSignal) {
+  return fetchJson<FreeCourseCatalogueSummary>('/curriculum/free-courses/authoring/summary/', { signal, revalidate: true });
+}
+
+/** The learners popup for one free course: assigned learners with completed activities. */
+export interface FreeCourseLearnersResponse {
+  courseId: string;
+  courseName: string;
+  /** The course's current components; completion is counted against these. */
+  totalActivities: number;
+  learners: Array<CurriculumProgrammeAssignedLearner & { lifecycleStatus?: string; company?: string; completedActivities: number }>;
+}
+
+export function fetchFreeCourseLearners(courseId: string, signal?: AbortSignal) {
+  return fetchJson<FreeCourseLearnersResponse>(`/curriculum/free-courses/${encodeURIComponent(courseId)}/learners/`, { signal, revalidate: true });
+}
+
+export interface FreeCourseLearnerChangeResult {
+  courseId: string;
+  /** Per enrolment id: changed, unchanged, not_found or no_profile. */
+  results: Record<string, 'changed' | 'unchanged' | 'not_found' | 'no_profile'>;
+  counts: { changed: number; unchanged: number; not_found: number; no_profile: number };
+}
+
+/** Add or remove this free course on learners' assignments. Progress and history are kept. */
+export function changeFreeCourseLearners(courseId: string, change: { add?: Array<string | number>; remove?: Array<string | number> }) {
+  return fetchJson<FreeCourseLearnerChangeResult>(`/curriculum/free-courses/${encodeURIComponent(courseId)}/learners/change/`, {
+    method: 'POST', body: JSON.stringify({ add: (change.add || []).map(String), remove: (change.remove || []).map(String) }),
+  });
+}
+
+export function searchFreeCourseLearnerCandidates(courseId: string, query: string, signal?: AbortSignal) {
+  return fetchJson<{ learners: Array<CurriculumProgrammeAssignedLearner & { assigned: boolean; lifecycleStatus?: string }> }>(
+    `/curriculum/free-courses/${encodeURIComponent(courseId)}/learner-candidates/?q=${encodeURIComponent(query)}`,
+    { signal, revalidate: true },
+  );
+}
+
+/**
+ * View progress on a free course: the Learner Module Progress page's own payload
+ * shape, built from the free-course tables (read only, canChangeStatus false).
+ */
+export type FreeCourseLearnerProgress = CurriculumScopeLearnerKsbImpactResponse & { weekOrder: string[]; assigned: boolean };
+
+export function fetchFreeCourseLearnerProgress(courseId: string, enrolmentId: string, signal?: AbortSignal) {
+  return fetchJson<FreeCourseLearnerProgress>(
+    `/curriculum/free-courses/${encodeURIComponent(courseId)}/learners/${encodeURIComponent(enrolmentId)}/progress/`,
+    { signal, revalidate: true },
+  );
+}
+
+export function archiveFreeCourse(courseId: string) {
+  return fetchJson<{ courseId: string; courseName: string; archived: boolean }>(
+    `/curriculum/free-courses/${encodeURIComponent(courseId)}/archive/`, { method: 'POST', body: '{}' },
+  );
+}
+
+export function restoreFreeCourse(courseId: string) {
+  return fetchJson<{ courseId: string; courseName: string; archived: boolean }>(
+    `/curriculum/free-courses/${encodeURIComponent(courseId)}/restore/`, { method: 'POST', body: '{}' },
+  );
+}
+
 export function cloneModuleToFreeCourseAuthoring(input: Record<string, unknown>, idempotencyKey: string) {
   return fetchJson<FreeCourseAuthoringDocument>('/curriculum/free-courses/authoring/import-module/', {
     method: 'POST', body: JSON.stringify(input), headers: { 'Idempotency-Key': idempotencyKey },

@@ -25,6 +25,7 @@ class ManualTimeCorrectionTests(SimpleTestCase):
         self.addCleanup(self.db.close)
         self.db.executescript('''
             ATTACH DATABASE ':memory:' AS Learner;
+            ATTACH DATABASE ':memory:' AS Audit;
             ATTACH DATABASE ':memory:' AS enrolment;
             CREATE TABLE enrolment.Created_users(id INTEGER PRIMARY KEY);
             INSERT INTO enrolment.Created_users VALUES(7);
@@ -44,6 +45,7 @@ class ManualTimeCorrectionTests(SimpleTestCase):
             CREATE TABLE Learner.learner_monthly_signatures(learner_id,report_month,review_confirmed);
             CREATE TABLE Learner.manual_month_finalization_events(id,learner_id,report_month,event_type);
             CREATE TABLE Learner.monthly_audit_signoffs(learner_id,report_month,review_confirmed);
+            CREATE TABLE Audit.monthly_audit_signoffs(learner_id,report_month,review_confirmed);
         ''')
         row = dict(id=1, learner_id=70, component_ref='C1', component_type='reading', kind='component',
                    source_system='', component_link_source='direct', claimed_seconds=108000,
@@ -135,6 +137,8 @@ class ManualTimeCorrectionTests(SimpleTestCase):
         for column in ('component_ref', 'submitted_at', 'activity_title', 'module_title', 'ksb_codes'):
             self.db.execute(f'ALTER TABLE Learner.learning_reflection_submissions ADD COLUMN {column}')
         self.db.execute('ALTER TABLE Learner.learner_monthly_signatures ADD COLUMN signer_role')
+        self.db.execute("ALTER TABLE Learner.learner_monthly_signatures ADD COLUMN source_system DEFAULT 'lms'")
+        self.db.execute("ALTER TABLE Learner.learner_monthly_signatures ADD COLUMN source_ref DEFAULT 'lms-monthly:test'")
         self.db.execute('CREATE TABLE Learner.learner_activity_documents(id,learner_id,progress_id,display_name,content_type,deleted_at,container,blob_name,source_system,source_document_id)')
         self.db.create_function('GREATEST', 2, max)
         self.db.create_function('uk_month', 1, lambda value:
@@ -253,6 +257,21 @@ class ManualTimeCorrectionTests(SimpleTestCase):
             with self.assertRaises(ServiceError): self.correct()
             self.assertEqual(self.row(), before)
             self.db.execute(f'DELETE FROM Learner.{table}'); self.db.commit()
+
+    def test_active_audit_signoff_missing_from_compatibility_view_rejects_correction(self):
+        before = self.row()
+        self.db.execute("INSERT INTO Audit.monthly_audit_signoffs VALUES('42','2026-10',true)")
+        self.db.commit()
+        with self.assertRaisesRegex(ServiceError, 'audit signature'):
+            self.correct()
+        self.assertEqual(self.row(), before)
+
+    def test_duplicate_audit_scope_and_other_learner_do_not_change_protection(self):
+        self.db.execute("INSERT INTO Learner.monthly_audit_signoffs VALUES('42','2026-10',true)")
+        self.db.execute("INSERT INTO Audit.monthly_audit_signoffs VALUES('42','2026-10',true),('99','2026-10',true)")
+        self.db.commit()
+        with self.assertRaisesRegex(ServiceError, 'audit signature'):
+            self.correct()
 
     def test_canonical_partial_and_locked_statuses_reject_without_changes(self):
         for month_status in ('partially_signed', 'locked'):

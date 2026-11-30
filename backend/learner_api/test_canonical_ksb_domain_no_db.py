@@ -14,10 +14,14 @@ class CanonicalKsbConsumerTests(SimpleTestCase):
         self.assertIn('FROM "Learner".ksb_learner_progress k', default)
         self.assertIn('JOIN "Learner".learner_progress_entries entry ON entry.id=k.progress_id', default)
         self.assertIn('AND entry.deleted_at IS NULL', default)
+        self.assertIn('AND entry.free_course_ref IS NULL', default)
+        self.assertIn('AND entry.free_component_ref IS NULL', default)
         self.assertIn('FROM canonical entry', scoped)
         self.assertIn('JOIN "Learner".ksb_learner_progress k ON k.progress_id=entry.id', scoped)
         self.assertNotIn('learner_progress_entries entry', scoped)
         self.assertNotIn('entry.deleted_at', scoped)
+        self.assertIn('AND entry.free_course_ref IS NULL', scoped)
+        self.assertIn('AND entry.free_component_ref IS NULL', scoped)
         for invariant in (
             'JOIN "Learner".learners owner ON owner.id=entry.learner_id',
             'd.standard_ref=version.standard_ref',
