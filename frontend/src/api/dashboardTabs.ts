@@ -20,6 +20,8 @@ export type DashboardOverviewPayload = {
   metrics: { ksb: Count; otjh: { actual: number | null; targetToDate: number | null } };
   attendance: { present: number; sessions: number; attendanceRate?: number } | null;
   attendanceUnavailable?: 'delivery-history';
+  /** Employer-only historical submissions across all modules; no assigned denominator. */
+  legacyAssignments?: { submitted: number };
   reviews: Count;
   modules: OverviewModule[];
   programme: Array<{ id: string; title: string; percent: number | null }>;

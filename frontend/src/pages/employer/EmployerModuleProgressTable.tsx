@@ -2,9 +2,8 @@ import { useId, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Check, Search } from 'lucide-react';
 import type { EmployerLearnerCard } from '@/api/employerPortal';
-import { overviewModulesForDisplay } from '@/pages/workspace/learner/overviewFacts';
 import { learnerHref, learnerKey } from './employerDashboardData';
-import { moduleDate } from './employerModuleTimelineData';
+import { employerModuleGroups, employerModuleSelection } from './employerModuleGroups';
 import type { EmployerLearningRecords } from './useEmployerLearningSummary';
 import styles from './EmployerModuleProgressTable.module.css';
 
@@ -16,10 +15,6 @@ type Props = {
   onRetry: () => void;
 };
 const percentLabel = (value: number) => `${new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 }).format(value)}%`;
-const moduleKey = (module: { id: string; title: string }) => {
-  const title = module.title.trim().replace(/\s+/g, ' ').toLowerCase();
-  return title ? `title:${title}` : `id:${module.id}`;
-};
 
 /** Same-name modules share a column and add their programme percentages per learner. */
 export function EmployerModuleProgressTable({ employerId, learners, records, moduleId, onRetry }: Props) {
@@ -28,32 +23,23 @@ export function EmployerModuleProgressTable({ employerId, learners, records, mod
   const helpId = useId();
   const [query, setQuery] = useState('');
   const modules = new Map<string, { id: string; title: string; start: string; started: boolean }>();
+  const selectedKey = employerModuleSelection(records, moduleId);
   const rows = learners.map(learner => {
     const resource = records[learnerKey(learner)];
     const progress = new Map<string, number | null>();
     if (resource?.status === 'ready') {
-      const facts = new Map(overviewModulesForDisplay(resource.data?.modules || []).map(module => [module.id, module]));
-      const programme = resource.data?.programme || [];
-      const selected = moduleId ? programme.find(module => module.id === moduleId) : undefined;
-      const selectedKey = selected ? moduleKey(selected) : undefined;
-      const seen = new Set<string>();
-      for (const module of programme) {
-        const key = moduleKey(module);
-        if ((moduleId && key !== selectedKey) || seen.has(module.id)) continue;
-        seen.add(module.id);
-        const percent = module.percent != null && Number.isFinite(module.percent)
-          ? Math.max(0, Math.min(100, module.percent)) : null;
-        const fact = facts.get(module.id);
-        const start = moduleDate(fact?.start);
-        const started = (fact?.attendance?.attended || 0) > 0 || (percent || 0) > 0;
+      for (const module of employerModuleGroups(resource.data)) {
+        const key = module.id;
+        if (selectedKey && key !== selectedKey) continue;
+        const { percent, start } = module;
+        const started = module.facts.some(fact => (fact.attendance?.attended || 0) > 0) || (percent || 0) > 0;
         const column = modules.get(key) || { id: key, title: module.title.trim().replace(/\s+/g, ' '), start: '', started: false };
         // A shared column uses the earliest study date among learners who started it.
         if (started && !column.started) column.start = start;
         else if (started === column.started && start && (!column.start || start < column.start)) column.start = start;
         column.started ||= started;
         modules.set(key, column);
-        const previous = progress.get(key);
-        progress.set(key, percent == null ? previous ?? null : Math.min(100, (previous ?? 0) + percent));
+        progress.set(key, percent);
       }
     }
     return { learner, resource, progress };
