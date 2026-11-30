@@ -312,4 +312,7 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
             'programmeEndDate': day(owner.get('end_date')) or None}
     if attendance_unavailable:
         result['attendanceUnavailable'] = 'delivery-history'
+    if employer_performance:
+        from .employer_performance import legacy_assignment_count
+        result['legacyAssignments'] = {'submitted': legacy_assignment_count(kind, source.pk)}
     return result

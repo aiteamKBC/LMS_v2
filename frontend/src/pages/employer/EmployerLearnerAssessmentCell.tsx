@@ -29,15 +29,25 @@ export function EmployerLearnerAssessmentCell({ employerId, learner, resource, m
     ? facts.reduce((sum, module) => ({ submitted: sum.submitted + module.assignments!.submitted,
       total: sum.total + module.assignments!.total }), { submitted: 0, total: 0 }) : null;
   const percent = assignments ? ratio(assignments.submitted, assignments.total) : null;
+  const legacy = resource.data.legacyAssignments?.submitted;
+  const hasLegacy = finite(legacy) && legacy > 0;
 
-  return <td>{assignments ? assignments.total > 0 ? <div className={styles.progressCell} title="Assignments submitted / total assigned; submission does not mean marked or passed">
+  return <td><div className={styles.progressCell}>
     {moduleTitle && <small className={styles.learnerModuleScope}>{moduleTitle}</small>}
+    {assignments ? assignments.total > 0 ? <div className={styles.progressCell} title="Current assignments submitted / total assigned; submission does not mean marked or passed">
     <strong>{percentLabel(percent!)}</strong>
     <div className={styles.progressTrack} role="progressbar" aria-label={`${learner.name}${moduleTitle ? ` · ${moduleTitle}` : ''} assessment submission`}
       aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent!}><span style={{ width: `${percent}%` }} /></div>
     <Link className={styles.assessmentLink} to={learnerHref(employerId, learner, 'assignments')} state={location.state}>
-      {assignments.submitted} / {assignments.total} submitted
+      Current: {assignments.submitted} / {assignments.total} submitted
     </Link>
-  </div> : <span className={styles.unavailable}>No assignments assigned yet</span>
-    : <span className={styles.unavailable}>No assignments assigned yet</span>}</td>;
+  </div> : hasLegacy ? null : <span className={styles.unavailable}>
+    {finite(legacy) ? 'No assignments assigned yet' : 'Assignment data unavailable'}
+  </span> : <span className={styles.unavailable}>Assignment data unavailable</span>}
+    {hasLegacy && <Link className={styles.assessmentLink}
+      to={learnerHref(employerId, learner, 'assignments')} state={location.state}
+      title="Historical assignments handed in across all modules; submission does not mean marked or passed">
+      {legacy} legacy submission{legacy === 1 ? '' : 's'}{moduleId ? ' (all modules)' : ''}
+    </Link>}
+  </div></td>;
 }

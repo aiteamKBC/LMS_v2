@@ -57,7 +57,7 @@ const TABS: { key: TabKey; label: string; icon: string }[] = [
   { key: 'ksbs', label: 'KSB progress', icon: 'ri-award-line' },
   { key: 'assignments', label: 'Assignments', icon: 'ri-task-line' },
   { key: 'documents', label: 'Documents', icon: 'ri-folder-open-line' },
-  { key: 'reviews', label: 'Progress & Gateway reviews', icon: 'ri-file-list-3-line' },
+  { key: 'reviews', label: 'Reviews', icon: 'ri-file-list-3-line' },
 ];
 
 /** The tabs that read the learner's workspace payload (fetched on first use). */

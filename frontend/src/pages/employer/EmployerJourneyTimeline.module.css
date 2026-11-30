@@ -81,10 +81,9 @@
 .tooltip { box-sizing: border-box; position: fixed; z-index: 10000; width: min(316px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; padding: 17px; border: 1px solid var(--employer-line); border-radius: 14px; background: var(--employer-surface); color: var(--employer-ink); box-shadow: 0 12px 40px #22153124; font-family: inherit; font-size: 11px; }
 .holidayTooltip { overflow-wrap: anywhere; }
 .holidayDetails { padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--employer-line); }
-.holidayDetails > strong { color: var(--employer-ink); font-size: 12px; }
-.holidayTooltipTitle { display: flex; align-items: center; gap: 7px; color: var(--employer-warning); font-size: 13px; }
+.holidayDetails:first-child { padding-top: 0; margin-top: 0; border-top: 0; }
+.holidayTooltipTitle { display: flex; align-items: center; gap: 7px; color: var(--employer-warning); font-size: 15px; }
 .holidayTooltipTitle svg { flex-shrink: 0; }
-.holidayTooltip > p:first-of-type { color: var(--employer-ink); font-size: 12px; font-weight: 600; }
 .tooltipPerson { display: flex; align-items: center; gap: 9px; }
 .tooltipPerson > span { display: grid; place-items: center; flex: 0 0 34px; height: 34px; border-radius: 50%; background: var(--employer-soft); color: var(--employer-primary); font-size: 11px; font-weight: 700; }
 .tooltipPerson strong { display: block; font-size: 13px; overflow-wrap: anywhere; }

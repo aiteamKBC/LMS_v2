@@ -20,6 +20,7 @@ import { EmployerModuleColumnChart } from './EmployerModuleColumnChart';
 import { EmployerModuleProgressTable } from './EmployerModuleProgressTable';
 import { EmployerStatDialog, type StatDialogRow } from './EmployerStatDialog';
 import { finite, ratio } from './employerPerformanceData';
+import { employerModuleKey, employerModuleSelection } from './employerModuleGroups';
 
 /**
  * `home` is the whole overview. The other two are the sidebar's own sections,
@@ -99,6 +100,7 @@ function PanelHeader({ icon, title, action }: { icon: ReactNode; title: string; 
 export function EmployerDashboard({ data, metrics, attendance: attendanceByLearner, reviews, onRetry, view = 'home', today = londonToday(), backAction }: Props) {
   const employerId = data.employer.id;
   const learners = data.learners;
+  const isHome = view === 'home';
   const learning = useEmployerLearningSummary(employerId, learners, view === 'home' || view === 'learners');
   const location = useLocation();
   const [params, setParams] = useSearchParams();
@@ -134,15 +136,25 @@ export function EmployerDashboard({ data, metrics, attendance: attendanceByLearn
     // Keep the address honest: a cleared form must not be reapplied on reload.
     if (params.toString()) setParams({}, { replace: true });
   };
-  const modulesLoading = learners.some(learner => !learning.records[learnerKey(learner)] || learning.records[learnerKey(learner)].status === 'loading');
-  const moduleOptions = [...new Map(learners.flatMap(learner => learning.records[learnerKey(learner)]?.data?.programme || [])
-    .map(module => [module.id, module])).values()].sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+  const programmes = [...new Set(learners.map(learner => learner.programme).filter(Boolean))].sort();
+  // Search/cohort/module filters must never bypass the explicit programme choice.
+  const programmeRequired = isHome && new Set(learners.map(learner => learner.programme)).size > 1;
+  const programmePending = isHome && (programmeRequired || Boolean(programme)) && !programmes.includes(programme);
+  const programmeLearners = isHome && programme ? learners.filter(learner => learner.programme === programme) : learners;
+  const changeProgramme = (value: string) => {
+    setProgramme(value);
+    if (isHome) { setCohort(''); setModuleFilter(''); }
+  };
+  const modulesLoading = programmeLearners.some(learner => !learning.records[learnerKey(learner)] || learning.records[learnerKey(learner)].status === 'loading');
+  const moduleOptions = [...new Map(programmeLearners.flatMap(learner => learning.records[learnerKey(learner)]?.data?.programme || [])
+    .map(module => [employerModuleKey(module), module])).values()].sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+  const selectedModuleKey = employerModuleSelection(learning.records, moduleFilter);
   const filtered = learners.filter(learner => {
     const term = query.trim().toLocaleLowerCase();
     if (term && ![learner.name, learner.email, learner.programme, learner.cohort].some(value => value.toLocaleLowerCase().includes(term))) return false;
     if (programme && learner.programme !== programme) return false;
     if (cohort && learner.cohort !== cohort) return false;
-    if ((view === 'home' || view === 'learners') && moduleFilter && !learning.records[learnerKey(learner)]?.data?.programme.some(module => module.id === moduleFilter)) return false;
+    if ((view === 'home' || view === 'learners') && selectedModuleKey && !learning.records[learnerKey(learner)]?.data?.programme.some(module => employerModuleKey(module) === selectedModuleKey)) return false;
     if (status === 'active' && !learner.isActive) return false;
     if (status === 'inactive' && learner.isActive) return false;
     const risk = riskOf(metrics.data, learner);
@@ -177,7 +189,6 @@ export function EmployerDashboard({ data, metrics, attendance: attendanceByLearn
     offset += filtered.length ? bucket.count / filtered.length * 100 : 0;
     return `${bucket.color} ${start}% ${offset}%`;
   }).join(', ');
-  const isHome = view === 'home';
   const signatures = filtered.reduce((total, learner) => total + (reviews[learnerKey(learner)]?.data || []).filter(event => reviewState(event) === 'signature').length, 0);
   const organisation = data.employer.name || 'your organisation';
   // Each summary card opens its own records here instead of navigating away.
@@ -331,9 +342,9 @@ export function EmployerDashboard({ data, metrics, attendance: attendanceByLearn
 
   const learnerFilters = <form className={styles.filters} aria-label="Filter learners" onSubmit={event => event.preventDefault()}>
       <label data-search-field className={styles.searchBox}><Search size={22} /><span className="sr-only">Search learners</span><input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search learners by name or email..." /></label>
-      <label className={styles.filterLabel}>Programme<select value={programme} onChange={event => setProgramme(event.target.value)}><option value="">All programmes</option>{[...new Set(learners.map(learner => learner.programme).filter(Boolean))].sort().map(value => <option key={value}>{value}</option>)}</select></label>
-      <label className={styles.filterLabel}>Cohort<select value={cohort} onChange={event => setCohort(event.target.value)}><option value="">All cohorts</option>{[...new Set(learners.map(learner => learner.cohort).filter(Boolean))].sort().map(value => <option key={value}>{value}</option>)}</select></label>
-      {(isHome || view === 'learners') && <label className={styles.filterLabel}>Module<select value={moduleFilter} onChange={event => setModuleFilter(event.target.value)} disabled={modulesLoading || !moduleOptions.length} aria-busy={modulesLoading}>
+      <label className={styles.filterLabel}>Programme<select value={programmes.includes(programme) ? programme : ''} onChange={event => changeProgramme(event.target.value)} required={programmeRequired} aria-describedby={programmePending ? 'employer-programme-notice' : undefined}><option value="">{programmeRequired ? 'Select a programme' : 'All programmes'}</option>{programmes.map(value => <option key={value}>{value}</option>)}</select></label>
+      <label className={styles.filterLabel}>Cohort<select value={cohort} onChange={event => setCohort(event.target.value)} disabled={programmePending}><option value="">All cohorts</option>{[...new Set(programmeLearners.map(learner => learner.cohort).filter(Boolean))].sort().map(value => <option key={value}>{value}</option>)}</select></label>
+      {(isHome || view === 'learners') && <label className={styles.filterLabel}>Module<select value={moduleFilter} onChange={event => setModuleFilter(event.target.value)} disabled={programmePending || modulesLoading || !moduleOptions.length} aria-busy={modulesLoading}>
         <option value="">{modulesLoading ? 'Loading modules…' : moduleOptions.length ? 'All modules' : 'No modules available'}</option>
         {moduleFilter && !moduleOptions.some(module => module.id === moduleFilter) && <option value={moduleFilter}>Selected module (unavailable)</option>}
         {moduleOptions.map(module => <option key={module.id} value={module.id}>{module.title}</option>)}
@@ -351,10 +362,10 @@ export function EmployerDashboard({ data, metrics, attendance: attendanceByLearn
         <span className={styles.sectionIcon}>{view === 'learners' ? <Users size={27} aria-hidden="true" /> : <Workflow size={27} aria-hidden="true" />}</span>
         <div>
           <p className={styles.sectionEyebrow}>{organisation}</p>
-          <h1 id="employer-portal-title">{view === 'learners' ? 'My learners' : 'Progress reviews'}</h1>
+          <h1 id="employer-portal-title">{view === 'learners' ? 'My learners' : 'Reviews'}</h1>
           <p className={styles.sectionLead}>{view === 'learners'
             ? `Search, filter and open any of the ${learners.length} learner${learners.length === 1 ? '' : 's'} linked to ${organisation}.`
-            : `Every progress review planned for your learners${signatures ? `, including ${signatures} waiting for your signature` : ''}.`}</p>
+            : `Every review planned for your learners${signatures ? `, including ${signatures} waiting for your signature` : ''}.`}</p>
         </div>
         <Link className={styles.sectionBack} to={`/employers/${employerId}`} state={location.state}><ArrowRight size={14} />Back to overview</Link>{backAction}
       </section>}
@@ -367,7 +378,9 @@ export function EmployerDashboard({ data, metrics, attendance: attendanceByLearn
       <Stat icon={<TriangleAlert />} label="AT RISK" value={riskAvailable ? atRisk.length : metrics.status === 'loading' ? '…' : 'Unavailable'} help={riskAvailable ? 'Saved learner OTJ status' : metrics.status === 'loading' ? <LoadingSkeleton label={'Loading learner OTJ status'} /> : 'OTJ status not available for all learners'} tone="rose" onClick={riskAvailable ? () => setOpenStat('at-risk') : undefined} />
     </section>}
 
-    {isHome && <>{learnerFilters}<EmployerPerformanceCards employerId={employerId} learners={filtered} records={learning.records} attendance={attendanceByLearner} reviews={reviews} /></>}
+    {isHome && <>{learnerFilters}{programmePending
+      ? <div id="employer-programme-notice" className={styles.dataNotice} role="status"><BookOpen size={18} aria-hidden="true" /><p>Select a programme to view performance averages and the learning curriculum.</p></div>
+      : <EmployerPerformanceCards key={`performance:${programme}`} employerId={employerId} learners={filtered} records={learning.records} attendance={attendanceByLearner} reviews={reviews} />}</>}
 
     {(metrics.status === 'error' || reviewsFailed || attendanceFailed) && <div className={styles.dataNotice} role="alert"><CircleAlert size={18} /><p>{metrics.status === 'error' && 'Learner status could not be loaded. '}{attendanceFailed && 'Some attendance records could not be loaded. '}{reviewsFailed && 'Some progress reviews could not be loaded. '}Available records are still shown.</p><button type="button" onClick={onRetry}>Try again</button></div>}
     {attendanceNeedsReview && <div className={styles.dataNotice} role="status"><CircleAlert size={18} /><p>Attendance summaries are awaiting review. Learning progress is still available.</p></div>}
@@ -375,11 +388,11 @@ export function EmployerDashboard({ data, metrics, attendance: attendanceByLearn
       <EmployerMeetings employerId={employerId} learners={learners} reviews={reviews} today={today} returnState={location.state} />
       <EmployerSignatures key={employerId} employerId={employerId} returnState={location.state} onSigned={onRetry} />
     </div>}
-    {isHome && <EmployerJourneyTimeline employerId={employerId} learners={learners} filtered={filtered} records={learning.records} onRetry={learning.retry} moduleId={moduleFilter} />}
+    {isHome && !programmePending && <EmployerJourneyTimeline key={`journey:${programme}`} employerId={employerId} learners={learners} filtered={filtered} records={learning.records} onRetry={learning.retry} moduleId={moduleFilter} />}
     {!isHome && learnerFilters}
     {isHome && moduleFilter && learners.some(learner => learning.records[learnerKey(learner)]?.status === 'error') && <div className={styles.dataNotice} role="alert"><CircleAlert size={18} /><p>Some module records could not be loaded. Only learners confirmed in the selected module are shown.</p><button type="button" onClick={learning.retry}>Retry module membership</button></div>}
-    {isHome && <EmployerModuleColumnChart learners={filtered} records={learning.records} moduleId={moduleFilter} />}
-    {isHome && <EmployerModuleProgressTable employerId={employerId} learners={filtered} records={learning.records} moduleId={moduleFilter} onRetry={learning.retry} />}
+    {isHome && !programmePending && <EmployerModuleColumnChart learners={filtered} records={learning.records} moduleId={moduleFilter} />}
+    {isHome && !programmePending && <EmployerModuleProgressTable key={`progress:${programme}`} employerId={employerId} learners={filtered} records={learning.records} moduleId={moduleFilter} onRetry={learning.retry} />}
     {view === 'learners' && <>{progressPanel}{learnersPanel}</>}
     {view === 'reviews' && <EmployerReviewJourneys employerId={employerId} learners={filtered}
       totalLearners={learners.length} reviews={reviews} onRetry={onRetry} onClearFilters={clearFilters} />}

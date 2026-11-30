@@ -68,6 +68,36 @@ class TutorVideoJobsTests(TestCase):
         with patch.object(jobs, 'configuration', side_effect=AssertionError('No tutor lookup')):
             self.assertFalse(self.transfer())
 
+    def test_six_slots_allow_parallel_lectures_and_the_seventh_waits(self):
+        self.config['max_running']=6
+        assets=[self.asset]
+        for _ in range(6):
+            values={field:getattr(self.asset,field) for field in (
+                'target_kind','target_id','source_url','source_at_start','library_id','collection_id')}
+            assets.append(CurriculumVideoImport.objects.create(**values,
+                component_id=uuid.uuid4().hex,fingerprint=uuid.uuid4().hex))
+        states=[jobs.dispatch(asset,self.config).scope['state'] for asset in assets]
+        self.assertEqual(states,['launching']*6+['waiting'])
+        self.assertEqual(self.aws.run_task.call_count,6)
+        last=jobs._job(assets[-1],self.config)
+        self.assertEqual(last.scope['attempt'],0)
+        self.assertNotIn('task_arn',last.scope)
+
+    def test_reconfiguring_capacity_keeps_activation_and_rejects_excessive_limits(self):
+        from django.core.management import call_command,CommandError
+        from io import StringIO
+        cutoff=self.config['activated_at']
+        options=dict(enable=True,region=self.config['region'],cluster=self.config['cluster'],
+            task_definition=self.config['task_definition'],subnet=['subnet-123'],
+            security_group=['sg-123'],stdout=StringIO())
+        call_command('configure_tutor_video',max_running=6,**options)
+        saved=jobs.configuration()
+        self.assertEqual(saved,{**self.config,'max_running':6})
+        self.assertEqual(saved['activated_at'],cutoff)
+        with self.assertRaises(CommandError):
+            call_command('configure_tutor_video',max_running=7,**options)
+        self.assertEqual(jobs.configuration(),saved)
+
     def test_rejected_launch_retries_with_a_new_token(self):
         self.aws.run_task.side_effect = [{'tasks': [], 'failures': [{'reason': 'RESOURCE:CPU'}]},
                                         {'tasks': [{'taskArn': 'arn:example:task'}]}]
@@ -147,6 +177,162 @@ class TutorVideoJobsTests(TestCase):
         with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'):
             self.transfer()
         self.aws.run_task.assert_not_called()
+
+    def revision(self, job, *, state='review_required', reason='processing_retries_exhausted'):
+        job.scope.update(state=state,reason=reason,attempt=3,task_arn='old-task',
+                         prepared_receipt={'output_sha256':'a'*64,'decode_verified':True})
+        job.save()
+        self.control.scope={**self.config,'task_definition':self.config['task_definition'].rsplit(':',1)[0]+':2'}
+        self.control.save()
+        self.aws.describe_tasks.return_value={'tasks':[{'lastStatus':'STOPPED'}]}
+
+    def test_fixed_processor_revision_recovers_operational_failure_without_discarding_prepared_output(self):
+        self.transfer()
+        job=CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+        self.revision(job)
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertTrue(self.transfer())
+        job.refresh_from_db()
+        self.assertEqual(job.scope['attempt'],1)
+        self.assertEqual(job.scope['task_definition'],self.control.scope['task_definition'])
+        self.assertEqual(job.scope['prepared_receipt']['output_sha256'],'a'*64)
+        self.assertEqual(job.scope['revision_recoveries'][0]['attempts'],3)
+        self.assertEqual(self.aws.run_task.call_count,1)
+
+    def test_fixed_release_gets_a_fresh_ecs_token_and_lost_response_reuses_it(self):
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.transfer()
+            original = self.aws.run_task.call_args.kwargs['clientToken']
+            job=CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+            self.revision(job)
+            self.aws.run_task.side_effect=TimeoutError('Accepted response was lost')
+            with self.assertRaises(VideoImportError):
+                self.transfer()
+            revised = self.aws.run_task.call_args.kwargs['clientToken']
+            self.assertNotEqual(revised,original)
+            self.aws.run_task.side_effect=None
+            self.transfer()
+        self.assertEqual(self.aws.run_task.call_args.kwargs['clientToken'],revised)
+
+    def test_a_deployment_never_bypasses_privacy_review(self):
+        self.transfer()
+        job=CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+        self.revision(job,reason='face_inside_shared_content')
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            with self.assertRaisesRegex(VideoImportError,'privacy review'):
+                self.transfer()
+        self.aws.run_task.assert_not_called()
+        self.aws.describe_tasks.assert_not_called()
+
+    def test_a_fixed_revision_still_respects_the_saved_provider_cooldown(self):
+        self.transfer()
+        job=CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+        self.revision(job,state='failed')
+        deadline=(timezone.now()+timedelta(hours=2)).isoformat()
+        job.scope['retry_after']=deadline;job.save()
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.transfer()
+        job.refresh_from_db()
+        self.assertEqual(job.scope['task_definition'],self.control.scope['task_definition'])
+        self.assertEqual(job.scope['retry_after'],deadline)
+        self.assertEqual(job.scope['attempt'],0)
+        self.aws.run_task.assert_not_called()
+
+    def test_changed_revision_cannot_overlap_a_previous_encoder_or_retry_unconfirmed_stop(self):
+        self.transfer()
+        job=CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+        self.revision(job,state='failed')
+        self.aws.describe_tasks.return_value={'tasks':[{'lastStatus':'RUNNING'}]}
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertTrue(self.transfer())
+        job.refresh_from_db()
+        self.assertEqual(job.scope['task_definition'],self.config['task_definition'])
+        self.aws.run_task.assert_not_called()
+
+    def test_revision_recovery_budget_is_finite(self):
+        self.transfer()
+        job=CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+        self.revision(job)
+        job.scope['revision_recoveries']=[{'task_definition':'old-1'},{'task_definition':'old-2'}]
+        job.save()
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            with self.assertRaisesRegex(VideoImportError,'operational repair'):
+                self.transfer()
+        self.aws.run_task.assert_not_called()
+
+    def test_rotated_secret_version_can_recover_access_after_a_normal_worker_release(self):
+        self.transfer()
+        job=CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+        self.revision(job,reason='provider_access_requires_review')
+        self.control.scope=self.config;self.control.save()
+        job.scope['secrets_version']='old-opaque-version';job.save()
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true',APP_SECRETS_VERSION='new-opaque-version'):
+            self.assertTrue(self.transfer())
+        job.refresh_from_db()
+        self.assertEqual(job.scope['attempt'],1)
+        self.assertEqual(job.scope['secrets_version'],'new-opaque-version')
+        self.assertEqual(self.aws.run_task.call_count,1)
+
+    def test_witnessed_stop_survives_ecs_history_expiry_and_preserves_operational_hold(self):
+        self.transfer()
+        job=CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+        self.revision(job,reason='provider_access_requires_review')
+        deadline=(timezone.now()+timedelta(hours=1)).isoformat()
+        job.scope['retry_after']=deadline;job.save()
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertEqual(jobs.reconcile_jobs(),1)
+        job.refresh_from_db()
+        self.assertEqual(job.scope['state'],'review_required')
+        self.assertEqual(job.scope['reason'],'provider_access_requires_review')
+        self.assertEqual(job.scope['retry_after'],deadline)
+        self.assertEqual(job.scope['stopped_task']['task_arn'],'old-task')
+        job.scope['retry_after']='';job.save()
+        self.aws.describe_tasks.reset_mock()
+        self.aws.describe_tasks.return_value={'tasks':[],'failures':[{'arn':'old-task','reason':'MISSING'}]}
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.transfer()
+        self.aws.describe_tasks.assert_not_called()
+        self.aws.run_task.assert_called_once()
+        job.refresh_from_db()
+        self.assertNotIn('stopped_task',job.scope)
+
+    def test_unwitnessed_missing_task_is_not_assumed_stopped_after_an_outage(self):
+        job=jobs._job(self.asset,self.config)
+        job.scope.update(state='running',task_arn='unknown-task',attempt=1)
+        job.lease_until=timezone.now()-timedelta(hours=12);job.save()
+        self.aws.describe_tasks.return_value={'tasks':[],'failures':[{'arn':'unknown-task','reason':'MISSING'}]}
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertEqual(jobs.reconcile_jobs(),0)
+            with self.assertRaisesRegex(VideoImportError,'needs confirmation'):
+                self.transfer()
+        self.aws.run_task.assert_not_called()
+        job.refresh_from_db()
+        self.assertEqual(job.scope['state'],'running')
+        self.assertNotIn('stopped_task',job.scope)
+
+    def test_stop_receipt_for_another_task_cannot_authorize_revision_recovery(self):
+        self.transfer()
+        job=CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+        self.revision(job)
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            jobs.reconcile_jobs()
+        job.refresh_from_db()
+        job.scope['task_arn']='different-task';job.save()
+        self.aws.describe_tasks.return_value={'tasks':[],'failures':[{'arn':'different-task','reason':'MISSING'}]}
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            with self.assertRaisesRegex(VideoImportError,'operational repair'):
+                self.transfer()
+        self.aws.run_task.assert_not_called()
+
+    def test_stop_response_for_another_task_is_not_saved_as_evidence(self):
+        job=jobs._job(self.asset,self.config)
+        job.scope.update(state='running',task_arn='own-task',attempt=1)
+        job.lease_until=timezone.now()-timedelta(minutes=1);job.save()
+        self.aws.describe_tasks.return_value={'tasks':[{'taskArn':'foreign-task','lastStatus':'STOPPED'}]}
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertEqual(jobs.reconcile_jobs(),0)
+        job.refresh_from_db()
+        self.assertNotIn('stopped_task',job.scope)
 
     def uploaded(self):
         self.transfer()
@@ -254,3 +440,67 @@ class TutorVideoJobsTests(TestCase):
         job.refresh_from_db()
         self.assertEqual((job.scope['state'], job.scope['reason']),
                          ('review_required', 'unsupported_recording_dimensions'))
+
+    def test_unknown_running_task_is_never_replaced_after_lease_expiry(self):
+        job = jobs._job(self.asset, self.config)
+        job.scope.update(state='running', attempt=1)
+        job.lease_until = timezone.now()-timedelta(minutes=1)
+        job.save()
+        with self.assertRaisesRegex(VideoImportError, 'needs confirmation'):
+            jobs.dispatch(self.asset, self.config)
+        self.aws.run_task.assert_not_called()
+
+    def test_stopped_orphan_job_releases_capacity_without_parent_polling(self):
+        job = jobs._job(self.asset, self.config)
+        job.scope.update(state='running', task_arn='known-task', attempt=1)
+        job.lease_until = timezone.now()-timedelta(minutes=1)
+        job.save()
+        self.asset.delete()
+        self.aws.describe_tasks.return_value = {'tasks': [{'lastStatus': 'STOPPED'}]}
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertEqual(jobs.reconcile_jobs(), 1)
+        job.refresh_from_db()
+        self.assertEqual(job.scope['state'], 'failed')
+        self.assertIsNone(job.lease_until)
+
+    def test_reconciler_does_not_free_a_still_running_task(self):
+        job = jobs._job(self.asset, self.config)
+        job.scope.update(state='running', task_arn='known-task', attempt=1)
+        job.lease_until = timezone.now()-timedelta(minutes=1)
+        job.save()
+        self.aws.describe_tasks.return_value = {'tasks': [{'lastStatus': 'RUNNING'}]}
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertEqual(jobs.reconcile_jobs(), 0)
+        job.refresh_from_db()
+        self.assertEqual(job.scope['state'], 'running')
+
+    def test_failed_job_backoff_avoids_launching_paid_cpu(self):
+        job = jobs._job(self.asset, self.config)
+        job.scope.update(state='failed', retry_after=(timezone.now()+timedelta(minutes=5)).isoformat())
+        job.save()
+        self.assertEqual(jobs.dispatch(self.asset, self.config).pk, job.pk)
+        self.aws.run_task.assert_not_called()
+
+    def test_permission_failure_is_held_for_review_instead_of_reencoding(self):
+        self.transfer()
+        job = jobs._job(self.asset, self.config)
+        job.scope.update(state='launching', attempt=1)
+        job.save()
+        with patch('curriculum_api.tutor_video_pipeline.prepare_and_upload', side_effect=VideoImportError('private', status_code=403)):
+            with self.assertRaises(VideoImportError):
+                jobs.run_job(job.pk)
+        job.refresh_from_db()
+        self.assertEqual((job.scope['state'], job.scope['reason']), ('review_required', 'provider_access_requires_review'))
+
+    def test_watchdog_or_oom_does_not_repeat_an_expensive_full_encode(self):
+        for code in (124, 137):
+            with self.subTest(exit_code=code):
+                job = jobs._job(self.asset, self.config)
+                job.scope.update(state='running', task_arn='known-task', attempt=1)
+                job.lease_until = timezone.now()-timedelta(minutes=1)
+                job.save()
+                self.aws.describe_tasks.return_value = {'tasks': [{'lastStatus': 'STOPPED',
+                    'containers': [{'exitCode': code}]}]}
+                result = jobs.dispatch(self.asset, self.config)
+                self.assertEqual(result.scope['state'], 'review_required')
+        self.aws.run_task.assert_not_called()

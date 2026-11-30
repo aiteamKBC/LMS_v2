@@ -2,6 +2,7 @@ import { BarChart3 } from 'lucide-react';
 import type { EmployerLearnerCard } from '@/api/employerPortal';
 import { learnerKey } from './employerDashboardData';
 import { modulePerformance } from './employerPerformanceData';
+import { employerModuleGroups, employerModuleSelection } from './employerModuleGroups';
 import type { EmployerLearningRecords } from './useEmployerLearningSummary';
 import styles from './EmployerPerformance.module.css';
 
@@ -11,8 +12,9 @@ const labels = ['Off-the-job hours', 'KSBs', 'Assignment submission', 'Attendanc
 
 /** Every assigned module has four columns using the existing learner-average rules. */
 export function EmployerModuleColumnChart({ learners, records, moduleId }: Props) {
-  const modules = [...new Map(learners.flatMap(learner => records[learnerKey(learner)]?.data?.programme || [])
-    .map(module => [module.id, module])).values()].filter(module => !moduleId || module.id === moduleId)
+  const selected = employerModuleSelection(records, moduleId);
+  const modules = [...new Map(learners.flatMap(learner => employerModuleGroups(records[learnerKey(learner)]?.data))
+    .map(module => [module.id, module])).values()].filter(module => !selected || module.id === selected)
     .sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
   const loading = learners.some(learner => !records[learnerKey(learner)] || records[learnerKey(learner)].status === 'loading');
   const failed = learners.some(learner => records[learnerKey(learner)]?.status === 'error');
@@ -29,7 +31,7 @@ export function EmployerModuleColumnChart({ learners, records, moduleId }: Props
           <div className={styles.columnGroups} style={{ gridTemplateColumns: `repeat(${modules.length}, minmax(0, 1fr))` }}>
             {modules.map(module => {
               const result = modulePerformance(learners, records, module.id);
-              const assigned = learners.filter(learner => records[learnerKey(learner)]?.data?.programme.some(row => row.id === module.id)).length;
+              const assigned = learners.filter(learner => employerModuleGroups(records[learnerKey(learner)]?.data).some(row => row.id === module.id)).length;
               return <section key={module.id} className={styles.columnModule} role="group" aria-label={module.title}>
                 <div className={styles.columns}>{result.measures.map((measure, index) => {
                   const missing = measure.value == null;

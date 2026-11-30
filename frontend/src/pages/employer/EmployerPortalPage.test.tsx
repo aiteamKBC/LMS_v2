@@ -100,6 +100,129 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe('employer home dashboard', () => {
+  it('requires a programme before showing combined learning results, even after searching for one learner', async () => {
+    api.learning.mockResolvedValue(dashboardOverviewFixture());
+    showPage();
+    const programme = await screen.findByRole('combobox', { name: 'Programme' });
+    expect(programme).toBeRequired();
+    expect(within(programme).getByRole('option', { name: 'Select a programme' })).toBeVisible();
+    expect(screen.getByText('Select a programme to view performance averages and the learning curriculum.')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Learning performance' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'All modules timeline' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Module performance' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: /Module progress/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Cohort' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Module' })).toBeDisabled();
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search learners' }), 'alex');
+    expect(screen.queryByRole('region', { name: 'Learning performance' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Learner summary' })).toBeVisible();
+    expect(screen.getByRole('region', { name: /^Meetings to attend/ })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Signatures required (0)' })).toBeVisible();
+  });
+
+  it('scopes averages and curriculum to the chosen programme and resets dependent filters when switching', async () => {
+    api.learning.mockImplementation(async (_employer, _kind, id) => {
+      const learning = dashboardOverviewFixture();
+      learning.programme[0].title = learning.modules[0].title = id === '11' ? 'Data module' : 'Marketing module';
+      learning.programme[0].id = learning.modules[0].id = id === '11' ? 'current:M1' : 'commercial:M1';
+      return learning;
+    });
+    showPage();
+    const programme = await screen.findByRole('combobox', { name: 'Programme' });
+    await userEvent.selectOptions(programme, 'Data Analysis');
+    expect(await screen.findByRole('button', { name: 'Average attendance: 80%' })).toBeVisible();
+    expect(await screen.findByRole('article', { name: 'Data module journey segment' })).toBeVisible();
+    expect(screen.queryByRole('article', { name: 'Marketing module journey segment' })).not.toBeInTheDocument();
+    expect(screen.getByRole('table', { name: /Module progress for 1 learner/ })).toHaveTextContent('Alex Learner');
+    expect(screen.getByRole('table', { name: /Module progress/ })).not.toHaveTextContent('Morgan Learner');
+    const module = screen.getByRole('combobox', { name: 'Module' });
+    expect(within(module).queryByRole('option', { name: 'Marketing module' })).not.toBeInTheDocument();
+    const cohort = screen.getByRole('combobox', { name: 'Cohort' });
+    expect(within(cohort).queryByRole('option', { name: 'Cohort B' })).not.toBeInTheDocument();
+    await userEvent.selectOptions(cohort, 'Cohort A');
+    await userEvent.selectOptions(module, 'current:M1');
+
+    await userEvent.selectOptions(programme, 'Marketing');
+    expect(cohort).toHaveValue('');
+    expect(module).toHaveValue('');
+    expect(await screen.findByRole('button', { name: 'Average attendance: 67%' })).toBeVisible();
+    expect(await screen.findByRole('article', { name: 'Marketing module journey segment' })).toBeVisible();
+    expect(screen.queryByRole('article', { name: 'Data module journey segment' })).not.toBeInTheDocument();
+    expect(screen.getByRole('table', { name: /Module progress/ })).toHaveTextContent('Morgan Learner');
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(programme).toHaveValue('');
+    expect(screen.queryByRole('region', { name: 'Learning performance' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: /Module progress/ })).not.toBeInTheDocument();
+  });
+
+  it.each(['Data%20Analysis', 'missing'])('validates a programme supplied in the overview URL (%s)', async value => {
+    showPage(`/employers/8?programme=${value}`);
+    await screen.findByRole('combobox', { name: 'Programme' });
+    if (value === 'missing') {
+      expect(screen.queryByRole('region', { name: 'Learning performance' })).not.toBeInTheDocument();
+      expect(screen.getByText('Select a programme to view performance averages and the learning curriculum.')).toBeVisible();
+    } else {
+      expect(await screen.findByRole('button', { name: 'Average attendance: 80%' })).toBeVisible();
+    }
+  });
+
+  it.each([
+    ['apprenticeship', null, 'Unavailable'], ['commercial', 0, 'Unavailable'],
+    ['apprenticeship', 10, '60%'],
+  ] as const)('positions %s learners by activities with planned hours %s', async (kind, planned, hoursLabel) => {
+    portal.learners = [{ ...portal.learners[0], kind }];
+    const learning = dashboardOverviewFixture();
+    learning.programme[0].percent = 40;
+    learning.modules[0].activities = { completed: 2, total: 5 };
+    learning.modules[0].hoursProgress = { actual: 6, planned };
+    api.learning.mockResolvedValue(learning);
+
+    showPage();
+    const segment = within(await screen.findByRole('article', { name: 'Module journey segment' }));
+    expect(segment.getByText(/Activity average/)).toHaveTextContent('40%');
+    expect(segment.getByText(/Hours average/)).toHaveTextContent(hoursLabel);
+    expect(segment.getByText('In progress')).toBeVisible();
+    const pin = segment.getByRole('button', { name: /Alex Learner, Module, Activity progress 40%, In progress/ });
+    expect(pin.style.left).toBeTruthy();
+    await userEvent.click(pin);
+    const tooltip = within(await screen.findByRole('tooltip'));
+    expect(tooltip.getByText('Activities').nextElementSibling).toHaveTextContent('2 / 5');
+    expect(tooltip.getByText('Hours progress').nextElementSibling).toHaveTextContent(hoursLabel);
+  });
+
+  it('shows duplicate modules once across the journey, chart, progress table and module filter', async () => {
+    // Both learner kinds share one programme; its modules can be averaged together.
+    portal.learners[1].programme = portal.learners[0].programme;
+    const learning = dashboardOverviewFixture();
+    const base = { ...learning.modules[0], title: 'Risk Management', hoursProgress: { actual: 20, planned: 100 } };
+    learning.modules = [base, { ...base, id: 'historical:copy', title: 'risk   management', hoursProgress: { actual: 30, planned: 100 } }];
+    learning.programme = [{ id: base.id, title: base.title, percent: 35 }, { id: 'historical:copy', title: 'risk   management', percent: 40 }];
+    const other = dashboardOverviewFixture();
+    other.modules = [{ ...base, id: 'commercial:module', hoursProgress: { actual: 10, planned: 100 } }];
+    other.programme = [{ id: 'commercial:module', title: base.title, percent: 10 }];
+    api.learning.mockImplementation(async (_employer, _kind, id) => id === '11' ? learning : other);
+
+    showPage();
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Module' })).toBeEnabled());
+    expect(screen.getAllByRole('article', { name: 'Risk Management journey segment' })).toHaveLength(1);
+    expect(screen.getByText('A 1-module learning journey.')).toBeVisible();
+    expect(screen.getByRole('button', { name: /Alex Learner, Risk Management, Activity progress 75%/ })).toBeVisible();
+    expect(screen.getByRole('button', { name: /Morgan Learner, Risk Management, Activity progress 10%/ })).toBeVisible();
+    const chart = within(screen.getByRole('group', { name: 'Module performance column chart' }));
+    expect(chart.getAllByRole('group', { name: 'Risk Management' })).toHaveLength(1);
+    expect(chart.getByRole('meter', { name: 'Off-the-job hours' })).toHaveAttribute('aria-valuenow', '36');
+    const progressTable = within(screen.getByRole('table', { name: /Module progress for 2 learners/ }));
+    expect(progressTable.getAllByRole('columnheader')).toHaveLength(2);
+    expect(progressTable.getByRole('link', { name: /Alex Learner.*75%/ })).toBeVisible();
+    expect(progressTable.getByRole('link', { name: /Morgan Learner.*10%/ })).toBeVisible();
+    const filter = screen.getByRole('combobox', { name: 'Module' });
+    expect(within(filter).getAllByRole('option')).toHaveLength(2);
+    await userEvent.selectOptions(filter, 'commercial:module');
+    expect(screen.getAllByRole('article', { name: 'Risk Management journey segment' })).toHaveLength(1);
+    expect(screen.getByRole('table', { name: /Module progress for 2 learners/ })).toBeVisible();
+    expect(chart.getByRole('meter', { name: 'Off-the-job hours' })).toHaveAttribute('aria-valuenow', '36');
+  });
+
   it('keeps the module journey visible when delivery history needs review', async () => {
     portal.learners = portal.learners.slice(0, 1);
     const learning = dashboardOverviewFixture();
@@ -126,6 +249,7 @@ describe('employer home dashboard', () => {
   });
 
   it('keeps the Reviews performance card pending until authoritative review details arrive', async () => {
+    portal.learners[1].programme = portal.learners[0].programme;
     const finish: ((value: { events: LearnerCalendarEvent[]; definitions: object }) => void)[] = [];
     api.reviews.mockImplementation(() => new Promise(resolve => { finish.push(resolve); }));
     api.reviewSummary.mockResolvedValue({ events: [makeReview('due-this-month')] });
@@ -166,7 +290,7 @@ describe('employer home dashboard', () => {
         sequence: index + 1, status: index < (id === '12' ? 2 : 1) ? 'completed' : 'not-scheduled',
         targetDate: date, date, scheduledDate: null })), definitions: {} }));
     showPage(path);
-    const journey = within(await screen.findByRole('region', { name: 'Progress review journey' }));
+    const journey = within(await screen.findByRole('region', { name: 'Review journey' }));
     const alex = await journey.findByRole('link', { name: /^Alex Learner: Review 2,/ });
     const morgan = await journey.findByRole('link', { name: /^Morgan Learner: Review 3,/ });
     expect(alex).toHaveAttribute('aria-current', 'step');
@@ -193,7 +317,7 @@ describe('employer home dashboard', () => {
       reviewSource: id === '11' ? 'curriculum' : 'aptem', status: id === '11' ? 'scheduled' : 'completed',
     })], definitions: {} }));
     showPage(path);
-    const journey = within(await screen.findByRole('region', { name: 'Progress review journey' }));
+    const journey = within(await screen.findByRole('region', { name: 'Review journey' }));
     const native = await journey.findByRole('link', { name: /^Alex Learner: Review 1,/ });
     const history = await journey.findByRole('link', { name: /^Morgan Learner: Review 1,/ });
     expect(native).toHaveAttribute('aria-current', 'step');
@@ -289,8 +413,9 @@ describe('employer home dashboard', () => {
     showPage('/employers/8/learners');
     await screen.findByRole('progressbar', { name: 'Alex Learner attendance' });
     const row = within(table().getByRole('link', { name: 'View Alex Learner' }).closest('tr')!);
-    expect(row.getByText(text, { exact: true })).toBeVisible();
-    expect(row.getByText(`${actual} / ${planned ?? '—'} OTJ hours`)).toBeVisible();
+    const hours = row.getByText(`${actual} / ${planned ?? '—'} OTJ hours`);
+    expect(hours).toBeVisible();
+    expect(within(hours.closest('td')!).getByText(text, { exact: true })).toBeVisible();
     if (bar === null) expect(row.queryByRole('progressbar', { name: 'Alex Learner OTJ progress' })).not.toBeInTheDocument();
     else expect(row.getByRole('progressbar', { name: 'Alex Learner OTJ progress' })).toHaveAttribute('aria-valuenow', bar);
   });
@@ -347,7 +472,7 @@ describe('employer home dashboard', () => {
     api.learning.mockImplementation(() => new Promise(() => undefined));
     api.metrics.mockImplementation((_employer, _signal, section) => section === 'status'
       ? Promise.resolve(structuredClone(metrics)) : new Promise(() => undefined));
-    showPage();
+    showPage('/employers/8?programme=Data%20Analysis');
     expect(await screen.findByRole('button', { name: /Needs attention: 1\. Saved learner OTJ status/ })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Average KSBs: Loading' })).toHaveAttribute('aria-busy', 'true');
   });
@@ -411,6 +536,7 @@ describe('employer home dashboard', () => {
   });
 
   it('counts owned Progress and Gateway reviews across the plan while excluding support plans', async () => {
+    portal.learners[1].programme = portal.learners[0].programme;
     showPage();
     await userEvent.click(await screen.findByRole('button', { name: 'Reviews: 4' }));
     const panel = within(await screen.findByRole('dialog', { name: 'Reviews' }));
@@ -427,19 +553,20 @@ describe('employer home dashboard', () => {
     expect(screen.getByTestId('path')).toHaveTextContent(/^\/employers\/8$/);
   });
 
-  it('gives My learners and Progress reviews their own content instead of repeating home', async () => {
+  it('gives My learners and Reviews their own content instead of repeating home', async () => {
     showPage('/employers/8/learners');
     expect(await screen.findByRole('heading', { level: 1, name: 'My learners' })).toBeVisible();
     expect(table().getByRole('link', { name: 'View Alex Learner' })).toBeVisible();
     // The overview's panels stay on home; this page is the learner list.
     expect(screen.queryByRole('region', { name: 'Learner summary' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'Progress review journey' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Review journey' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Action required' })).not.toBeInTheDocument();
 
     cleanup();
     showPage('/employers/8/reviews');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Progress reviews' })).toBeVisible();
-    const journey = screen.getByRole('region', { name: 'Progress review journey' });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Reviews' })).toBeVisible();
+    expect(screen.getByText(/^Every review planned for your learners/)).toBeVisible();
+    const journey = screen.getByRole('region', { name: 'Review journey' });
     expect(within(journey).getByRole('link', { name: 'Alex Learner' })).toBeVisible();
     expect(within(journey).getByRole('link', { name: 'Morgan Learner' })).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Employer learners' })).not.toBeInTheDocument();
@@ -505,7 +632,7 @@ describe('employer home dashboard', () => {
         status: index === 0 ? 'awaiting-signature' : index === 1 ? 'completed' : 'scheduled' })), definitions: {} }));
     showPage(path);
     await screen.findByRole('link', { name: /Alex Learner: Review 1,/ });
-    const journey = within(screen.getByRole('region', { name: 'Progress review journey' }));
+    const journey = within(screen.getByRole('region', { name: 'Review journey' }));
     for (const name of ['Alex Learner', 'Morgan Learner']) {
       const links = journey.getAllByRole('link', { name: new RegExp(`^${name}: Review`) });
       expect(links.map(link => link.getAttribute('aria-label')?.split(',')[0].replace(`${name}: `, ''))).toEqual(
@@ -525,7 +652,7 @@ describe('employer home dashboard', () => {
     expect(screen.getByText('1 of 2 learners')).toBeVisible();
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search learners' }), ' missing');
     expect(screen.getByRole('heading', { name: 'No matching learners' })).toBeVisible();
-    const journey = within(screen.getByRole('region', { name: 'Progress review journey' }));
+    const journey = within(screen.getByRole('region', { name: 'Review journey' }));
     await userEvent.click(journey.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByText('2 of 2 learners')).toBeVisible();
   });
@@ -659,7 +786,7 @@ describe('employer home dashboard', () => {
   it('keeps unavailable OTJ and attendance indicators distinct from measured zero', async () => {
     metrics.learners = {};
     portal.learners.forEach(learner => { learner.otjhProgress = null; });
-    showPage();
+    showPage('/employers/8?programme=Data%20Analysis');
     const summary = within(await screen.findByRole('region', { name: 'Learner summary' }));
     await waitFor(() => expect(summary.getByText('Needs attention').parentElement).toHaveTextContent('Unavailable'));
     expect(summary.queryByRole('progressbar')).not.toBeInTheDocument();

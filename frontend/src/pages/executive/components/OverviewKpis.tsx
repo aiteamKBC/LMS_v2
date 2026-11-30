@@ -1,9 +1,7 @@
 import { memo, type ReactNode } from "react";
 import KpiCard from "@/components/base/KpiCard";
-import criticalStyles from "./CriticalCard.module.css";
 import followUpStyles from "./FollowUpCards.module.css";
 import {
-  countFeedbackClassifications,
   formatNumber,
   formatPct,
 } from "@/lib/qms";
@@ -25,10 +23,6 @@ function OverviewKpis({ records, forms, availability, onOpenAuditTypes, attentio
   const feedback = records.filter(
     (record) => record.category === "Learner Feedback" || record.category === "Employer Feedback",
   );
-  const feedbackClasses = countFeedbackClassifications(feedback);
-  const feedbackToReview = feedbackClasses.neutral + feedbackClasses.negative;
-  const criticalFeedback = feedbackClasses.negative;
-
   const auditForms = forms.filter((form) => form.category === "Quality Audit" && form.completionRate);
   const scheduledTotal = auditForms.reduce((sum, form) => sum + form.scheduled, 0);
   const auditCoverage =
@@ -60,36 +54,11 @@ function OverviewKpis({ records, forms, availability, onOpenAuditTypes, attentio
           label="Feedback responses"
           value={availability.feedback ? formatNumber(feedback.length) : '—'}
           definition="Learner and employer form submissions received in the period."
-          hint={availability.feedback ? 'Free-text comments never change a RAG status' : 'Feedback response data is unavailable'}
+          hint={availability.feedback ? 'View all responses and filter by classification, feedback type or form' : 'Feedback response data is unavailable'}
           icon="ri-chat-3-line"
           accent="secondary"
           to="/curriculum/quality-demo?view=feedbacks"
           linkLabel="View feedback"
-        />
-
-        <KpiCard
-          label="Feedback to review"
-          value={availability.feedbackScores ? formatNumber(feedbackToReview) : '—'}
-          definition="Negative and Neutral feedback awaiting a quality review; Positive feedback needs no follow-up."
-          hint={availability.feedbackScores
-            ? feedbackToReview ? "Review the original responses and decide whether follow-up is required" : "No Negative or Neutral feedback in scope"
-            : "Feedback classification data is unavailable"}
-          icon="ri-alert-line"
-          accent={feedbackToReview ? "accent" : "secondary"}
-          to="/curriculum/quality-demo?view=feedbacks&classification=review"
-          linkLabel="Review feedback"
-        />
-
-        <KpiCard
-          label="Critical feedback"
-          className={`${criticalStyles.card} ${followUpStyles.card} ${followUpStyles.critical}`}
-          value={availability.feedbackScores ? formatNumber(criticalFeedback) : '—'}
-          definition="Negative scored feedback needing immediate review. This is a feedback classification, not an Assessed policy outcome."
-          hint={!availability.feedbackScores ? 'Feedback classification data is unavailable' : criticalFeedback ? "Open the original responses to review" : "No Negative feedback in scope"}
-          icon="ri-alert-line"
-          accent={criticalFeedback ? 'critical' : 'secondary'}
-          to="/curriculum/quality-demo?view=feedbacks&classification=negative"
-          linkLabel="Review critical feedback"
         />
 
         {attentionPanel ? <aside className={`${styles.attentionPanel} ${followUpStyles.attention}`}>{attentionPanel}</aside> : null}

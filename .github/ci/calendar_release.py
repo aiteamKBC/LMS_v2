@@ -36,6 +36,9 @@ def aws(*args):
         match = re.search(r'An error occurred \(([A-Za-z0-9_.]+)\)', result.stderr)
         code = match.group(1) if match else 'command_failed'
         raise ReleaseError('AWS ' + ' '.join(args[:2]) + ': ' + code)
+    # IAM writes such as PutRolePolicy succeed without a response body.
+    if not result.stdout.strip():
+        return {}
     try:
         return json.loads(result.stdout)
     except ValueError:

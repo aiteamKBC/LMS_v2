@@ -7,22 +7,121 @@ does not wait for FFmpeg and never writes over the job's receipt.
 from datetime import timedelta
 from functools import lru_cache
 import hashlib
+import errno
 import os
 import uuid
 
 from django.db import transaction
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils import timezone
 
-from .bunny_stream import BunnyStream, VideoImportError
+from .bunny_stream import BunnyStream, VideoImportError, VideoUploadConflict
 from .models import CurriculumVideoImport
-from .tutor_video_policy import VERSION, applies, binding
+from .tutor_video_policy import VERSION, applies, binding, instant
 
 POLICY_ID = uuid.uuid5(uuid.NAMESPACE_URL, 'lms:tutor-video-policy:v1')
 POLICY_KIND = 'tutor_config'
 JOB_KIND = 'tutor_video_job'
 MEDIA_KIND = 'tutor_media'
 JOURNAL_STATUS = 'reserved'
+MAX_RUNNING = 6
 TERMINAL = ('uploaded', 'review_required')
+REVISION_RECOVERABLE = frozenset({'processing_retries_exhausted',
+    'processor_memory_limit_or_forced_stop', 'processor_disk_space_exhausted',
+    'processor_progress_or_time_limit', 'provider_access_requires_review'})
+
+
+def stopped_review(task):
+    codes = {row.get('exitCode') for row in task.get('containers', [])}
+    if 124 in codes:
+        return 'processor_progress_or_time_limit'
+    if 137 in codes:
+        return 'processor_memory_limit_or_forced_stop'
+    return ''
+
+
+def _task_state(job):
+    """Retain a witnessed stop after ECS's short stopped-task history expires."""
+    scope = job.scope
+    identity = {key: scope.get(key) for key in ('task_arn', 'task_definition', 'region', 'cluster')}
+    proof = scope.get('stopped_task')
+    if (isinstance(proof, dict) and all(proof.get(key) == value for key, value in identity.items())
+            and identity['task_arn'] and instant(proof.get('observed_at'))
+            and isinstance(proof.get('exit_codes'), list)
+            and all(type(code) is int for code in proof['exit_codes'])):
+        return {'lastStatus': 'STOPPED', 'containers': [{'exitCode': code} for code in proof['exit_codes']]}
+    response = _ecs(scope['region']).describe_tasks(cluster=scope['cluster'], tasks=[scope['task_arn']])
+    tasks = response.get('tasks', [])
+    if (response.get('failures') or len(tasks) != 1
+            or tasks[0].get('taskArn', scope['task_arn']) != scope['task_arn']
+            or tasks[0].get('taskDefinitionArn', scope['task_definition']) != scope['task_definition']):
+        return None
+    task = tasks[0]
+    if task.get('lastStatus') == 'STOPPED':
+        proof = {**identity, 'observed_at': timezone.now().isoformat(),
+                 'exit_codes': sorted({item['exitCode'] for item in task.get('containers', [])
+                                       if type(item.get('exitCode')) is int})}
+        job.scope = {**scope, 'stopped_task': proof}
+        job.save(update_fields=['scope', 'updated_at'])
+    return task
+
+
+def reconcile_jobs(limit=20, *, series_ids=()):
+    """Recover dead leases on the existing scheduler, even after parent removal.
+
+    Never free an expired running slot merely because its heartbeat is old: ECS
+    must confirm that task stopped. The CPU task has its own independent timeout.
+    """
+    if os.environ.get('TUTOR_VIDEO_DISPATCH_ENABLED', '').lower() != 'true':
+        return 0
+    active = Q(scope__state__in=['launching', 'running'])
+    # Capture stops promptly for held operational failures too. This uses the
+    # existing loop and journal, without another service or permanent polling of
+    # old missing task records. Never infer a stop from MISSING/expired leases.
+    terminal = (Q(scope__state='failed') | Q(scope__state='review_required', scope__reason__in=REVISION_RECOVERABLE))
+    terminal &= Q(updated_at__gte=timezone.now()-timedelta(hours=1), scope__stopped_task__isnull=True)
+    terminal &= Q(scope__task_arn__isnull=False) & ~Q(scope__task_arn='')
+    rows = CurriculumVideoImport.objects.filter(target_kind=JOB_KIND, status=JOURNAL_STATUS).filter(active | terminal)
+    priority = Case(When(active, then=Value(0)), default=Value(1), output_field=IntegerField())
+    rows = rows.order_by(priority, 'updated_at')
+    if series_ids:
+        parents = CurriculumVideoImport.objects.filter(target_kind='live_session', target_id__in=series_ids)
+        rows = rows.filter(target_id__in=[str(pk) for pk in parents.values_list('pk', flat=True)])
+    checked = 0
+    for row in rows[:max(1, min(limit, 100))]:
+        if row.lease_until and row.lease_until > timezone.now():
+            continue
+        with transaction.atomic():
+            job = CurriculumVideoImport.objects.select_for_update().get(pk=row.pk)
+            state = job.scope.get('state')
+            if state not in ('launching', 'running', 'failed', 'review_required'):
+                continue
+            if job.lease_until and job.lease_until > timezone.now():
+                continue
+            arn = job.scope.get('task_arn')
+            if not arn:
+                # A child records its own ARN before it can claim running. An
+                # unclaimed, ambiguous launch may never claim a closed job.
+                launched = instant(job.scope.get('started_at')) or job.updated_at
+                if job.scope.get('state') == 'launching' and timezone.now() - launched > timedelta(minutes=30):
+                    job.scope = {**job.scope, 'state': 'review_required', 'reason': 'launch_confirmation_expired'}
+                    job.save(update_fields=['scope', 'updated_at'])
+                continue
+            task = _task_state(job)
+            if not task or task.get('lastStatus') != 'STOPPED':
+                continue
+            if state in ('failed', 'review_required'):
+                checked += 1
+                continue  # Keep its reason, retry deadline and privacy boundary.
+            review = stopped_review(task)
+            exhausted = job.scope.get('attempt', 0) >= 3
+            job.scope = {**job.scope, 'state': 'review_required' if exhausted or review else 'failed',
+                         'reason': review or ('processing_retries_exhausted' if exhausted else 'processor_stopped'),
+                         'retry_after': (timezone.now() + timedelta(minutes=5)).isoformat()}
+            job.lease_until = None
+            job.save(update_fields=['scope', 'lease_until', 'updated_at'])
+            checked += 1
+    return checked
 
 
 def configuration():
@@ -51,6 +150,7 @@ def _job(asset, config):
         'status': JOURNAL_STATUS, 'title': 'Tutor video preparation',
         'scope': {'version': VERSION, 'binding': digest, 'state': 'waiting', 'attempt': 0,
                   'cluster': config['cluster'], 'region': config['region'],
+                  'secrets_version': os.environ.get('APP_SECRETS_VERSION', ''),
                   'task_definition': config['task_definition'], 'network': config['network']}})
     if (job.target_kind != JOB_KIND or job.target_id != str(asset.pk)
             or job.scope.get('binding') != digest or job.scope.get('version') != VERSION):
@@ -79,36 +179,84 @@ def media_for(asset):
     return media
 
 
+def _adopt_processor_revision(job, config):
+    """A fixed release can recover operational failures, never privacy reviews.
+
+    Called under both admission/job locks. Require proof that the previous ECS
+    process stopped; a changed deployment cannot create a second live encoder.
+    Keep at most two revision recoveries, with the usual three tries per revision.
+    """
+    scope = job.scope
+    secrets_version = os.environ.get('APP_SECRETS_VERSION', '')
+    changed = (scope.get('task_definition') != config['task_definition']
+               or bool(scope.get('secrets_version')) and bool(secrets_version) and scope['secrets_version'] != secrets_version)
+    state = scope.get('state')
+    eligible = state in ('waiting', 'failed') or (state == 'review_required' and scope.get('reason') in REVISION_RECOVERABLE)
+    if not changed or not eligible:
+        return False
+    history = list(scope.get('revision_recoveries') or [])
+    if len(history) >= 2:
+        return False
+    arn = scope.get('task_arn')
+    if arn:
+        task = _task_state(job)
+        if not task or task.get('lastStatus') != 'STOPPED':
+            return False
+    elif state != 'waiting' and scope.get('reason') != 'dispatch_rejected':
+        return False
+    history.append({'task_definition': scope.get('task_definition'), 'attempts': scope.get('attempt', 0),
+                    'secrets_version': scope.get('secrets_version', ''),
+                    'reason': scope.get('reason', ''), 'recovered_at': timezone.now().isoformat()})
+    job.scope = {**scope, 'state': 'waiting', 'attempt': 0, 'task_arn': '', 'runner_token': '',
+                 'client_token': '', 'reason': '', 'revision_recoveries': history,
+                 'task_definition': config['task_definition'], 'region': config['region'],
+                 'cluster': config['cluster'], 'network': config['network'], 'secrets_version': secrets_version}
+    job.lease_until = None
+    job.save(update_fields=['scope', 'lease_until', 'updated_at'])
+    return True
+
+
 def dispatch(asset, config):
     job = _job(asset, config)
     with transaction.atomic():
         # Serialize admissions, not encoding. Unrelated imports keep their leases.
         CurriculumVideoImport.objects.select_for_update().get(pk=POLICY_ID, target_kind=POLICY_KIND)
         job = CurriculumVideoImport.objects.select_for_update().get(pk=job.pk)
+        if asset.target_kind == 'live_session':
+            _adopt_processor_revision(job, config)
         state = job.scope.get('state')
         if state in TERMINAL:
+            return job
+        retry_after = instant(job.scope.get('retry_after'))
+        if retry_after and retry_after > timezone.now():
             return job
         if state == 'running' and job.lease_until and job.lease_until > timezone.now():
             return job
         if state == 'launching' and job.scope.get('task_arn'):
-            response = _ecs(job.scope['region']).describe_tasks(
-                cluster=job.scope['cluster'], tasks=[job.scope['task_arn']])
-            tasks = response.get('tasks', [])
-            if response.get('failures') or len(tasks) != 1:
+            task = _task_state(job)
+            if not task:
                 raise VideoImportError('The previous tutor video task needs confirmation before retry.')
-            if tasks[0].get('lastStatus') != 'STOPPED':
+            if task.get('lastStatus') != 'STOPPED':
+                return job
+            if stopped_review(task):
+                job.scope = {**job.scope, 'state': 'review_required', 'reason': stopped_review(task)}
+                job.save(update_fields=['scope', 'updated_at'])
                 return job
             # Image-pull/startup errors can stop a task before run_job claims it.
             state = 'failed'
         if state in ('running', 'failed'):
             # A retry waits for ECS to prove the earlier process has stopped.
+            if state == 'running' and not job.scope.get('task_arn'):
+                raise VideoImportError('The previous tutor video task needs confirmation before retry.')
             if job.scope.get('task_arn'):
-                response = _ecs(job.scope['region']).describe_tasks(
-                    cluster=job.scope['cluster'], tasks=[job.scope['task_arn']])
-                tasks = response.get('tasks', [])
-                if response.get('failures') or len(tasks) != 1:
+                task = _task_state(job)
+                if not task:
                     raise VideoImportError('The previous tutor video task needs confirmation before retry.')
-                if tasks[0].get('lastStatus') != 'STOPPED':
+                if task.get('lastStatus') != 'STOPPED':
+                    return job
+                if stopped_review(task):
+                    job.scope = {**job.scope, 'state': 'review_required', 'reason': stopped_review(task)}
+                    job.save(update_fields=['scope', 'updated_at'])
                     return job
             if job.scope.get('attempt', 0) >= 3:
                 job.scope = {**job.scope, 'state': 'review_required', 'reason': 'processing_retries_exhausted'}
@@ -118,12 +266,16 @@ def dispatch(asset, config):
         if state == 'waiting':
             active = CurriculumVideoImport.objects.filter(target_kind=JOB_KIND, status=JOURNAL_STATUS,
                 scope__state__in=['launching', 'running']).exclude(pk=job.pk).count()
-            if active >= max(1, min(int(config.get('max_running', 1)), 4)):
+            if active >= max(1, min(int(config.get('max_running', 1)), MAX_RUNNING)):
                 return job
             attempt = job.scope.get('attempt', 0) + 1
-            token = hashlib.sha256(f'{job.pk}:{attempt}'.encode()).hexdigest()
+            generation = len(job.scope.get('revision_recoveries') or [])
+            identity = f'{job.pk}:{attempt}' + (f':revision:{generation}' if generation else '')
+            token = hashlib.sha256(identity.encode()).hexdigest()
+            job.scope.pop('stopped_task', None)
             job.scope = {**job.scope, 'state': 'launching', 'attempt': attempt, 'client_token': token,
-                         'started_at': timezone.now().isoformat(), 'runner_token': '', 'task_arn': ''}
+                         'started_at': timezone.now().isoformat(), 'runner_token': '', 'task_arn': '',
+                         'dispatch_revision': 2, 'retry_after': ''}
             job.lease_until = timezone.now() + timedelta(minutes=10)
             job.save(update_fields=['scope', 'lease_until', 'updated_at'])
         elif state != 'launching':
@@ -138,7 +290,8 @@ def dispatch(asset, config):
             networkConfiguration=job.scope['network'],
             overrides={'containerOverrides': [{'name': 'worker', 'command': [
                 'python', '-u', 'manage.py', 'process_tutor_video', '--job-id', str(job.pk)]}]},
-            startedBy='tutor-video', enableExecuteCommand=False)
+            startedBy=str(job.pk) if job.scope.get('dispatch_revision') == 2 else 'tutor-video',
+            enableExecuteCommand=False)
     except Exception:
         raise VideoImportError('AWS tutor video dispatch could not be confirmed; the original was not sent to Bunny.') from None
     tasks = response.get('tasks', [])
@@ -191,6 +344,8 @@ def transfer_if_required(asset, artifact, source):
            else _job(asset, config))
     state = job.scope.get('state')
     if state == 'review_required':
+        if job.scope.get('reason') in REVISION_RECOVERABLE:
+            raise VideoImportError('Video preparation needs an operational repair. The original is retained; processing can resume after a verified update.')
         raise VideoImportError('This recording requires video privacy review. The original was not sent to Bunny.')
     if state != 'uploaded':
         asset.status = 'processing'
@@ -238,8 +393,13 @@ def update_job(job_id, token, state, **values):
 
 
 def run_job(job_id):
+    from .tutor_video_runtime import own_task_arn, watchdog
     token = uuid.uuid4().hex
     started = timezone.now()
+    pending = CurriculumVideoImport.objects.get(pk=job_id, target_kind=JOB_KIND)
+    if pending.scope.get('state') != 'launching':
+        return
+    own_arn = own_task_arn(pending.scope)
     with transaction.atomic():
         job = CurriculumVideoImport.objects.select_for_update().get(pk=job_id, target_kind=JOB_KIND)
         if job.scope.get('state') != 'launching':
@@ -249,27 +409,56 @@ def run_job(job_id):
             raise VideoImportError('The smoke task has no explicit test boundary.')
         if binding(asset) != job.scope.get('binding') or asset.scope.get('tutor_video_version') != VERSION:
             raise VideoImportError('The tutor video job is no longer linked to this recording.')
-        job.scope = {**job.scope, 'state': 'running', 'runner_token': token}
+        if job.scope.get('task_arn') and own_arn and job.scope['task_arn'] != own_arn:
+            raise VideoImportError('Another CPU task owns this tutor video job.')
+        job.scope = {**job.scope, 'state': 'running', 'runner_token': token,
+                     'task_arn': own_arn or job.scope.get('task_arn', '')}
         job.lease_until = timezone.now() + timedelta(minutes=10)
         job.save(update_fields=['scope', 'lease_until', 'updated_at'])
     last_heartbeat = timezone.now()
 
-    def heartbeat():
+    last_source_check = started
+
+    def heartbeat(pulse):
         nonlocal last_heartbeat
+        nonlocal last_source_check
+        pulse()
         if (timezone.now() - last_heartbeat).total_seconds() >= 30:
             update_job(job.pk, token, 'running')
             last_heartbeat = timezone.now()
         if (timezone.now() - started).total_seconds() > 6 * 3600:
             raise VideoImportError('Tutor video processing exceeded its supported time budget.')
+        if (timezone.now() - last_source_check).total_seconds() >= 300:
+            from .tutor_video_evidence import current_recording
+            current = CurriculumVideoImport.objects.get(pk=asset.pk)
+            if binding(current) != job.scope['binding']:
+                from .tutor_video_vision import PrivacyReview
+                raise PrivacyReview('recording_destination_changed')
+            current_recording(current)
+            last_source_check = timezone.now()
 
     try:
         from .tutor_video_pipeline import prepare_and_upload
-        receipt = prepare_and_upload(asset, heartbeat=heartbeat, previous=job.scope.get('prepared_receipt'),
-            remember=lambda receipt: update_job(job.pk, token, 'running', prepared_receipt=receipt))
+        with watchdog() as pulse:
+            receipt = prepare_and_upload(asset, heartbeat=lambda: heartbeat(pulse),
+                previous=job.scope.get('prepared_receipt'),
+                remember=lambda receipt: update_job(job.pk, token, 'running', prepared_receipt=receipt))
         update_job(job.pk, token, 'uploaded', receipt=receipt)
     except Exception as failure:
         # Never persist provider messages, signed URLs, names, or transcript text.
         reason = getattr(failure, 'review_code', '')
+        status = getattr(failure, 'status_code', None)
+        if not reason and status in (401, 403):
+            reason = 'provider_access_requires_review'
+        if not reason and status in (400, 404, 410, 413):
+            reason = 'provider_request_requires_review'
+        if not reason and isinstance(failure, VideoUploadConflict):
+            reason = 'prepared_upload_conflict'
+        if not reason and isinstance(failure, OSError) and failure.errno == errno.ENOSPC:
+            reason = 'processor_disk_space_exhausted'
+        from .recording_backoff import provider_delay
+        delay = max(5 * 60 * min(job.scope.get('attempt', 1), 3), provider_delay(failure))
         update_job(job.pk, token, 'review_required' if reason else 'failed',
-                   reason=reason or type(failure).__name__)
+                   reason=reason or type(failure).__name__,
+                   retry_after=(timezone.now() + timedelta(seconds=delay)).isoformat())
         raise VideoImportError('Tutor video preparation did not complete. No original was uploaded.') from None

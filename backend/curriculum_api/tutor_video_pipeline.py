@@ -1,23 +1,25 @@
 """Private Microsoft bytes -> verified crop -> one Bunny video, never raw fallback."""
 import hashlib
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
 
 from .bunny_stream import BunnyStream, VideoImportError, VideoUploadConflict
-from .tutor_video_policy import VERSION, binding, lecturer_plan
+from .tutor_video_policy import VERSION, ELECTION_REVISION, binding, lecturer_plan
 from .tutor_video_vision import CameraTracker, PrivacyReview, shared_layout
 
 MAX_SOURCE_BYTES = 6 * 1024 ** 3
 MAX_DURATION = 6 * 3600
 
 
-def sha256(path):
+def sha256(path, heartbeat=lambda: None):
     digest = hashlib.sha256()
     with path.open('rb') as source:
         for block in iter(lambda: source.read(1024 * 1024), b''):
             digest.update(block)
+            heartbeat()
     return digest.hexdigest()
 
 
@@ -37,7 +39,7 @@ def _verified_remote(asset, client, receipt, *, video_id=None):
     return video.get('status') in (1, 2, 3, 4)
 
 
-def _upload(asset, client, output, receipt, remember):
+def _upload(asset, client, output, receipt, remember, heartbeat=lambda: None):
     from .live_recording_transfer import create_video_once
     from .tutor_video_jobs import media_for
     media = media_for(asset)
@@ -58,7 +60,16 @@ def _upload(asset, client, output, receipt, remember):
         client.metadata(media.video_id, scope, asset.title, existing_tags=video.get('metaTags') or [])
         try:
             with output.open('rb') as stream:
-                client.upload(media.video_id, stream)
+                class UploadProgress:
+                    def __getattr__(self, name):
+                        return getattr(stream, name)
+
+                    def read(self, size=-1):
+                        block = stream.read(size)
+                        heartbeat()
+                        return block
+
+                client.upload(media.video_id, UploadProgress())
             return receipt
         except VideoUploadConflict:
             if _verified_remote(asset, client, receipt, video_id=media.video_id):
@@ -70,6 +81,30 @@ def _upload(asset, client, output, receipt, remember):
                 raise
             time.sleep(2 ** attempt)
     raise VideoImportError('The prepared video upload could not be confirmed.')
+
+
+def recoverable_upload(asset, client, output, receipt, remember, heartbeat):
+    from . import tutor_video_cache as cache
+    prepared = receipt
+
+    def journal(value):
+        nonlocal prepared
+        prepared = value
+        remember(value)
+
+    began = time.monotonic()
+    try:
+        result = _upload(asset, client, output, receipt, journal, heartbeat)
+    except VideoImportError:
+        from botocore.exceptions import BotoCoreError, ClientError
+        try:
+            prepared = cache.save(asset, output, prepared, heartbeat)
+        except (BotoCoreError, ClientError):
+            prepared = {**prepared, 'cache_save': 'unavailable'}
+        journal(prepared)
+        raise
+    result = cache.discard(asset, result)
+    return {**result, 'upload_wall_seconds': time.monotonic() - began}
 
 
 def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda receipt: None):
@@ -86,8 +121,19 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
     from .tutor_video_jobs import media_for
     media = media_for(asset)
     if previous and media.video_id and _verified_remote(asset, client, previous, video_id=media.video_id):
-        return previous
+        from .tutor_video_cache import discard
+        return {**discard(asset, previous), 'recovery': 'bunny_already_accepted'}
+    if previous and previous.get('cache_until'):
+        from .tutor_video_cache import restore
+        with tempfile.TemporaryDirectory(prefix='tutor-video-retry-') as folder:
+            output = Path(folder) / 'prepared.mp4'
+            if restore(asset, previous, output, heartbeat):
+                current_recording(asset)
+                return recoverable_upload(asset, client, output,
+                    {**previous, 'recovery': 'prepared_cache'}, remember, heartbeat)
     data = evidence(asset, recording)
+    evidence_seconds = time.monotonic() - started
+    downloaded_at = time.monotonic()
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
 
     class Progress:
@@ -103,8 +149,13 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
             with source.open('wb') as target:
                 while block := stream.read(1024 * 1024):
                     target.write(block)
+                    if target.tell() > MAX_SOURCE_BYTES:
+                        raise PrivacyReview('recording_exceeds_processing_size_limit')
                     heartbeat()
-        source_hash = sha256(source)
+        source_bytes = source.stat().st_size
+        source_hash = sha256(source, heartbeat)
+        download_seconds = time.monotonic() - downloaded_at
+        crop_started = time.monotonic()
         offset = 0
         if asset.target_kind == 'tutor_smoke':
             offset = float(asset.scope.get('smoke_start_seconds', 0))
@@ -165,8 +216,11 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
                 speaker = plan['segments'][segment]['speaker_id']
                 canvas = tracker.compose(frame, speaker, names.get(speaker, ''), second,
                                          camera_enabled=camera_enabled)
-                process.stdin.write(canvas.tobytes())
+                process.stdin.write(memoryview(canvas).cast('B'))
                 processed += 1
+                if index % 100 == 0 and (shutil.disk_usage(root).free < 1024 ** 3
+                        or (output.exists() and output.stat().st_size > MAX_SOURCE_BYTES)):
+                    raise PrivacyReview('prepared_video_disk_budget_exceeded')
         finally:
             cap.release()
             try:
@@ -182,17 +236,31 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
             log.close()
         if code or processed != frames:
             raise PrivacyReview('prepared_video_encode_incomplete')
-        if tracker.stats['screen_frames'] < fps * 30:
+        if tracker.stats['screen_frames'] < max(fps * 30, frames * 0.5):
             raise PrivacyReview('shared_content_not_confirmed')
+        crop_seconds = time.monotonic() - crop_started
+        verify_started = time.monotonic()
         # Verify the full finished file, including its copied original audio.
-        check = subprocess.run([ffmpeg, '-nostdin', '-v', 'error', '-xerror', '-threads', '2',
-            '-i', str(output), '-f', 'null', '-'], stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=max(300, duration / 4))
-        if check.returncode:
+        check = subprocess.Popen([ffmpeg, '-nostdin', '-v', 'error', '-xerror', '-threads', '2',
+            '-i', str(output), '-progress', 'pipe:1', '-f', 'null', '-'], stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True)
+        try:
+            for line in check.stdout:
+                if line.startswith('out_time_us='):
+                    heartbeat()
+                if time.monotonic() - verify_started > max(300, duration / 4):
+                    raise PrivacyReview('prepared_video_verification_timeout')
+            code = check.wait(timeout=30)
+        finally:
+            if check.poll() is None:
+                check.kill()
+                check.wait()
+            check.stdout.close()
+        if code:
             raise PrivacyReview('prepared_video_decode_failed')
         heartbeat()
         current_recording(asset)  # Recheck authorization and placement after the long CPU work.
-        receipt = {'version': VERSION, 'binding': binding(asset), 'output_sha256': sha256(output),
+        receipt = {'version': VERSION, 'binding': binding(asset), 'output_sha256': sha256(output, heartbeat),
             'source_sha256': source_hash, 'decode_verified': True, 'duration_seconds': processed/fps,
             'output_bytes': output.stat().st_size, 'library_id': asset.library_id,
             'collection_id': asset.collection_id, 'mode': 'screen_and_tutor' if tracker.stats['camera_frames'] else 'screen_only',
@@ -200,7 +268,13 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
             'camera_hidden_seconds': tracker.stats['camera_hidden_frames']/fps,
             'unshared_seconds': tracker.stats['unshared_frames']/fps,
             'ocr_passes': tracker.stats['ocr_passes'],
+            'election_revision': ELECTION_REVISION,
+            'trusted_staff_count': sum(person.get('trusted_staff') is True for person in people),
+            'lecturer_changes': max(0, len(plan['segments']) - 1),
+            'source_bytes': source_bytes, 'evidence_wall_seconds': evidence_seconds,
+            'download_wall_seconds': download_seconds, 'crop_wall_seconds': crop_seconds,
+            'verify_wall_seconds': time.monotonic() - verify_started,
             'evidence_reason': data['reason'] or plan['reason'],
             'encoding_wall_seconds': time.monotonic()-started}
-        receipt = _upload(asset, client, output, receipt, remember)
+        receipt = recoverable_upload(asset, client, output, receipt, remember, heartbeat)
         return receipt

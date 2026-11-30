@@ -188,6 +188,21 @@ export interface FeedbackReportInsights {
 }
 
 export type FeedbackScoreClass = 'positive' | 'neutral' | 'negative' | 'unscored';
+export interface FeedbackQualityTicket {
+  id: string; publicId: string; status: string; assignedTo: string; assignedAccountId: number | null;
+  notesCount: number; lastUpdate: string | null; version: string; syncPending: boolean;
+  automationPending?: boolean; automationError?: string;
+  notes?: { id: string; body: string; author: string; createdAt: string }[];
+}
+export interface FeedbackQualityTicketCollection {
+  tickets: Record<string, FeedbackQualityTicket>;
+  automationReady: boolean | null;
+}
+export type FeedbackQualityTicketAction =
+  | { action: 'status'; status: 'Open' | 'Closed' }
+  | { action: 'assign'; accountId: number | null }
+  | { action: 'note'; body: string }
+  | { action: 'sync' };
 export interface FeedbackClassCounts { positive: number; neutral: number; negative: number; unscored: number }
 export interface FeedbackClassificationReport extends FeedbackClassCounts {
   total: number;
@@ -382,6 +397,21 @@ export const feedbackApi = {
   sendResponseEmail: (id: number, payload: { requestId: string; subject: string; body: string; expectedRecipient: string }) => request<{ email: FeedbackResponseEmail }>(`/responses/${id}/emails/`, { method: 'POST', body: JSON.stringify(payload) }),
   createQualityTicket: (id: number) => request<{ ticket: { id: string; assignedTeam: string; status: string } }>(`/responses/${id}/quality-ticket/`, { method: 'POST' }),
   qualityTicketStatus: (id: number) => request<{ ticket: { id: string; assignedTeam: string; status: string } }>(`/responses/${id}/quality-ticket/`),
+  qualityTickets: async (ids: number[]) => {
+    const tickets: Record<string, FeedbackQualityTicket> = {};
+    let automationReady: boolean | null = null;
+    // Batch requests and bound concurrency rather than issuing one call per response.
+    for (let index = 0; index < ids.length; index += 200) {
+      const page = await request<FeedbackQualityTicketCollection>(`/quality-tickets/?responses=${ids.slice(index, index + 200).join(',')}`);
+      Object.assign(tickets, page.tickets);
+      if (page.automationReady === false) automationReady = false;
+      else if (automationReady !== false && page.automationReady === true) automationReady = true;
+    }
+    return { tickets, automationReady };
+  },
+  qualityTicketDetail: (id: number) => request<{ ticket: FeedbackQualityTicket | null; assignees: { id: number; name: string }[] }>(`/quality-tickets/${id}/`),
+  updateQualityTicket: (id: number, payload: FeedbackQualityTicketAction & { requestId: string; expectedVersion: string }) =>
+    request<{ ticket: FeedbackQualityTicket }>(`/quality-tickets/${id}/`, { method: 'POST', body: JSON.stringify(payload) }),
   analytics: (filters?: { formId?: number; formType?: FeedbackFormType }) => {
     const params = new URLSearchParams();
     if (filters?.formId) params.set('formId', String(filters.formId));

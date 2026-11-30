@@ -21,6 +21,8 @@ SERVICE = 'session-worker'
 FAMILY = 'lms-staging-tutor-video'
 DISPATCH_ROLE = 'lms-staging-tutor-video-dispatch'
 EXECUTION_ROLE = 'lms-staging-tutor-video-execution'
+PROCESSOR_ROLE = 'lms-staging-tutor-video-cache'
+CACHE_BUCKET = 'lms-staging-tutor-video-cache-' + ACCOUNT
 OWNER_TAG = {'Key': 'lms:component', 'Value': 'tutor-video'}
 SECRET_NAMES = {
     'Database_url', 'DATABASE_URL', 'DJANGO_SECRET_KEY', 'DJANGO_ALLOWED_HOSTS',
@@ -103,7 +105,7 @@ def role(name, policies, *, boundary=None):
     return current['Arn']
 
 
-def scoped_dispatch_policy(execution_arn):
+def scoped_dispatch_policy(execution_arn, processor_arn):
     # Derived with iam-policy-autopilot 0.4.0 from tutor_video_jobs.py and then
     # narrowed: one task family, one cluster and one exact execution role.
     return {'Version': '2012-10-17', 'Statement': [
@@ -112,9 +114,50 @@ def scoped_dispatch_policy(execution_arn):
          'Condition': {'ArnEquals': {'ecs:cluster': f'arn:aws:ecs:{REGION}:{ACCOUNT}:cluster/{CLUSTER}'}}},
         {'Effect': 'Allow', 'Action': 'ecs:DescribeTasks',
          'Resource': f'arn:aws:ecs:{REGION}:{ACCOUNT}:task/{CLUSTER}/*'},
-        {'Effect': 'Allow', 'Action': 'iam:PassRole', 'Resource': execution_arn,
+        {'Effect': 'Allow', 'Action': 'iam:PassRole', 'Resource': [execution_arn, processor_arn],
          'Condition': {'StringEquals': {'iam:PassedToService': 'ecs-tasks.amazonaws.com'}}},
     ]}
+
+
+def cache_policy():
+    # Generated from tutor_video_cache.py with iam-policy-autopilot 0.4.0.
+    # Optional ACL, retention, KMS and Object Lambda actions were removed:
+    # this dedicated SSE-S3 bucket has no ACLs, versions or retention controls.
+    return {'Version': '2012-10-17', 'Statement': [{'Effect': 'Allow',
+        'Action': ['s3:AbortMultipartUpload', 's3:DeleteObject', 's3:GetObject', 's3:PutObject'],
+        'Resource': f'arn:aws:s3:::{CACHE_BUCKET}/prepared/*'}]}
+
+
+def cache_bucket():
+    try:
+        tags = aws('s3api', 'get-bucket-tagging', '--bucket', CACHE_BUCKET)['TagSet']
+    except ReleaseError as failure:
+        if 'NoSuchBucket' not in str(failure):
+            raise
+        aws_input('s3api', 'create-bucket', {'Bucket': CACHE_BUCKET,
+            'CreateBucketConfiguration': {'LocationConstraint': REGION}})
+        aws_input('s3api', 'put-bucket-tagging', {'Bucket': CACHE_BUCKET, 'Tagging': {'TagSet': [OWNER_TAG]}})
+        tags = [OWNER_TAG]
+    if OWNER_TAG not in tags:
+        raise ReleaseError('The cache bucket is not owned by this processor rollout')
+    if aws('s3api', 'get-bucket-location', '--bucket', CACHE_BUCKET).get('LocationConstraint') != REGION:
+        raise ReleaseError('The cache bucket is in another region')
+    if aws('s3api', 'get-bucket-versioning', '--bucket', CACHE_BUCKET).get('Status'):
+        raise ReleaseError('A versioned cache requires a separate reviewed retention policy')
+    aws_input('s3api', 'put-public-access-block', {'Bucket': CACHE_BUCKET, 'PublicAccessBlockConfiguration': {
+        'BlockPublicAcls': True, 'IgnorePublicAcls': True, 'BlockPublicPolicy': True, 'RestrictPublicBuckets': True}})
+    aws_input('s3api', 'put-bucket-ownership-controls', {'Bucket': CACHE_BUCKET,
+        'OwnershipControls': {'Rules': [{'ObjectOwnership': 'BucketOwnerEnforced'}]}})
+    aws_input('s3api', 'put-bucket-encryption', {'Bucket': CACHE_BUCKET,
+        'ServerSideEncryptionConfiguration': {'Rules': [{'ApplyServerSideEncryptionByDefault': {'SSEAlgorithm': 'AES256'}}]}})
+    aws_input('s3api', 'put-bucket-policy', {'Bucket': CACHE_BUCKET, 'Policy': json.dumps({
+        'Version': '2012-10-17', 'Statement': [{'Effect': 'Deny', 'Principal': '*', 'Action': 's3:*',
+            'Resource': [f'arn:aws:s3:::{CACHE_BUCKET}', f'arn:aws:s3:::{CACHE_BUCKET}/*'],
+            'Condition': {'Bool': {'aws:SecureTransport': 'false'}}}]})})
+    aws_input('s3api', 'put-bucket-lifecycle-configuration', {'Bucket': CACHE_BUCKET,
+        'LifecycleConfiguration': {'Rules': [{'ID': 'tutor-video-short-recovery', 'Status': 'Enabled',
+            'Filter': {'Prefix': 'prepared/'}, 'Expiration': {'Days': 1},
+            'AbortIncompleteMultipartUpload': {'DaysAfterInitiation': 1}}]}})
 
 
 def provision(state_path, commit):
@@ -151,18 +194,20 @@ def provision(state_path, commit):
          'Resource': f'arn:aws:logs:{REGION}:{ACCOUNT}:log-group:{log_group}:log-stream:tutor-video/*'},
         {'Effect': 'Allow', 'Action': 'secretsmanager:GetSecretValue', 'Resource': roots}]}
     execution = role(EXECUTION_ROLE, {'processor-execution': execution_policy})
+    cache_bucket()
+    processor_role = role(PROCESSOR_ROLE, {'prepared-output-recovery': cache_policy()})
     parent_name = original_role.rsplit('/', 1)[-1]
     parent = aws('iam', 'get-role', '--role-name', parent_name)['Role']
     if aws('iam', 'list-attached-role-policies', '--role-name', parent_name)['AttachedPolicies']:
         raise ReleaseError('Review managed worker permissions before creating the dispatcher role')
     policies = {name: aws('iam', 'get-role-policy', '--role-name', parent_name, '--policy-name', name)['PolicyDocument']
                 for name in aws('iam', 'list-role-policies', '--role-name', parent_name)['PolicyNames']}
-    policies['tutor-video-dispatch'] = scoped_dispatch_policy(execution)
+    policies['tutor-video-dispatch'] = scoped_dispatch_policy(execution, processor_role)
     dispatcher = role(DISPATCH_ROLE, policies,
         boundary=parent.get('PermissionsBoundary', {}).get('PermissionsBoundaryArn'))
     definition = {key: copy.deepcopy(source[key]) for key in DEFINITION_FIELDS if key in source}
-    definition.pop('taskRoleArn', None)  # No AWS application credentials in the CPU task.
-    definition.update(family=FAMILY, cpu='2048', memory='4096', executionRoleArn=execution)
+    definition.update(family=FAMILY, cpu='2048', memory='4096', executionRoleArn=execution,
+                      taskRoleArn=processor_role)
     definition['ephemeralStorage'] = {'sizeInGiB': 30}
     container.update(name='worker', image=image, secrets=selected,
                      command=['python', '-u', 'manage.py', 'process_tutor_video', '--help'],
@@ -174,6 +219,7 @@ def provision(state_path, commit):
     env.update(CURRICULUM_WARM='0', DJANGO_DEBUG='false', LOAD_METRIC_ENABLED='false',
                COUNTRY_HOLIDAY_AUTO_SYNC='false', ENGLAND_HOLIDAY_AUTO_SYNC='false',
                AZURE_MAIL_ENABLED='false', OMP_NUM_THREADS='2', OPENBLAS_NUM_THREADS='2')
+    env['TUTOR_VIDEO_CACHE_BUCKET'] = CACHE_BUCKET
     container['environment'] = [{'name': key, 'value': value} for key, value in env.items()
                                 if key not in selected_names]
     container['logConfiguration']['options']['awslogs-stream-prefix'] = 'tutor-video'
@@ -181,10 +227,12 @@ def provision(state_path, commit):
     processor = aws_input('ecs', 'register-task-definition', definition)['taskDefinition']['taskDefinitionArn']
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(json.dumps({'commit': commit, 'image': image, 'processor': processor,
-        'dispatcher': dispatcher, 'original_task_role': original_role,
+        'dispatcher': dispatcher, 'processor_role': processor_role, 'cache_bucket': CACHE_BUCKET,
+        'original_task_role': original_role,
         'previous_worker_definition': old.get('previous_worker_definition', source['taskDefinitionArn']),
         'network': service['networkConfiguration'], 'log_group': log_group}, indent=2))
-    print(json.dumps({'processor': processor, 'concurrency': 1, 'activation': 'disabled until smoke passes'}))
+    print(json.dumps({'processor': processor, 'concurrency': 1,
+                      'activation': 'existing policy retained; update after smoke passes'}))
 
 
 def start_worker(state):
@@ -193,9 +241,18 @@ def start_worker(state):
     source = aws('ecs', 'describe-task-definition', '--task-definition', service['taskDefinition'])['taskDefinition']
     if source['taskRoleArn'] not in (state['original_task_role'], state['dispatcher']):
         raise ReleaseError('The worker role changed after preparation')
+    # This service dispatches media work; encoding retains its separate 2 vCPU /
+    # 4 GiB task. Observed scheduler peak was 317 MiB over a complete 24-hour
+    # window. Keep its CPU and disk capacity; 1 GiB leaves ample memory headroom.
+    if (source.get('cpu') != '512' or source.get('memory') not in ('1024', '2048')
+            or len(source.get('containerDefinitions', [])) != 1):
+        raise ReleaseError('The scheduler sizing changed and needs a fresh resource review')
     definition = {key: copy.deepcopy(source[key]) for key in DEFINITION_FIELDS if key in source}
+    definition['memory'] = '1024'
     definition['taskRoleArn'] = state['dispatcher']
     container = definition['containerDefinitions'][0]
+    if max(container.get('memory') or 0, container.get('memoryReservation') or 0) >= 1024:
+        raise ReleaseError('The scheduler container memory setting needs review before right-sizing')
     env = {item['name']: item['value'] for item in container.get('environment', [])}
     env['TUTOR_VIDEO_DISPATCH_ENABLED'] = 'true'
     container['environment'] = [{'name': key, 'value': value} for key, value in env.items()]
