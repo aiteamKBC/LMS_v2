@@ -1,0 +1,97 @@
+"""Full-speaker pixel boundaries and guarded identity, without real people/models."""
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
+import cv2
+import numpy as np
+from . import test_tutor_video_vision as vision_tests
+from .tutor_video_speaker import SpeakerTracker, speaker_geometry, speaker_layout
+from .tutor_video_vision import CameraTracker, crop
+
+
+class TutorVideoSpeakerTests(unittest.TestCase):
+    def frame(self):
+        frame = np.zeros((540, 960, 3), np.uint8)
+        layout = speaker_geometry(960, 540)
+        x, y, w, h = layout['cameras'][0]
+        frame[y:y+h, x:x+w] = (50, 100, 150)
+        frame[:, x+w:] = (10, 120, 240)  # Every side participant must be excluded.
+        x, y, w, h = layout['gap']; frame[y:y+h, x:x+w] = 0
+        frame[526:533, 6:100] = 230  # Main participant's label, outside the crop.
+        return frame
+
+    def tracker(self):
+        tracker = SpeakerTracker.__new__(SpeakerTracker)
+        tracker.cv, tracker.np = cv2, np
+        tracker.width, tracker.height = 960, 540
+        tracker.layout = speaker_geometry(960, 540)
+        tracker.locate = Mock(return_value=0)
+        return tracker
+
+    def test_verified_full_speaker_excludes_side_participants_and_all_labels(self):
+        frame, tracker = self.frame(), self.tracker()
+        self.assertTrue(speaker_layout(frame, tracker.layout))
+        output = tracker.compose_verified(frame, 'teacher', 'Known Teacher', 10)
+        self.assertTrue(np.all(output == (50, 100, 150)))
+        tracker.locate.assert_called_once_with(frame, 'teacher', 'Known Teacher', 10)
+
+    def test_large_speaker_is_hidden_without_known_teacher_or_name_face_agreement(self):
+        tracker, frame = self.tracker(), self.frame()
+        self.assertIsNone(tracker.compose_verified(frame, None, '', 0))
+        tracker.locate.assert_not_called()
+        tracker.locate.return_value = None
+        self.assertIsNone(tracker.compose_verified(frame, 'teacher', 'Known Teacher', 1))
+
+    def test_gallery_and_missing_sidebar_do_not_trigger_camera_identification(self):
+        tracker = self.tracker()
+        for frame in (np.zeros((540, 960, 3), np.uint8),
+                      np.full((540, 960, 3), (10, 120, 240), np.uint8)):
+            self.assertFalse(speaker_layout(frame, tracker.layout))
+            self.assertIsNone(tracker.compose_verified(frame, 'teacher', 'Known Teacher', 0))
+        tracker.locate.assert_not_called()
+
+    def test_multiple_main_faces_are_ineligible_and_detection_is_bounded(self):
+        tracker = self.tracker()
+        tracker.detector = Mock()
+        tracker.detector.detect.return_value = None, np.zeros((2, 15), np.float32)
+        image, faces = tracker.faces(self.frame(), 0)
+        self.assertEqual(image.shape[1], 640)
+        self.assertEqual(faces, [])
+
+    def test_profile_reuses_models_and_teacher_references_but_resets_slot_state(self):
+        parent = SimpleNamespace(width=960, height=540, detector=object(), recognizer=object(),
+            references={'teacher': [(0, object())]}, ocr=None, active='teacher', last_slot=6,
+            last_signature=object(), names={6: 'teacher'}, next_names=100, next_reacquire=100)
+        tracker = SpeakerTracker(parent)
+        self.assertIs(tracker.references, parent.references)
+        self.assertIs(tracker.detector, parent.detector)
+        self.assertIsNone(tracker.last_slot)
+        self.assertEqual(tracker.names, {})
+
+    def test_parent_counts_verified_speaker_without_calling_it_an_unknown_slate(self):
+        parent = vision_tests.TutorVideoVisionTests().tracker()
+        parent.speaker_view = Mock()
+        parent.speaker_view.compose_verified.return_value = np.full((540, 960, 3), (50, 100, 150), np.uint8)
+        output = parent.compose(self.frame(), 'teacher', 'Known Teacher', 0, camera_enabled=True)
+        self.assertTrue(np.all(output == (50, 100, 150)))
+        self.assertEqual(parent.stats['speaker_frames'], 1)
+        self.assertEqual(parent.stats['camera_frames'], 1)
+        self.assertEqual(parent.stats['unshared_frames'], 0)
+
+    def test_unmatched_speaker_keeps_audio_slate_without_source_pixels(self):
+        parent = vision_tests.TutorVideoVisionTests().tracker()
+        parent.speaker_view = Mock()
+        parent.speaker_view.compose_verified.return_value = None
+        output = parent.compose(self.frame(), 'teacher', 'Known Teacher', 0, camera_enabled=True)
+        self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
+        self.assertFalse(np.any(np.all(output == (50, 100, 150), axis=2)))
+        self.assertEqual(parent.stats['unshared_frames'], 1)
+
+    def test_approved_odd_size_does_not_overflow_the_camera_name_canvas(self):
+        tracker = self.tracker()
+        tracker.width, tracker.height = 970, 546
+        tracker.layout = speaker_geometry(970, 546)
+        tracker.ocr = Mock(return_value=SimpleNamespace(boxes=None, txts=None))
+        tracker.stats = {'ocr_passes': 0}
+        self.assertEqual(CameraTracker.read_names(tracker, np.zeros((546, 970, 3), np.uint8)), {})
+        self.assertEqual(tracker.stats['ocr_passes'], 1)
