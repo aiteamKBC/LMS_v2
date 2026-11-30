@@ -1,4 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+function render(ui: Parameters<typeof testingRender>[0]) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return testingRender(ui, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+}
+
+import { fireEvent, render as testingRender, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ReviewInstanceFormDefinition } from '@/api/reviewInstances';

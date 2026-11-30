@@ -1,6 +1,7 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { initialReviewBookingDate, initialReviewBookingDuration } from './importedReviewBooking';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { ReviewFormRenderer } from '@/components/reviews/ReviewFormRenderer';
@@ -29,6 +30,7 @@ import {
   initializeMigratedReview,
   reopenReviewInstance,
   reopenMigratedReview,
+  retryCoachMonthlyLogSignature,
   downloadMigratedReviewRevision,
   saveReviewInstanceAnswers,
   signReviewInstance,
@@ -54,6 +56,11 @@ import { loadPreviousReviewTranscriptPdf } from '@/api/coachReviewTranscriptPdf'
 import { MigratedSummaryActions } from './MigratedSummaryActions';
 import { isNextMeetingQuestion, nextReviewBooking, reviewBookingFamily } from '@/pages/shared/nextReviewBooking';
 import { NextReviewBookingLink } from '@/pages/shared/NextReviewBookingLink';
+import { MonthlyLog } from '@/features/monthly-logs/page';
+import { getLogMonth, getLogSummary } from '@/features/monthly-logs/api';
+import monthlyLogDesign from '@/features/old-otjh/design.module.css';
+import monthlyLogJournal from '@/features/old-otjh/journal.module.css';
+import monthlyLogStyles from '@/features/monthly-logs/monthlyLogs.module.css';
 import type { CoachMeetingArtifactsResponse } from './calendarEvents';
 import { adoptExistingMigratedMeeting, canInitializeMigratedReview } from './importedReviewBooking';
 
@@ -616,6 +623,27 @@ function ReviewInstanceContent({
   const requiredSignatures = definition ? Object.values(definition.signatures).filter(state => state.required) : [];
   const personalSupportForm = Boolean(definition?.migratedForm && definition.template.reviewTypeCode === 'aptem_psp');
   const isMonthlyCoachingMeeting = ['mcm', 'aptem_mcm'].includes(definition?.template.reviewTypeCode || '');
+  const monthlyLogPreview = definition?.monthlyLogPreview;
+  const coachMcmLog = useQuery({
+    queryKey: ['coach-mcm-log-preview', auth.account?.id, coachIdentity.email, definition?.instance.id,
+      monthlyLogPreview?.learnerId, monthlyLogPreview?.month],
+    enabled: advisorSignaturePending && isMonthlyCoachingMeeting && !isViewingAsCoach && Boolean(monthlyLogPreview),
+    queryFn: async () => {
+      if (!monthlyLogPreview) throw new Error('The Monthly Log learner and month are unavailable.');
+      const learnerId = String(monthlyLogPreview.learnerId);
+      const [summary, detail] = await Promise.all([
+        getLogSummary(learnerId, undefined, 'coach', monthlyLogPreview.month, 'mcm'),
+        getLogMonth(learnerId, monthlyLogPreview.month, undefined, 'coach', false, 'mcm'),
+      ]);
+      if (detail.month !== monthlyLogPreview.month || !summary.months.some(row => row.month === monthlyLogPreview.month)) {
+        throw new Error('The Monthly Log preview does not match this MCM month.');
+      }
+      return { summary, detail };
+    },
+    retry: false,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+  });
   const signatureFreePersonalSupport = personalSupportForm && requiredSignatures.length === 0;
   const allRequiredSignaturesSaved = requiredSignatures.length > 0 && requiredSignatures.every(state => state.signed);
   const waitingForOtherSignatures = Boolean(
@@ -1571,7 +1599,28 @@ function ReviewInstanceContent({
             {advisorSignaturePending && !isViewingAsCoach ? (
               <section aria-label="Review signature step" tabIndex={-1} className="rounded-2xl border border-violet-200 bg-violet-50 p-4">
                 <h3 className="mb-3 text-sm font-bold text-violet-950">Coach signature required</h3>
-                {auth.user?.fullName ? (
+                {isMonthlyCoachingMeeting && (
+                  <div className="mb-5 space-y-3 rounded-xl border border-violet-200 bg-white p-3 sm:p-4" aria-label="Monthly Log review before coach signature">
+                    <div>
+                      <h4 className="font-bold text-violet-950">Review the Monthly Log before signing</h4>
+                      <p className="mt-1 text-sm text-violet-800">Your MCM signature will also be saved on this month's log. Review its activities and hours first. Any hours awarded by completing this MCM will appear after completion in the completion month.</p>
+                    </div>
+                    {!monthlyLogPreview ? <p role="alert" className="text-sm text-red-700">This MCM's Monthly Log learner or month is unavailable. The coach signature cannot be saved yet.</p>
+                      : coachMcmLog.isPending ? <LoadingSkeleton label="Loading Monthly Log..." variant="rows" />
+                      : coachMcmLog.error ? <p role="alert" className="text-sm text-red-700">{coachMcmLog.error.message} <button type="button" className="font-semibold underline" onClick={() => void coachMcmLog.refetch()}>Retry Monthly Log preview</button></p>
+                      : coachMcmLog.data ? (
+                        <div className="max-h-[60vh] overflow-y-auto rounded-xl border border-violet-100">
+                          <div className={`${monthlyLogDesign.scope} ${monthlyLogDesign.page} ${monthlyLogStyles.theme} ${monthlyLogJournal.canvas}`}>
+                            <MonthlyLog key={`${monthlyLogPreview.learnerId}:${monthlyLogPreview.month}`}
+                              id={String(monthlyLogPreview.learnerId)} month={monthlyLogPreview.month}
+                              summary={coachMcmLog.data.summary} loadedDetail={coachMcmLog.data.detail}
+                              base="" perspective="coach" workflow="mcm" embedded observer />
+                          </div>
+                        </div>
+                      ) : null}
+                  </div>
+                )}
+                {(!isMonthlyCoachingMeeting || (monthlyLogPreview && coachMcmLog.data && !coachMcmLog.error)) && (auth.user?.fullName ? (
                   <fieldset disabled={saving} className="min-w-0 border-0 p-0">
                     <SignaturePad
                       signatoryName={auth.user.fullName}
@@ -1580,9 +1629,25 @@ function ReviewInstanceContent({
                         signatureSaveInFlightRef.current = true;
                         setSaving(true);
                         setError(null);
-                        return (definition.migratedForm
-                          ? signMigratedReviewAsCoach(definition.instance.id, signature, definition.reviewRevision)
-                          : signReviewInstance(definition.instance.id, 'advisor', auth.user?.fullName || 'Coach', signature))
+                        return (async () => {
+                          if (isMonthlyCoachingMeeting) {
+                            const before = coachMcmLog.data?.detail;
+                            if (!before) throw new Error('Review the Monthly Log before signing.');
+                            const refreshed = await coachMcmLog.refetch();
+                            if (refreshed.error || !refreshed.data) {
+                              throw refreshed.error || new Error('The Monthly Log could not be refreshed before signing.');
+                            }
+                            const reviewedVersion = JSON.stringify([before.snapshot_digest, before.rows, before.actual_hours, before.training_plan_target]);
+                            const current = refreshed.data.detail;
+                            const currentVersion = JSON.stringify([current.snapshot_digest, current.rows, current.actual_hours, current.training_plan_target]);
+                            if (currentVersion !== reviewedVersion) {
+                              throw new Error('The Monthly Log changed. Review the updated activities and hours, then sign again.');
+                            }
+                          }
+                          return definition.migratedForm
+                            ? signMigratedReviewAsCoach(definition.instance.id, signature, definition.reviewRevision)
+                            : signReviewInstance(definition.instance.id, 'advisor', auth.user?.fullName || 'Coach', signature);
+                        })()
                           .then((updated) => {
                             setDefinition(updated);
                             onStatusChanged?.(updated.instance.status);
@@ -1590,6 +1655,7 @@ function ReviewInstanceContent({
                           .catch((err) => {
                             if (isAbortError(err)) return;
                             setError(err instanceof Error ? err.message : 'Unable to save your signature.');
+                            throw err;
                           })
                           .finally(() => {
                             signatureSaveInFlightRef.current = false;
@@ -1603,7 +1669,7 @@ function ReviewInstanceContent({
                   <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700">
                     Your account has no name on record, so this cannot be signed.
                   </p>
-                )}
+                ))}
               </section>
             ) : null}
             {advisorSignatureSaved ? (
@@ -1611,6 +1677,30 @@ function ReviewInstanceContent({
                 Coach signature saved.
               </div>
             ) : null}
+            {advisorSignatureSaved && definition.coachMonthlyLog && (
+              <div className={`rounded-2xl border p-4 text-sm font-semibold ${['synced', 'already-synced'].includes(definition.coachMonthlyLog.status)
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-amber-200 bg-amber-50 text-amber-900'}`} role="status">
+                {['synced', 'already-synced'].includes(definition.coachMonthlyLog.status)
+                  ? `Coach signature also saved in Monthly Logs${definition.coachMonthlyLog.month ? ` for ${definition.coachMonthlyLog.month}` : ''}.`
+                  : definition.coachMonthlyLog.status === 'skipped'
+                    ? 'This historical Monthly Log month cannot accept a copied signature.'
+                    : definition.coachMonthlyLog.message || 'The MCM was signed, but the Monthly Log signature needs a retry.'}
+                {['pending', 'failed'].includes(definition.coachMonthlyLog.status) && !isViewingAsCoach && (
+                  <button type="button" className="ml-3 underline disabled:opacity-50" disabled={saving}
+                    onClick={() => {
+                      if (saving) return;
+                      setSaving(true); setError(null);
+                      void retryCoachMonthlyLogSignature(definition.instance.id, !!definition.migratedForm)
+                        .then(setDefinition)
+                        .catch(err => setError(err instanceof Error ? err.message : 'Could not retry the Monthly Log signature.'))
+                        .finally(() => setSaving(false));
+                    }}>
+                    {saving ? 'Retrying…' : 'Retry Monthly Log signature'}
+                  </button>
+                )}
+              </div>
+            )}
             {waitingForOtherSignatures ? (
               <div className="rounded-2xl border border-violet-200 bg-violet-50 p-4 text-sm font-semibold text-violet-900">
                 Your part is complete. The review is waiting for the remaining required signatures.
