@@ -32,7 +32,11 @@ def checked_previous(asset):
         raise VideoImportError('The historical recording reference could not be verified.') from None
     from .shared_recordings import reference_owner
     shared = reference_owner(asset)
-    if (asset.target_kind != 'live_session' or (asset.library_id != live_library_id() and shared is None)
+    from .tutor_video_rebuild import same_library_upgrade, is_visual_upgrade
+    tutor_upgrade = same_library_upgrade(asset, previous)
+    if is_visual_upgrade(asset) and not tutor_upgrade:
+        raise VideoImportError('The tutor visual replacement changed its verified source or destination.')
+    if (asset.target_kind != 'live_session' or (asset.library_id != live_library_id() and shared is None and not tutor_upgrade)
             or previous.target_id != asset.target_id or previous.component_id != asset.component_id
             or previous.source_at_start != asset.source_at_start or previous.source_url != asset.source_url
             or any(previous.scope.get(key) != asset.scope.get(key) for key in OWNER_FIELDS)):
@@ -111,9 +115,14 @@ def queue_migration(asset, *, peer_mapping=None):
 
 def verify_live_playback(asset, client):
     """Verify protected play-data before changing any historical LMS player ref."""
-    if asset.library_id != live_library_id() or asset.status != 'ready':
+    from .tutor_video_rebuild import is_visual_upgrade
+    tutor_upgrade = is_visual_upgrade(asset)
+    if (asset.library_id != live_library_id() and not tutor_upgrade) or asset.status != 'ready':
         return
-    require_live_credentials()
+    if tutor_upgrade:
+        checked_previous(asset)
+    if asset.library_id == live_library_id():
+        require_live_credentials()
     if (asset.scope.get('live_playback_verified_video_id') == asset.video_id
             and asset.scope.get('live_playback_verified_library_id') == asset.library_id):
         return

@@ -1,0 +1,151 @@
+"""A corrected tutor render is versioned once and cannot displace ready playback early."""
+import json
+from io import StringIO
+from unittest.mock import MagicMock, Mock, patch
+
+from django.test import TestCase
+from django.core.management import call_command
+
+from .bunny_stream import VideoImportError
+from .models import CurriculumVideoImport
+from .tutor_video_jobs import POLICY_ID, POLICY_KIND
+from .tutor_video_policy import VERSION, binding
+from .tutor_video_rebuild import processed_source, queue_visual_upgrade
+from .tutor_video_speaker import VISUAL_REVISION
+from .live_recording_migration import checked_previous, replacement_import, verify_live_playback
+
+TASK = 'arn:aws:ecs:eu-west-2:123456789012:task-definition/tutor-video:9'
+VIDEO = '11111111-1111-4111-8111-111111111111'
+
+
+class TutorVisualRebuildTests(TestCase):
+    def setUp(self):
+        self.asset = CurriculumVideoImport.objects.create(target_kind='live_session', target_id='SERIES',
+            component_id='ART', title='Lesson', fingerprint='completed-tutor', status='ready',
+            source_url='https://graph.microsoft.com/v1.0/source/content',
+            source_at_start='https://graph.microsoft.com/v1.0/source/content',
+            library_id='798153', collection_id='collection', video_id=VIDEO,
+            scope={'module_id':'MODULE', 'series_id':'SERIES', 'occurrence_id':'OCC',
+                   'programme_id':'PROGRAMME', 'cohort_id':'COHORT', 'group_id':'GROUP', 'graph_artifact_id':'GRAPH',
+                   'component_ids':'COMP', 'week_ids':'WEEK', 'tutor_video_version':VERSION,
+                   'captions_state':'ready', 'live_video_create_pending':'old-claim'})
+        receipt = {'version':VERSION, 'decode_verified':True, 'binding':binding(self.asset),
+                   'source_sha256':'a'*64, 'output_sha256':'b'*64, 'video_id':VIDEO,
+                   'library_id':'798153', 'collection_id':'collection'}
+        self.asset.scope = {**self.asset.scope, 'tutor_video_receipt':receipt,
+                            'tutor_video_binding':binding(self.asset)}
+        self.asset.save(update_fields=['scope'])
+        self.policy = CurriculumVideoImport.objects.create(pk=POLICY_ID, target_kind=POLICY_KIND,
+            status='reserved', fingerprint='tutor-policy', scope={'enabled':True, 'task_definition':TASK})
+        self.current = self.enterContext(patch('curriculum_api.tutor_video_evidence.current_recording', return_value={}))
+
+    def queue(self, **changes):
+        options = {'expected_video_id':VIDEO, 'source_sha256':'a'*64, 'task_definition':TASK, **changes}
+        return queue_visual_upgrade(self.asset, **options)
+
+    def test_upgrade_is_idempotent_same_destination_and_keeps_the_current_ready_video(self):
+        replacement = self.queue()
+        again = self.queue()  # Stale object is also safe under the owner row lock.
+        self.assertEqual(replacement.pk, again.pk)
+        self.asset.refresh_from_db()
+        self.assertEqual(self.asset.status, 'ready')
+        self.assertEqual(self.asset.video_id, VIDEO)
+        self.assertEqual(self.asset.scope['live_replacement_import_id'], str(replacement.pk))
+        self.assertEqual(replacement.library_id, self.asset.library_id)
+        self.assertEqual(replacement.collection_id, self.asset.collection_id)
+        self.assertEqual(replacement.scope['tutor_render_revision'], VISUAL_REVISION)
+        self.assertEqual(checked_previous(replacement).pk, self.asset.pk)
+        self.assertEqual(replacement_import(self.asset, include_pending=False).pk, self.asset.pk)
+        self.assertNotIn('captions_state', replacement.scope)
+        self.assertNotIn('live_video_create_pending', replacement.scope)
+        self.assertNotIn('tutor_video_receipt', replacement.scope)
+        self.assertNotIn('tutor_video_binding', replacement.scope)
+        self.assertEqual(CurriculumVideoImport.objects.filter(target_kind='live_session').count(), 2)
+
+    def test_stale_video_hash_or_wrong_active_processor_cannot_queue_a_rebuild(self):
+        for changes in ({'expected_video_id':'different'}, {'source_sha256':'c'*64}, {'task_definition':TASK+'0'}):
+            with self.subTest(changes=changes), self.assertRaises(VideoImportError):
+                self.queue(**changes)
+        self.assertEqual(CurriculumVideoImport.objects.filter(target_kind='live_session').count(), 1)
+
+    def test_paused_policy_does_not_queue_or_change_the_current_player(self):
+        self.policy.scope['enabled'] = False; self.policy.save(update_fields=['scope'])
+        with self.assertRaises(VideoImportError): self.queue()
+        self.asset.refresh_from_db()
+        self.assertNotIn('live_replacement_import_id', self.asset.scope)
+        self.assertEqual(self.asset.video_id, VIDEO)
+
+    def test_operator_command_only_queues_the_verified_replacement(self):
+        output = StringIO()
+        call_command('rebuild_tutor_recording', import_id=str(self.asset.pk), expected_video_id=VIDEO,
+                     source_sha256='a'*64, task_definition=TASK, stdout=output)
+        result = json.loads(output.getvalue())
+        self.assertTrue(result['queued_only'])
+        self.assertEqual(result['video_deletions'], 0)
+        self.assertEqual(result['microsoft_writes'], 0)
+        self.asset.refresh_from_db()
+        self.assertEqual(result['replacement_import_id'], self.asset.scope['live_replacement_import_id'])
+
+    def test_unverified_or_already_correct_output_cannot_be_rebuilt(self):
+        self.asset.scope['tutor_video_receipt']['decode_verified'] = False
+        self.assertFalse(processed_source(self.asset))
+        with self.assertRaises(VideoImportError): self.queue()
+        self.asset.scope['tutor_video_receipt']['decode_verified'] = True
+        self.asset.scope['tutor_video_receipt']['visual_revision'] = VISUAL_REVISION
+        with self.assertRaises(VideoImportError): self.queue()
+
+    def test_replacement_scope_library_collection_and_revision_cannot_be_changed(self):
+        replacement = self.queue()
+        for field, value in (('library_id','796471'), ('collection_id','different'), ('target_id','other-series')):
+            original = getattr(replacement, field)
+            setattr(replacement, field, value)
+            with self.subTest(field=field), self.assertRaises(VideoImportError): checked_previous(replacement)
+            setattr(replacement, field, original)
+        replacement.scope['cohort_id'] = 'OTHER'
+        with self.assertRaises(VideoImportError): checked_previous(replacement)
+        replacement.scope['cohort_id'] = 'COHORT'
+        replacement.scope['tutor_render_revision'] = 'unknown'
+        with self.assertRaises(VideoImportError): checked_previous(replacement)
+
+    def test_pending_or_failed_replacement_projects_the_original_player(self):
+        from .session_bunny import publish_outcome
+        replacement = self.queue()
+        cursor = MagicMock()
+        cursor.fetchall.return_value = [('ART',)]
+        connections = {'default': MagicMock()}
+        connections['default'].cursor.return_value.__enter__.return_value = cursor
+        for status in ('queued', 'processing', 'failed'):
+            replacement.status = status
+            with patch('curriculum_api.session_bunny.connections', connections):
+                publish_outcome(replacement)
+            payload = json.loads(cursor.execute.call_args_list[-2].args[1][0])
+            self.assertEqual(payload['videoId'], VIDEO)
+            self.assertEqual(payload['state'], 'ready')
+            self.assertEqual(payload['importId'], str(self.asset.pk))
+
+    def test_ready_replacement_requires_protected_playback_before_projection(self):
+        from .session_bunny import publish_outcome
+        replacement = self.queue(); replacement.status = 'ready'; replacement.video_id = '22222222-2222-4222-8222-222222222222'
+        with patch('curriculum_api.session_bunny.connections') as connections:
+            with self.assertRaisesRegex(VideoImportError, 'playback must be verified'):
+                publish_outcome(replacement)
+            connections.__getitem__.assert_not_called()
+
+    def test_material_library_upgrade_verifies_its_own_protected_player(self):
+        replacement = self.queue(); replacement.status = 'ready'; replacement.video_id = '22222222-2222-4222-8222-222222222222'
+        client = Mock()
+        client.request.return_value = {'video':{'guid':replacement.video_id,'videoLibraryId':798153}}
+        client.verify_embed.return_value = True
+        with patch('curriculum_api.live_recording_migration.signed_embed', return_value='https://player.invalid/?token=test&expires=123'), \
+                patch('curriculum_api.live_recording_migration.require_live_credentials') as live:
+            verify_live_playback(replacement, client)
+        live.assert_not_called()
+        self.assertEqual(replacement.scope['live_playback_verified_video_id'], replacement.video_id)
+        self.assertEqual(replacement.scope['live_playback_verified_library_id'], '798153')
+
+    def test_invalid_protected_player_never_marks_replacement_verified(self):
+        replacement = self.queue(); replacement.status = 'ready'; replacement.video_id = '22222222-2222-4222-8222-222222222222'
+        client = Mock(); client.request.return_value = {'video':{'guid':'wrong'}}
+        with patch('curriculum_api.live_recording_migration.signed_embed', return_value='https://player.invalid/?token=test&expires=123'):
+            with self.assertRaises(VideoImportError): verify_live_playback(replacement, client)
+        self.assertNotIn('live_playback_verified_video_id', replacement.scope)

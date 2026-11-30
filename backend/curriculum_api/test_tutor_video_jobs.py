@@ -387,6 +387,17 @@ class TutorVideoJobsTests(TestCase):
         with self.assertRaisesRegex(VideoImportError, 'receipt could not be verified'):
             self.transfer()
 
+    def test_a_visual_upgrade_cannot_publish_an_older_processor_receipt(self):
+        job = self.uploaded()
+        self.asset.scope['tutor_render_revision'] = 'shared-and-verified-speaker-1'
+        with self.assertRaisesRegex(VideoImportError, 'visual revision has not been verified'):
+            self.transfer()
+        self.client.video.assert_not_called()
+        job.scope['receipt']['visual_revision'] = self.asset.scope['tutor_render_revision']
+        job.save(update_fields=['scope'])
+        with patch('curriculum_api.live_recording_migration.verify_live_playback'):
+            self.assertTrue(self.transfer())
+
     def test_review_state_does_not_request_another_task_or_raw_upload(self):
         self.transfer()
         job = CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
