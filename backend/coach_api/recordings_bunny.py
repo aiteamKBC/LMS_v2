@@ -371,8 +371,11 @@ def run_pending(limit=10):
             end = cursor + timedelta(days=28)
             ensure_jobs([('calendar', {'owner': coach['email'], 'start': cursor.isoformat(), 'end': end.isoformat()})])
             cursor += timedelta(days=28)
-    for _ in range(limit):
-        if run_one(('calendar', 'evidence')) is None:
+    for index in range(limit):
+        options = {'not_before': _instant(start)}
+        if index % 5 == 4:
+            options['prefer_overdue'] = True
+        if run_one(('calendar', 'evidence'), **options) is None:
             break
     checked = retry_recordings(limit=limit, kinds=(KIND,))
     captions = CurriculumVideoImport.objects.filter(target_kind=KIND, status='ready').exclude(scope__captions_state='ready').filter(

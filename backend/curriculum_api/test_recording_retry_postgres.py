@@ -8,11 +8,64 @@ from unittest import skipUnless
 from unittest.mock import Mock, patch
 
 from django.db import close_old_connections, connection
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, override_settings
 
 from .models import CurriculumVideoImport
 from . import recording_retry as retry, video_imports
 from . import tutor_video_jobs as tutor_jobs
+
+
+@skipUnless(connection.vendor == 'postgresql', 'Requires a verified disposable PostgreSQL runner.')
+@override_settings(DATABASE_ROUTERS=[])
+class CoachingAdmissionPostgresTests(TransactionTestCase):
+    databases = {'default'}
+
+    def setUp(self):
+        self.assertTrue(connection.settings_dict['NAME'].startswith('test_lms_gate_'))
+        from coach_api.models import CoachingRecordingJob
+        self.model=CoachingRecordingJob
+        self.owner='coach@example.invalid'
+        self.now=retry.clock()
+
+    def make(self, *, kind='evidence', start='2026-10-01T09:00:00+00:00',
+             end='2026-10-01T10:00:00+00:00', **values):
+        key=uuid.uuid4().hex
+        context={'owner':self.owner,'event':key,'start':start,'end':end}
+        defaults={'key':key,'kind':kind,'owner_email':self.owner,'context':context,
+                  'next_run_at':self.now-timedelta(hours=3),**values}
+        return self.model.objects.create(**defaults)
+
+    def test_fresh_occurrence_and_aging_history_both_progress_under_a_backlog(self):
+        from coach_api import recordings_jobs as jobs
+        for _ in range(30):
+            old=self.make(state='idle',last_success_at=self.now-timedelta(days=3))
+            self.model.objects.filter(pk=old.pk).update(updated_at=old.last_success_at)
+        fresh=self.make(start=(self.now-timedelta(hours=2)).isoformat(),
+            end=(self.now-timedelta(hours=1)).isoformat(),state='queued',next_run_at=self.now)
+        self.assertEqual(jobs.claim_job(('evidence',)).pk,fresh.pk)
+        recovered=jobs.claim_job(('evidence',),prefer_overdue=True)
+        self.assertIsNotNone(recovered)
+        self.assertNotEqual(recovered.pk,fresh.pk)
+
+    def test_cutover_scope_keeps_an_overlapping_calendar_and_excludes_old_evidence(self):
+        from coach_api import recordings_jobs as jobs
+        from datetime import datetime,timezone
+        boundary=datetime(2026,11,26,tzinfo=timezone.utc)
+        old=self.make(state='queued')
+        calendar=self.make(kind='calendar',start='2026-11-01T00:00:00+00:00',end='2026-12-01T00:00:00+00:00')
+        self.assertEqual(jobs.claim_job(('calendar','evidence'),not_before=boundary).pk,calendar.pk)
+        old.refresh_from_db();self.assertEqual(old.state,'queued')
+
+    def test_cutover_filter_never_excludes_other_owners_from_the_global_budget(self):
+        from coach_api import recordings_jobs as jobs
+        from datetime import datetime,timezone
+        for _ in range(2):
+            self.make(state='running',owner_email='other@example.invalid',
+                lease_until=self.now+timedelta(minutes=10),next_run_at=self.now+timedelta(minutes=10))
+        new=self.make(start='2026-11-27T09:00:00+00:00',end='2026-11-27T10:00:00+00:00',state='queued')
+        self.assertIsNone(jobs.claim_job(('evidence',),owner=self.owner,
+            not_before=datetime(2026,11,26,tzinfo=timezone.utc)))
+        new.refresh_from_db();self.assertEqual(new.state,'queued')
 
 
 @skipUnless(connection.vendor == 'postgresql', 'Requires a verified disposable PostgreSQL runner.')
