@@ -8,7 +8,10 @@ import time
 
 from .bunny_stream import BunnyStream, VideoImportError, VideoUploadConflict
 from .tutor_video_policy import VERSION, ELECTION_REVISION, binding, lecturer_plan
-from .tutor_video_vision import CameraTracker, PrivacyReview, shared_layout
+from .tutor_video_vision import (
+    CameraTracker, PrivacyReview, shared_layout, shared_content_faces_allowed,
+    validate_shared_content_receipt,
+)
 
 MAX_SOURCE_BYTES = 6 * 1024 ** 3
 MAX_DURATION = 6 * 3600
@@ -115,6 +118,9 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
     import imageio_ffmpeg
 
     started = time.monotonic()
+    allow_content_faces = shared_content_faces_allowed()
+    if previous:
+        validate_shared_content_receipt(previous, allow_faces=allow_content_faces)
     cv2.setNumThreads(2)
     recording = current_recording(asset)
     client = BunnyStream(asset.library_id)
@@ -197,8 +203,6 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
         segment = 0
         processed = 0
         next_face_check = 0
-        from .tutor_video_vision import shared_content_faces_allowed
-        allow_content_faces = shared_content_faces_allowed()
         shared_face_samples = 0
         try:
             for index in range(frames):
