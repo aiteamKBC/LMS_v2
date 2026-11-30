@@ -26,6 +26,7 @@ import { AssignmentAiCheckContext } from './AssignmentAiCheckContext';
 import { useAssignmentStepCheck } from './useAssignmentStepCheck';
 import { MonthlyAnswerField, MonthlyAssignmentSteps } from './MonthlyAssignmentSteps';
 import { AssignmentAttachment } from '../monthly-submission/AssignmentAttachment';
+import { AssignmentAnswerUpload } from './AssignmentAnswerUpload';
 import { readingFiles } from './readingDownloads';
 import { assignmentTimeHours } from "./AssignmentTimeEntries.helpers";
 import { HistoricalAssignmentCards } from './HistoricalAssignmentCards';
@@ -159,6 +160,9 @@ export function AssignmentSubmissionForm({
   }, [step, qualityTarget]);
   const [savedTopicQuestion, setSavedTopicQuestion] = useState<string | null>(null);
   const [answers, setAnswers] = useState<AssignmentAnswers>(EMPTY_ANSWERS);
+  // Set only when the new file may fill the answer: there was nothing to lose,
+  // or the learner agreed to replace their answer and statements.
+  const [autoGenerate, setAutoGenerate] = useState<{ fileId: string; replace: boolean } | null>(null);
   // The Training Plan month seeds a new assignment; a saved draft always wins.
   const [defaultMonth] = useState(() => initialMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(initialMonth) ? initialMonth : londonDate().slice(0, 7));
   const [monthly, setMonthly] = useState<MonthlyAssignment>(() => emptyMonthlyAssignment(ksbMappings.map(m => m.code), defaultMonth));
@@ -202,7 +206,7 @@ export function AssignmentSubmissionForm({
   const learningConfirmed = monthly.plannedReviewed === true && monthly.newKnowledge === true
     && monthly.newSkills === true && monthly.sharingConsent === true;
   const learningGeneration = useLearningStatements(
-    answers.assignmentAnswer, learnerId, kind, componentId, !readOnly && !loading && step === 0,
+    answers.assignmentAnswer, learnerId, kind, componentId, !readOnly && !loading,
     { whatYouLearned: answers.whatYouLearned, understood: monthly.understood, gainedSkills: monthly.gainedSkills },
     result => {
       if (!Object.keys(result).length || submittingRef.current) return;
@@ -214,9 +218,39 @@ export function AssignmentSubmissionForm({
         presentationReviewed: false, presentationToken: '',
       }));
     },
+    personalStudy ? undefined : monthly.answerFile,
+    (text, previousAnswer) => {
+      if (submittingRef.current) return;
+      setAnswers(current => current.assignmentAnswer === previousAnswer ? { ...current, assignmentAnswer: text } : current);
+      setChecks([]);
+      setMonthly(current => ({ ...current, presentationReviewed: false, presentationToken: '' }));
+    },
   );
+  const regenerateLearningStatements = () => {
+    if (!(answers.whatYouLearned || monthly.understood || monthly.gainedSkills)
+      || window.confirm('Replace the three learning statements with new drafts from your answer?')) {
+      void learningGeneration.generate();
+    }
+  };
+  useEffect(() => {
+    if (!autoGenerate || monthly.answerFile?.id !== autoGenerate.fileId || !learningGeneration.canGenerate) return;
+    setAutoGenerate(null);
+    void learningGeneration.generate(true, autoGenerate.replace);
+  }, [autoGenerate, monthly.answerFile?.id, learningGeneration]);
+  const selectAnswerFile = (file?: MonthlyAssignment['answerFile']) => {
+    changeMonthly(current => ({ ...current, answerFile: file }));
+    if (!file) { setAutoGenerate(null); return; }
+    const hasWork = Boolean(answers.assignmentAnswer.trim() || answers.whatYouLearned.trim()
+      || monthly.understood.trim() || monthly.gainedSkills.trim());
+    if (!hasWork) { setAutoGenerate({ fileId: file.id, replace: false }); return; }
+    const replace = window.confirm(
+      'Use this file for your answer?\n\n'
+      + 'OK: replace your current answer and learning statements with the file’s text and new drafts.\n'
+      + 'Cancel: keep what you have written. The file stays attached to your answer.');
+    setAutoGenerate(replace ? { fileId: file.id, replace: true } : null);
+  };
   lockedRef.current = locked;
-  const evidenceNames = [...new Set([...monthly.evidence.filter(item => !item.url).map(item => item.name), ...(monthly.uploadedPresentation ? [monthly.uploadedPresentation.name] : [])])];
+  const evidenceNames = [...new Set([...monthly.evidence.filter(item => !item.url).map(item => item.name), ...(monthly.answerFile ? [monthly.answerFile.name] : []), ...(monthly.uploadedPresentation ? [monthly.uploadedPresentation.name] : [])])];
   const cleanQuestionHtml = useMemo(
     () => {
       // Older briefs can contain rich text in the plain-text API field.
@@ -603,19 +637,12 @@ export function AssignmentSubmissionForm({
           {historicalContent ? <HistoricalAssignmentCards content={orderedHistoricalContent!} step={step} files={evidenceFiles} onPreviewFile={file => { setPreviewOpen(true); void openEvidence(file); }} /> : step === 0 && (
             <div className="space-y-5">
               {!onShowInstructions && questionAttachments.map(file => <AssignmentAttachment key={file.url} url={file.url} fileName={file.fileName} title={file.label || title} defaultExpanded pdfTools />)}
-              <MonthlyAnswerField qualityTarget="answer" title={title} label="Your answer (at least 120 words; one point per line)" value={answers.assignmentAnswer} onChange={value => setAnswer('assignmentAnswer', value)} disabled={readOnly || submittingRef.current} rows={10} minimumWords={120} onePointPerLine generation={{ enabled: learningGeneration.canGenerate, busy: learningGeneration.generating, onGenerate: () => { if (!(answers.whatYouLearned || monthly.understood || monthly.gainedSkills) || window.confirm('Replace the three learning statements with new drafts from your answer?')) void learningGeneration.generate(); } }} />
-              <p className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-6 text-blue-900">Write at least 120 words, then click Generate learning statements to draft the three fields below. Review and edit the generated text before submitting.</p>
-              {learningGeneration.status && <div
-                className={`mt-4 flex items-start gap-3 rounded-xl border p-4 sm:p-5 ${learningGeneration.phase === 'error' ? 'border-amber-300 bg-amber-50 text-amber-950' : learningGeneration.phase === 'success' ? 'border-emerald-300 bg-emerald-50 text-emerald-950' : 'border-blue-300 bg-blue-50 text-blue-950'}`}
-                role={learningGeneration.phase === 'error' ? 'alert' : 'status'}
-                aria-live="polite"
-              >
-                <AppIcon className={`mt-0.5 shrink-0 text-xl ${learningGeneration.phase === 'loading' ? 'ri-loader-4-line animate-spin' : learningGeneration.phase === 'success' ? 'ri-checkbox-circle-line' : 'ri-error-warning-line'}`} />
-                <div className="min-w-0">
-                  <p className="text-sm font-bold sm:text-base">{learningGeneration.phase === 'loading' ? 'Preparing your learning statements' : learningGeneration.phase === 'success' ? 'Your learning statements have been updated' : 'Learning statements could not be generated'}</p>
-                  <p className="mt-1 text-sm leading-relaxed">{learningGeneration.status}</p>
-                </div>
-              </div>}
+              {!personalStudy && <AssignmentAnswerUpload kind={kind} learnerId={learnerId} componentId={componentId} details={evidenceDetails}
+                selected={monthly.answerFile} disabled={readOnly || submittingRef.current}
+                onSelected={selectAnswerFile}
+                onEvidenceChanged={onEvidenceChanged} />}
+              <MonthlyAnswerField qualityTarget="answer" title={title} label="Your answer (at least 120 words; one point per line)" value={answers.assignmentAnswer} onChange={value => setAnswer('assignmentAnswer', value)} disabled={readOnly || submittingRef.current} rows={10} minimumWords={120} onePointPerLine generation={{ enabled: learningGeneration.canGenerate, busy: learningGeneration.generating, onGenerate: regenerateLearningStatements }} />
+              <p className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-6 text-blue-900">{personalStudy ? 'Write at least 120 words, then click Generate learning statements to draft the three fields below. Review and edit the generated text before submitting.' : 'After upload, readable file text appears in your answer and learning statements are drafted automatically when the file has at least 120 readable words. You can continue to Evidence while they generate. Review and edit every statement before final submission.'}</p>
             </div>
           )}
 
@@ -626,6 +653,7 @@ export function AssignmentSubmissionForm({
               evidenceUploader={historicalReadOnly ? <button type="button" className="text-sm font-semibold text-primary-700" onClick={() => setPreviewOpen(true)}>View original files and assessment reports in Preview</button> : <AssignmentEvidence kind={kind} learnerId={learnerId} componentId={componentId} trainingPlanDetails={evidenceDetails} onUploaded={onEvidenceChanged} readOnly={readOnly}
                 onRemoved={fileId => changeMonthly(current => ({ ...current,
                   evidence: current.evidence.filter(item => item.id !== fileId),
+                  ...(current.answerFile?.id === fileId ? { answerFile: undefined } : {}),
                   claims: current.claims.map(claim => ({ ...claim, evidenceIds: claim.evidenceIds.filter(id => id !== fileId) })),
                   ...(current.uploadedPresentation?.id === fileId ? {
                     uploadedPresentation: undefined, presentationReviewed: false, presentationToken: '',
@@ -634,6 +662,8 @@ export function AssignmentSubmissionForm({
               payload={() => payload('draft')} checks={checks} checking={checking} onCheck={runChecks} onSave={saveDraft}
               revisingRejected={status === 'rejected' || (status === 'draft' && submissionAttempts.at(-1)?.status === 'rejected')}
               onNavigateToCheck={(nextStep, target) => { setQualityTarget(target); setStep(nextStep); }}
+              learningGeneration={{ enabled: learningGeneration.canGenerate, busy: learningGeneration.generating,
+                phase: learningGeneration.phase, status: learningGeneration.status, onGenerate: regenerateLearningStatements }}
             />}
           </div>}
 
@@ -732,7 +762,10 @@ export function AssignmentSubmissionForm({
               </div>
             ) : (
               <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 sm:p-6">
-                {historicalContent ? <HistoricalAssignmentCards content={orderedHistoricalContent!} files={evidenceFiles} onPreviewFile={file => void openEvidence(file)} /> : <>{[
+                {historicalContent ? <HistoricalAssignmentCards content={orderedHistoricalContent!} files={evidenceFiles} onPreviewFile={file => void openEvidence(file)} /> : <>{monthly.answerFile && <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm">
+                  <strong>Assignment answer file: {monthly.answerFile.name}</strong>
+                  <button type="button" className="font-semibold text-primary-700 underline" onClick={() => void openEvidence(evidenceFiles.find(file => file.id === monthly.answerFile?.id) || { id: monthly.answerFile!.id, filename: monthly.answerFile!.name, contentType: '', sizeBytes: 0, status: 'approved', scanResult: null, sectionRef: componentId, uploadedAt: null, trainingPlanDetails: null })}>Preview answer file</button>
+                </section>}{[
                   ['1. Assignment answer', answers.assignmentAnswer],
                   ['2. What You Learned / Achieved KSBs', answers.whatYouLearned],
                   ['3. Business Impact', answers.businessImpact],

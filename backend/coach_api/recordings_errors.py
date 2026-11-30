@@ -3,6 +3,37 @@ import re
 from urllib.error import HTTPError, URLError
 
 
+class CalendarOccurrenceChanged(ValueError):
+    """The fetched calendar entry no longer identifies the saved occurrence."""
+
+
+class ExternalMeetingTenant(PermissionError):
+    """The meeting owner belongs to another Microsoft tenant."""
+
+
+class TeamsMeetingUnavailable(ValueError):
+    """Microsoft did not return one verified Teams meeting identity."""
+
+
+def evidence_failure(error):
+    """Actionable recording failures without disclosing Graph paths or bodies."""
+    if isinstance(error, CalendarOccurrenceChanged):
+        return {'code': 'evidence_occurrence_changed', 'retryable': False}
+    if isinstance(error, ExternalMeetingTenant):
+        return {'code': 'evidence_external_tenant', 'retryable': False}
+    if isinstance(error, TeamsMeetingUnavailable):
+        return {'code': 'evidence_meeting_unresolved', 'retryable': False}
+    if isinstance(error, PermissionError):
+        return {'code': 'access_revoked', 'retryable': False}
+    failure = calendar_failure(error)
+    codes = {'calendar_not_found': 'evidence_meeting_unresolved',
+             'calendar_request_rejected': 'evidence_request_rejected',
+             'calendar_mailbox_unavailable': 'evidence_meeting_unresolved',
+             'calendar_access_denied': 'evidence_access_denied',
+             'calendar_throttled': 'evidence_throttled', 'calendar_timeout': 'evidence_timeout'}
+    return {**failure, 'code': codes.get(failure['code'], 'evidence_unavailable')}
+
+
 def calendar_failure(error):
     cause = error
     seen = set()

@@ -24,6 +24,8 @@ import { reviewInstancePath, reviewInstanceRouteState } from '../shared/reviewIn
 import { nextReviewBooking } from '@/pages/shared/nextReviewBooking';
 import { ReviewAge } from '../shared/ReviewAge';
 import { ReviewCompletedDate, ReviewScheduledDate } from '../shared/ReviewDates';
+import { plannedMonthLabel } from '../shared/plannedMonth';
+import { LearnerReviewTimelineDialog } from '../shared/LearnerReviewTimelineDialog';
 import {
   type CoachCalendarEvent,
   eventDisplayDate,
@@ -230,6 +232,7 @@ export default function CoachMonthlyCoaching() {
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [slidesEvent, setSlidesEvent] = useState<CoachCalendarEvent | null>(null);
+  const [timelineEvent, setTimelineEvent] = useState<CoachCalendarEvent | null>(null);
   const [slidesError, setSlidesError] = useState<string | null>(null);
   const cacheKey = coachSessionKey('monthly-coaching', coach.email, 'all-months');
   const initialCache = readCoachSessionCache<{ events: CoachCalendarEvent[]; ownerName: string; issues?: CoachReviewGenerationIssue[] }>(cacheKey);
@@ -528,6 +531,7 @@ export default function CoachMonthlyCoaching() {
     setScheduleLearnerSearch(learner?.label || '');
     applyScheduleEvent(preferred || null);
     setScheduleError(null);
+    setBookingNotice(preferred?.syncWarning || null);
     setScheduleModalOpen(true);
   }, [schedulableEvents, scheduleLearnerOptions, applyScheduleEvent]);
 
@@ -554,7 +558,11 @@ export default function CoachMonthlyCoaching() {
         time: scheduleTime,
         durationMinutes: scheduleDuration,
       });
-      setEvents(current => current.map(event => eventIdentity(event) === eventIdentity(data.event) ? normalizeResolvedReview(data.event) : event));
+      const nextEvents = sortEvents(events.map(event => eventIdentity(event) === eventIdentity(data.event)
+        ? normalizeResolvedReview(data.event) : event));
+      setEvents(nextEvents);
+      writeCoachSessionCache(cacheKey, { events: nextEvents, ownerName, issues });
+      setBookingNotice(data.warning || null);
       setScheduleModalOpen(false);
     } catch (err) {
       setScheduleError(err instanceof Error ? err.message : 'Unable to schedule this meeting.');
@@ -604,7 +612,7 @@ export default function CoachMonthlyCoaching() {
           <FilterSelect value={groupFilter} onChange={(value) => { setGroupFilter(value); setCurrentPage(1); }} options={groupFilterOptions} label="Group" widthClass={styles.group} tone={groupFilter === ALL_GROUPS_FILTER ? 'default' : 'active'} />
           <button type="button" onClick={() => scheduleMeeting()} className={cn(styles.control, styles.primary)}><AppIcon className="ri-add-line text-xl" />Schedule meeting</button>
           </div>
-          <PageTabs className={styles.tabs} items={filterTabs} value={filter} onChange={(next) => changeFilter(next as MeetingFilter)} label="Filter coaching meetings by status" />
+          <PageTabs className={cn(styles.tabs, styles.reviewTabs)} items={filterTabs} value={filter} onChange={(next) => changeFilter(next as MeetingFilter)} label="Filter coaching meetings by status" />
           <div className={styles.listMeta}>
             <div><h3>{sortedFiltered.length} coaching meeting{sortedFiltered.length === 1 ? '' : 's'}</h3><p>{allMonths && filter === 'all' ? 'Past and upcoming coaching meetings across all months.' : filter === 'this-month' || filter === 'all' ? monthFilterDescription : FILTER_COPY[filter].description}</p></div>
             <label className="flex items-center gap-2 text-[13px] text-foreground-500">Sort by<select value={sortOrder} onChange={(event) => { setSortOrder(event.target.value as typeof sortOrder); setCurrentPage(1); }} className="rounded-lg border border-foreground-200 bg-white px-3 font-semibold text-foreground-700"><option value="date-asc">Date (earliest first)</option><option value="date-desc">Date (latest first)</option><option value="learner-asc">Learner (A-Z)</option></select></label>
@@ -617,8 +625,8 @@ export default function CoachMonthlyCoaching() {
             <div className={styles.tableScroll} role="region" aria-label="Coaching meetings table; scroll horizontally on smaller screens" tabIndex={0}>
               <table className={`${styles.table} ${styles.mcmTable}`}>
                 <caption className="sr-only">Coaching meetings for {selectedMonthLabel}</caption>
-                <colgroup><col /><col /><col /><col /><col /><col /><col /><col /></colgroup>
-                <thead><tr><th scope="col">Learner</th><th scope="col">Programme</th><th scope="col">Cohort</th><th scope="col" title="Latest recorded completion across this learner's monthly coaching reviews, not just this row." tabIndex={0}>Last MCM</th><th scope="col">Scheduled for (UK time)</th><th scope="col" title="When this review form was completed, not when the meeting took place." tabIndex={0}>Completed on</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+                <colgroup><col /><col /><col /><col /><col /><col /><col /><col /><col /></colgroup>
+                <thead><tr><th scope="col">Learner</th><th scope="col">Programme</th><th scope="col">Cohort</th><th scope="col" title="Latest recorded completion across this learner's monthly coaching reviews, not just this row." tabIndex={0}>Last MCM</th><th scope="col">Planned month</th><th scope="col">Scheduled for (UK time)</th><th scope="col" title="When this review form was completed, not when the meeting took place." tabIndex={0}>Completed on</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
                 <tbody>{paginatedEvents.map(event => {
                   const actions = reviewActionMatrix(event);
                   const statusIcon = event.status === 'completed' ? 'ri-checkbox-circle-line' : event.status === 'scheduled' ? 'ri-calendar-line' : event.status === 'awaiting-signature' ? 'ri-edit-line' : 'ri-time-line';
@@ -628,6 +636,7 @@ export default function CoachMonthlyCoaching() {
                       <td>{event.programme || '--'}</td>
                       <td>{event.cohort || event.group || '--'}</td>
                       <td><ReviewAge value={event.learnerId ? lastMcmByLearner.get(event.learnerId) : undefined} label="MCM" /></td>
+                      <td>{plannedMonthLabel(event)}</td>
                       <td><ReviewScheduledDate event={event} /></td>
                       <td><ReviewCompletedDate event={event} /></td>
                       <td>
@@ -638,6 +647,9 @@ export default function CoachMonthlyCoaching() {
                       <td onClick={(clickEvent) => clickEvent.stopPropagation()}>
                         <div className={styles.actions}>
                           {actions.viewForm ? <button type="button" onClick={() => { void openForm(event); }} className={cn(styles.control, styles.primary, styles.formButton)}>View form</button> : null}
+                          {event.learnerId ? <button type="button" onClick={() => setTimelineEvent(event)}
+                            aria-label={`View review timeline for ${event.learner || 'learner'}`}
+                            title="Review timeline" className={cn(styles.control, styles.reviewTimelineButton)}><AppIcon className="ri-history-line text-xl" /></button> : null}
                           <MeetingActionsMenu learner={event.learner || 'Unknown learner'} event={event} actions={[
                             ...(actions.view ? [{ label: 'View details', icon: 'ri-eye-line', onSelect: () => openDetails(event) }] : []),
                             ...(actions.presentation && eventDisplayDate(event) ? [{ label: 'View slides', icon: 'ri-file-text-line', onSelect: () => viewSlides(event) }] : []),
@@ -659,6 +671,19 @@ export default function CoachMonthlyCoaching() {
           <ProgressReviewPptxModal kind="mcm" access="viewer" open target={slidesTargetFromEvent(slidesEvent)} onClose={() => setSlidesEvent(null)} />
         ) : null}
       </PageContainer>
+      {timelineEvent?.learnerId ? <LearnerReviewTimelineDialog key={`${timelineEvent.learnerId}:${eventIdentity(timelineEvent)}`}
+        learnerId={String(timelineEvent.learnerId)} learnerName={timelineEvent.learner || 'Learner'}
+        initialCategory="mcr" initialEventId={eventIdentity(timelineEvent)} viewingAsCoach={coach.isViewingAsCoach}
+        onEventUpdated={(updated, notice) => {
+          if (updated.source === 'mcr') {
+            const present = events.some(event => eventIdentity(event) === eventIdentity(updated));
+            const nextEvents = sortEvents(present ? events.map(event => eventIdentity(event) === eventIdentity(updated) ? updated : event)
+              : [...events, updated]);
+            setEvents(nextEvents);
+            writeCoachSessionCache(cacheKey, { events: nextEvents, ownerName, issues });
+          }
+          if (notice) setBookingNotice(notice);
+        }} onClose={() => setTimelineEvent(null)} /> : null}
       {importedBookingEvent ? <ImportedReviewBookingDialog
         key={`${coach.email}:${eventIdentity(importedBookingEvent)}`}
         event={importedBookingEvent}

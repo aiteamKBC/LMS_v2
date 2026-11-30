@@ -26,6 +26,16 @@ class BunnyTransportTests(unittest.TestCase):
         self.http = Mock()
         self.client = BunnyStream('798153', 'synthetic-library-key', self.http)
 
+    def test_throttle_preserves_provider_cooldown_and_closes_response(self):
+        reply=response({},status=429)
+        reply.headers={'Retry-After':'900'}
+        self.http.request.return_value=reply
+        with self.assertRaises(VideoImportError) as caught:
+            self.client.video(VIDEO_ID)
+        self.assertEqual(caught.exception.retry_after,900)
+        self.assertEqual(caught.exception.status_code,429)
+        reply.close.assert_called_once()
+
     def test_collection_uses_existing_programme_and_does_not_create_one(self):
         self.http.request.return_value = response({'items': [
             {'guid': 'ME', 'name': 'Marketing Excutive Level 4'},

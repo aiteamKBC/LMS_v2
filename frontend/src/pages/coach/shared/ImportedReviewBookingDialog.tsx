@@ -59,33 +59,39 @@ export default function ImportedReviewBookingDialog({ event, viewingAsCoach, onC
     setLoading(true);
     setError(null);
     setDefinition(null);
-    loadImportedReviewForBooking(instanceId, {
-      viewingAsCoach, signal: controller.signal,
-      onAdoptionError: error => setError(error instanceof Error ? error.message : 'Unable to link the existing meeting. Retry below.'),
-      onAdopted: updated => {
-        const saved = updated.booking;
-        if (!saved?.booked || !saved.eventKey || !saved.scheduledDate || !saved.scheduledTime) return;
-        savedCallbackRef.current(normalizeResolvedReview({
-          ...event,
-          status: (saved.status || updated.localStatus || updated.instance.status) as CoachCalendarEvent['status'],
-          calendarEventKey: saved.eventKey, scheduledDate: saved.scheduledDate, scheduledTime: saved.scheduledTime,
-          durationMinutes: saved.durationMinutes ?? undefined, meetingLink: saved.meetingLink ?? undefined,
-          syncState: saved.syncState as CoachCalendarEvent['syncState'], syncWarning: undefined,
-        }), 'Existing meeting linked automatically.', { keepOpen: true });
-      },
-    })
-      .then(data => {
-        if (controller.signal.aborted) return;
-        setDefinition(data);
-        setDate(initialReviewBookingDate(data));
-        setTime(data.booking?.scheduledTime || '09:00');
-        setDuration(initialReviewBookingDuration(data));
+    // StrictMode replays effects on mount. Start after that replay so opening
+    // one dialog does not send two concurrent reads that contend for the same
+    // imported review row while the server synchronizes its template.
+    const timer = window.setTimeout(() => {
+      if (controller.signal.aborted) return;
+      void loadImportedReviewForBooking(instanceId, {
+        viewingAsCoach, signal: controller.signal,
+        onAdoptionError: error => setError(error instanceof Error ? error.message : 'Unable to link the existing meeting. Retry below.'),
+        onAdopted: updated => {
+          const saved = updated.booking;
+          if (!saved?.booked || !saved.eventKey || !saved.scheduledDate || !saved.scheduledTime) return;
+          savedCallbackRef.current(normalizeResolvedReview({
+            ...event,
+            status: (saved.status || updated.localStatus || updated.instance.status) as CoachCalendarEvent['status'],
+            calendarEventKey: saved.eventKey, scheduledDate: saved.scheduledDate, scheduledTime: saved.scheduledTime,
+            durationMinutes: saved.durationMinutes ?? undefined, meetingLink: saved.meetingLink ?? undefined,
+            syncState: saved.syncState as CoachCalendarEvent['syncState'], syncWarning: undefined,
+          }), 'Existing meeting linked automatically.', { keepOpen: true });
+        },
       })
-      .catch(err => {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Unable to load this review booking.');
-      })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
+        .then(data => {
+          if (controller.signal.aborted) return;
+          setDefinition(data);
+          setDate(initialReviewBookingDate(data));
+          setTime(data.booking?.scheduledTime || '09:00');
+          setDuration(initialReviewBookingDuration(data));
+        })
+        .catch(err => {
+          if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Unable to load this review booking.');
+        })
+        .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    }, 0);
+    return () => { window.clearTimeout(timer); controller.abort(); };
   }, [instanceId, viewingAsCoach, reload, event]);
 
   const booking = definition?.booking;

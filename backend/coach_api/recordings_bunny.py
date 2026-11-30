@@ -184,7 +184,7 @@ def transfer(asset):
     from .views import microsoft_graph_request
     from curriculum_api.recording_direct_fetch import transfer_direct
     from curriculum_api import shared_recordings as shared
-    coaches = {item['email']: item for item in _coaches()}
+    coaches = {item['email']: item for item in _coaches(active_only=True)}
     context = asset.scope['context']
     if not enabled() or not eligible(context) or asset.scope['owner_email'] not in coaches:
         raise VideoImportError('This coaching recording is outside the enabled owner and date scope.')
@@ -195,7 +195,8 @@ def transfer(asset):
     job = CoachingRecordingJob.objects.get(pk=asset.scope['evidence_job'], owner_email=asset.scope['owner_email'])
     if job.context != context or job.result.get('base') != asset.scope['microsoft_base']:
         raise VideoImportError('The saved coaching meeting identity changed.')
-    event = microsoft_graph_request('GET', f'users/{quote(context["owner"], safe="")}/events/{quote(context["event"], safe="")}'
+    from curriculum_api.recording_identities import microsoft_user
+    event = microsoft_graph_request('GET', f'users/{quote(microsoft_user(context["owner"]), safe="")}/events/{quote(context["event"], safe="")}'
         '?$select=id,start,end,organizer,onlineMeeting,onlineMeetingUrl,body,isCancelled',
         extra_headers={'Prefer': 'outlook.timezone="UTC"'})
     try:
@@ -358,7 +359,7 @@ def run_pending(limit=10):
     start = datetime.combine(CUTOVER_DAY, time.min, ZoneInfo(settings.TIME_ZONE))
     # Monthly windows bound Graph scans and include all unobserved days since
     # cutover. Saved jobs continue refreshing, even if nobody opens Quality.
-    for coach in _coaches():
+    for coach in _coaches(active_only=True):
         row = queue_coach(coach)
         try:
             ensure_collection(row, BunnyStream(row.library_id))
@@ -370,8 +371,11 @@ def run_pending(limit=10):
             end = cursor + timedelta(days=28)
             ensure_jobs([('calendar', {'owner': coach['email'], 'start': cursor.isoformat(), 'end': end.isoformat()})])
             cursor += timedelta(days=28)
-    for _ in range(limit):
-        if run_one(('calendar', 'evidence')) is None:
+    for index in range(limit):
+        options = {'not_before': _instant(start)}
+        if index % 5 == 4:
+            options['prefer_overdue'] = True
+        if run_one(('calendar', 'evidence'), **options) is None:
             break
     checked = retry_recordings(limit=limit, kinds=(KIND,))
     captions = CurriculumVideoImport.objects.filter(target_kind=KIND, status='ready').exclude(scope__captions_state='ready').filter(

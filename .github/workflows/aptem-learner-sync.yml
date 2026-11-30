@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   reconcile:
-    name: Reconcile existing LMS learners
+    name: Mirror Aptem statuses for existing LMS learners
     if: github.ref == 'refs/heads/main' && github.repository == 'aiteamKBC/LMS_v2'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -34,5 +34,7 @@ jobs:
         run: python -m unittest discover -s .github/ci -p test_aptem_learner_sync.py
       - name: Install the existing backend dependencies
         run: python -m pip install -r backend/requirements.txt
-      - name: Verify the database and reconcile names, statuses and programme dates
+      - name: Verify status-only synchronization without external services
+        run: python .github/ci/aptem_status_checks.py
+      - name: Verify the database and mirror programme statuses only
         run: python .github/ci/aptem_learner_sync.py

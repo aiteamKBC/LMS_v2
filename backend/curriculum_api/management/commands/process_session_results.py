@@ -63,6 +63,11 @@ class Command(BaseCommand):
         requested_ids = list(dict.fromkeys(value.strip() for value in options.get('live_session_ids', []) if value.strip()))
         scope_params = [requested_ids] if requested_ids else []
         if options['scheduled']:
+            try:
+                from curriculum_api.tutor_video_jobs import reconcile_jobs
+                reconcile_jobs(limit=options['limit'], series_ids=requested_ids)
+            except Exception as processor_failure:
+                logger.warning('Tutor processor reconciliation needs retry (%s).', type(processor_failure).__name__)
             # An already discovered recording must not depend on another Graph
             # series pass (or that series' attempt limit) to finish publication.
             try:
