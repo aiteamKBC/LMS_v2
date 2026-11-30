@@ -90,8 +90,7 @@ export default function FeedbackPage() {
     </div>
     {assigning?.formType === 'attendee_feedback' && <AttendeeFeedbackManager form={assigning} onClose={() => setAssigning(null)} onChanged={refresh} />}
     {assigning && assigning.formType !== 'attendee_feedback' && <AssignmentDialog form={assigning} onClose={() => setAssigning(null)} onAssigned={() => { setAssigning(null); void refresh(); }} />}
-    {recipientForm?.formType === 'attendee_feedback' && <AttendeeFeedbackManager form={recipientForm} onClose={() => setRecipientForm(null)} onChanged={refresh} />}
-    {recipientForm && recipientForm.formType !== 'attendee_feedback' && (recipientForm.formType === 'post_mcm_review'
+    {recipientForm && (recipientForm.formType === 'post_mcm_review'
       ? <Modal title={`Assigned learners — ${recipientForm.title}`} onClose={() => setRecipientForm(null)} hideClose wide>
         <McmRecipients key={recipientForm.id} formId={recipientForm.id} />
         <div className="sticky bottom-4 z-10 ml-auto mt-5 flex w-fit flex-wrap justify-end gap-3">
@@ -254,7 +253,7 @@ function RecipientsDialog({ form, onClose }: { form: FeedbackForm; onClose: () =
     return () => { active = false; clearTimeout(timer); };
   }, [form.id, page, search, sourceKey]);
   const pages = Math.max(Math.ceil(total / pageSize), 1);
-  const isEvent = form.formType === 'post_event';
+  const isEvent = form.formType === 'post_event' || form.formType === 'attendee_feedback';
   const isEmployer = form.formType === 'post_progress_review_employer';
   const isReview = isEmployer || form.formType === 'post_mcm_review' || form.formType === 'post_progress_review' || form.formType === 'post_epa_review';
   const contextHeading = isEvent ? 'Event' : form.formType === 'post_lecture' ? 'Lecture' : isReview ? 'Review' : ['mid_module', 'end_module'].includes(form.formType) ? 'Module' : 'Assignment';
