@@ -37,6 +37,7 @@ describe('journey module completion by planned hours', () => {
     expect(within(module).getByText('Complete', { exact: true })).toBeVisible();
     expect(module).toHaveTextContent('0% Activity average');
     expect(module).toHaveTextContent('100% Hours average');
+    expect(within(module).queryByRole('button', { name: /Example Learner/ })).not.toBeInTheDocument();
   });
 
   it.each([0, 9, 9.9999])('does not mark completed activities as a completed module with %s / 10 hours', actual => {
@@ -61,5 +62,23 @@ describe('journey module completion by planned hours', () => {
     expect(module).toHaveAttribute('data-complete', 'false');
     expect(module).toHaveTextContent('30% Hours average');
     expect(within(module).getByText('In progress', { exact: true })).toBeVisible();
+  });
+
+  it.each([false, true])('shows one learner marker across unfinished modules, including overlapping schedules (%s)', overlap => {
+    const data = dashboardOverviewFixture();
+    const titles = ['Earlier unfinished', 'Completed by hours', 'Current unfinished'];
+    data.modules = titles.map((title, index) => ({ ...data.modules[0], id: String(index), title,
+      start: `2026-0${index + 1}-01`, end: overlap ? '2026-12-31' : `2026-0${index + 1}-28`,
+      hoursProgress: { actual: index === 1 ? 12 : 5, planned: 10 } }));
+    data.programme = data.modules.map(module => ({ id: module.id, title: module.title, percent: 50 }));
+    render(<MemoryRouter><EmployerJourneyTimeline employerId="preview" learners={[learner]} filtered={[learner]}
+      records={{ 'apprenticeship:one': { status: 'ready', data } }} onRetry={() => {}} /></MemoryRouter>);
+    expect(screen.getAllByRole('button', { name: /Example Learner, .*Activity progress/ })).toHaveLength(1);
+    expect(within(screen.getByRole('article', { name: 'Current unfinished journey segment' }))
+      .getByRole('button', { name: /Example Learner/ })).toBeVisible();
+    const completed = screen.getByRole('article', { name: 'Completed by hours journey segment' });
+    expect(completed).toHaveAttribute('data-complete', 'true');
+    expect(within(completed).queryByRole('button', { name: /Example Learner/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Parallel study timeline')).not.toBeInTheDocument();
   });
 });

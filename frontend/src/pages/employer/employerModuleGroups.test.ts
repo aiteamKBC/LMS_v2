@@ -94,7 +94,23 @@ describe('employer duplicate modules', () => {
     const records: EmployerLearningRecords = { 'apprenticeship:one': { status: 'ready', data } };
     const model = buildJourneyTimeline(people, people, records);
     expect(model.rows[0].entries[0]).toMatchObject({ percent: activityPercent, hoursPercent: 60 });
-    expect(model.rows[0].pins[0]).toMatchObject({ percent: activityPercent,
-      label: activityPercent == null ? 'Progress unavailable' : activityPercent === 100 ? 'Completed' : 'Not started' });
+    expect(model.rows[0].pins[0]).toMatchObject({ percent: activityPercent, label: 'In progress' });
+  });
+
+  it('keeps known hours when the same module has an empty title-only placeholder', () => {
+    const data = dashboardOverviewFixture();
+    data.modules[0].hoursProgress = { actual: 12, planned: 10 };
+    const placeholder = { ...data.modules[0], id: 'unlinked:Module', activities: { completed: 0, total: 0 },
+      hoursProgress: { actual: null, planned: null } };
+    data.modules.push(placeholder);
+    data.programme.push({ id: placeholder.id, title: placeholder.title, percent: null });
+    const people = [learner('one')];
+    const records: EmployerLearningRecords = { 'apprenticeship:one': { status: 'ready', data } };
+    expect(buildJourneyTimeline(people, people, records).rows[0].entries[0].facts?.hoursProgress)
+      .toEqual({ actual: 12, planned: 10 });
+    expect(buildJourneyTimeline(people, people, records).rows[0].pins).toEqual([]);
+    placeholder.activities.total = 1;
+    expect(buildJourneyTimeline(people, people, records).rows[0].entries[0].facts?.hoursProgress)
+      .toEqual({ actual: null, planned: null });
   });
 });

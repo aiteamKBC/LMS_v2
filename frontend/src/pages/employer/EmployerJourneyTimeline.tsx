@@ -256,7 +256,7 @@ function JourneyPinField({ title, pins, width, heights, laneOffset, layoutKey, p
   </div>;
 }
 
-/** One main route with extra pins for skips and a second route for parallel study. */
+/** One current marker per learner; completed modules are shaded without pins. */
 export function EmployerJourneyTimeline({ employerId, learners, filtered, records, moduleId, onRetry, variant = 'curved' }: Props) {
   const curved = variant === 'curved';
   const titleId = useId();
