@@ -62,7 +62,7 @@ function OverviewKpis({ records, forms, availability, onOpenAuditTypes, attentio
           label="Feedback responses"
           value={availability.feedback ? formatNumber(feedback.length) : '—'}
           definition="Learner and employer form submissions received in the period."
-          hint={availability.feedback ? 'Free-text comments never change a RAG status' : 'Feedback response data is unavailable'}
+          hint={availability.feedback ? 'View all responses and filter by classification, feedback type or form' : 'Feedback response data is unavailable'}
           icon="ri-chat-3-line"
           accent="secondary"
           to="/engagement/feedbacks"

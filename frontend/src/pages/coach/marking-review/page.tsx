@@ -22,6 +22,8 @@ import { FormattedFeedback } from '@/components/feature/FormattedFeedback';
 import { feedbackHtmlToPlainText } from '@/lib/feedbackHtml';
 import { MarkingInstructionsPanel } from './MarkingInstructionsPanel';
 import { MarkingPartSections } from './MarkingPartSections';
+import { CoachMonthlyActivities } from './CoachMonthlyActivities';
+import { useMonthlyActivities } from './useMonthlyActivities';
 
 const coachNav = roleNavMap.coach;
 async function personalEvidence(submissionId: string, fileId?: string) {
@@ -256,6 +258,12 @@ export default function CoachMarkingReviewPage() {
     return () => { cancelled = true; };
   }, [apiEndpoint, personal, selected, extraActivities]);
 
+  // Step 5's activity table, read the way the learner's own page reads it.
+  const monthlyActivityData = useMonthlyActivities(
+    selected?.monthlySections && !personal ? selected.learnerKind : undefined,
+    selected?.learnerId, selected?.monthlySections?.month,
+  );
+
   const promptEdited = Boolean(prompt.trim()) && prompt.trim() !== defaultPrompt.trim();
   const promptCleared = !prompt.trim() && Boolean(defaultPrompt.trim());
 
@@ -301,10 +309,15 @@ export default function CoachMarkingReviewPage() {
     setAiNotice('');
     try {
       const request: RequestInit = { method: 'POST' };
-      if (promptEdited || promptUpload) {
+      // A monthly report's reflection section is drafted against step 5's activity table.
+      // Omitted while it is unavailable, so the draft says so instead of treating the month as empty.
+      const activities = selected.monthlySections && !monthlyActivityData.loading && !monthlyActivityData.error
+        ? monthlyActivityData.forDraft : null;
+      if (promptEdited || promptUpload || activities) {
         const form = new FormData();
         if (promptEdited && prompt.trim()) form.append('prompt', prompt.trim());
         if (promptUpload) form.append('promptFile', promptUpload, promptUpload.name);
+        if (activities) form.append('activities', JSON.stringify(activities));
         request.body = form;
       }
       const response = await coachFetch(`${apiEndpoint}/${selected.id}/ai-feedback`, request);
@@ -438,7 +451,7 @@ export default function CoachMarkingReviewPage() {
           {promptError && <p className={styles.inlineError}>{promptError}</p>}
         </MarkingInstructionsPanel>}
   
-        {selected.monthlySections && <p className={styles.aiNotice}><i className="ri-information-line" aria-hidden="true" /> This feedback and decision cover the whole monthly report: the assignment, KSBs &amp; evidence (steps 2–4) and the reflection (steps 5–8). The AI draft is written from both.</p>}
+        {selected.monthlySections && <p className={styles.aiNotice}><i className="ri-information-line" aria-hidden="true" /> This feedback and decision cover the whole monthly report. The AI draft writes the assignment feedback (steps 2–4) first, then the reflection and monthly activities feedback (steps 5–8) building on it, each under its own heading.</p>}
         <div className={styles.decisionRow}>
           <button type="button" className={styles.reject} disabled={saving || (selected.activityType === 'extra_activity' && !extraDocument)} onClick={() => void saveDecision(personal ? 'referred' : 'rejected')}><i className="ri-arrow-go-back-line" aria-hidden="true" /> {personal ? 'Return for improvement' : 'Refer back with feedback'}</button>
           <button type="button" className={styles.accept} disabled={saving || (selected.activityType === 'extra_activity' && !extraDocument)} onClick={() => void saveDecision('accepted')}><i className={saving ? 'ri-loader-4-line' : 'ri-shield-check-line'} aria-hidden="true" /> {selected.activityType === 'extra_activity' ? 'Accept extra activity and send feedback' : 'Accept assignment and send feedback'}</button>
@@ -542,6 +555,7 @@ export default function CoachMarkingReviewPage() {
               {monthlyTab === 'reflection' && (
                 <section className={styles.tabPanel} role="tabpanel" id="monthly-panel-reflection" aria-labelledby="monthly-tab-reflection">
                   <MarkingPartSections key={`${selected.id}:reflection`} label="Reflection steps" sections={selected.monthlySections.reflection}
+                    leading={{ 5: <CoachMonthlyActivities month={selected.monthlySections.month} data={monthlyActivityData} /> }}
                     extras={{ 8: presentationDownload }} />
                 </section>
               )}

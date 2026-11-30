@@ -36,6 +36,14 @@ def _list(value):
     return value if isinstance(value, list) else []
 
 
+def corrected_timer_display_seconds(content, status):
+    """A staff display correction never replaces the recorded elapsed time."""
+    if status not in ("submitted_for_tutor_review", "accepted", "partial"):
+        return None
+    seconds = _dict(_dict(content).get("timerDisplayCorrection")).get("displaySeconds")
+    return seconds if type(seconds) is int and seconds >= 0 else None
+
+
 def _activity_title(payload, assignment_topic):
     """The coach's queue title: "Title - Topic 2: Name", without an empty name."""
     title = _text(payload.get("activityTitle"))
@@ -221,7 +229,8 @@ def _submit_reflection(request):
     if submission_mode != "draft":
         if is_assignment_form:
             missing = []
-            if not assignment_answer:
+            answer_file = _dict(_dict(payload.get("monthlyAssignment")).get("answerFile")) if activity_type == "assignment" else {}
+            if not assignment_answer and not _text(answer_file.get("id")):
                 missing.append("assignmentAnswer")
             if not what_you_learned:
                 missing.append("whatYouLearned")
@@ -607,7 +616,9 @@ def get_reflection_submission(request):
                 states = []
                 for identity, status, content, submitted_at in cur.fetchall():
                     content = json.loads(content) if isinstance(content, str) else content or {}
+                    display_seconds = corrected_timer_display_seconds(content, status)
                     states.append({"topicId": identity, "status": status, "elapsedSeconds": content.get("assignmentElapsedSeconds", 0),
+                                   **({"displayElapsedSeconds": display_seconds} if display_seconds is not None else {}),
                                    "month": _dict(content.get("monthlyAssignment")).get("month"),
                                    "meetingKey": _dict(content.get("monthlyAssignment")).get("meetingKey") or "",
                                    "submittedAt": submitted_at.isoformat() if submitted_at else None})

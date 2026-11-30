@@ -9,8 +9,21 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .bunny_stream import VideoImportError
+from .recording_backoff import header_delay
 
 RANGE_BYTES = 16 * 1024 * 1024
+
+
+def _source_failure(failure):
+    status = getattr(failure, 'code', None)
+    status = status if isinstance(status, int) else None
+    detail = f' (HTTP {status})' if status is not None else ''
+    error = VideoImportError('Microsoft recording download failed' + detail + '. Retry the saved recording.',
+                             status_code=status)
+    error.retry_after = header_delay(getattr(failure, 'headers', None))
+    if isinstance(failure, HTTPError):
+        failure.close()
+    return error
 
 
 def safe_recording_url(url):
@@ -59,9 +72,7 @@ def resolve_recording_download(url, token):
                 raise VideoImportError('Microsoft did not return an MP4 recording.')
             return resolved
     except (HTTPError, URLError, TimeoutError, ConnectionError) as failure:
-        status = getattr(failure, 'code', None)
-        detail = f' (HTTP {status})' if isinstance(status, int) else ''
-        raise VideoImportError('Microsoft recording download failed' + detail + '. Retry the saved recording.') from None
+        raise _source_failure(failure) from None
 
 
 @contextmanager
@@ -133,9 +144,13 @@ def download_recording(url, token, progress=None, *, _sharepoint_source=False):
                 except (HTTPError, URLError, TimeoutError, ConnectionError) as failure:
                     status = getattr(failure, 'code', None)
                     transient = not isinstance(failure, HTTPError) or status in (408, 429) or (isinstance(status, int) and status >= 500)
-                    if not transient or attempt == 2:
-                        detail = f' (HTTP {status})' if isinstance(status, int) else ''
-                        raise VideoImportError('Microsoft recording download failed' + detail + '. Retry the saved recording.') from None
+                    # Provider cooldowns belong in the durable queue. Do not
+                    # keep a paid task sleeping or retry a throttled range.
+                    cooldown = header_delay(getattr(failure, 'headers', None))
+                    if not transient or attempt == 2 or status == 429 or cooldown is not None:
+                        raise _source_failure(failure) from None
+                    if isinstance(failure, HTTPError):
+                        failure.close()
                     sleep(2 ** attempt)
             if not ranged or downloaded >= total:
                 break

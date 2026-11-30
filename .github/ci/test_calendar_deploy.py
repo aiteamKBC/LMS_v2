@@ -299,9 +299,15 @@ class WorkflowContractTests(unittest.TestCase):
         commands = ['deploy.sh push-candidate', 'calendar_release.py schema', 'deploy.sh promote', 'deploy.sh roll']
         positions = [workflow.index(command) for command in commands]
         self.assertEqual(positions, sorted(positions))
-        # Preserve both Architecture acceptance and incoming recording guards.
-        self.assertIn('frontend-tests, security, teams, release-guards, architecture-acceptance, recording-checks]', workflow)
+        # Recording validation is now an additional blocking gate; retain every
+        # existing security, Teams and schema dependency alongside it.
+        needs_line = next(line for line in workflow.splitlines()
+                          if line.strip().startswith('needs: [changes, backend'))
+        needs = {item.strip() for item in needs_line.split('[', 1)[1].split(']', 1)[0].split(',')}
+        self.assertEqual(needs, {'changes', 'backend', 'backend-tests', 'frontend', 'security',
+                                'teams', 'release-guards', 'frontend-tests', 'architecture-acceptance', 'recording-checks', 'assignment-checks', 'session-attachments'})
         self.assertIn('uses: ./.github/workflows/recording-checks.yml', workflow)
+        self.assertIn('uses: ./.github/workflows/session-attachment-checks.yml', workflow)
 
     def deploy_allowed(self, results, *, architecture='true', backend='true', frontend='true'):
         workflow = (ROOT / '.github/workflows/deploy-aws.yml').read_text()

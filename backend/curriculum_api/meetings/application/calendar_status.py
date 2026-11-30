@@ -206,6 +206,8 @@ def teams_calendar_sync_verdicts(
     curriculum_in_clause,
     logger,
     teams_calendar_sync_verdict,
+    notice_timezones=None,
+    notice_occurrences_by_module=None,
 ):
     """A sync verdict per module, in bulk reads rather than reads per module.
 
@@ -296,4 +298,21 @@ def teams_calendar_sync_verdicts(
         except Exception:
             logger.exception('Unable to compare the Teams calendar for %s.', module_id)
             verdicts[module_id] = teams_calendar_sync_verdict(None, [], occurrences_readable=False)
+        # Staff guidance only: reuse the authoritative whole-week planner
+        # and the already scoped rows. Never change the sync verdict,
+        # bookings, holiday exceptions, invitation delivery or hours here.
+        if (notice_timezones is not None and module_row and occurrences_readable
+                and (holidays_readable or not cohort_id)):
+            try:
+                from curriculum_api.holiday_invitation_notice import module_holiday_invitation_notice
+                notice = module_holiday_invitation_notice(module_row,
+                    groups_by_id.get(clean_str(module_row.get('group_id'))),
+                    holidays_by_cohort.get(cohort_id) or [],
+                    (notice_occurrences_by_module if notice_occurrences_by_module is not None else occurrences_by_module).get(module_id) or [],
+                    notice_timezones.get(module_id))
+                if notice:
+                    verdicts[module_id]['holidayInvitationNotice'] = notice
+            except Exception as failure:
+                logger.warning('Holiday invitation guidance unavailable (%s).', type(failure).__name__)
+                verdicts[module_id]['holidayInvitationNoticeUnavailable'] = True
     return verdicts

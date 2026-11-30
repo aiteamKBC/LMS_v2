@@ -9,7 +9,7 @@ export function AssignmentSubmissionWizard(props: ComponentProps<typeof Assignme
     return <TopicAssignment key={`${props.kind}:${props.learnerId}:${props.componentId}`} {...props} topics={props.topics} />;
   }
   const only = props.topics?.length === 1 ? presentTopic(props.topics[0]) : null;
-  return <AssignmentSubmissionForm {...props} instructionsHtml={props.instructionsHtml ?? only?.instructions}
+  return <AssignmentSubmissionForm key={`${props.kind}:${props.learnerId}:${props.componentId}:${props.assignmentTopicId || ''}`} {...props} instructionsHtml={props.instructionsHtml ?? only?.instructions}
     resourceLinks={props.resourceLinks ?? only?.links} />;
 }
 

@@ -104,7 +104,13 @@ function EntryBody({ entry }: { entry: MarkingSectionEntry }) {
  * One tab of a monthly report (steps 2-4 or steps 5-8), with a sub-tab per step.
  * ``extras`` adds page-owned content to a step, e.g. the uploaded files on step 3.
  */
-export function MarkingPartSections({ sections, label, extras = {} }: { sections: MarkingSection[]; label: string; extras?: Record<number, ReactNode> }) {
+export function MarkingPartSections({ sections, label, extras = {}, leading = {} }: {
+  sections: MarkingSection[]; label: string;
+  /** Page content shown after a step's answers. */
+  extras?: Record<number, ReactNode>;
+  /** Page content shown before a step's answers, e.g. step 5's activity table. */
+  leading?: Record<number, ReactNode>;
+}) {
   const tabs = sections.map(section => String(section.step));
   const [active, setActive] = useState(tabs[0] ?? '');
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -144,12 +150,13 @@ export function MarkingPartSections({ sections, label, extras = {} }: { sections
             </div>
           </header>
           <div className={styles.stepBody}>
+            {leading[section.step] && <div className={styles.entry}>{leading[section.step]}</div>}
             {section.entries.length ? section.entries.map(entry => (
               <div className={styles.entry} key={entry.label} data-format={entry.format ?? 'text'}>
                 <h5>{entry.label}</h5>
                 <EntryBody entry={entry} />
               </div>
-            )) : !extras[section.step] && <p className={styles.empty}>Nothing was entered for this step.</p>}
+            )) : !extras[section.step] && !leading[section.step] && <p className={styles.empty}>Nothing was entered for this step.</p>}
             {extras[section.step] && <div className={styles.entry}>{extras[section.step]}</div>}
           </div>
         </section>

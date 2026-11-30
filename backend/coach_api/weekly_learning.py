@@ -10,7 +10,8 @@ from curriculum_api.canonical_read_sql import component_ksb_codes_sql
 from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
 from learner_api.weekly_display import display_policies, display_weeks, default_week
 from .weekly_live_attendance import (read_weekly_live_evidence, credit_in_week,
-                                     week_live_session, add_live_activity_hours)
+                                     week_live_session, add_live_activity_hours,
+                                     attribute_live_activity_records)
 
 BUSINESS_ZONE = ZoneInfo('Europe/London')
 VISIBLE_WEEK = visible_week_sql('weeks')
@@ -419,7 +420,7 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
         selected_components = by_week[(selected['moduleId'], selected['weekId'])] if selected['kind'] != 'reading-week' else []
         component_ids = [row['id'] for row in selected_components]
         ksb_mappings = component_ksb_codes_sql('c')
-        cur.execute(f'''SELECT c.id,c.title,c.type,{ksb_mappings} AS ksb_mappings,
+        cur.execute(f'''SELECT c.id,c.title,c.type,{ksb_mappings} AS ksb_mappings,c.expected_otjh,
             CASE WHEN jsonb_typeof(c.settings_json->'durationMinutes')='number'
                 THEN c.settings_json->>'durationMinutes' END AS duration_minutes,
             q.title AS quiz_title,q.duration AS quiz_duration,q.time_unit AS quiz_time_unit,
@@ -446,17 +447,15 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
                               for row in details if row.get('resolved_quiz_id') is not None},
             }
         activities = []
+        from learner_api.module_hours import planned_hours
         for row in details:
             done, status = completion[row['id']]
             duration = float(row['duration_minutes'] or 0) or None
             quiz_duration = row['quiz_duration']
-            unit = (row['quiz_time_unit'] or 'mins').strip().lower()
-            factor = 60 if unit in {'h','hr','hrs','hour','hours'} else 1/60 if unit in {'s','sec','secs','second','seconds'} else 1 if unit in {'min','mins','minute','minutes'} else None
-            minutes = (float(quiz_duration) * factor if factor is not None else None) if quiz_duration else duration
             activities.append({'id': row['id'], 'title': _display_quiz_title(row['quiz_title']) if selected_by_id[row['id']]['is_quiz'] else _display_component_title(row['type'], row['title']),
                                'type': row['type'], 'status': status,
                                'isQuiz': selected_by_id[row['id']]['is_quiz'],
-                               'expectedHours': minutes / 60 if minutes is not None else None,
+                               'expectedHours': planned_hours(row['expected_otjh']),
                                'durationMinutes': duration, 'quizDuration': quiz_duration, 'quizTimeUnit': row['quiz_time_unit'],
                                'ksbCodes': sorted({str(item['code']).strip().upper() for item in mappings.get(row['id'], []) if item.get('code')})})
         for activity in activities:
@@ -490,11 +489,11 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
     codes = {code for item in activities for code in item['ksbCodes']}
     achieved = {code for item in activities if item['status'] == 'completed' for code in item['ksbCodes']}
     planned = sum(item['expectedHours'] or 0 for item in activities)
-    records = canonical_learning.weekly_hour_records(owner)
+    week_credits = [credit for credit in live_credits if credit_in_week(credit, selected)
+                    and credit['componentId'] in selected_by_id]
+    records = attribute_live_activity_records(canonical_learning.weekly_hour_records(owner), week_credits)
     activity_hours = module_activity_hours(records, modules)
-    activity_hours = add_live_activity_hours(activity_hours, records,
-        [credit for credit in live_credits if credit_in_week(credit, selected)
-         and credit['componentId'] in selected_by_id])
+    activity_hours = add_live_activity_hours(activity_hours, records, week_credits)
     module_hours = activity_hours[str(selected['moduleId'])]
     module_components = [component for component in components if component['module_catalogue_id'] == selected['moduleId']]
     # Keep the established total summation/rounding order exactly. The index

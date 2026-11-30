@@ -3,6 +3,8 @@ import uuid
 from django.db import models
 from config.legacy_identity import legacy_field_alias
 
+from django.utils import timezone
+
 
 class Reward(models.Model):
     """A single item in the rewards catalogue (points -> voucher/merchandise)."""
@@ -903,6 +905,25 @@ class FeedbackResponse(models.Model):
     class Meta:
         managed = False
         db_table = 'Feedback"."feedback_responses'
+
+
+class FeedbackQualityTicket(models.Model):
+    """One durable automation job/link per response; captures future submissions only."""
+
+    response = models.OneToOneField(FeedbackResponse, on_delete=models.PROTECT, primary_key=True,
+                                    related_name='quality_ticket_job', db_column='response_id')
+    ticket_id = models.UUIDField(unique=True)
+    state = models.CharField(max_length=20, default='pending')
+    attempts = models.PositiveIntegerField(default=0)
+    error = models.TextField(blank=True, default='')
+    ticket_data = models.JSONField(default=dict)
+    requested_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        managed = False
+        db_table = 'Feedback"."quality_tickets'
 
 
 class FeedbackResponseEmail(models.Model):

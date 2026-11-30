@@ -3,7 +3,7 @@ import copy
 
 from curriculum_api import views
 from curriculum_api.tests import CurriculumPersistenceTransactionHarness
-from curriculum_api.tests_partial_structure_save import delta_between
+from curriculum_api.catalogue.tests.tests_partial_structure_save import delta_between
 from coach_api.tests_support.persisted_fixtures import curriculum_session
 
 

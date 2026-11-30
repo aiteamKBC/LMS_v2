@@ -188,6 +188,21 @@ export interface FeedbackReportInsights {
 }
 
 export type FeedbackScoreClass = 'positive' | 'neutral' | 'negative' | 'unscored';
+export interface FeedbackQualityTicket {
+  id: string; publicId: string; status: string; assignedTo: string; assignedAccountId: number | null;
+  notesCount: number; lastUpdate: string | null; version: string; syncPending: boolean;
+  automationPending?: boolean; automationError?: string;
+  notes?: { id: string; body: string; author: string; createdAt: string }[];
+}
+export interface FeedbackQualityTicketCollection {
+  tickets: Record<string, FeedbackQualityTicket>;
+  automationReady: boolean | null;
+}
+export type FeedbackQualityTicketAction =
+  | { action: 'status'; status: 'Open' | 'Closed' }
+  | { action: 'assign'; accountId: number | null }
+  | { action: 'note'; body: string }
+  | { action: 'sync' };
 export interface FeedbackClassCounts { positive: number; neutral: number; negative: number; unscored: number }
 export interface FeedbackClassificationReport extends FeedbackClassCounts {
   total: number;
@@ -262,6 +277,19 @@ export interface FeedbackCoachRecipients {
   coaches: FeedbackCoachGroup[]; coachKey: string; learners: FeedbackCoachLearner[];
   totalLearners: number; totalReviews: number; totalCompleted: number;
   page: number; pageSize: number; pages: number;
+}
+export interface FeedbackDailyFilters {
+  period: 'today' | 'yesterday' | '7days' | 'custom';
+  from: string; to: string; search: string; coach: string; day: string; dayPage: number; page: number;
+}
+export interface FeedbackDailyRecipients {
+  from: string; to: string; timeZone: string;
+  coaches: { key: string; name: string; email: string }[];
+  days: { date: string; learnerCount: number; assignmentCount: number }[];
+  day: string; dayPage: number; dayPages: number; totalDays: number;
+  totalLearners: number; totalAssignments: number; undatedCount: number;
+  assignments: (FeedbackRecipient & { coachName: string; coachEmail: string })[];
+  selectedTotal: number; page: number; pageSize: number; pages: number;
 }
 export interface FeedbackLectureOption {
   deliveryId: number; occurrenceKey: string; sessionTitle: string; moduleName: string;
@@ -349,6 +377,11 @@ export const feedbackApi = {
     const params = new URLSearchParams({ groupBy: 'coach', search, coach, page: String(page), pageSize: '25' });
     return request<FeedbackCoachRecipients>(`/forms/${id}/recipients/?${params}`);
   },
+  recipientsByDay: (id: number, filters: FeedbackDailyFilters) => {
+    const params = new URLSearchParams({ groupBy: 'day', pageSize: '25' });
+    Object.entries(filters).forEach(([key, value]) => params.set(key, String(value)));
+    return request<FeedbackDailyRecipients>(`/forms/${id}/recipients/?${params}`);
+  },
   responses: (filters?: { formId?: number; status?: string; learner?: string; submittedFrom?: string; submittedTo?: string }) => {
     const params = new URLSearchParams();
     if (filters?.formId) params.set('formId', String(filters.formId));
@@ -364,6 +397,21 @@ export const feedbackApi = {
   sendResponseEmail: (id: number, payload: { requestId: string; subject: string; body: string; expectedRecipient: string }) => request<{ email: FeedbackResponseEmail }>(`/responses/${id}/emails/`, { method: 'POST', body: JSON.stringify(payload) }),
   createQualityTicket: (id: number) => request<{ ticket: { id: string; assignedTeam: string; status: string } }>(`/responses/${id}/quality-ticket/`, { method: 'POST' }),
   qualityTicketStatus: (id: number) => request<{ ticket: { id: string; assignedTeam: string; status: string } }>(`/responses/${id}/quality-ticket/`),
+  qualityTickets: async (ids: number[]) => {
+    const tickets: Record<string, FeedbackQualityTicket> = {};
+    let automationReady: boolean | null = null;
+    // Batch requests and bound concurrency rather than issuing one call per response.
+    for (let index = 0; index < ids.length; index += 200) {
+      const page = await request<FeedbackQualityTicketCollection>(`/quality-tickets/?responses=${ids.slice(index, index + 200).join(',')}`);
+      Object.assign(tickets, page.tickets);
+      if (page.automationReady === false) automationReady = false;
+      else if (automationReady !== false && page.automationReady === true) automationReady = true;
+    }
+    return { tickets, automationReady };
+  },
+  qualityTicketDetail: (id: number) => request<{ ticket: FeedbackQualityTicket | null; assignees: { id: number; name: string }[] }>(`/quality-tickets/${id}/`),
+  updateQualityTicket: (id: number, payload: FeedbackQualityTicketAction & { requestId: string; expectedVersion: string }) =>
+    request<{ ticket: FeedbackQualityTicket }>(`/quality-tickets/${id}/`, { method: 'POST', body: JSON.stringify(payload) }),
   analytics: (filters?: { formId?: number; formType?: FeedbackFormType }) => {
     const params = new URLSearchParams();
     if (filters?.formId) params.set('formId', String(filters.formId));

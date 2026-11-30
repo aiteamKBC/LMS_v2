@@ -2,25 +2,15 @@
 from collections import defaultdict
 
 from . import canonical_learning
-from .subject_content import clean_text
 
 
 def module_activity_hours(records, modules):
     """Keep module and activity identities; never infer time from completion."""
+    from .module_hours import module_record_index
     result = {str(module['id']): {'components': {}, 'quizzes': {}} for module in modules}
-    ids_by_title = defaultdict(list)
-    for module in modules:
-        title = clean_text(module.get('title')).casefold()
-        if title:
-            ids_by_title[title].append(str(module['id']))
-    for record in canonical_learning.main_programme_records(records):
+    _, grouped = module_record_index(canonical_learning.main_programme_records(records), modules)
+    for module_id, record in ((mid, record) for mid, items in grouped.items() for _, record in items):
         if not canonical_learning.counts_as_actual(record):
-            continue
-        module_id = str(record.get('module_ref') or '').strip()
-        if module_id not in result:
-            matches = ids_by_title.get(clean_text(record.get('module_title')).casefold(), [])
-            module_id = matches[0] if len(matches) == 1 else None
-        if module_id is None:
             continue
         component_id = str(record.get('component_ref') or '').strip()
         quiz_id = str(record.get('quiz_ref') or '').strip()

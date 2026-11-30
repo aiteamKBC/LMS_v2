@@ -149,6 +149,7 @@ def curriculum_teams_meeting_summary(
     results = []
     seen_modules = set()
     occurrences_by_module = {}
+    notice_occurrences_by_module = {}
     for row in sessions:
         module_id = clean_str(row.get('module_catalogue_id'))
         # Ordered newest-first above, so the first row for a module is the live one.
@@ -170,6 +171,9 @@ def curriculum_teams_meeting_summary(
             if clean_str(item.get('status')).lower() not in TEAMS_OFF_CALENDAR_OCCURRENCE_STATUSES
         ]
         occurrences_by_module[module_id] = occurrences
+        # Keep saved, non-cancelled invitations that were removed from the
+        # teaching plan available to the notice, without changing the verdict.
+        notice_occurrences_by_module[module_id] = occurrences_by_session.get(session_id, [])
         # Sorted by date in its own right, now that the read above is in
         # session order: the next meeting is the soonest one, not the
         # lowest-numbered one.
@@ -222,12 +226,17 @@ def curriculum_teams_meeting_summary(
         results.append(entry)
 
     if want_occurrence_dates and results:
+        from curriculum_api.holiday_invitation_notice import staff_notice_allowed
+        show_holiday_notice = staff_notice_allowed(request)
         # One grouped comparison for every module in the page rather than one
         # per row: see `teams_calendar_sync_verdicts` for the reads it groups.
         verdicts = teams_calendar_sync_verdicts(
             (entry['moduleCatalogueId'] for entry in results),
             occurrences_by_module,
             occurrences_readable=occurrences_readable,
+            notice_timezones=({entry['moduleCatalogueId']: entry['timeZone'] for entry in results}
+                              if show_holiday_notice else None),
+            notice_occurrences_by_module=notice_occurrences_by_module if show_holiday_notice else None,
         )
         for entry in results:
             verdict = verdicts.get(entry['moduleCatalogueId']) or teams_calendar_sync_verdict(
@@ -239,6 +248,10 @@ def curriculum_teams_meeting_summary(
             entry['differingOccurrenceCount'] = verdict['differingOccurrences']
             entry['missingFromTeams'] = verdict['missingFromTeams']
             entry['extraInTeams'] = verdict['extraInTeams']
+            if show_holiday_notice and verdict.get('holidayInvitationNotice'):
+                entry['holidayInvitationNotice'] = verdict['holidayInvitationNotice']
+            if show_holiday_notice and verdict.get('holidayInvitationNoticeUnavailable'):
+                entry['holidayInvitationNoticeUnavailable'] = True
             if any(item.get('verified') is False for item in entry.get('calendarSeries') or []):
                 entry['syncState'] = 'unverified'
                 entry['syncReasons'] = [*entry['syncReasons'], 'weekday_series_unverified']
@@ -246,7 +259,13 @@ def curriculum_teams_meeting_summary(
                 entry['syncState'] = 'unverified'
                 entry['syncReasons'] = [*entry['syncReasons'], 'calendar_verification_pending']
 
-    return curriculum_results_response(results, request=request)
+    response = curriculum_results_response(results, request=request)
+    # This optional staff guidance varies by the authenticated session. Keep
+    # it out of shared/browser caches when another account uses the device.
+    from django.utils.cache import patch_vary_headers
+    response['Cache-Control'] = 'private, no-store'
+    patch_vary_headers(response, ('Cookie',))
+    return response
 
 
 def curriculum_live_session_occurrences(

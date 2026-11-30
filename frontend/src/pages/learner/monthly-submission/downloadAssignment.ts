@@ -36,6 +36,7 @@ export function assignmentReport(submission: StoredLearningReflectionSubmission,
     ${section('Learner', submission.learnerName)}${section('Programme', submission.programmeName)}${section('Assignment month', monthly?.month ? monthName(monthly.month) : '')}
     <h2>1. Assignment answer</h2>
     ${section('Assignment answer', submission.assignmentAnswer)}
+    ${section('Uploaded assignment answer', monthly?.answerFile?.name)}
     ${section('What I learned', submission.whatYouLearned)}${section('What I understood', monthly?.understood)}${section('Skills I gained', monthly?.gainedSkills)}
     <h2>2. Evidence & cross-referencing</h2>
     ${table(['Evidence', 'Answer points'], monthly?.evidence?.map(item => [item.name, item.points]) || submission.evidenceFiles?.map(name => [name, '']) || [])}
@@ -61,6 +62,7 @@ export async function buildAssignmentReport(kind: LearnerKind, learnerId: string
   const report = await createAssignmentPdf(assignmentReport(submission, attempt));
   const documents = submission.legacyAssignment?.documents;
   const savedFiles = [...new Map([...(submission.monthlyAssignment?.evidence || []),
+    ...(submission.monthlyAssignment?.answerFile ? [submission.monthlyAssignment.answerFile] : []),
     ...(submission.monthlyAssignment?.uploadedPresentation ? [submission.monthlyAssignment.uploadedPresentation] : []),
   ].filter(file => !file.id.startsWith('link:')).map(file => [file.id, file])).values()];
   const files = documents?.length
@@ -73,7 +75,7 @@ export async function buildAssignmentReport(kind: LearnerKind, learnerId: string
       return data.url as string;
     } }))
     : attempt !== undefined ? savedFiles.map(file => ({ name: file.name, resolve: () => getEvidenceDownloadUrl(kind, learnerId, file.id) }))
-    : (await fetchEvidence(kind, learnerId, { sectionRef: activityId })).map(file => ({ name: file.filename, resolve: () => getEvidenceDownloadUrl(kind, learnerId, file.id) }));
+    : (await fetchEvidence(kind, learnerId, { sectionRef: activityId })).filter(file => file.status === 'approved').map(file => ({ name: file.filename, resolve: () => getEvidenceDownloadUrl(kind, learnerId, file.id) }));
   // Stop on a failed file rather than silently deliver an incomplete assignment.
   for (const file of files) {
     const response = await fetch(await file.resolve());

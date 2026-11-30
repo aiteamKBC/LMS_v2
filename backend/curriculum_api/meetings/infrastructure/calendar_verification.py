@@ -99,7 +99,7 @@ def teams_calendar_sync_verdict(module_row, occurrence_rows, holidays=None, grou
     )
 
 
-def teams_calendar_sync_verdicts(module_catalogue_ids, occurrences_by_module, occurrences_readable=True):
+def teams_calendar_sync_verdicts(module_catalogue_ids, occurrences_by_module, occurrences_readable=True, *, notice_timezones=None, notice_occurrences_by_module=None):
     """Compose the existing runtime capabilities for the meeting boundary."""
     from curriculum_api.meetings.application.calendar_status import teams_calendar_sync_verdicts as implementation
     def read_calendar_inputs(table, *args, **kwargs):
@@ -120,6 +120,8 @@ def teams_calendar_sync_verdicts(module_catalogue_ids, occurrences_by_module, oc
         module_catalogue_ids,
         occurrences_by_module,
         occurrences_readable,
+        notice_timezones=notice_timezones,
+        notice_occurrences_by_module=notice_occurrences_by_module,
         AUTHORING_MODULES_TABLE=AUTHORING_MODULES_TABLE,
         GROUPS_TABLE=GROUPS_TABLE,
         authoring_fetch_all=read_calendar_inputs,

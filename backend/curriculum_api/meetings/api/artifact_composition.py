@@ -43,7 +43,7 @@ from curriculum_api.meetings.infrastructure.session_runtime import live_session_
 from curriculum_api.meetings.infrastructure.tracking_queries import remove_artifact_from_wrong_occurrences
 from curriculum_api.meetings.infrastructure.tracking_runtime import LIVE_SESSION_ATTENDANCE_TABLE
 from curriculum_api.meetings.infrastructure.tracking_runtime import ensure_live_session_tracking_tables
-from curriculum_api.session_artifact_placement import recording_matches_occurrence
+from curriculum_api.session_artifact_placement import recording_matches_occurrence, overlapping_artifact_occurrence
 from datetime import datetime
 from django.db import transaction
 from django.http import HttpResponse
@@ -113,6 +113,7 @@ def curriculum_teams_meeting_artifacts(request, live_session_id):
         queue_sync=queue_sync,
         read_events=read_events,
         recording_matches_occurrence=recording_matches_occurrence,
+        overlapping_artifact_occurrence=overlapping_artifact_occurrence,
         remember_teams_dial_in=remember_teams_dial_in,
         remove_artifact_from_wrong_occurrences=remove_artifact_from_wrong_occurrences,
         resolve_directory_accounts=resolve_directory_accounts,
