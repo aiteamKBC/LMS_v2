@@ -39,6 +39,11 @@ def crop(frame, rect):
     return frame[y:y+h, x:x+w]
 
 
+def shared_content_faces_allowed():
+    """An explicit content policy; never changes participant-strip cropping."""
+    return os.environ.get('TUTOR_VIDEO_ALLOW_SHARED_CONTENT_FACES', '').strip().lower() == 'true'
+
+
 def shared_layout(frame, layout):
     import cv2
     x, y, w, h = layout['screen']
@@ -201,6 +206,20 @@ class CameraTracker:
         self.detector.setInputSize((patch.shape[1], patch.shape[0]))
         _, faces = self.detector.detect(patch)
         return faces is not None and len(faces) > 0
+
+    def review_shared_content(self, frame, *, allow_faces=False):
+        """Keep slide illustrations/portraits under an explicit owner policy.
+
+        This checks only an already validated shared-content rectangle. Camera
+        selection and removal of participant pixels stay in compose(), and an
+        unknown gallery still becomes a neutral audio slate.
+        """
+        if not shared_layout(frame, self.layout):
+            return False
+        detected = self.shared_contains_face(frame)
+        if detected and not allow_faces:
+            raise PrivacyReview('face_inside_shared_content')
+        return detected
 
     def compose(self, frame, speaker_id, speaker_name, second, *, camera_enabled):
         cv, np = self.cv, self.np

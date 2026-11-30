@@ -1,11 +1,14 @@
 """Pixel boundary tests, independent of downloaded models and real faces."""
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
 
-from .tutor_video_vision import CameraTracker, PrivacyReview, crop, geometry, shared_layout
+from .tutor_video_vision import (
+    CameraTracker, PrivacyReview, crop, geometry, shared_layout,
+    shared_content_faces_allowed,
+)
 
 
 class TutorVideoVisionTests(unittest.TestCase):
@@ -67,6 +70,41 @@ class TutorVideoVisionTests(unittest.TestCase):
     def test_unapproved_size_requires_review(self):
         with self.assertRaises(PrivacyReview):
             geometry(1280, 1024)
+
+    def test_shared_slide_portrait_is_held_by_default(self):
+        tracker = self.tracker()
+        tracker.shared_contains_face = Mock(return_value=True)
+        with self.assertRaises(PrivacyReview) as failure:
+            tracker.review_shared_content(self.frame())
+        self.assertEqual(failure.exception.review_code, 'face_inside_shared_content')
+
+    def test_explicit_slide_portrait_policy_keeps_content_but_excludes_participant_pixels(self):
+        tracker, frame = self.tracker(), self.frame()
+        frame[200:240, 100:140] = (60, 70, 80)  # Synthetic slide illustration.
+        tracker.shared_contains_face = Mock(return_value=True)
+        self.assertTrue(tracker.review_shared_content(frame, allow_faces=True))
+        output = tracker.compose(frame, None, '', 0, camera_enabled=False)
+        expected = cv2.resize(crop(frame, tracker.layout['screen']), (960, 540), interpolation=cv2.INTER_CUBIC)
+        self.assertTrue(np.array_equal(output, expected))
+        self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
+        tracker.locate.assert_not_called()
+
+    def test_allowing_slide_portraits_does_not_admit_unknown_gallery_pixels(self):
+        tracker = self.tracker()
+        tracker.shared_contains_face = Mock(return_value=True)
+        gallery = np.full((540, 960, 3), (10, 120, 240), np.uint8)
+        self.assertFalse(tracker.review_shared_content(gallery, allow_faces=True))
+        tracker.shared_contains_face.assert_not_called()
+        output = tracker.compose(gallery, None, '', 0, camera_enabled=False)
+        self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
+        self.assertEqual(tracker.stats['unshared_frames'], 1)
+
+    def test_shared_content_policy_requires_an_explicit_true_setting(self):
+        for value in ('', 'false', '1', 'yes'):
+            with self.subTest(value=value), patch.dict('os.environ', {'TUTOR_VIDEO_ALLOW_SHARED_CONTENT_FACES': value}):
+                self.assertFalse(shared_content_faces_allowed())
+        with patch.dict('os.environ', {'TUTOR_VIDEO_ALLOW_SHARED_CONTENT_FACES': 'true'}):
+            self.assertTrue(shared_content_faces_allowed())
 
     def test_next_frame_cannot_retain_a_previous_camera_or_change_returned_pixels(self):
         tracker,frame=self.tracker(),self.frame()
