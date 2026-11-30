@@ -1,12 +1,12 @@
 import type { OverviewModule } from '@/api/dashboardTabs';
 import type { EmployerLearnerCard } from '@/api/employerPortal';
-import { overviewModulesForDisplay } from '@/pages/workspace/learner/overviewFacts';
 import { learnerKey } from './employerDashboardData';
-import { moduleDate } from './employerModuleTimelineData';
+import { combinedModuleFacts, combinedModulePercent, employerModuleGroups, employerModuleKey } from './employerModuleGroups';
 import type { EmployerLearningRecords } from './useEmployerLearningSummary';
 
 export type JourneyEntry = {
   id: string; title: string; percent: number | null; start: string; end: string; facts?: OverviewModule;
+  hoursPercent?: number | null;
 };
 export type JourneyPin = JourneyEntry & {
   state: 'current' | 'next' | 'skipped' | 'complete' | 'unplaced' | 'parallel';
@@ -71,22 +71,22 @@ export function journeyParallelPins(entries: JourneyEntry[], pins: JourneyPin[])
 
 export function buildJourneyTimeline(allLearners: EmployerLearnerCard[], learners: EmployerLearnerCard[], records: EmployerLearningRecords) {
   // Assign colours before filtering so a module keeps its colour across learner/module filters.
-  const ids = [...new Set(allLearners.flatMap(learner => records[learnerKey(learner)]?.data?.programme.map(row => row.id) || []))].sort();
+  const ids = [...new Set(allLearners.flatMap(learner => records[learnerKey(learner)]?.data?.programme.map(employerModuleKey) || []))].sort();
   const palette = [310, 65, 264, 187];
   const hues = new Map(ids.map((id, index) => [id, palette[index % palette.length]]));
   const modules = new Map<string, JourneyModule>();
   const rows = learners.map(learner => {
     const resource = records[learnerKey(learner)];
-    const facts = new Map(overviewModulesForDisplay(resource?.data?.modules || []).map(module => [module.id, module]));
-    const entries = [...new Map((resource?.data?.programme || []).map(row => [row.id, row])).values()].map(row => {
-      const fact = facts.get(row.id);
-      // Use the learner card's hours and the same rounding/cap as HoursProgress.
-      // Programme activity progress and the overview ledger are separate metrics.
-      const actual = fact?.hoursProgress?.actual, planned = fact?.hoursProgress?.planned;
-      const entry: JourneyEntry = { ...row, percent: actual != null && Number.isFinite(actual)
-        && planned != null && Number.isFinite(planned) && planned > 0
-        ? Math.min(100, Math.round(actual / planned * 10000) / 100) : null,
-        start: moduleDate(fact?.start), end: moduleDate(fact?.end), facts: fact };
+    const entries = employerModuleGroups(resource?.data).map(row => {
+      // Activity completion places learners on the road. Keep the learner
+      // card's hours indicator independent, including unavailable planned hours.
+      const progress = row.facts.map(fact => {
+        const actual = fact.hoursProgress?.actual, planned = fact.hoursProgress?.planned;
+        return actual != null && Number.isFinite(actual) && planned != null && Number.isFinite(planned) && planned > 0
+          ? Math.round(actual / planned * 10000) / 100 : null;
+      });
+      const entry: JourneyEntry = { id: row.id, title: row.title, percent: row.percent, hoursPercent: combinedModulePercent(progress),
+        start: row.start, end: row.end, facts: combinedModuleFacts(row) };
       const group = modules.get(row.id) || { id: row.id, title: row.title, start: '', end: '',
         hue: hues.get(row.id) ?? 270, programmes: new Set<string>(), entries: [] };
       if (entry.start && (!group.start || entry.start < group.start)) group.start = entry.start;
