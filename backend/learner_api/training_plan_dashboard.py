@@ -300,25 +300,8 @@ def _canonical_actual_rows(owner, records=None):
 
 def module_record_index(records, modules):
     """Canonical module attribution, retaining input positions and title ambiguity."""
-    by_id = {str(module['id']): module for module in modules}
-    ids_by_title = defaultdict(list)
-    for module_id, module in by_id.items():
-        title = clean_text(module.get('title')).casefold()
-        if title:
-            ids_by_title[title].append(module_id)
-
-    grouped = defaultdict(list)
-    for position,record in enumerate(records):
-        direct = str(record.get('module_ref') or '').strip()
-        if direct in by_id:
-            module_id = direct
-        else:
-            title = clean_text(record.get('module_title')).casefold()
-            matches = ids_by_title.get(title, [])
-            module_id = matches[0] if len(matches) == 1 else None
-        if module_id is not None:
-            grouped[module_id].append((position,record))
-    return by_id,grouped
+    from .module_hours import module_record_index as index
+    return index(records, modules)
 
 
 def _canonical_module_progress(records, modules, *, record_index=None):
@@ -645,9 +628,10 @@ def read_dashboard(source, section=None, *, records=None, targets=None, dashboar
             # module's cohort holidays -- including the ones a delivery team
             # unticked. It is not published to the learner.
             description_column = 'm.description' if rich_modules else "''::text AS description"
+            from .module_hours import planned_module_sql
             cur.execute(read_sql(f'''SELECT m.module_catalogue_id AS id,m.title,{description_column},m.start_date,m.end_date,m.tutor_name,
                 coalesce(nullif(btrim(g.coach_name),''),m.coach_name) AS coach_name,
-                m.programme_name,m.cohort_name,m.group_name,m.total_otjh,m.weeks_number,m.sessions_number,
+                m.programme_name,m.cohort_name,m.group_name,{planned_module_sql()} AS total_otjh,m.weeks_number,m.sessions_number,
                 m.cohort_id,
                 to_jsonb(m)->>'schedule_mode' AS schedule_mode,
                 to_jsonb(m)->>'week_starts_on' AS week_starts_on,

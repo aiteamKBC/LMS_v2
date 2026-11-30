@@ -369,7 +369,7 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
         fallback_columns = f''', (SELECT jsonb_agg(jsonb_build_object('code',k.ksb_code) ORDER BY k.ksb_code)
             FROM curriculum.ksb_mappings k WHERE k.component_id=c.id AND {visible_child_sql('k')})
             AS fallback_ksb_mappings'''
-        cur.execute(f'''SELECT c.id,c.title,c.type,c.ksb_mappings,
+        cur.execute(f'''SELECT c.id,c.title,c.type,c.ksb_mappings,c.expected_otjh,
             CASE WHEN jsonb_typeof(c.settings_json->'durationMinutes')='number'
                 THEN c.settings_json->>'durationMinutes' END AS duration_minutes,
             q.title AS quiz_title,q.duration AS quiz_duration,q.time_unit AS quiz_time_unit,
@@ -400,17 +400,15 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
                               for row in details if row.get('resolved_quiz_id') is not None},
             }
         activities = []
+        from learner_api.module_hours import planned_hours
         for row in details:
             done, status = completion[row['id']]
             duration = float(row['duration_minutes'] or 0) or None
             quiz_duration = row['quiz_duration']
-            unit = (row['quiz_time_unit'] or 'mins').strip().lower()
-            factor = 60 if unit in {'h','hr','hrs','hour','hours'} else 1/60 if unit in {'s','sec','secs','second','seconds'} else 1 if unit in {'min','mins','minute','minutes'} else None
-            minutes = (float(quiz_duration) * factor if factor is not None else None) if quiz_duration else duration
             activities.append({'id': row['id'], 'title': _display_quiz_title(row['quiz_title']) if selected_by_id[row['id']]['is_quiz'] else _display_component_title(row['type'], row['title']),
                                'type': row['type'], 'status': status,
                                'isQuiz': selected_by_id[row['id']]['is_quiz'],
-                               'expectedHours': minutes / 60 if minutes is not None else None,
+                               'expectedHours': planned_hours(row['expected_otjh']),
                                'durationMinutes': duration, 'quizDuration': quiz_duration, 'quizTimeUnit': row['quiz_time_unit'],
                                'ksbCodes': sorted({str(item['code']).strip().upper() for item in mappings.get(row['id'], []) if item.get('code')})})
         for activity in activities:
