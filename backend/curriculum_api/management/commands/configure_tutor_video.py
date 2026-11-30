@@ -26,7 +26,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         import json
         from curriculum_api.models import CurriculumVideoImport
-        from curriculum_api.tutor_video_jobs import POLICY_ID, POLICY_KIND, JOURNAL_STATUS, configuration
+        from curriculum_api.tutor_video_jobs import POLICY_ID, POLICY_KIND, JOURNAL_STATUS, MAX_RUNNING, configuration
         config = configuration() or {}
         if options['show']:
             self.stdout.write(json.dumps(config, sort_keys=True))
@@ -51,8 +51,8 @@ class Command(BaseCommand):
                 raise CommandError('Invalid private subnet identifier.')
             if any(not re.fullmatch(r'sg-[a-f0-9]+', v) for v in options['security_group']):
                 raise CommandError('Invalid security group identifier.')
-            if not 1 <= options['max_running'] <= 4:
-                raise CommandError('The processing concurrency must be between one and four.')
+            if not 1 <= options['max_running'] <= MAX_RUNNING:
+                raise CommandError(f'The processing concurrency must be between one and {MAX_RUNNING}.')
             config.update(region=region, cluster=cluster, task_definition=task,
                 max_running=options['max_running'], network={'awsvpcConfiguration': {
                     'subnets': options['subnet'], 'securityGroups': options['security_group'],

@@ -24,6 +24,7 @@ POLICY_KIND = 'tutor_config'
 JOB_KIND = 'tutor_video_job'
 MEDIA_KIND = 'tutor_media'
 JOURNAL_STATUS = 'reserved'
+MAX_RUNNING = 6
 TERMINAL = ('uploaded', 'review_required')
 REVISION_RECOVERABLE = frozenset({'processing_retries_exhausted',
     'processor_memory_limit_or_forced_stop', 'processor_disk_space_exhausted',
@@ -265,7 +266,7 @@ def dispatch(asset, config):
         if state == 'waiting':
             active = CurriculumVideoImport.objects.filter(target_kind=JOB_KIND, status=JOURNAL_STATUS,
                 scope__state__in=['launching', 'running']).exclude(pk=job.pk).count()
-            if active >= max(1, min(int(config.get('max_running', 1)), 4)):
+            if active >= max(1, min(int(config.get('max_running', 1)), MAX_RUNNING)):
                 return job
             attempt = job.scope.get('attempt', 0) + 1
             generation = len(job.scope.get('revision_recoveries') or [])

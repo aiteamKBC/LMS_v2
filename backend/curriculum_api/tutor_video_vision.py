@@ -70,6 +70,7 @@ class CameraTracker:
         self.ocr = None  # Screen-only work does not load OCR or infer a name.
         self.layout = geometry(width, height)
         self.width, self.height = width, height
+        self.background = np.full((height, width, 3), (39, 24, 16), dtype=np.uint8)
         root = Path(os.environ.get('TUTOR_VIDEO_MODEL_DIR', '/opt/tutor-video/models'))
         detector = root / 'face_detection_yunet_2023mar.onnx'
         recognizer = root / 'face_recognition_sface_2021dec.onnx'
@@ -203,18 +204,23 @@ class CameraTracker:
 
     def compose(self, frame, speaker_id, speaker_name, second, *, camera_enabled):
         cv, np = self.cv, self.np
-        canvas = np.full((self.height, self.width, 3), (39, 24, 16), dtype=np.uint8)
         valid = shared_layout(frame, self.layout)
+        if valid:
+            self.stats['screen_frames'] += 1
+            if not camera_enabled:
+                x, y, w, h = self.layout['screen']
+                return cv.resize(frame[y:y+h, x:x+w], (self.width, self.height), interpolation=cv.INTER_CUBIC)
+        # Copy a neutral template instead of broadcasting its colour over every
+        # pixel again. Each output owns its pixels: a prior camera or slate must
+        # never survive into the next frame, and returned frames stay immutable.
+        canvas = self.background.copy()
         if not valid:
             self.stats['unshared_frames'] += 1
             self.last_slot, self.last_signature = None, None
             cv.putText(canvas, 'Session audio', (self.width // 3, self.height // 2),
                        cv.FONT_HERSHEY_SIMPLEX, self.width / 1200, (230, 230, 230), 2, cv.LINE_AA)
             return canvas
-        self.stats['screen_frames'] += 1
         x, y, w, h = self.layout['screen']
-        if not camera_enabled:
-            return cv.resize(frame[y:y+h, x:x+w], (self.width, self.height), interpolation=cv.INTER_CUBIC)
         canvas[y:y+h, x:x+w] = frame[y:y+h, x:x+w]
         slot = self.locate(frame, speaker_id, speaker_name, second)
         if slot is not None:

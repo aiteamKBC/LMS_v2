@@ -10,10 +10,19 @@ Microsoft Graph recording → private temporary download → verified shared-scr
 crop and optional lecturer camera → verified MP4 → existing Bunny module collection
 → existing recording publisher/component. No original-video fallback is allowed.
 
-The existing worker admits at most one CPU task by default. The task is disposable
+The existing worker admits one CPU task by default. The global configurable
+ceiling is six simultaneous tasks, shared across all lectures and scheduler runs.
+Each recording retains its own admission lock and idempotent launch token; extra
+recordings remain durably waiting until capacity is free. The task is disposable
 Fargate (2 vCPU, 4 GiB, 30 GiB disk); it is not an additional always-running service.
 FFmpeg, OCR and face matching run locally in that task; no LLM or metered AI API
 selects the teacher. Bunny creates the playback qualities after upload.
+
+Frame composition reuses an immutable neutral background template and streams
+contiguous frame memory to FFmpeg without a second full-frame byte copy. Every
+output frame still owns its pixels; layout checks, face checks, camera evidence,
+original audio and full-file verification are unchanged. Increasing concurrency
+removes waiting between lectures; it does not itself speed up one recording.
 
 ## Lecturer and cover rule
 
