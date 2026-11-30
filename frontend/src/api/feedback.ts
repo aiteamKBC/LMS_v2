@@ -192,6 +192,10 @@ export interface FeedbackQualityTicket {
   id: string; publicId: string; status: string; assignedTo: string; assignedAccountId: number | null;
   notesCount: number; lastUpdate: string | null; version: string; syncPending: boolean;
   automationPending?: boolean; automationError?: string;
+  /** Set when this one ticket's Ticketing-system copy is missing or not Quality-owned. */
+  unavailable?: boolean; error?: string;
+  replies?: { id: string | null; sender: string; senderRole: string; body: string; timestamp: string | null; attachments: number }[];
+  localStatus?: string; statusMismatch?: boolean; responseNowPositive?: boolean;
   notes?: { id: string; body: string; author: string; createdAt: string }[];
 }
 export interface FeedbackQualityTicketCollection {

@@ -1,5 +1,17 @@
--- Completed Quality reviews with at least one Red rating get one durable
--- Quality Team ticket job, either when completed or by an explicit backfill.
+-- Completed coaching Quality reviews with at least one Red rating get one
+-- durable Quality Team ticket job, when saved or by an explicit backfill.
+--
+-- Apply order (each step is explicit; none runs on an HTTP request):
+--   1. Ticketing DB: backend/sql/2026-11-30_quality_review_general_tickets.sql
+--      (lets requester_source='quality_review' general tickets through the
+--      tickets_general_quality_identity_check constraint; without it every
+--      job stays 'failed').
+--   2. Coaching Session DB: manage.py apply_coaching_quality_schema
+--      --schema-version 5 --apply (this file). Until it exists, audits still
+--      save but no ticket job is queued (a warning is logged).
+--   3. Optional: manage.py backfill_quality_review_tickets (preview, then --apply).
+--   4. Retries: manage.py process_quality_review_tickets; ticket lists also
+--      retry a few due jobs in the background.
 CREATE TABLE IF NOT EXISTS lms_quality.review_ticket (
   review_id uuid PRIMARY KEY REFERENCES lms_quality.review(id) ON DELETE RESTRICT,
   ticket_id uuid NOT NULL UNIQUE,

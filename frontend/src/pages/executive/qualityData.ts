@@ -182,6 +182,15 @@ async function loadFeedbackData(start: string, end: string) {
   }
 }
 
+/** Calendar day of a meeting in the app time zone (not the UTC date of the timestamp). */
+export function meetingDay(startsAt: string, timeZone = TIME_ZONE_LABEL) {
+  const moment = new Date(startsAt);
+  if (Number.isNaN(moment.getTime())) return startsAt.slice(0, 10);
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(moment).map(part => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
 function formRecords(card: QualityFormCard, rows: QualitySummary[], state: QualityTemplateState | null): QualityRecord[] {
   return rows.map(row => ({
     id: row.id,
@@ -198,7 +207,7 @@ function formRecords(card: QualityFormCard, rows: QualitySummary[], state: Quali
     respondentType: 'Coach',
     respondentName: row.coachName || 'Coach not recorded',
     auditor: row.reviewerName || 'Reviewer not recorded',
-    assessedOn: row.startsAt.slice(0, 10),
+    assessedOn: meetingDay(row.startsAt),
     rag: 'unrated' as RagStatus,
     policyVersion: null,
     critical: false,

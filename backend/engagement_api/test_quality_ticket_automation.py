@@ -11,7 +11,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-from django.db import transaction
+from django.db import DatabaseError, transaction
+from django.utils import timezone
 
 from learner_api import assistant_conversations as portal
 from learner_api.support_tickets import TicketError
@@ -69,6 +70,34 @@ class CreationPolicyTests(unittest.TestCase):
         accounts.assert_not_called()
         general.assert_called_once()
 
+    def test_employer_review_never_becomes_a_learner_owned_ticket(self):
+        for item in (response(form=FeedbackForm(id=10, title='Employer review', anonymous_responses=False,
+                                                form_type='post_progress_review_employer')),
+                     response(employer_review_delivery_id=5)):
+            with self.subTest(form_type=item.form.form_type), patch.object(feedback, '_feedback_response_score', return_value=20), \
+                    patch.object(feedback, 'connections') as connections, \
+                    patch.object(feedback, 'account_for_subject') as accounts, \
+                    patch.object(automation, 'create_general_ticket', return_value={}) as general, \
+                    patch.object(feedback.support_tickets, 'create_staff_ticket') as learner_ticket:
+                connections.databases = {'assistant_conversations': {}}
+                feedback.ensure_quality_ticket_for_response(item)
+            accounts.assert_not_called()
+            learner_ticket.assert_not_called()
+            general.assert_called_once()
+
+    def test_test_forms_never_create_tickets(self):
+        item = response(form=FeedbackForm(id=10, title='Survey ( t )', anonymous_responses=False))
+        with patch.object(feedback, '_feedback_response_score', return_value=10) as score:
+            self.assertIsNone(feedback.ensure_quality_ticket_for_response(item))
+        score.assert_not_called()
+
+    def test_general_creation_refuses_before_the_table_exists(self):
+        with patch.object(automation, 'automation_schema_ready', return_value=False), \
+                patch.object(FeedbackQualityTicket.objects, 'using') as jobs, self.assertRaises(TicketError) as error:
+            automation.create_general_ticket(response(), ticket={'id': 'x'}, actor='Reviewer')
+        self.assertEqual(error.exception.status, 503)
+        jobs.assert_not_called()
+
     def test_numeric_learner_without_login_account_uses_general_ticket(self):
         with patch.object(feedback, '_feedback_response_score', return_value=60), patch.object(feedback, 'connections') as connections, \
                 patch.object(feedback, 'account_for_subject', return_value=None), \
@@ -94,16 +123,59 @@ class DurableJobTests(unittest.TestCase):
             process.assert_not_called()
         self.assertEqual(FeedbackQualityTicket.objects.count(), 0)
 
-    def test_capture_is_durable_before_provider_attempt_and_reuses_one_job(self):
+    def test_capture_only_queues_and_never_runs_remote_creation_in_the_submit_request(self):
         with patch.object(automation, 'process_response') as process:
             with transaction.atomic():
                 automation.response_saved(FeedbackResponse, response(), 'default', update_fields={'status'})
                 self.assertEqual(FeedbackQualityTicket.objects.count(), 1)
-                process.assert_not_called()
-            process.assert_called_once_with(12, using='default')
             automation.response_saved(FeedbackResponse, response(), 'default', update_fields={'status'})
+        process.assert_not_called()
         self.assertEqual(FeedbackQualityTicket.objects.count(), 1)
-        self.assertEqual(FeedbackQualityTicket.objects.get().ticket_id, quality_ticket_id(12))
+        job = FeedbackQualityTicket.objects.get()
+        self.assertEqual(job.ticket_id, quality_ticket_id(12))
+        self.assertEqual(job.state, 'pending')
+
+    def test_missing_automation_table_never_fails_the_submission(self):
+        with patch.object(automation, 'automation_schema_ready', return_value=False), \
+                patch.object(FeedbackQualityTicket.objects, 'using') as jobs:
+            automation.response_saved(FeedbackResponse, response(), 'default', update_fields={'status'})
+        jobs.assert_not_called()
+        with patch.object(automation, 'automation_schema_ready', side_effect=DatabaseError('Synthetic offline')):
+            automation.response_saved(FeedbackResponse, response(), 'default', update_fields={'status'})
+        self.assertEqual(FeedbackQualityTicket.objects.count(), 0)
+
+    def test_test_forms_are_never_queued(self):
+        item = response(form=FeedbackForm(id=10, title='Pilot form (T)', anonymous_responses=False))
+        automation.response_saved(FeedbackResponse, item, 'default', update_fields={'status'})
+        self.assertEqual(FeedbackQualityTicket.objects.count(), 0)
+
+    def test_resubmitting_a_synced_response_only_records_its_new_classification(self):
+        ticket = {'id': str(quality_ticket_id(12)), 'status': 'open', '_qualityManagement': {'notes': [{'body': 'Keep'}]}}
+        FeedbackQualityTicket.objects.create(response_id=12, ticket_id=quality_ticket_id(12), state='synced', ticket_data=ticket)
+        with patch.object(feedback, '_feedback_response_score', return_value=90), patch.object(automation, 'process_response') as process:
+            automation.response_saved(FeedbackResponse, response(), 'default', update_fields={'status'})
+        process.assert_not_called()
+        job = FeedbackQualityTicket.objects.get()
+        self.assertEqual(job.state, 'synced')
+        self.assertEqual(job.ticket_data['_responseClassification'], 'positive')
+        self.assertEqual(job.ticket_data['_qualityManagement'], ticket['_qualityManagement'])
+
+    def test_unexpected_failure_is_recorded_with_backoff_and_never_raises(self):
+        FeedbackQualityTicket.objects.create(response_id=12, ticket_id=quality_ticket_id(12))
+        with patch.object(automation.FeedbackResponse.objects, 'using') as query, \
+                patch.object(feedback, 'ensure_quality_ticket_for_response', side_effect=KeyError('synthetic')):
+            query.return_value.select_related.return_value.get.return_value = response()
+            self.assertEqual(automation.process_response(12), 'failed')
+        job = FeedbackQualityTicket.objects.get()
+        self.assertEqual((job.state, job.attempts), ('failed', 1))
+        self.assertGreater(job.next_attempt_at, timezone.now())
+        self.assertIn('retried automatically', job.error)
+
+    def test_retry_pending_continues_after_a_job_raises(self):
+        for pk in (12, 13):
+            FeedbackQualityTicket.objects.create(response_id=pk, ticket_id=quality_ticket_id(pk))
+        with patch.object(automation, 'process_response', side_effect=[RuntimeError('boom'), 'synced']):
+            self.assertEqual(automation.retry_pending(), {'synced': 1, 'not_required': 0, 'failed': 1, 'busy': 0})
 
     def test_read_only_updates_raw_fixtures_and_drafts_do_not_capture(self):
         with patch.object(automation, 'process_response'):
@@ -245,3 +317,105 @@ class ClosureSynchronizationTests(unittest.TestCase):
             self.assertEqual(automation.reconcile_closures()['scanned'], 0)
         connections.__getitem__.assert_not_called()
         save.assert_not_called()
+
+
+class ReconciliationToleranceTests(unittest.TestCase):
+    def jobs(self, ids):
+        return [SimpleNamespace(response_id=pk, ticket_id=quality_ticket_id(pk),
+                                ticket_data=dict(id=str(quality_ticket_id(pk)), assignedTeam='Quality Team', status='open', timeline=[]),
+                                response=SimpleNamespace(learner_id='34')) for pk in ids]
+
+    def run_pass(self, rows, lock):
+        from . import quality_ticket_management as management
+        closed = {str(quality_ticket_id(row.response_id)): {'status': 'Closed'} for row in rows}
+        with patch.object(FeedbackQualityTicket.objects, 'exclude') as jobs, \
+                patch.object(management, '_portal_rows', return_value=closed), \
+                patch.object(automation.transaction, 'atomic', side_effect=lambda **_: nullcontext()), \
+                patch.object(automation, '_lock_local', side_effect=lock), \
+                patch.object(management, '_save_local') as save:
+            jobs.return_value.order_by.return_value.select_related.return_value.only.return_value.__getitem__.return_value = rows
+            return automation.reconcile_closures(limit=100), save
+
+    def test_changed_identity_is_skipped_and_the_rest_are_synced(self):
+        rows = self.jobs([12, 13])
+        rows[0].ticket_data = {**rows[0].ticket_data, 'id': str(quality_ticket_id(99))}
+        result, save = self.run_pass(rows, lambda previous, _: deepcopy(previous))
+        self.assertEqual((result['closedSynced'], result['skipped']), (1, 1))
+        self.assertEqual(save.call_args.args[0]['id'], str(quality_ticket_id(13)))
+
+    def test_lock_failure_on_one_ticket_does_not_stop_the_pass(self):
+        rows = self.jobs([12, 13])
+        outcomes = [TicketError('Synthetic owner changed', 409), deepcopy(rows[1].ticket_data)]
+
+        def lock(previous, _):
+            value = outcomes.pop(0)
+            if isinstance(value, Exception):
+                raise value
+            return value
+        result, save = self.run_pass(rows, lock)
+        self.assertEqual((result['closedSynced'], result['skipped']), (1, 1))
+        save.assert_called_once()
+
+    def test_stale_pending_marker_is_cleared_by_adopting_portal_status(self):
+        ticket = dict(status='closed', timeline=[], lastUpdate='a')
+        row = {'status': 'Open', 'pending': {'requestId': 'r1', 'hash': 'h', 'status': 'Closed'}}
+        self.assertTrue(automation._merge_remote(ticket, row))
+        self.assertEqual(ticket['status'], 'open')
+        self.assertEqual(ticket['_qualityManagement']['requests'], {'r1': 'h'})
+        self.assertFalse(automation._merge_remote(ticket, row))
+
+    def test_reconcile_all_pages_through_every_ticket(self):
+        pages = [{'scanned': 2, 'closedSynced': 1, 'unavailable': 0, 'skipped': 0, 'nextCursor': 'b'},
+                 {'scanned': 1, 'closedSynced': 0, 'unavailable': 1, 'skipped': 0, 'nextCursor': ''}]
+        legacy = {'scanned': 1, 'closedSynced': 1, 'unavailable': 0, 'skipped': 1, 'nextCursor': ''}
+        with patch.object(automation, 'reconcile_closures', side_effect=pages) as jobs, \
+                patch.object(automation, 'reconcile_legacy_closures', return_value=legacy) as old:
+            result = automation.reconcile_all(limit=2)
+        self.assertEqual([call.kwargs['after_id'] for call in jobs.call_args_list], ['', 'b'])
+        old.assert_called_once_with(limit=2, after_id='')
+        self.assertEqual(result, {'scanned': 4, 'closedSynced': 2, 'unavailable': 1, 'skipped': 1, 'pages': 3})
+
+    def test_legacy_pass_only_admits_tickets_proven_by_the_owners_responses(self):
+        good, forged = str(quality_ticket_id(12)), str(quality_ticket_id(77))
+        rows = [(good, {'id': good, 'assignedTeam': 'Quality Team'}, 34),
+                (forged, {'id': forged, 'assignedTeam': 'Quality Team'}, 34)]
+        cursor = MagicMock()
+        cursor.__enter__.return_value = cursor
+        cursor.fetchall.return_value = rows
+        connections = MagicMock()
+        connections.__getitem__.return_value.cursor.return_value = cursor
+        with patch.object(automation, 'connections', connections), \
+                patch.object(automation.FeedbackResponse.objects, 'filter') as responses, \
+                patch.object(automation, '_reconcile_candidates', return_value=(0, 0, 0)) as reconcile:
+            responses.return_value.values_list.return_value = [(12, '34')]
+            automation.reconcile_legacy_closures(limit=100)
+        self.assertEqual([ticket['id'] for ticket, _ in reconcile.call_args.args[0]], [good])
+
+
+class EmailClosureTests(unittest.TestCase):
+    def setUp(self):
+        FeedbackQualityTicket.objects.all().delete()
+        self.addCleanup(lambda: FeedbackQualityTicket.objects.all().delete())
+        self.ticket = dict(id=str(quality_ticket_id(12)), feedbackStorage='feedback', feedbackResponseId=12, status='open', timeline=[])
+
+    def test_general_ticket_is_closed_by_follow_up_email(self):
+        from . import quality_tickets
+        FeedbackQualityTicket.objects.create(response_id=12, ticket_id=quality_ticket_id(12), state='synced', ticket_data=self.ticket)
+        with patch.object(portal, 'close_open_quality_ticket', return_value='Closed') as close:
+            self.assertEqual(quality_tickets.close_response_ticket(response(learner_id='guest:4'), actor_name='Staff'), ('closed', ''))
+        close.assert_called_once_with(ticket_id=str(quality_ticket_id(12)))
+        self.assertEqual(FeedbackQualityTicket.objects.get().ticket_data['status'], 'closed')
+
+    def test_not_open_and_missing_tickets_explain_why_nothing_closed(self):
+        from . import quality_tickets
+        FeedbackQualityTicket.objects.create(response_id=12, ticket_id=quality_ticket_id(12), state='synced', ticket_data=self.ticket)
+        with patch.object(portal, 'close_open_quality_ticket', return_value='In Progress'):
+            status, note = quality_tickets.close_response_ticket(response(learner_id='guest:4'), actor_name='Staff')
+        self.assertEqual(status, 'not_required')
+        self.assertIn('In Progress', note)
+        FeedbackQualityTicket.objects.all().delete()
+        with patch.object(quality_tickets.support_tickets, 'close_feedback_ticket', return_value=('no_ticket', None)):
+            self.assertEqual(quality_tickets.close_response_ticket(response(), actor_name='Staff'),
+                             ('not_required', quality_tickets.NO_TICKET_NOTE))
+        with patch.object(quality_tickets.support_tickets, 'close_feedback_ticket', return_value=('not_open', 'resolved')):
+            self.assertIn('resolved', quality_tickets.close_response_ticket(response(), actor_name='Staff')[1])

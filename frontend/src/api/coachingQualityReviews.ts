@@ -34,7 +34,7 @@ export interface QualityReview {
   definition?: QualityTemplate;
   evidenceFiles?: QualityEvidenceFile[];
   document?: { state: 'ready' | 'failed'; version: number; message?: string } | null;
-  ticketSync?: 'synced' | 'failed' | null;
+  ticketSync?: 'synced' | 'pending' | 'failed' | null;
 }
 export interface QualityContext {
   template: QualityTemplate; learners: { id: string; name: string }[]; review: QualityReview | null;
@@ -122,19 +122,38 @@ export function qualityReviews(filters: { start: string; end: string; coachEmail
 export function overviewQualityReviews(filters: { start: string; end: string; coachEmail: string; status: string; timeZone: string; search: string }, offset = 0, signal?: AbortSignal) {
   return withCallerSignal(overviewReads.read(`${base}/reviews?${new URLSearchParams({ ...filters, offset: String(offset), overview: '1' })}`) as Promise<ReviewList>, signal);
 }
+/** A saved Quality review's ticket plus review facts that never change the ticket. */
+export type QualityReviewTicket = FeedbackQualityTicket & {
+  /** The Ticketing copy could not be read; other tickets still load. */
+  unavailable?: boolean; error?: string;
+  /** The review's current status; a ticket stays visible if it was saved back to draft. */
+  reviewStatus?: 'draft' | 'completed' | null;
+  /** The audit was edited and no longer has a Red rating (the ticket is not closed automatically). */
+  redCleared?: boolean;
+};
+export type QualityTicketBucket = 'open' | 'closed' | 'pending' | 'unavailable' | 'none';
+/** One shared classification so dialog rows and table chips always agree. */
+export function qualityTicketBucket(ticket?: QualityReviewTicket | null): QualityTicketBucket {
+  if (!ticket) return 'none';
+  if (ticket.unavailable || ticket.status.toLowerCase() === 'unavailable') return 'unavailable';
+  if (ticket.automationPending) return 'pending';
+  return ['closed', 'resolved'].includes(ticket.status.toLowerCase()) ? 'closed' : 'open';
+}
+// 100 UUIDs keep each query string near 4 KB, well under common 8 KB request-line limits.
+export const QUALITY_TICKET_BATCH = 100;
 export async function qualityReviewTickets(ids: string[]) {
-  const tickets: Record<string, FeedbackQualityTicket> = {};
-  for (let index = 0; index < ids.length; index += 200) {
-    const page = await request<{ tickets: Record<string, FeedbackQualityTicket> }>(
-      `${base}/tickets?${new URLSearchParams({ reviews: ids.slice(index, index + 200).join(',') })}`);
+  const tickets: Record<string, QualityReviewTicket> = {};
+  for (let index = 0; index < ids.length; index += QUALITY_TICKET_BATCH) {
+    const page = await request<{ tickets: Record<string, QualityReviewTicket> }>(
+      `${base}/tickets?${new URLSearchParams({ reviews: ids.slice(index, index + QUALITY_TICKET_BATCH).join(',') })}`);
     Object.assign(tickets, page.tickets);
   }
   return tickets;
 }
 export const qualityReviewTicketDetail = (id: string) =>
-  request<{ ticket: FeedbackQualityTicket | null; assignees: { id: number; name: string }[] }>(`${base}/tickets/${encodeURIComponent(id)}`);
+  request<{ ticket: QualityReviewTicket | null; assignees: { id: number; name: string }[] }>(`${base}/tickets/${encodeURIComponent(id)}`);
 export const updateQualityReviewTicket = (id: string, payload: FeedbackQualityTicketAction & { requestId: string; expectedVersion: string }) =>
-  request<{ ticket: FeedbackQualityTicket }>(`${base}/tickets/${encodeURIComponent(id)}`, {
+  request<{ ticket: QualityReviewTicket }>(`${base}/tickets/${encodeURIComponent(id)}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   });
 export async function saveQualityReview(payload: { learnerId: string; expectedVersion: number; requestId: string; status: string; form: QualityForm; templateVersion?: number; reviewType?: QualityReviewType },

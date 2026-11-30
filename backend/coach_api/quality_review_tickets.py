@@ -1,26 +1,54 @@
 """Quality Team tickets owned by saved Quality reviews, never Feedback responses.
 
-New completions with a Red rating queue a job. Historical completed reviews
-with a Red rating can be backfilled by the explicit management command.
+A saved coaching review that is completed with at least one Red rating gets
+one durable ticket job (teaching/lecture reviews never do). Historical
+completed reviews can also be backfilled by the explicit management command.
 The job lives with the review so failed Ticketing synchronization is visible
 and retryable without creating another ticket or changing the review.
+
+Once a ticket exists it stays visible and manageable whatever happens to the
+review later (edited, Red removed, saved back to draft). Tickets are never
+closed or reopened automatically; staff close them.
 """
 from datetime import datetime, timedelta, timezone
 import json
+import logging
+import threading
+import time
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
-from django.db import DatabaseError, transaction
+from django.conf import settings
+from django.db import DatabaseError, connections, transaction
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_protect
 
 from engagement_api.quality_ticket_management import PRIVATE_KEY, PORTAL_TABLE, _hash, _portal_rows, _summary
-from django.db import connections
 from learner_api import assistant_conversations, support_tickets as support
 from learner_api.constants import ACCESS_CURRICULUM
 from login.models import LoginAccount
 from login.permissions import authenticate_request, require_access
 
 from .quality_review_store import ReviewUnavailable, connect
+
+logger = logging.getLogger(__name__)
+
+BUSINESS_ZONE = ZoneInfo('Europe/London')
+COACHING_SQL = "coalesce(r.payload->>'scope','coaching')='coaching'"
+# JSON null or a non-object criteria value never qualifies (and never errors).
+RED_SQL = """EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(r.payload->'form'->'criteria')='object'
+    THEN r.payload->'form'->'criteria' ELSE '{}'::jsonb END) AS c(key,value) WHERE c.value->>'rating'='red')"""
+UNAVAILABLE_MESSAGE = 'The Ticketing system copy of this ticket is unavailable. Please retry.'
+
+
+def _meeting_date(value):
+    try:
+        moment = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+    except (TypeError, ValueError):
+        return 'Not recorded'
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(BUSINESS_ZONE).strftime('%d %b %Y %H:%M') + ' (UK time)'
 
 
 def _ticket(row):
@@ -31,12 +59,18 @@ def _ticket(row):
     stamp = row['requested_at'].isoformat()
     title = (review.get('definition') or {}).get('title') or 'Quality audit'
     meeting = review.get('meeting') or {}
+    learner = review.get('learner') or {}
+    coach = review.get('coach') or {}
+    learner_name = learner.get('name') or 'Not recorded'
     return {
         'id': str(row['ticket_id']), 'qualityStorage': 'quality_review',
         'qualityReviewId': str(row['review_id']),
-        'title': f'Quality review: {title}'[:200],
+        'title': (f'Quality review: {title} · {learner_name}' if learner.get('name') else f'Quality review: {title}')[:200],
         'description': (f'Completed Quality audit with at least one Red rating requires Quality Team review.\n\n'
-                        f'Quality form: {title}\nMeeting: {meeting.get("title") or "Not recorded"}\n'
+                        f'Quality form: {title}\nLearner: {learner_name}\n'
+                        f'Coach: {coach.get("name") or coach.get("email") or "Not recorded"}\n'
+                        f'Meeting: {meeting.get("title") or "Not recorded"}\n'
+                        f'Meeting date: {_meeting_date(meeting.get("startsAt"))}\n'
                         f'Review ID: {row["review_id"]}'),
         'category': 'Learning Support', 'priority': 'high',
         'anonymous': False, 'requester': 'Quality reviewer',
@@ -57,6 +91,24 @@ def _pending(row):
     }
 
 
+def _unavailable(row, message=UNAVAILABLE_MESSAGE):
+    """One ticket whose Ticketing copy cannot be read; other tickets still load."""
+    ticket = row.get('ticket_data') if isinstance(row.get('ticket_data'), dict) else {}
+    private = ticket.get(PRIVATE_KEY) if isinstance(ticket.get(PRIVATE_KEY), dict) else {}
+    return {
+        'id': str(row['ticket_id']), 'publicId': ticket.get('publicId', '') or '', 'status': 'unavailable',
+        'assignedTo': ticket.get('assignedTo', '') or '', 'assignedAccountId': private.get('assignedAccountId'),
+        'notesCount': len(private.get('notes', []) or []), 'notes': [], 'lastUpdate': ticket.get('lastUpdate'),
+        'version': _hash([str(row['review_id']), 'unavailable', str(row.get('updated_at'))]),
+        'syncPending': False, 'unavailable': True, 'error': message,
+    }
+
+
+def _flags(row, summary):
+    """Review facts shown beside the ticket; they never change the ticket."""
+    return {**summary, 'reviewStatus': row.get('review_status'), 'redCleared': row.get('has_red') is False}
+
+
 def _decoded_ticket(row):
     if not row:
         return row
@@ -74,11 +126,14 @@ def _decoded_ticket(row):
     raise ReviewUnavailable('A saved Quality ticket has invalid data. Please contact support.')
 
 
-def _job(connection, review_id, *, lock=False):
-    return _decoded_ticket(connection.execute('''SELECT t.review_id,t.ticket_id,t.state,t.attempts,t.error,t.ticket_data,
-        t.requested_at,t.updated_at,r.payload,r.status AS review_status
+def _job(connection, review_id, *, lock=False, skip_locked=False, decode=True):
+    row = connection.execute('''SELECT t.review_id,t.ticket_id,t.state,t.attempts,t.error,t.ticket_data,
+        t.requested_at,t.updated_at,r.payload,r.status AS review_status,
+        coalesce(r.payload->>'scope','coaching') AS review_scope,''' + RED_SQL + ''' AS has_red
         FROM lms_quality.review_ticket t JOIN lms_quality.review r ON r.id=t.review_id
-        WHERE t.review_id=%s''' + (' FOR UPDATE OF t' if lock else ''), [review_id]).fetchone())
+        WHERE t.review_id=%s''' + (' FOR UPDATE OF t' + (' SKIP LOCKED' if skip_locked else '') if lock else ''),
+        [review_id]).fetchone()
+    return _decoded_ticket(row) if decode else row
 
 
 def _save(connection, row, ticket, *, state=None, error=None, attempts=None):
@@ -90,13 +145,23 @@ def _save(connection, row, ticket, *, state=None, error=None, attempts=None):
 
 
 def process(review_id):
-    """Retry-safe creation; a failed external write leaves a durable job."""
+    """Retry-safe creation; a failed external write leaves a durable job.
+
+    Returns 'synced', 'failed', 'busy' (another worker holds the job right
+    now), 'skipped' (not a coaching review) or None (no job).
+    """
     with connect(write=True) as connection:
-        row = _job(connection, str(review_id), lock=True)
-        if not row or row['state'] not in {'pending', 'failed'}:
-            return row['state'] if row else None
+        # Never wait on another worker's lock: report it as busy instead.
+        row = _job(connection, str(review_id), lock=True, skip_locked=True)
+        if not row:
+            return 'busy' if _job(connection, str(review_id), decode=False) else None
+        if row.get('review_scope', 'coaching') != 'coaching':
+            return 'skipped'
+        if row['state'] not in {'pending', 'failed'}:
+            return row['state']
         attempts = row['attempts'] + 1
-        ticket = row['ticket_data'] or _ticket(row)
+        # Not in Ticketing yet: always send the latest saved review snapshot.
+        ticket = _ticket(row)
         try:
             assistant_conversations.record_general_quality_ticket(ticket=ticket)
         except assistant_conversations.AssistantConversationSyncError:
@@ -112,18 +177,69 @@ def process(review_id):
         return 'synced'
 
 
-def retry_pending(*, limit=100):
+def retry_pending(*, limit=100, min_age_seconds=0, budget_seconds=None):
+    """Process due jobs one by one; one job's error never stops the batch."""
     if not 1 <= limit <= 1000:
         raise ValueError('Use a limit of 1–1000.')
     with connect() as connection:
-        rows = connection.execute('''SELECT review_id FROM lms_quality.review_ticket
-            WHERE state IN ('pending','failed') AND next_attempt_at<=CURRENT_TIMESTAMP
-            ORDER BY next_attempt_at,review_id LIMIT %s''', [limit]).fetchall()
-    result = {'synced': 0, 'failed': 0, 'busy': 0}
+        rows = connection.execute('''SELECT t.review_id FROM lms_quality.review_ticket t
+            JOIN lms_quality.review r ON r.id=t.review_id
+            WHERE t.state IN ('pending','failed') AND t.next_attempt_at<=CURRENT_TIMESTAMP
+            AND t.updated_at<=CURRENT_TIMESTAMP - (%s * interval '1 second')
+            AND ''' + COACHING_SQL + '''
+            ORDER BY t.next_attempt_at,t.review_id LIMIT %s''', [min_age_seconds, limit]).fetchall()
+    result = {'synced': 0, 'failed': 0, 'busy': 0, 'deferred': 0}
+    started = time.monotonic()
     for row in rows:
-        state = process(row['review_id'])
-        result[state if state in result else 'busy'] += 1
+        if budget_seconds is not None and time.monotonic() - started >= budget_seconds:
+            result['deferred'] += 1
+            continue
+        try:
+            state = process(row['review_id'])
+        except (ReviewUnavailable, DatabaseError, support.TicketError):
+            logger.warning('Quality review ticket retry failed for one job (%s).', row['review_id'])
+            state = 'failed'
+        if state in {'synced', 'failed'}:
+            result[state] += 1
+        elif state == 'busy':
+            result['busy'] += 1
     return result
+
+
+_retry_lock = threading.Lock()
+_retry_state = {'last': None}
+RETRY_INTERVAL_SECONDS = 60
+
+
+def _retry_soon():
+    """Opportunistic, bounded retry after a ticket list is read.
+
+    There is no scheduler for this app, so loading ticket states nudges due
+    jobs in a background thread: at most one run per process per minute, five
+    jobs and a 20 second budget, and never on the request's own time.
+    """
+    if not getattr(settings, 'QUALITY_REVIEW_TICKET_AUTO_RETRY', True):
+        return
+    last = _retry_state['last']
+    if last is not None and time.monotonic() - last < RETRY_INTERVAL_SECONDS:
+        return
+    if not _retry_lock.acquire(blocking=False):
+        return
+    _retry_state['last'] = time.monotonic()
+
+    def run():
+        try:
+            retry_pending(limit=5, min_age_seconds=30, budget_seconds=20)
+        except Exception:  # noqa: BLE001 - a background nudge must never crash the worker
+            logger.warning('Background Quality review ticket retry failed.', exc_info=True)
+        finally:
+            connections.close_all()
+            _retry_lock.release()
+
+    try:
+        threading.Thread(target=run, name='quality-review-ticket-retry', daemon=True).start()
+    except RuntimeError:
+        _retry_lock.release()
 
 
 def _validate(row):
@@ -136,20 +252,87 @@ def _validate(row):
     return ticket
 
 
-def _result(row, portal):
-    if row['state'] in {'pending', 'failed'}:
-        return _pending(row)
-    ticket = _validate(row)
-    return {**_summary(ticket, portal), 'notes': ticket.get(PRIVATE_KEY, {}).get('notes', [])}
+def _status_pending(ticket, portal):
+    pending = (portal or {}).get('pending') or {}
+    return bool(pending and pending.get('requestId') not in ticket.get(PRIVATE_KEY, {}).get('requests', {}))
+
+
+def _reconcile(ticket, portal):
+    """Mirror the Ticketing status locally (deterministic, so versions agree)."""
+    remote = str((portal or {}).get('status') or '').lower()
+    if not remote or remote == 'unavailable' or _status_pending(ticket, portal) or ticket.get('status') == remote:
+        return False
+    ticket['status'] = remote
+    return True
+
+
+def _persist_reconciled(changed):
+    if not changed:
+        return
+    try:
+        with connect(write=True) as connection:
+            for review_id, ticket_id, status in changed:
+                connection.execute('''UPDATE lms_quality.review_ticket
+                    SET ticket_data=jsonb_set(ticket_data,'{status}',to_jsonb(%s::text))
+                    WHERE review_id=%s AND ticket_id=%s AND state='synced' AND jsonb_typeof(ticket_data)='object'
+                    AND ticket_data->>'status' IS DISTINCT FROM %s''', [status, review_id, ticket_id, status])
+    except (ReviewUnavailable, DatabaseError):
+        logger.warning('Quality review ticket status reconciliation was deferred.')
+
+
+def _portal_lookup(ids):
+    """Ticketing rows by LMS ticket id; ids that cannot be identified are omitted."""
+    try:
+        return _portal_rows(ids)
+    except DatabaseError:
+        logger.warning('Quality review ticket states could not be read from Ticketing.')
+        return {}
+    except support.TicketError:
+        if len(ids) == 1:
+            logger.warning('A Quality review ticket could not be identified in Ticketing (%s).', ids[0])
+            return {}
+    # One ambiguous Ticketing row must not hide every other ticket.
+    result = {}
+    for identity in ids:
+        result.update(_portal_lookup([identity]))
+    return result
 
 
 def _summaries(rows):
-    rows = [_decoded_ticket(row) for row in rows]
-    synced = [row for row in rows if row['state'] == 'synced']
-    tickets = {str(row['review_id']): _validate(row) for row in synced}
-    portal = _portal_rows([ticket['id'] for ticket in tickets.values()])
-    return {str(row['review_id']): (_result(row, portal.get(str(row['ticket_id'])))
-            if row['state'] == 'synced' else _pending(row)) for row in rows}
+    """Per-row tolerant summaries: one bad ticket never hides the others."""
+    result, decoded = {}, []
+    for row in rows:
+        try:
+            decoded.append(_decoded_ticket(row))
+        except ReviewUnavailable as error:
+            result[str(row['review_id'])] = _flags(row, _unavailable(row, str(error)))
+    valid = []
+    for row in decoded:
+        if row['state'] != 'synced':
+            result[str(row['review_id'])] = _flags(row, _pending(row))
+            continue
+        try:
+            valid.append((row, _validate(row)))
+        except support.TicketError as error:
+            result[str(row['review_id'])] = _flags(row, _unavailable(row, str(error)))
+    portal = {}
+    if valid:
+        portal = _portal_lookup([ticket['id'] for _, ticket in valid])
+    changed = []
+    for row, ticket in valid:
+        remote = portal.get(ticket['id'])
+        if not remote:
+            result[str(row['review_id'])] = _flags(row, _unavailable(row))
+            continue
+        try:
+            if _reconcile(ticket, remote):
+                changed.append((str(row['review_id']), str(row['ticket_id']), ticket['status']))
+            summary = {**_summary(ticket, remote), 'notes': ticket.get(PRIVATE_KEY, {}).get('notes', [])}
+        except support.TicketError as error:
+            summary = _unavailable(row, str(error))
+        result[str(row['review_id'])] = _flags(row, summary)
+    _persist_reconciled(changed)
+    return result
 
 
 @require_access(ACCESS_CURRICULUM)
@@ -161,13 +344,16 @@ def collection(request):
         if not 1 <= len(values) <= 200:
             raise support.TicketError('Select up to 200 saved Quality reviews.')
         ids = [str(UUID(value)) for value in values]
+        # Existing tickets stay visible whatever the review's current status.
         with connect() as connection:
             rows = connection.execute('''SELECT t.review_id,t.ticket_id,t.state,t.attempts,t.error,
-                t.ticket_data,t.requested_at,t.updated_at FROM lms_quality.review_ticket t
+                t.ticket_data,t.requested_at,t.updated_at,r.status AS review_status,''' + RED_SQL + ''' AS has_red
+                FROM lms_quality.review_ticket t
                 JOIN lms_quality.review r ON r.id=t.review_id
-                WHERE t.review_id=ANY(%s::uuid[]) AND r.status='completed'
-                AND coalesce(r.payload->>'scope','coaching')='coaching' ''', [ids]).fetchall()
+                WHERE t.review_id=ANY(%s::uuid[]) AND ''' + COACHING_SQL, [ids]).fetchall()
         response = JsonResponse({'tickets': _summaries(rows)})
+        if any(row['state'] in {'pending', 'failed'} for row in rows):
+            _retry_soon()
     except (ValueError, TypeError):
         response = JsonResponse({'error': 'Choose valid Quality review IDs.'}, status=400)
     except support.TicketError as error:
@@ -180,16 +366,10 @@ def collection(request):
 
 def _read_detail(review_id):
     with connect() as connection:
-        row = _job(connection, str(review_id))
-    if not row or row['review_status'] != 'completed':
+        row = _job(connection, str(review_id), decode=False)
+    if not row or row.get('review_scope', 'coaching') != 'coaching':
         return None
-    review = row['payload']
-    if isinstance(review, str):
-        review = json.loads(review)
-    if review.get('scope', 'coaching') != 'coaching':
-        return None
-    portal = _portal_rows([str(row['ticket_id'])]) if row['state'] == 'synced' else {}
-    return _result(row, portal.get(str(row['ticket_id'])))
+    return _summaries([row])[str(row['review_id'])]
 
 
 def _finish_status(connection, row, ticket, pending):
@@ -233,49 +413,56 @@ def _update(review_id, body, actor):
 
     if action == 'sync':
         with connect() as connection:
-            queued = _job(connection, str(review_id))
-        if queued and queued['state'] in {'pending', 'failed'} and body['expectedVersion'] == _pending(queued)['version']:
-            if process(review_id) != 'synced':
+            queued = _job(connection, str(review_id), decode=False)
+        # Creating the Ticketing copy is idempotent, so a retry never needs the
+        # caller's version: background attempts only change attempts/updated_at.
+        if (queued and queued.get('review_scope', 'coaching') == 'coaching'
+                and queued['state'] in {'pending', 'failed'}):
+            state = process(review_id)
+            if state == 'busy':
+                raise support.TicketError('Quality ticket synchronization is already running. Please retry in a moment.', 503)
+            if state != 'synced':
                 raise support.TicketError('Automatic Quality ticket synchronization is still pending. Please retry.', 503)
             return _read_detail(review_id)
 
     with connect(write=True) as connection:
         row = _job(connection, str(review_id), lock=True)
-        if not row or row['review_status'] != 'completed':
-            raise support.TicketError('This Quality review has no ticket.', 404)
-        review = row['payload']
-        if isinstance(review, str):
-            review = json.loads(review)
-        if review.get('scope', 'coaching') != 'coaching':
+        # A ticket stays manageable even if its review was later saved as a draft.
+        if not row or row.get('review_scope', 'coaching') != 'coaching':
             raise support.TicketError('This Quality review has no ticket.', 404)
         if row['state'] != 'synced':
             raise support.TicketError('Finish ticket synchronization before updating it.', 409)
         ticket = _validate(row)
         requests = ticket.get(PRIVATE_KEY, {}).get('requests', {})
         portal = _portal_rows([ticket['id']]).get(ticket['id'])
+        if not portal:
+            raise support.TicketError(UNAVAILABLE_MESSAGE, 503)
+        if _reconcile(ticket, portal):
+            _save(connection, row, ticket)
         current = _summary(ticket, portal)
         if request_id in requests:
             if requests[request_id] != request_hash:
                 raise support.TicketError('This request ID belongs to another action.', 409)
-            return {**current, 'notes': ticket.get(PRIVATE_KEY, {}).get('notes', [])}
+            return _flags(row, {**current, 'notes': ticket.get(PRIVATE_KEY, {}).get('notes', [])})
         pending = (portal or {}).get('pending') or {}
         if current['syncPending']:
             if action != 'sync' and (pending.get('requestId') != request_id or pending.get('hash') != request_hash):
                 raise support.TicketError('Finish the pending ticket synchronization before making another change.', 409)
-            if action == 'sync' and body['expectedVersion'] != current['version']:
-                raise support.TicketError('The ticket changed. Refresh before retrying synchronization.', 409)
             if portal['status'] != pending.get('status'):
                 raise support.TicketError('The Ticketing system status changed. Reconcile the linked ticket.', 409)
             _finish_status(connection, row, ticket, pending)
-            return {**_summary(ticket, portal), 'notes': ticket.get(PRIVATE_KEY, {}).get('notes', [])}
+            return _flags(row, {**_summary(ticket, portal), 'notes': ticket.get(PRIVATE_KEY, {}).get('notes', [])})
+        if action == 'sync':
+            # Nothing to synchronize: return the current state whatever version the caller held.
+            return _flags(row, {**current, 'notes': ticket.get(PRIVATE_KEY, {}).get('notes', [])})
         if body['expectedVersion'] != current['version']:
             raise support.TicketError('The ticket changed. Refresh before saving. Your note has been kept.', 409)
-        if action == 'sync':
-            return {**current, 'notes': ticket.get(PRIVATE_KEY, {}).get('notes', [])}
         now = datetime.now(timezone.utc).isoformat()
         if action == 'status':
             with transaction.atomic(using='assistant_conversations'):
                 latest = _portal_rows([ticket['id']], lock=True).get(ticket['id'])
+                if not latest:
+                    raise support.TicketError(UNAVAILABLE_MESSAGE, 503)
                 if _summary(ticket, latest)['version'] != current['version']:
                     raise support.TicketError('The Ticketing system ticket changed. Refresh before saving.', 409)
                 pending = dict(requestId=request_id, hash=request_hash, status=body['status'],
@@ -299,7 +486,7 @@ def _update(review_id, body, actor):
             requests[request_id] = request_hash
             ticket['lastUpdate'] = now
             _save(connection, row, ticket)
-        return {**_summary(ticket, portal), 'notes': ticket.get(PRIVATE_KEY, {}).get('notes', [])}
+        return _flags(row, {**_summary(ticket, portal), 'notes': ticket.get(PRIVATE_KEY, {}).get('notes', [])})
 
 
 @csrf_protect

@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { qualityReviewTickets } from '@/api/coachingQualityReviews';
-import type { FeedbackQualityTicket } from '@/api/feedback';
+import { qualityReviewTickets, qualityTicketBucket, type QualityReviewTicket, type QualityTicketBucket } from '@/api/coachingQualityReviews';
 import type { QualityRecord } from "@/types/qms";
 import CompletedAuditRecords from './CompletedAuditRecords';
 
@@ -19,12 +18,23 @@ function meetingTypeLabel(record: QualityRecord) {
   return record.formName;
 }
 
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+function ticketCountLabel(ids: string[], tickets: Record<string, QualityReviewTicket>) {
+  const counts: Record<QualityTicketBucket, number> = { open: 0, closed: 0, pending: 0, unavailable: 0, none: 0 };
+  ids.forEach(id => { counts[qualityTicketBucket(tickets[id])] += 1; });
+  const linked = ids.length - counts.none;
+  return `${counts.open} open · ${counts.closed} closed${counts.pending ? ` · ${counts.pending} syncing` : ''}`
+    + `${counts.unavailable ? ` · ${counts.unavailable} unavailable` : ''} Quality ticket${linked === 1 ? '' : 's'}`;
+}
+
 export default function MeetingTypesModal({ records, onClose, onReviewSaved }: MeetingTypesModalProps) {
   const [selectedType, setSelectedType] = useState<string | null>(null);
   const [ticketEpoch, setTicketEpoch] = useState(0);
-  const idsKey = records.filter(record => record.category === 'Quality Audit' && record.reviewStatus === 'completed')
-    .map(record => record.id).sort().join(',');
-  const [ticketState, setTicketState] = useState<{ key: string; tickets: Record<string, FeedbackQualityTicket>; error: string } | null>(null);
+  // Drafts are included so a completed audit saved back to draft never hides its ticket.
+  const audits = records.filter(record => record.category === 'Quality Audit');
+  const idsKey = audits.map(record => record.id).sort().join(',');
+  const [ticketState, setTicketState] = useState<{ key: string; tickets: Record<string, QualityReviewTicket>; error: string } | null>(null);
   useEffect(() => {
     if (!idsKey) return;
     let active = true;
@@ -36,19 +46,21 @@ export default function MeetingTypesModal({ records, onClose, onReviewSaved }: M
     return () => { active = false; };
   }, [idsKey, ticketEpoch]);
   const tickets = !idsKey ? {} : ticketState?.key === idsKey && !ticketState.error ? ticketState.tickets : null;
-  const types = [...records
-    .filter((record) => record.category === "Quality Audit" && record.reviewStatus === 'completed')
+  const listed = audits.filter(record => record.reviewStatus === 'completed' || Boolean(tickets?.[record.id]));
+  // Grouped by the label staff see, so two forms never show as duplicate rows.
+  const types = [...listed
     .reduce((map, record) => {
-      const current = map.get(record.formId) ?? { id: record.formId, label: meetingTypeLabel(record), count: 0, ids: [] as string[] };
-      current.count += 1;
+      const label = meetingTypeLabel(record);
+      const current = map.get(label) ?? { id: label, label, count: 0, ids: [] as string[] };
+      if (record.reviewStatus === 'completed') current.count += 1;
       current.ids.push(record.id);
-      map.set(record.formId, current);
+      map.set(label, current);
       return map;
     }, new Map<string, { id: string; label: string; count: number; ids: string[] }>())]
     .map(([, value]) => value)
     .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
   const active = types.find(type => type.id === selectedType);
-  const activeRecords = active ? records.filter(record => record.formId === active.id && record.category === 'Quality Audit' && record.reviewStatus === 'completed')
+  const activeRecords = active ? listed.filter(record => meetingTypeLabel(record) === active.id)
     .sort((a, b) => b.assessedOn.localeCompare(a.assessedOn)) : [];
 
   return (
@@ -76,7 +88,7 @@ export default function MeetingTypesModal({ records, onClose, onReviewSaved }: M
 
         <div className="min-h-0 overflow-y-auto">
         {active ? <CompletedAuditRecords key={active.id} records={activeRecords} tickets={tickets} ticketUnavailable={Boolean(ticketState?.key === idsKey && ticketState.error)}
-          onTicketSaved={(id, ticket) => setTicketState(current => current?.key === idsKey ? { ...current, tickets: { ...current.tickets, [id]: ticket } } : current)}
+          onTicketSaved={(id, ticket) => setTicketState(current => current?.key === idsKey ? { ...current, tickets: { ...current.tickets, [id]: { ...current.tickets[id], ...ticket } } } : current)}
           onReviewSaved={() => { setTicketEpoch(value => value + 1); onReviewSaved?.(); }} /> : types.length ? (
           <div className="mt-5 space-y-2">
             {types.map((type) => (
@@ -90,16 +102,11 @@ export default function MeetingTypesModal({ records, onClose, onReviewSaved }: M
                   <span className="block truncate text-sm font-semibold text-foreground-900">{type.label}</span>
                   <span className="mt-0.5 block text-[11px] text-foreground-500">Open saved audit records</span>
                   <span className="mt-1.5 block text-[11px] text-foreground-600">
-                    {ticketState?.key === idsKey && ticketState.error ? 'Ticket count unavailable' : !tickets ? 'Loading Quality tickets…' : (() => {
-                      const linked = type.ids.map(id => tickets[id]).filter((item): item is FeedbackQualityTicket => Boolean(item));
-                      const pending = linked.filter(item => item.automationPending).length;
-                      const closed = linked.filter(item => ['closed', 'resolved'].includes(item.status.toLowerCase())).length;
-                      return `${linked.length - closed - pending} open · ${closed} closed${pending ? ` · ${pending} syncing` : ''} Quality tickets`;
-                    })()}
+                    {ticketState?.key === idsKey && ticketState.error ? 'Ticket count unavailable' : !tickets ? 'Loading Quality tickets…' : ticketCountLabel(type.ids, tickets)}
                   </span>
                 </span>
                 <span className="flex shrink-0 items-center gap-2 text-xs font-semibold text-primary-700">
-                  {type.count} audits
+                  {plural(type.count, 'audit')}
                   <i className="ri-arrow-right-line" aria-hidden="true" />
                 </span>
               </button>

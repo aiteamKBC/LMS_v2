@@ -3,10 +3,11 @@ import json
 import uuid
 
 from django.core.management.base import BaseCommand, CommandError
-from django.db import connections
+from django.db import DatabaseError, connections
 
 from coach_api.quality_review_store import ReviewUnavailable, connect
-from coach_api.quality_review_tickets import process
+from coach_api.quality_review_tickets import RED_SQL, process
+from learner_api.support_tickets import TicketError
 
 
 ELIGIBLE = """
@@ -15,11 +16,7 @@ ELIGIBLE = """
     WHERE r.status = 'completed'
       AND COALESCE(r.payload->>'scope', 'coaching') = 'coaching'
       AND t.review_id IS NULL
-      AND EXISTS (
-          SELECT 1 FROM jsonb_each(COALESCE(r.payload->'form'->'criteria', '{}'::jsonb)) AS c(key, value)
-          WHERE c.value->>'rating' = 'red'
-      )
-"""
+      AND """ + RED_SQL
 
 
 def _verified_quality(connection, options):
@@ -69,21 +66,23 @@ class Command(BaseCommand):
                         JOIN lms_quality.review r ON r.id = input.review_id
                         WHERE r.status = 'completed'
                           AND COALESCE(r.payload->>'scope', 'coaching') = 'coaching'
-                          AND EXISTS (
-                              SELECT 1 FROM jsonb_each(COALESCE(r.payload->'form'->'criteria', '{}'::jsonb)) AS c(key, value)
-                              WHERE c.value->>'rating' = 'red'
-                          )
+                          AND ''' + RED_SQL + '''
                         ON CONFLICT (review_id) DO NOTHING
                         RETURNING review_id''', [review_ids, ticket_ids]).fetchall()
                     created = [row['review_id'] for row in inserted]
                 else:
                     created = []
-            result = {'eligible': len(rows), 'queued': len(created), 'synced': 0, 'failed': 0}
-            for review_id in created:
-                state = process(review_id)
-                result['synced' if state == 'synced' else 'failed'] += 1
-            self.stdout.write(json.dumps(result, sort_keys=True))
-            if result['failed']:
-                raise CommandError('Some Quality tickets remain pending. Retry their synchronization.')
         except ReviewUnavailable as error:
             raise CommandError(str(error)) from None
+        result = {'eligible': len(rows), 'queued': len(created), 'synced': 0, 'failed': 0}
+        # One job's error never stops the run; queued jobs stay retryable.
+        for review_id in created:
+            try:
+                state = process(review_id)
+            except (ReviewUnavailable, DatabaseError, TicketError):
+                state = 'failed'
+            result['synced' if state == 'synced' else 'failed'] += 1
+        self.stdout.write(json.dumps(result, sort_keys=True))
+        if result['failed']:
+            raise CommandError('Some Quality tickets remain pending. They are already queued, so rerunning this '
+                               'backfill will not retry them; run `manage.py process_quality_review_tickets` to retry.')

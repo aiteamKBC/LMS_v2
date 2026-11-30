@@ -58,8 +58,25 @@ def read_review(identity=None, review_id=None):
 
 
 def needs_quality_ticket(form):
-    return any(item.get('rating') == 'red' for item in form.get('criteria', {}).values()
-               if isinstance(item, dict))
+    criteria = (form or {}).get('criteria') if isinstance(form, dict) else None
+    if not isinstance(criteria, dict):
+        return False
+    return any(item.get('rating') == 'red' for item in criteria.values() if isinstance(item, dict))
+
+
+def queues_quality_ticket(saved):
+    """A saved coaching review that is completed with any Red rating has a ticket."""
+    return (saved.get('status') == 'completed' and (saved.get('scope') or 'coaching') == 'coaching'
+            and needs_quality_ticket(saved.get('form')))
+
+
+def _ticket_queue_ready(connection):
+    # Before coaching_quality_v5.sql is applied an audit save must still succeed.
+    row = connection.execute("SELECT to_regclass('lms_quality.review_ticket') IS NOT NULL AS ready", []).fetchone()
+    if not row or not row['ready']:
+        logger.warning('Quality review saved without a ticket job: lms_quality.review_ticket is not installed (apply coaching_quality_v5.sql).')
+        return False
+    return True
 
 
 def save_review(snapshot, *, expected, request_id, actor):
@@ -114,10 +131,10 @@ def save_review(snapshot, *, expected, request_id, actor):
                 raise ReviewConflict('Another reviewer just created this review. Reload its saved version.')
         connection.execute('''INSERT INTO lms_quality.revision (review_id,version,request_id,request_hash,actor,payload)
           VALUES (%s,%s,%s,%s,%s,%s)''', [review_id,saved['version'],request_id,request_hash,actor,Jsonb(saved)])
-        # Queue only a newly saved qualifying review. Historical reviews are
-        # never scanned or backfilled by the dashboard.
-        if (saved['status'] == 'completed' and (not current or _payload(current).get('status') != 'completed')
-                and needs_quality_ticket(saved['form'])):
+        # Any completed coaching save with a Red rating gets one ticket job if
+        # it has none yet (also when Red is added after completion). Existing
+        # tickets are never closed, reopened or recreated here.
+        if queues_quality_ticket(saved) and _ticket_queue_ready(connection):
             ticket_id = uuid.uuid5(uuid.NAMESPACE_URL, f'lms-quality-review:{review_id}')
             connection.execute('''INSERT INTO lms_quality.review_ticket (review_id,ticket_id)
               VALUES (%s,%s) ON CONFLICT (review_id) DO NOTHING''', [review_id, ticket_id])

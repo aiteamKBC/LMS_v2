@@ -46,14 +46,16 @@ def document_state(saved):
 
 
 def ticket_state(saved):
-    if saved['status'] != 'completed':
+    """'synced', 'pending' (another worker is creating it), 'failed' or None."""
+    if not store.queues_quality_ticket(saved):
         return None
     from .quality_review_tickets import process
     try:
-        return process(saved['id'])
+        state = process(saved['id'])
     except (store.ReviewUnavailable, DatabaseError):
         logger.warning('Quality review saved; ticket synchronization remains pending (%s).', saved['id'])
         return 'failed'
+    return 'pending' if state == 'busy' else state if state in {'synced', 'failed'} else None
 
 
 def actor(request):
