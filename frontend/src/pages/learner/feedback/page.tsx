@@ -10,7 +10,7 @@ import { useResolvedLearner } from '@/hooks/useMyLearner';
 import { LEARNER_FEEDBACK_ENABLED } from '@/lib/featureFlags';
 import { roleNavMap } from '@/mocks/navigation';
 
-type FeedbackCategory = 'mid-module' | 'end-module' | 'lecture' | 'mcm' | 'progress-review' | 'epa' | 'event' | 'general';
+type FeedbackCategory = 'mid-module' | 'end-module' | 'lecture' | 'mcm' | 'progress-review' | 'epa' | 'event' | 'attendee' | 'general';
 type CategoryFilter = 'all' | FeedbackCategory;
 type StatusFilter = 'all' | LearnerFeedbackStatus;
 
@@ -31,6 +31,7 @@ const CATEGORIES: FeedbackCategoryConfig[] = [
   { id: 'progress-review', title: 'Progress Review Feedback', shortTitle: 'Progress review', icon: 'ri-line-chart-line', tone: 'bg-amber-100 text-amber-700 ring-amber-200', bar: 'bg-amber-500' },
   { id: 'epa', title: 'EPA Feedback', shortTitle: 'EPA', icon: 'ri-award-line', tone: 'bg-rose-100 text-rose-700 ring-rose-200', bar: 'bg-rose-500' },
   { id: 'event', title: 'Event Feedback', shortTitle: 'Event', icon: 'ri-calendar-event-line', tone: 'bg-blue-100 text-blue-700 ring-blue-200', bar: 'bg-blue-500' },
+  { id: 'attendee', title: 'Online Event Feedback', shortTitle: 'Online Event', icon: 'ri-team-line', tone: 'bg-cyan-100 text-cyan-700 ring-cyan-200', bar: 'bg-cyan-500' },
   { id: 'general', title: 'General Feedback', shortTitle: 'General', icon: 'ri-survey-line', tone: 'bg-emerald-100 text-emerald-700 ring-emerald-200', bar: 'bg-emerald-500' },
 ];
 
@@ -230,6 +231,7 @@ function categoryFor(form: LearnerFeedbackListItem): FeedbackCategory {
   if (type === 'post_progress_review') return 'progress-review';
   if (type === 'post_epa_review') return 'epa';
   if (type === 'post_event') return 'event';
+  if (type === 'attendee_feedback') return 'attendee';
   return 'general';
 }
 

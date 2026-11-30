@@ -165,6 +165,8 @@ def public_event_access(request):
         recipient = recipient_for_token(token)
         if recipient is None:
             return json_error('This feedback link is invalid or has expired.', status=404)
+        if recipient.form_id:
+            return _attendee_access(request, recipient, payload, read=True)
         campaigns = FeedbackEventCampaign.objects.select_related('form').prefetch_related(
             'form__sections__questions',
         ).filter(
@@ -186,6 +188,8 @@ def public_event_access(request):
     recipient = recipient_for_token(payload.get('token', ''))
     if recipient is None:
         return json_error('This feedback link is invalid or has expired.', status=404)
+    if recipient.form_id:
+        return _attendee_access(request, recipient, payload, read=False)
     try:
         form_id = int(payload.get('formId'))
     except (TypeError, ValueError):
@@ -196,7 +200,30 @@ def public_event_access(request):
     ).first()
     if campaign is None:
         return json_error('Feedback form not found.', status=404)
-    form = campaign.form
+    return _save_guest_response(request, campaign.form, recipient, payload)
+
+
+def _attendee_access(request, recipient, payload, *, read):
+    form = recipient.form
+    now = timezone.now()
+    if (recipient.learner_id or form.form_type != 'attendee_feedback' or form.status != 'published'
+            or not form.is_current or (form.start_date and form.start_date > now)):
+        return json_error('Feedback form not found.', status=404)
+    if read:
+        response = JsonResponse({
+            'formType': 'attendee_feedback',
+            'event': {'id': form.id, 'title': form.title, 'date': '', 'location': ''},
+            'recipient': {'name': recipient.attendee_name},
+            'forms': [_public_form_dict(form, recipient)], 'expiresAt': _iso(recipient.token_expires_at),
+        })
+        response['Cache-Control'] = 'private, no-store'
+        return response
+    if payload.get('formId') != form.id:
+        return json_error('Feedback form not found.', status=404)
+    return _save_guest_response(request, form, recipient, payload)
+
+
+def _save_guest_response(request, form, recipient, payload):
     answers = payload.get('answers')
     submit = bool(payload.get('submit'))
     if not isinstance(answers, dict):

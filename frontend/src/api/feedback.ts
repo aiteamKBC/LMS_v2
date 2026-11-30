@@ -1,5 +1,5 @@
 export type FeedbackFormStatus = 'draft' | 'published' | 'closed';
-export type FeedbackFormType = 'general' | 'post_lecture' | 'post_event' | 'event_rsvp' | 'post_mcm_review' | 'post_progress_review' | 'post_progress_review_employer' | 'post_epa_review' | 'mid_module' | 'end_module';
+export type FeedbackFormType = 'general' | 'attendee_feedback' | 'post_lecture' | 'post_event' | 'event_rsvp' | 'post_mcm_review' | 'post_progress_review' | 'post_progress_review_employer' | 'post_epa_review' | 'mid_module' | 'end_module';
 export type FeedbackDeliveryScope = 'manual' | 'all_modules' | 'module';
 export type FeedbackQuestionType = 'short_text' | 'long_text' | 'yes_no' | 'single_choice' | 'multiple_choice' | 'dropdown' | 'rating' | 'likert' | 'number' | 'date' | 'name' | 'email' | 'photo_upload';
 export interface FeedbackNameAnswer { firstName: string; lastName: string }
@@ -305,6 +305,23 @@ function learnerPreviewQuery(learnerId?: string | number | null): string {
 }
 
 const BASE = '/engagement_api/feedback';
+export interface AttendeeRecipient {
+  id: number; name: string; email: string; organization: string; learnerId: string | null;
+  inviteStatus: 'pending' | 'sent' | 'failed'; error: string;
+}
+export interface AttendeePreview {
+  attendeeCount: number; learnerCount: number; guestCount: number;
+  errors: Array<{ row: number; error: string }>;
+  attendees: Array<{ row: number; name: string; email: string; organization: string; learnerId: string | null }>;
+  attendeePreviewTruncated: boolean;
+}
+export interface AttendeeDistribution { sent: number; failed: number; remaining: number; pending: number }
+export interface AttendeeEmailCopy { subject: string; body: string }
+export interface AttendeeEmailContext {
+  setting: AttendeeEmailCopy;
+  templates: Array<AttendeeEmailCopy & { key: string; name: string }>;
+  sender: string; replyTo: string;
+}
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 let csrfPromise: Promise<string> | null = null;
 
@@ -347,6 +364,23 @@ async function request<T>(path: string, init?: globalThis.RequestInit, timeoutMs
 }
 
 export const feedbackApi = {
+  attendeeEmail: (id: number) => request<AttendeeEmailContext>(`/forms/${id}/attendee-email/`),
+  saveAttendeeEmail: (id: number, copy: AttendeeEmailCopy) => request<{ setting: AttendeeEmailCopy }>(`/forms/${id}/attendee-email/`, { method: 'PATCH', body: JSON.stringify(copy) }),
+  previewAttendeeEmail: (id: number, copy: AttendeeEmailCopy) => request<{ subject: string; html: string }>(`/forms/${id}/attendee-email/`, { method: 'POST', body: JSON.stringify({ ...copy, action: 'preview' }) }),
+  attendees: (id: number) => request<{ recipients: AttendeeRecipient[] }>(`/forms/${id}/attendees/`),
+  retryAttendeeInvitations: (id: number, pendingOnly = false) => request<AttendeeDistribution>(`/forms/${id}/attendees/`, {
+    method: 'POST', body: JSON.stringify({ action: pendingOnly ? 'continue' : 'retry' }),
+  }),
+  importAttendees: async (id: number, file: File, preview = true) => {
+    const data = new FormData(); data.append('file', file); data.append('preview', String(preview));
+    const response = await fetch(`${BASE}/forms/${id}/attendees/`, {
+      method: 'POST', credentials: 'include', body: data,
+      headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRFToken': await csrfToken() },
+    });
+    const body = await response.json().catch(() => ({})) as { preview: AttendeePreview; added?: number } & Partial<AttendeeDistribution> & { error?: string };
+    if (!response.ok) throw new Error(body.error || `Import failed (${response.status})`);
+    return body;
+  },
   employerForms: (employerId: string) => request<{ forms: EmployerFeedbackListItem[] }>(`/employers/${encodeURIComponent(employerId)}/`),
   employerForm: (employerId: string, deliveryId: string) => request<{ form: FeedbackForm & { relatedLearnerName: string } }>(`/employers/${encodeURIComponent(employerId)}/${encodeURIComponent(deliveryId)}/`),
   saveEmployerResponse: (employerId: string, deliveryId: string, answers: Record<string, FeedbackAnswerValue>, submit = false) => request<{ response: { id: number; status: string } }>(`/employers/${encodeURIComponent(employerId)}/${encodeURIComponent(deliveryId)}/response/`, { method: 'POST', body: JSON.stringify({ answers, submit }) }),
