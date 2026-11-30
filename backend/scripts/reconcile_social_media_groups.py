@@ -564,8 +564,8 @@ def apply_plan(cur, current: dict[str, Any], report: dict[str, Any]) -> dict[str
             parent_id = insert_row(cur, "learner_progress_entries", {
                 "learner_id": owner_id, "entry_order": next_order[owner_id], "kind": "attendance" if is_attendance(e) else "aptem_evidence",
                 "component_ref": source_ref, "component_title": e.get("component_name") or e.get("evidence_name"),
-                "component_type": "attendance" if is_attendance(e) else "evidence", "enrolment_id": owner["enrolment_id"],
-                "programme_id": owner["programme_id"], "aptem_id": aid, "source_system": "aptem", "source_activity_id": source_ref,
+                "component_type": "attendance" if is_attendance(e) else "evidence",
+                "programme_id": owner["programme_id"], "source_system": "aptem", "source_activity_id": source_ref,
                 "source_attempt_key": source_ref, "canonical_activity_key": f"aptem:{aid}:{source_ref}",
                 "activity_status": "Accepted", "accepted": True, "actual_seconds": actual, "actual_basis": BASIS,
                 "reporting_started_at": start, "reporting_ended_at": end, "reporting_month": segs[0]["date"][:7],
@@ -579,12 +579,12 @@ def apply_plan(cur, current: dict[str, Any], report: dict[str, Any]) -> dict[str
                     "reporting_ended_at": datetime.fromisoformat(seg["end"]), "reporting_month": seg["date"][:7], "sync_run_id": run_id,
                 }); segments += 1
         cur.execute('''INSERT INTO "Learner".learner_activity_sources
-            (learner_id,enrolment_id,programme_id,aptem_id,source_system,source_activity_id,source_attempt_key,
+            (learner_id,programme_id,source_system,source_activity_id,source_attempt_key,
              curriculum_component_id,canonical_activity_key,activity_type,title,activity_status,completed,accepted,
              actual_seconds,actual_basis,source_started_at,source_ended_at,reporting_started_at,reporting_ended_at,
              reporting_month,ksb_codes,source_payload,sync_run_id,canonical_progress_id,source_fingerprint)
-            VALUES (%s,%s,%s,%s,'aptem',%s,%s,%s,%s,%s,%s,'Accepted',TRUE,TRUE,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-            ON CONFLICT DO NOTHING''', [owner_id, owner["enrolment_id"], owner["programme_id"], aid, source_ref, source_ref,
+            VALUES (%s,%s,'aptem',%s,%s,%s,%s,%s,%s,'Accepted',TRUE,TRUE,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            ON CONFLICT DO NOTHING''', [owner_id, owner["programme_id"], source_ref, source_ref,
                 e["component_id"], f"aptem:{aid}:{source_ref}", "attendance" if is_attendance(e) else "evidence",
                 e.get("component_name") or e.get("evidence_name"), actual, BASIS if actual else "aptem:accepted-evidence-lineage-only",
                 start, end, start, end, (segs[0]["date"][:7] if segs else evidence_date(e).strftime("%Y-%m")), Jsonb(e.get("ksb_codes") or []),

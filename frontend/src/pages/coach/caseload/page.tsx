@@ -20,7 +20,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { useCoachIdentity } from '@/hooks/useCoachIdentity';
 import { useListQueryState } from '@/hooks/useListQueryState';
 import { loadCoachCaseload } from '@/features/coach/learners/api/caseloadApi';
-import { fetchDashboardLearners, getDashboardLearnerPageCache, invalidateDashboardLearners } from '@/features/coach/dashboard/api/dashboardApi';
+import { fetchDashboardLearners, getDashboardLearnerPageCache, invalidateDashboardLearners, updateDashboardActivityPlans } from '@/features/coach/dashboard/api/dashboardApi';
+import { applyPlanUpdates, subscribeActivityPlans } from '@/features/coach/dashboard/api/activityPlanEvents';
 import { applyEngagementStudentStatuses } from '@/features/coach/learners/selectors/caseloadSelectors';
 
 import { CaseloadEmpty, CaseloadError, CaseloadLoading, CaseloadNoMatches } from './components/CaseloadStates';
@@ -117,7 +118,8 @@ export function CoachCaseloadContent({ embedded = false, embeddedLearners, dashb
   const [ownerName, setOwnerName] = useState('Coach');
   const [learners, setLearners] = useState<Learner[]>([]);
   const [loading, setLoading] = useState(true);
-  const initialLoadPending = useRef(false);
+  const [planConnection, setPlanConnection] = useState(0);
+  const [planDisconnected, setPlanDisconnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [serverFilterData, setServerFilterData] = useState<Record<string, { urgency?: number }>>({});
@@ -170,15 +172,11 @@ export function CoachCaseloadContent({ embedded = false, embeddedLearners, dashb
     return `${CASELOAD_ENDPOINT}?${query}`;
   }, [currentPage, dashboard, filters.cohort, filters.group, filters.programStatus, filters.search, sortDirection, sortKey, statusFilter]);
   const pageCacheKey = `${(accountEmail || '').trim().toLowerCase()}::${authenticatedCoachEmail.trim().toLowerCase()}`;
-  const retryActivityPlans = useCallback(() => {
-    invalidateDashboardLearners(pageCacheKey);
-    setReloadToken(value => value + 1);
-  }, [pageCacheKey]);
+  const retryActivityPlans = useCallback(() => setPlanConnection(value => value + 1), []);
 
   useEffect(() => {
     if (!isInitialized) return;
     const controller = new AbortController();
-    initialLoadPending.current = false;
 
     async function loadCaseload() {
       const cached = dashboard ? getDashboardLearnerPageCache(pageCacheKey) : undefined;
@@ -228,7 +226,6 @@ export function CoachCaseloadContent({ embedded = false, embeddedLearners, dashb
         return;
       }
 
-      initialLoadPending.current = true;
       try {
         const { caseload: data, analytics } = dashboard
           ? { caseload: await fetchDashboardLearners(controller.signal, pageCacheKey), analytics: null }
@@ -258,7 +255,6 @@ export function CoachCaseloadContent({ embedded = false, embeddedLearners, dashb
         setLearners([]);
       } finally {
         if (!controller.signal.aborted) {
-          initialLoadPending.current = false;
           setLoading(false);
         }
       }
@@ -267,33 +263,6 @@ export function CoachCaseloadContent({ embedded = false, embeddedLearners, dashb
     loadCaseload();
     return () => controller.abort();
   }, [accountEmail, authenticatedCoachEmail, authenticatedCoachName, caseloadUrl, dashboard, embedded, embeddedLearners, hasAccount, isInitialized, pageCacheKey, reloadToken]);
-
-  // Read saved summaries in one request; never start overlapping row builds.
-  useEffect(() => {
-    if (!dashboard || !isInitialized || !hasAccount || !authenticatedCoachEmail) return;
-    const controller = new AbortController();
-    let pending = false;
-    const refresh = async () => {
-      if (document.visibilityState === 'hidden' || initialLoadPending.current || pending || controller.signal.aborted) return;
-      pending = true;
-      try {
-        invalidateDashboardLearners(pageCacheKey);
-        const data = await fetchDashboardLearners(controller.signal, pageCacheKey);
-        if (!controller.signal.aborted) {
-          setError(null);
-          setLearners((data.results || data.learners || []).map(normalizeDashboardRow));
-          setServerFilterData(data.learnerFilterData || {});
-          setServerFilterOptions(data.filterOptions || null);
-        }
-      } catch {
-        if (!controller.signal.aborted) setLearners(rows => rows.map(row => ({ ...row, activityPlanState: 'unavailable' })));
-      } finally { pending = false; }
-    };
-    const interval = window.setInterval(() => { void refresh(); }, 15000);
-    const visible = () => { if (document.visibilityState === 'visible') void refresh(); };
-    document.addEventListener('visibilitychange', visible);
-    return () => { controller.abort(); window.clearInterval(interval); document.removeEventListener('visibilitychange', visible); };
-  }, [dashboard, isInitialized, hasAccount, authenticatedCoachEmail, pageCacheKey, reloadToken]);
 
   // --- derived data ---------------------------------------------------------
   // The one expensive computation on the page, and the only place risk is
@@ -431,6 +400,27 @@ export function CoachCaseloadContent({ embedded = false, embeddedLearners, dashb
     : sorted;
 
   const matchedIdKey = useMemo(() => sorted.map((learner) => learner.id).join(','), [sorted]);
+  const planIdKey = dashboard && !loading && !error ? paginated.map(row => row.id).sort().join(',') : '';
+  useEffect(() => {
+    if (!planIdKey) return;
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    const connect = () => {
+      stop?.();
+      setPlanDisconnected(false);
+      try {
+        stop = subscribeActivityPlans(planIdKey.split(','), updates => {
+          if (disposed) return;
+          updateDashboardActivityPlans(pageCacheKey, updates);
+          setLearners(rows => applyPlanUpdates(rows, updates));
+        }, () => { if (!disposed) setPlanDisconnected(true); });
+      } catch { setPlanDisconnected(true); }
+    };
+    connect();
+    // A real network restoration may reconnect; there is no timed retry.
+    window.addEventListener('online', connect);
+    return () => { disposed = true; stop?.(); window.removeEventListener('online', connect); };
+  }, [pageCacheKey, planConnection, planIdKey]);
 
   // A selection that survives filtering would export learners the coach can no
   // longer see, so it is narrowed to what is currently matched.
@@ -676,6 +666,10 @@ export function CoachCaseloadContent({ embedded = false, embeddedLearners, dashb
             </div>
           ) : null}
 
+          {dashboard && planDisconnected ? <p role="status" className="text-sm text-amber-700">
+            Live activity updates disconnected. Last saved values are shown.{' '}
+            <button type="button" className="underline" onClick={retryActivityPlans}>Reconnect live updates</button>
+          </p> : null}
           {loading ? (
             <CaseloadLoading />
           ) : error ? (

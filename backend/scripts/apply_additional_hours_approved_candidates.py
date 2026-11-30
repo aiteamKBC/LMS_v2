@@ -170,7 +170,7 @@ def create_one(cur, action: dict[str, Any], evidence: dict[str, Any], checked: d
     parent_id = insert_row(cur, "learner_progress_entries", {
         "learner_id": owner_id, "entry_order": next_order, "kind": "aptem_evidence",
         "component_ref": source_ref, "component_title": title, "component_type": "evidence",
-        "enrolment_id": owner.get("enrolment_id"), "programme_id": owner.get("programme_id"), "aptem_id": aid,
+        "programme_id": owner.get("programme_id"),
         "source_system": "aptem", "source_activity_id": source_ref, "source_attempt_key": source_ref,
         "canonical_activity_key": f"aptem:{aid}:{source_ref}", "activity_status": "Accepted", "accepted": True,
         "actual_seconds": seconds, "actual_basis": BASIS, "reporting_month": month,
@@ -179,11 +179,11 @@ def create_one(cur, action: dict[str, Any], evidence: dict[str, Any], checked: d
     source_payload = dict(payload)
     source_payload["additional_hours"] = {"category": "additional_hours", "component_name": evidence.get("component_name")}
     cur.execute('''INSERT INTO "Learner".learner_activity_sources
-        (learner_id,enrolment_id,programme_id,aptem_id,source_system,source_activity_id,source_attempt_key,
+        (learner_id,programme_id,source_system,source_activity_id,source_attempt_key,
          curriculum_component_id,canonical_activity_key,activity_type,title,activity_status,completed,accepted,
          actual_seconds,actual_basis,reporting_month,ksb_codes,source_payload,sync_run_id,canonical_progress_id,source_fingerprint)
-        VALUES (%s,%s,%s,%s,'aptem',%s,%s,%s,%s,'additional_hours',%s,'Accepted',TRUE,TRUE,%s,%s,%s,%s,%s,%s,%s,%s)
-        ON CONFLICT DO NOTHING''', [owner_id, owner.get("enrolment_id"), owner.get("programme_id"), aid, source_ref, source_ref,
+        VALUES (%s,%s,'aptem',%s,%s,%s,%s,'additional_hours',%s,'Accepted',TRUE,TRUE,%s,%s,%s,%s,%s,%s,%s,%s)
+        ON CONFLICT DO NOTHING''', [owner_id, owner.get("programme_id"), source_ref, source_ref,
         evidence.get("component_id"), f"aptem:{aid}:{source_ref}", title, seconds, BASIS, month,
         Jsonb(as_json(evidence.get("ksb_codes"))), Jsonb(source_payload), run_id, parent_id,
         digest({"evidence_id": eid, "actual_seconds": seconds, "file_blob": evidence.get("file_blob"), "report_blob": evidence.get("report_blob")})])

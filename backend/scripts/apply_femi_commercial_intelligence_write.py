@@ -197,18 +197,18 @@ def make_parent(cur, owner: dict[str, Any], aid: int, evidence: dict[str, Any], 
     parent_id = insert_row(cur, "learner_progress_entries", {
         "learner_id": owner_id, "entry_order": order, "kind": "additional_job_activity",
         "component_ref": source_ref, "component_title": title, "component_type": "aptem_additional",
-        "enrolment_id": owner.get("enrolment_id"), "programme_id": owner.get("programme_id"), "aptem_id": aid,
+        "programme_id": owner.get("programme_id"),
         "source_system": "aptem", "source_activity_id": source_ref, "source_attempt_key": source_ref,
         "canonical_activity_key": f"aptem:{aid}:{source_ref}", "activity_status": "Accepted", "accepted": True,
         "actual_seconds": seconds, "actual_basis": BASIS, "reporting_month": month,
         "reporting_timestamp_label": LABEL, "source_payload": Jsonb(payload), "sync_run_id": run_id,
     })
     cur.execute('''INSERT INTO "Learner".learner_activity_sources
-        (learner_id,enrolment_id,programme_id,aptem_id,source_system,source_activity_id,source_attempt_key,
+        (learner_id,programme_id,source_system,source_activity_id,source_attempt_key,
          curriculum_component_id,canonical_activity_key,activity_type,title,activity_status,completed,accepted,
          actual_seconds,actual_basis,reporting_month,ksb_codes,source_payload,sync_run_id,canonical_progress_id,source_fingerprint)
-        VALUES (%s,%s,%s,%s,'aptem',%s,%s,%s,%s,'additional_hours',%s,'Accepted',TRUE,TRUE,%s,%s,%s,%s,%s,%s,%s,%s)
-        ON CONFLICT DO NOTHING''', [owner_id, owner.get("enrolment_id"), owner.get("programme_id"), aid,
+        VALUES (%s,%s,'aptem',%s,%s,%s,%s,'additional_hours',%s,'Accepted',TRUE,TRUE,%s,%s,%s,%s,%s,%s,%s,%s)
+        ON CONFLICT DO NOTHING''', [owner_id, owner.get("programme_id"),
         source_ref, source_ref, evidence.get("component_id"), f"aptem:{aid}:{source_ref}", title, seconds, BASIS,
         month, Jsonb(ksb_codes(evidence)), Jsonb({**payload, "additional_hours": {"category": "additional_hours", "component_name": evidence.get("component_name")}}),
         run_id, parent_id, digest({"evidence_id": int(evidence["evidence_id"]), "seconds": seconds})])

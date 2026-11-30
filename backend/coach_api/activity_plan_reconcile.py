@@ -1,6 +1,5 @@
-"""Small source revisions catch bulk SQL/import updates that bypass ORM signals."""
+"""Compare source revisions only while building explicitly selected learners."""
 from django.db import connections
-from django.utils import timezone
 
 
 def fingerprints(profile_ids):
@@ -33,16 +32,3 @@ def fingerprints(profile_ids):
             FROM wanted w LEFT JOIN progress p ON p.learner_id=w.id
             LEFT JOIN sources s ON s.learner_id=w.id LEFT JOIN journal j ON j.learner_id=w.id''', [list(profile_ids)])
         return dict(cursor.fetchall())
-
-
-def reconcile():
-    from .activity_plan_snapshots import store, mark_dirty
-    # Already queued rows must keep their place. Repeatedly touching their
-    # dirty timestamp could invalidate an in-flight build without a new edit.
-    rows = list(store().filter(payload__has_key='sourceFingerprint', expires_at__gt=timezone.now())
-                .values_list('scope_id', 'payload__sourceFingerprint'))
-    current = fingerprints([int(pk) for pk, _ in rows])
-    dirty = [int(pk) for pk, previous in rows if current.get(int(pk)) != previous]
-    if dirty:
-        mark_dirty(dirty)
-    return len(dirty)

@@ -262,7 +262,7 @@ def apply_plan(cur, state, plan, fingerprint):
             if cur.execute('SELECT material_id FROM curriculum.source_materials WHERE material_id=%s', [material_id]).fetchone():
                 values['source_material_id'] = material_id
         catalogue_ids[definition['id']] = insert_catalogue(cur, 'source_activities', values)
-    scope = {k: owner[k] for k in ('enrolment_id', 'programme_id', 'aptem_id')}
+    scope = {'programme_id': owner['programme_id']}
     for item in plan['progress']:
         p, course = item['row'], courses[item['course_id']]
         values = {k: v for k, v in p.items() if k not in ('id', 'deleted_at')}

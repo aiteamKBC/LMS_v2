@@ -6,6 +6,7 @@ import type { CaseloadApiResponse } from '@/pages/coach/caseload/types';
 import { adaptDashboardMeetings, dashboardMeetingsQuery } from './dashboardMeetings';
 import { dashboardBusinessDate } from './dashboardWeek';
 import { loadActivityPlan } from './activityPlanLoader';
+import { applyPlanUpdates, type PlanUpdate } from './activityPlanEvents';
 
 const DASHBOARD_ENDPOINT = '/coach_api/coach/dashboard';
 // Successful bulk datasets live until explicit invalidation or a browser reload.
@@ -18,6 +19,14 @@ const learnerDateKey = (key: string) => `${key}::${dashboardBusinessDate()}`;
 export function invalidateDashboardLearners(key: string) { learnerPageCache.delete(learnerDateKey(key)); learnerLoadVersions.delete(learnerDateKey(key)); }
 export function getDashboardLearnerPageCache(key: string) { return learnerPageCache.get(learnerDateKey(key)); }
 
+export function updateDashboardActivityPlans(cacheKey: string, updates: PlanUpdate[]) {
+  const key = learnerDateKey(cacheKey);
+  const cached = learnerPageCache.get(key);
+  if (cached) learnerPageCache.set(key, { ...cached,
+    ...(cached.results ? { results: applyPlanUpdates(cached.results, updates) } : {}),
+    ...(cached.learners ? { learners: applyPlanUpdates(cached.learners, updates) } : {}) });
+}
+
 export async function fetchDashboardActivityPlan(learnerId: string, signal: AbortSignal, cacheKey: string) {
   const key = learnerDateKey(cacheKey);
   const version = learnerLoadVersions.get(key);
@@ -25,7 +34,7 @@ export async function fetchDashboardActivityPlan(learnerId: string, signal: Abor
   const cached = learnerPageCache.get(key);
   if (!signal.aborted && cached && version && learnerLoadVersions.get(key) === version) {
     learnerPageCache.set(key, { ...cached, results: cached.results?.map(row => row.id === learnerId
-      ? { ...row, activityPlan: plan } : row) });
+      ? { ...row, activityPlan: plan, activityPlanState: 'ready', activityPlanCalculatedAt: null } : row) });
   }
   return plan;
 }
