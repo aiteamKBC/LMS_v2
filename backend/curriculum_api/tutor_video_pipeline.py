@@ -216,7 +216,7 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
                 speaker = plan['segments'][segment]['speaker_id']
                 canvas = tracker.compose(frame, speaker, names.get(speaker, ''), second,
                                          camera_enabled=camera_enabled)
-                process.stdin.write(canvas.tobytes())
+                process.stdin.write(memoryview(canvas).cast('B'))
                 processed += 1
                 if index % 100 == 0 and (shutil.disk_usage(root).free < 1024 ** 3
                         or (output.exists() and output.stat().st_size > MAX_SOURCE_BYTES)):

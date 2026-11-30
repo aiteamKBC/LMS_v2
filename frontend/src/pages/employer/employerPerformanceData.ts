@@ -3,6 +3,7 @@ import type { EmployerLearnerCard } from '@/api/employerPortal';
 import { overviewModulesForDisplay } from '@/pages/workspace/learner/overviewFacts';
 import { learnerKey, reviewState, type DashboardAttendance, type DashboardReviews } from './employerDashboardData';
 import type { EmployerLearningRecords } from './useEmployerLearningSummary';
+import { combinedModulePercent, employerModuleGroups, employerModuleSelection } from './employerModuleGroups';
 
 export const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 export const ratio = (done: unknown, total: unknown) => finite(done) && finite(total) && total > 0 ? Math.min(100, done / total * 100) : null;
@@ -52,7 +53,18 @@ export function employerPerformance(learners: EmployerLearnerCard[], records: Em
 }
 
 export function modulePerformance(learners: EmployerLearnerCard[], records: EmployerLearningRecords, selected: string) {
+  const selectedKey = employerModuleSelection(records, selected);
   const rows = learners.flatMap(learner => {
+    if (selectedKey) {
+      const group = employerModuleGroups(records[learnerKey(learner)]?.data).find(module => module.id === selectedKey);
+      if (!group?.facts.length) return [];
+      return [{ learner, values: [
+        combinedModulePercent(group.facts.map(module => ratio(module.hours.actual, module.hours.planned))),
+        combinedModulePercent(group.facts.map(module => ratio(module.ksb?.completed, module.ksb?.total))),
+        combinedModulePercent(group.facts.map(module => assignmentRate([module]))),
+        combinedModulePercent(group.facts.map(module => ratio(module.attendance?.attended, module.attendance?.total))),
+      ] }];
+    }
     const modules = overviewModulesForDisplay(records[learnerKey(learner)]?.data?.modules || [])
       .filter(module => !selected || module.id === selected);
     if (!modules.length) return [];

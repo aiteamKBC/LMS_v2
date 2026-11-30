@@ -259,14 +259,15 @@ describe('EmployerLearnerPage content and review signing', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Pad sign' }));
   }
 
-  it('places Progress reviews after Documents and opens the employer review workspace', async () => {
+  it('places Reviews after Documents and opens the employer review workspace', async () => {
     mocks.fetchEmployerLearner.mockResolvedValue(detail([]));
     renderPage();
-    const tab = await screen.findByRole('button', { name: 'Progress & Gateway reviews' });
+    const tab = await screen.findByRole('button', { name: 'Reviews' });
     const documents = screen.getByRole('button', { name: /Documents/ });
     expect(documents.compareDocumentPosition(tab) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await userEvent.click(tab);
     expect(await screen.findByRole('region', { name: 'Reviews sessions' })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 1, name: 'Reviews' })).toBeVisible();
     expect(tab).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByRole('link', { name: 'Open calendar' })).not.toBeInTheDocument();
   });
@@ -274,7 +275,7 @@ describe('EmployerLearnerPage content and review signing', () => {
   it.each(['reviews', 'documents'])('opens the %s tab directly from the employer home link', async tabName => {
     mocks.fetchEmployerLearner.mockResolvedValue(detail([]));
     renderPage(`?tab=${tabName}`);
-    const label = tabName === 'reviews' ? /^Progress & Gateway reviews$/ : /^Documents/;
+    const label = tabName === 'reviews' ? /^Reviews$/ : /^Documents/;
     expect(await screen.findByRole('button', { name: label })).toHaveAttribute('aria-current', 'page');
   });
 

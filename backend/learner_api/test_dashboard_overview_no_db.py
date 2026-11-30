@@ -9,6 +9,49 @@ from django.utils import timezone as django_timezone
 from . import dashboard_overview as overview
 
 
+class HistoricalAssignmentCountTests(SimpleTestCase):
+    """Execute the count/union against synthetic in-memory tables, never Django databases."""
+
+    def count(self, kind='commercial', learner_id=101, registry=True, rows=()):
+        import sqlite3
+        from contextlib import contextmanager
+        from . import employer_performance, legacy_assignments
+
+        database = sqlite3.connect(':memory:')
+        self.addCleanup(database.close)
+        database.create_function('to_regclass', 1, lambda _: 'visibility' if registry else None)
+        for table in ('classified', 'restored'):
+            database.execute(f'CREATE TABLE {table} (evidence_id INTEGER, learner_kind TEXT, learner_id TEXT)')
+        database.executemany('INSERT INTO classified VALUES (?, ?, ?)', rows)
+        database.executemany('INSERT INTO restored VALUES (?, ?, ?)', [
+            (7, 'commercial', '101'), (8, 'commercial', '101'), (9, 'commercial', '102'),
+            (10, 'apprenticeship', '101')])
+
+        @contextmanager
+        def cursor():
+            yield database.cursor()
+
+        def query(table):
+            return f'SELECT evidence_id FROM {table} WHERE learner_kind=? AND learner_id=? AND ?=?'
+
+        with patch.object(employer_performance, 'connections', {'enrolment': SimpleNamespace(cursor=cursor)}), \
+             patch.object(legacy_assignments, 'CLASSIFIED_SQL', query('classified')), \
+             patch.object(legacy_assignments, 'RESTORED_SQL', query('restored')):
+            return employer_performance.legacy_assignment_count(kind, learner_id)
+
+    def test_classified_and_restored_overlap_is_counted_once_with_learner_and_kind_scope(self):
+        self.assertEqual(self.count(rows=[(7, 'commercial', '101'), (11, 'commercial', '101'),
+                                          (12, 'commercial', '102'), (13, 'apprenticeship', '101')]), 3)
+        self.assertEqual(self.count(kind='apprenticeship', rows=[(14, 'apprenticeship', '101')]), 2)
+
+    def test_optional_registry_absence_keeps_classified_assignments(self):
+        self.assertEqual(self.count(registry=False, rows=[(7, 'commercial', '101')]), 1)
+
+    def test_empty_and_different_learner_are_not_invented_submissions(self):
+        self.assertEqual(self.count(registry=False), 0)
+        self.assertEqual(self.count(learner_id=999), 0)
+
+
 class LiveDeliveryFixture(SimpleTestCase):
     def setUp(self):
         super().setUp()

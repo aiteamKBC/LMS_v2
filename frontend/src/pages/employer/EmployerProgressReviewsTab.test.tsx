@@ -204,7 +204,7 @@ describe('employer progress reviews', () => {
     const card = within(await screen.findByRole('article', { name: 'Current review' }));
     expect(await card.findByRole('heading', { name: 'Progress Review 2' })).toBeVisible();
     expect(card.getByText('Your next review')).toBeVisible();
-    const timeline = within(screen.getByRole('region', { name: 'Progress review programme timeline' }));
+    const timeline = within(screen.getByRole('region', { name: 'Review programme timeline' }));
     expect(timeline.getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual([
       'Progress Review 1, 26 Oct 2026, Attended', 'Progress Review 2, 30 Mar 2027, Planned',
       'Progress Review 3, 29 Jun 2027, Planned', 'Progress Review 4, 29 Sept 2027, Planned',
@@ -398,7 +398,7 @@ describe('employer progress reviews', () => {
   it('uses the learner timeline and archive with employer signature status and no learner actions', async () => {
     mount();
     expect(await screen.findByText('Your signature is needed')).toBeVisible();
-    expect(screen.getByRole('region', { name: 'Progress review programme timeline' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Review programme timeline' })).toBeVisible();
     expect(screen.queryByText('Open calendar')).not.toBeInTheDocument();
     expect(screen.queryByText('Book a time')).not.toBeInTheDocument();
     expect(screen.queryByText('Record attendance')).not.toBeInTheDocument();

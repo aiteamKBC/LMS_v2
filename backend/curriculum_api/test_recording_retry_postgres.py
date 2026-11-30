@@ -125,6 +125,61 @@ class TutorAdmissionPostgresTests(TransactionTestCase):
         self.assertNotIn('stopped_task',privacy.scope)
         self.assertEqual(privacy.scope['state'],'review_required')
 
+    def test_eight_simultaneous_recordings_admit_six_global_slots_and_keep_two_waiting(self):
+        self.config['max_running']=6
+        assets=[self.asset() for _ in range(8)]
+        # Series/module scope must never turn the global paid-task ceiling into
+        # six slots per lecture, owner or worker invocation.
+        for index,asset in enumerate(assets):
+            asset.target_id=f'synthetic-series-{index}'
+            asset.save(update_fields=['target_id'])
+            tutor_jobs._job(asset,self.config)
+        barrier=Barrier(9,timeout=30)
+        def admit(asset):
+            close_old_connections()
+            try:
+                barrier.wait()
+                return tutor_jobs.dispatch(asset,self.config).scope['state']
+            finally:
+                close_old_connections()
+        aws=Mock()
+        aws.run_task.side_effect=lambda **kwargs: {'tasks':[{'taskArn':'synthetic-'+kwargs['clientToken']}]}
+        with patch.object(tutor_jobs,'_ecs',return_value=aws),ThreadPoolExecutor(8) as pool:
+            futures=[pool.submit(admit,asset) for asset in assets]
+            barrier.wait()
+            states=[future.result(timeout=30) for future in futures]
+        self.assertEqual(states.count('launching'),6)
+        self.assertEqual(states.count('waiting'),2)
+        self.assertEqual(aws.run_task.call_count,6)
+        self.assertEqual(len({call.kwargs['clientToken'] for call in aws.run_task.call_args_list}),6)
+        self.assertEqual(CurriculumVideoImport.objects.filter(target_kind=tutor_jobs.JOB_KIND,
+            scope__state__in=['launching','running']).count(),6)
+
+    def test_two_simultaneous_admissions_of_one_recording_start_only_one_processor(self):
+        self.config['max_running']=6
+        asset=self.asset()
+        tutor_jobs._job(asset,self.config)
+        barrier=Barrier(3,timeout=15)
+        def admit():
+            close_old_connections()
+            try:
+                barrier.wait()
+                return tutor_jobs.dispatch(asset,self.config).pk
+            finally:
+                close_old_connections()
+        aws=Mock()
+        aws.run_task.return_value={'tasks':[{'taskArn':'synthetic-task'}]}
+        aws.describe_tasks.return_value={'tasks':[{'taskArn':'synthetic-task','lastStatus':'RUNNING'}]}
+        with patch.object(tutor_jobs,'_ecs',return_value=aws),ThreadPoolExecutor(2) as pool:
+            futures=[pool.submit(admit) for _ in range(2)]
+            barrier.wait()
+            keys=[future.result(timeout=20) for future in futures]
+        self.assertEqual(keys[0],keys[1])
+        self.assertEqual(CurriculumVideoImport.objects.filter(target_kind=tutor_jobs.JOB_KIND).count(),1)
+        # Concurrent retries may repeat the same idempotent RunTask request if
+        # its ARN has not been journalled yet; never use a second launch token.
+        self.assertEqual(len({call.kwargs['clientToken'] for call in aws.run_task.call_args_list}),1)
+
 
 @skipUnless(connection.vendor == 'postgresql', 'Requires a verified disposable PostgreSQL runner.')
 class RecordingRetryPostgresTests(TransactionTestCase):

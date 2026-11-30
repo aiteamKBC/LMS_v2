@@ -43,8 +43,8 @@ export function EmployerReviewJourneys({ employerId, learners, totalLearners, re
     <section className={styles.journeys} aria-labelledby="employer-reviews">
       <header className={styles.heading}>
         <div>
-          <h2 id="employer-reviews"><Workflow size={21} aria-hidden />Progress review journey</h2>
-          <p>Progress and Gateway review dates, progress and signatures, organised by learner.</p>
+          <h2 id="employer-reviews"><Workflow size={21} aria-hidden />Review journey</h2>
+          <p>Review dates, progress and signatures, organised by learner.</p>
         </div>
         <span className={styles.learnerCount}><Users size={16} aria-hidden />{learners.length} of {totalLearners} learners</span>
       </header>
@@ -94,7 +94,7 @@ export function EmployerReviewJourneys({ employerId, learners, totalLearners, re
               </header>
 
               <div className={styles.timelineHeader}>
-                <div><p className={styles.eyebrow}>YOUR LEARNER'S REVIEW JOURNEY</p><h4>Progress review timeline</h4></div>
+                <div><p className={styles.eyebrow}>YOUR LEARNER'S REVIEW JOURNEY</p><h4>Review timeline</h4></div>
                 <div className={styles.timelineMeta}>
                   <p className={styles.attendeeNote}><Users size={15} aria-hidden /><span>Attendees: <strong>Learner, Coach and Employer.</strong></span></p>
                   {ready && <span className={styles.count}>{events.length} {events.length === 1 ? 'review' : 'reviews'}</span>}
