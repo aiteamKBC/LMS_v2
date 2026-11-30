@@ -8,6 +8,7 @@ import time
 
 from .bunny_stream import BunnyStream, VideoImportError, VideoUploadConflict
 from .tutor_video_policy import VERSION, ELECTION_REVISION, binding, lecturer_plan
+from .tutor_video_speaker import VISUAL_REVISION
 from .tutor_video_vision import (
     CameraTracker, PrivacyReview, shared_layout, shared_content_faces_allowed,
     validate_shared_content_receipt,
@@ -243,7 +244,7 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
             log.close()
         if code or processed != frames:
             raise PrivacyReview('prepared_video_encode_incomplete')
-        if tracker.stats['screen_frames'] < max(fps * 30, frames * 0.5):
+        if tracker.stats['screen_frames'] + tracker.stats.get('speaker_frames', 0) < max(fps * 30, frames * 0.5):
             raise PrivacyReview('shared_content_not_confirmed')
         crop_seconds = time.monotonic() - crop_started
         verify_started = time.monotonic()
@@ -270,8 +271,11 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
         receipt = {'version': VERSION, 'binding': binding(asset), 'output_sha256': sha256(output, heartbeat),
             'source_sha256': source_hash, 'decode_verified': True, 'duration_seconds': processed/fps,
             'output_bytes': output.stat().st_size, 'library_id': asset.library_id,
-            'collection_id': asset.collection_id, 'mode': 'screen_and_tutor' if tracker.stats['camera_frames'] else 'screen_only',
+            'collection_id': asset.collection_id,
+            'mode': ('screen_and_tutor' if tracker.stats['screen_frames'] else 'tutor_only') if tracker.stats['camera_frames'] else 'screen_only',
+            'visual_revision': VISUAL_REVISION,
             'camera_visible_seconds': tracker.stats['camera_frames']/fps,
+            'speaker_only_seconds': tracker.stats.get('speaker_frames', 0)/fps,
             'camera_hidden_seconds': tracker.stats['camera_hidden_frames']/fps,
             'unshared_seconds': tracker.stats['unshared_frames']/fps,
             'ocr_passes': tracker.stats['ocr_passes'],

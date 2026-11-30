@@ -1,7 +1,7 @@
 """Approved Teams layout, automatic name seeding and guarded camera tracking.
 
-Unknown layouts never expose their source pixels. This deliberately starts with
-the shared-content/right-camera layout verified in the real Teams comparison.
+Unknown layouts never expose their source pixels. Approved views cover shared
+content/right cameras and a separately verified full-speaker camera layout.
 """
 import os
 from pathlib import Path
@@ -98,6 +98,7 @@ class CameraTracker:
         self.next_names = 0
         self.next_reacquire = 0
         self.names = {}
+        self.speaker_view = None
         self.stats = {'camera_frames': 0, 'camera_hidden_frames': 0,
                       'screen_frames': 0, 'unshared_frames': 0, 'ocr_passes': 0}
 
@@ -109,11 +110,12 @@ class CameraTracker:
                 'Det.model_type': ModelType.TINY, 'Rec.model_type': ModelType.TINY,
                 'EngineConfig.onnxruntime.intra_op_num_threads': 2,
                 'EngineConfig.onnxruntime.inter_op_num_threads': 1})
-        canvas = np.full((len(LABELS) * 90, 660), 255, dtype=np.uint8)
+        label_count = len(self.layout['labels'])
+        widths = [round(rect[2] * 1920 / self.width) * 2 for rect in self.layout['labels']]
+        canvas = np.full((label_count * 90, max(660, *widths)), 255, dtype=np.uint8)
         for i, rect in enumerate(self.layout['labels']):
             patch = cv.cvtColor(crop(frame, rect), cv.COLOR_BGR2GRAY)
-            native_width = round(rect[2] * 1920 / self.width)
-            patch = cv.resize(patch, (native_width * 2, 76))
+            patch = cv.resize(patch, (widths[i], 76))
             _, patch = cv.threshold(patch, 160, 255, cv.THRESH_BINARY_INV)
             canvas[i*90:i*90+patch.shape[0], :patch.shape[1]] = patch
         # Each row corresponds to a validated camera-name band, never slide text.
@@ -123,7 +125,7 @@ class CameraTracker:
             for box, word, score in zip(data.boxes, data.txts, data.scores):
                 top, bottom = float(np.min(box[:, 1])), float(np.max(box[:, 1]))
                 if (word.strip() and float(score) >= 0.80 and int(top) // 90 == int(bottom) // 90):
-                    slot = min(len(LABELS)-1, int(top) // 90)
+                    slot = min(label_count-1, int(top) // 90)
                     rows.setdefault(slot, []).append((int(np.min(box[:, 0])), word.strip()))
         self.stats['ocr_passes'] += 1
         return {slot: name_key(' '.join(word for _, word in sorted(words))) for slot, words in rows.items()}
@@ -244,6 +246,15 @@ class CameraTracker:
         # never survive into the next frame, and returned frames stay immutable.
         canvas = self.background.copy()
         if not valid:
+            if camera_enabled:
+                from .tutor_video_speaker import SpeakerTracker
+                if getattr(self, 'speaker_view', None) is None:
+                    self.speaker_view = SpeakerTracker(self)
+                rendered = self.speaker_view.compose_verified(frame, speaker_id, speaker_name, second)
+                if rendered is not None:
+                    self.stats['camera_frames'] += 1
+                    self.stats['speaker_frames'] = self.stats.get('speaker_frames', 0) + 1
+                    return rendered
             self.stats['unshared_frames'] += 1
             self.last_slot, self.last_signature = None, None
             cv.putText(canvas, 'Session audio', (self.width // 3, self.height // 2),
