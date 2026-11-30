@@ -56,8 +56,7 @@ def counts_for_lineages(lineages, facts, programme_candidates):
 def status_counts(scope, identifiers):
     from curriculum_api.directory.application.status_queries import status_counts as implementation
     return implementation(scope, identifiers, curriculum_read_scope=curriculum_read_scope,
-        placement_lineages=placement_lineages, scope_programme_identifier=scope_programme_identifier,
-        programme_identity_candidates=programme_identity_candidates, learner_facts=learner_facts,
+        placement_lineages=placement_lineages, learner_facts=learner_facts,
         counts_for_lineages=counts_for_lineages,
     )
 

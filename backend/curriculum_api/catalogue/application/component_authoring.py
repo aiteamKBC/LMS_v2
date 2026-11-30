@@ -31,42 +31,24 @@ def component_context_for_payload(
     unique_module_catalogue_id,
 ):
     ensure_module_authoring_tables()
+    # A component belongs to an existing module, named by its id (the
+    # components.module_catalogue_id foreign key). It is never matched to a
+    # module by title and programme name, and saving one never creates a
+    # module: that path wrote a programme *name* into modules.programme_id,
+    # which the programmes foreign key rejects. Every caller -- the Module
+    # Builder and the MCP tools -- already sends moduleCatalogueId.
     module_catalogue_id = clean_str(payload.get('moduleCatalogueId') or payload.get('module_catalogue_id'))
-    module_title = clean_str(payload.get('module') or payload.get('moduleTitle') or payload.get('title'))
-    programme_name = clean_str(payload.get('programme') or payload.get('programmeName')) or 'Unassigned programme'
-    if module_catalogue_id:
-        module_row = authoring_module_exists(module_catalogue_id)
-    else:
-        candidates = authoring_fetch_all(AUTHORING_MODULES_TABLE)
-        module_row = next(
-            (
-                row for row in candidates
-                if normalise(row.get('title')) == normalise(module_title)
-                and normalise(row.get('programme_name')) == normalise(programme_name)
-            ),
-            None,
-        )
-        module_catalogue_id = clean_str((module_row or {}).get('module_catalogue_id'))
+    module_row = authoring_module_exists(module_catalogue_id) if module_catalogue_id else None
+    if not module_row:
+        raise ModuleAuthoringValidationError([{
+            'path': 'moduleCatalogueId',
+            'message': 'Choose the module this component belongs to.' if not module_catalogue_id
+            else 'That module could not be found. Reload the module and try again.',
+        }])
 
-    if (module_row or {}).get('source_type') == 'free_course' and stored_component_type(payload.get('type')) == 'live_session':
+    if module_row.get('source_type') == 'free_course' and stored_component_type(payload.get('type')) == 'live_session':
         if clean_str(payload.get('id')) not in retained_live_component_ids(module_row):
             raise ModuleAuthoringValidationError([{'path': 'type', 'message': 'Free courses contain self-study content only.'}])
-
-    if not module_catalogue_id:
-        module_catalogue_id = unique_module_catalogue_id()
-
-    if not module_row:
-        authoring_upsert(AUTHORING_MODULES_TABLE, ['module_catalogue_id'], {
-            'module_catalogue_id': module_catalogue_id,
-            'programme_id': programme_name,
-            'title': module_title or f'Module {module_catalogue_id}',
-            'description': '',
-            # modules.status is the lifecycle (active/inactive), not draft/published.
-            'status': archive_state.ACTIVE,
-            'sessions_number': 0,
-            'quality_score': 0,
-            'source_type': 'component_builder',
-        })
 
     week_number = parse_week_number(payload.get('week') or payload.get('weekLabel') or payload.get('weekNumber'))
     week_rows = authoring_fetch_all(

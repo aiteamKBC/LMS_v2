@@ -641,7 +641,21 @@ class LearnerPlanWeekManager(models.Manager):
 
 class LearnerPlanComponentManager(models.Manager):
     def get_queryset(self):
-        return super().get_queryset().select_related("curriculum_component")
+        # Plan rows read only the component's id and title (component_ref /
+        # component_title). The wide text columns are left behind: a learner on
+        # a large programme has ~6.4k plan components, and settings_json alone
+        # was 21.5 MB of a 24.7 MB prefetch -- long enough to hit the 15 s
+        # statement_timeout over a remote link. Code that needs settings_json
+        # reads it with its own SQL, never through this relation.
+        return (
+            super().get_queryset()
+            .select_related("curriculum_component")
+            .defer(
+                "curriculum_component__settings_json",
+                "curriculum_component__description",
+                "curriculum_component__reflection_question",
+            )
+        )
 
 
 class LearnerProfile(models.Model):

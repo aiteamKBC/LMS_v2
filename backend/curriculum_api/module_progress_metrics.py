@@ -13,7 +13,10 @@ from learner_api.progress_rules import progress_counts_as_achieved
 
 
 def component_id(row):
-    return str(row.get('curriculum_component_ref') or '').strip() or str(row.get('component_ref') or '').strip()
+    # The curriculum FK first; the text columns only where it was never set.
+    return (str(row.get('curriculum_component_fk') or '').strip()
+            or str(row.get('curriculum_component_ref') or '').strip()
+            or str(row.get('component_ref') or '').strip())
 
 
 def completion_records(records, owners, read, table):
@@ -104,10 +107,19 @@ def apply_ksb_metrics(payload, records, read, table, connection):
     snapshots = defaultdict(dict)
     if eligible:
         ids = list(dict.fromkeys(row['id'] for row in eligible))
-        slots = ','.join(['%s'] * len(ids))
-        selection, params = ('k.progress_id = ANY(%s)', [ids]) if connection.vendor == 'postgresql' else (f'k.progress_id IN ({slots})', ids)
-        rows = read(f'''SELECT k.progress_id,k.ksb_code,k.weight FROM {official_progress_relation()} k
-            WHERE {selection}{and_not_excluded('k', connection)}''', params)
+        if connection.vendor == 'postgresql':
+            # The same official links, resolved for these entries alone (see
+            # official_progress_link_ctes): filtering the whole relation by
+            # progress id took 3.7 s for one module's learners.
+            from curriculum_api.catalogue.domain.read_contracts import official_progress_link_ctes
+            rows = read(f'''WITH entries AS MATERIALIZED (
+                    SELECT p.* FROM "Learner"."learner_progress_entries" p WHERE p.id = ANY(%s)
+                ), {official_progress_link_ctes('entries', filter_deleted=True)}
+                SELECT k.progress_id,k.ksb_code,k.weight FROM official k''', [ids])
+        else:
+            slots = ','.join(['%s'] * len(ids))
+            rows = read(f'''SELECT k.progress_id,k.ksb_code,k.weight FROM {official_progress_relation()} k
+                WHERE k.progress_id IN ({slots}){and_not_excluded('k', connection)}''', ids)
         for row in rows:
             code = coverage_normalise_code(row.get('ksb_code'))
             value = float(row.get('weight') or 0)

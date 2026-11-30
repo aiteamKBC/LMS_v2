@@ -27,5 +27,13 @@ class OutcomePredicateTests(TestCase):
         self.assertEqual(set(rows), set(accepted))
         self.assertNotIn("quote'kind", sql)
         self.assertIn('and p.deleted_at is null', sql)
-        self.assertIn("k.is_excluded=false AND k.mapping_status='verified'", sql)
-        self.assertIn('d.standard_version=version.standard_version', sql)
+        # The eligibility rules of learner_api.ksb_domain.official_progress_relation,
+        # applied in staged CTEs (see latest_progress_weights).
+        self.assertIn("k.is_excluded = false and k.mapping_status = 'verified'", sql)
+        self.assertIn('entry.free_course_ref is null and entry.free_component_ref is null', sql)
+        self.assertIn('join curriculum.ksb_standard_definitions d on d.id = k.standard_ksb_id', sql)
+        self.assertIn('coalesce(owner.standard_ref, programme.standard_ref)', sql)
+        self.assertIn('coalesce(owner.standard_version, programme.standard_version)', sql)
+        self.assertIn('link.standard_ref = version.standard_ref', sql)
+        self.assertIn('link.standard_version = version.standard_version', sql)
+        self.assertIn('or owner.standard_ref = programme.standard_ref', sql)

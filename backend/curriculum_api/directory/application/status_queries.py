@@ -26,17 +26,20 @@ def counts_for_lineages(lineages, facts, programme_candidates, *, members_for_li
 
 
 def status_counts(
-    scope, identifiers, *, curriculum_read_scope, placement_lineages, scope_programme_identifier,
-    programme_identity_candidates, learner_facts, counts_for_lineages,
+    scope, identifiers, *, curriculum_read_scope, placement_lineages, learner_facts, counts_for_lineages,
 ):
     with curriculum_read_scope(targeted_child_reads=True):
         lineages = placement_lineages(scope, identifiers)
-        programme_ids = {scope_programme_identifier(lineage) for lineage in lineages.values() if lineage.get('found')}
-        candidates = {identifier: programme_identity_candidates(identifier) for identifier in programme_ids if identifier}
         module_ids = {str(lineage.get('moduleCatalogueId')) for lineage in lineages.values() if lineage.get('moduleCatalogueId')}
         if not any(lineage.get('found') for lineage in lineages.values()):
             return {identifier: None for identifier in identifiers}
-        return counts_for_lineages(lineages, learner_facts(module_ids), candidates)
+        # No programme name candidates. learner_api's members_for_lineages
+        # matches a learner to a placement by programme_id, cohort_id and
+        # group_id alone; candidates reach it only inside a memo key the
+        # programme id already decides. Resolving them read the programme
+        # configs and every module row with its names -- five of a counts
+        # request's queries -- for a value that cannot change a count.
+        return counts_for_lineages(lineages, learner_facts(module_ids), {})
 
 
 def placement_lineages(scope, identifiers, *, scope_placement_lineage, read_rows, clean_str):

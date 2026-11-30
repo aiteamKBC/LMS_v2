@@ -277,6 +277,71 @@ COVERAGE_PART_MAPPING_FIELDS = (
 )
 
 
+def progress_component_sql(alias='p'):
+    """SQL for the curriculum component a learner progress entry belongs to.
+
+    ``curriculum_component_fk`` is the foreign key onto curriculum.components and
+    decides whenever it is set. The two text columns are only the fallback for
+    entries the FK has not been backfilled on (or whose component was deleted --
+    the FK is ON DELETE SET NULL): ``curriculum_component_ref`` first, then the
+    oldest ``component_ref``. Every read of a progress entry's component goes
+    through this one expression so no reader matches on a legacy column first.
+    """
+    return (
+        f"coalesce({alias}.curriculum_component_fk, "
+        f"nullif(btrim({alias}.curriculum_component_ref), ''), "
+        f"nullif(btrim({alias}.component_ref), ''))"
+    )
+
+
+def official_progress_link_ctes(entries, *, filter_deleted, link_filter=''):
+    """``links`` and ``official`` CTEs: the official KSB links of ``entries``.
+
+    ``entries`` names an earlier CTE of progress entries already narrowed to
+    the caller's learners. ``official`` holds one row per eligible
+    (progress_id, position) with ``ksb_code``, ``weight`` and ``weight_class``.
+
+    The eligibility rules are learner_api.ksb_domain's official_progress_relation
+    -- verified, not excluded, not a free course, not deleted, and the
+    definition must belong to the learner's pinned standard version (else the
+    programme's), with a conflicting programme standard ineligible. KEEP THESE IN
+    STEP WITH IT.
+
+    Why not join that relation: its learner/standard join is an equality on
+    coalesce(owner..., programme...), which the planner estimates at one row. As
+    a lateral per progress entry it ran the whole relation once per entry --
+    82,763 times, 11 s for one 180-learner programme, against a 15 s statement
+    timeout. Resolving entry -> link -> definition by id first, then checking
+    ownership on that result, returns the same rows in a few hash joins.
+    ``filter_deleted`` is False only when ``entries`` already left deleted rows
+    out. ``link_filter`` is extra SQL on ``k`` (the link) and ``d`` (its
+    definition).
+    """
+    deleted = ' and entry.deleted_at is null' if filter_deleted else ''
+    return f'''links as materialized (
+            select k.progress_id, k.weight, k.weight_class, d.ksb_code,
+                   d.standard_ref, d.standard_version, entry.learner_id
+            from {entries} entry
+            join "Learner".ksb_learner_progress k on k.progress_id = entry.id
+            join curriculum.ksb_standard_definitions d on d.id = k.standard_ksb_id
+            where k.is_excluded = false and k.mapping_status = 'verified'
+              and entry.free_course_ref is null and entry.free_component_ref is null{deleted}{link_filter}
+        ),
+        official as materialized (
+            select link.progress_id, link.ksb_code, link.weight, link.weight_class
+            from links link
+            join "Learner".learners owner on owner.id = link.learner_id
+            left join curriculum.programmes programme on programme.programme_id = owner.programme_id
+            join curriculum.ksb_standard_versions version
+              on version.standard_ref = coalesce(owner.standard_ref, programme.standard_ref)
+             and version.standard_version = coalesce(owner.standard_version, programme.standard_version)
+            where link.standard_ref = version.standard_ref
+              and link.standard_version = version.standard_version
+              and (owner.standard_ref is null or programme.standard_ref is null
+                   or owner.standard_ref = programme.standard_ref)
+        )'''
+
+
 PROGRESS_LINEAGE_COLUMN_BY_SCOPE = {
     'programme': 'programme_ref',
     'cohort': 'cohort_ref',

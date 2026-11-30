@@ -6,7 +6,7 @@ def progress_total_rows(learner_ids, code_filter, *, and_not_excluded, connectio
         cursor.execute(
             '''
                 select p.learner_id, p.id as progress_id, p.kind,
-                       p.component_ref, p.passed, p.submitted_at,
+                       ''' + progress_component_sql('p') + ''' as component_ref, p.passed, p.submitted_at,
                        k.ksb_code, coalesce(max(k.weight), 0) as weight
                 from "Learner"."learner_progress_entries" p
                 join ''' + official_progress_relation() + ''' k on k.progress_id = p.id''' + and_not_excluded('k', connection) + '''
@@ -16,7 +16,8 @@ def progress_total_rows(learner_ids, code_filter, *, and_not_excluded, connectio
                   -- learner_progress_ksbs_code_idx instead of scanning all
                   -- snapshots to evaluate upper(btrim(...)).
                   and k.ksb_code = any(%s)
-                group by p.learner_id, p.id, p.kind, p.component_ref,
+                group by p.learner_id, p.id, p.kind, p.curriculum_component_fk,
+                         p.curriculum_component_ref, p.component_ref,
                          p.passed, p.submitted_at, k.ksb_code
                 order by p.submitted_at desc nulls last, p.id desc
                 ''',
@@ -108,3 +109,4 @@ def evidence_rows(
     return rows
 
 from learner_api.ksb_domain import official_progress_relation
+from curriculum_api.catalogue.domain.read_contracts import progress_component_sql
