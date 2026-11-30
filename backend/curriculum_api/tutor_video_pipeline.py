@@ -113,6 +113,7 @@ def recoverable_upload(asset, client, output, receipt, remember, heartbeat):
 
 def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda receipt: None):
     from .tutor_video_evidence import current_recording, evidence
+    from .tutor_video_rebuild import verify_visual_source
     from .live_recording_transfer import original_stream
     from coach_api.views import microsoft_graph_token
     import cv2
@@ -122,6 +123,7 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
     allow_content_faces = shared_content_faces_allowed()
     if previous:
         validate_shared_content_receipt(previous, allow_faces=allow_content_faces)
+        verify_visual_source(asset, previous.get('source_sha256'))
     cv2.setNumThreads(2)
     recording = current_recording(asset)
     client = BunnyStream(asset.library_id)
@@ -161,34 +163,43 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
                     heartbeat()
         source_bytes = source.stat().st_size
         source_hash = sha256(source, heartbeat)
+        verify_visual_source(asset, source_hash)
         download_seconds = time.monotonic() - downloaded_at
         crop_started = time.monotonic()
         offset = 0
+        sample_duration = None
         if asset.target_kind == 'tutor_smoke':
             offset = float(asset.scope.get('smoke_start_seconds', 0))
-            duration = float(asset.scope.get('smoke_duration_seconds', 600))
-            if not (0 <= offset <= MAX_DURATION and 1 <= duration <= 600):
+            sample_duration = float(asset.scope.get('smoke_duration_seconds', 600))
+            if not (0 <= offset <= MAX_DURATION and 1 <= sample_duration <= 600):
                 raise PrivacyReview('invalid_smoke_sample_bounds')
-            clip = root / 'sample.mp4'
-            result = subprocess.run([ffmpeg, '-nostdin', '-v', 'error', '-threads', '2',
-                '-ss', str(offset), '-i', str(source), '-t', str(duration), '-map', '0:v:0',
-                '-map', '0:a:0', '-c', 'copy', '-map_metadata', '-1', str(clip)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
-            if result.returncode:
-                raise PrivacyReview('smoke_sample_could_not_be_extracted')
-            source = clip
-        cap = cv2.VideoCapture(str(source))
+        # Decoder defaults follow the host core count, which can exceed a task's
+        # CPU quota. Bound decoding independently from OpenCV's image threads.
+        cap = cv2.VideoCapture(str(source), cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, 2])
         fps = cap.get(cv2.CAP_PROP_FPS)
         frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         width, height = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         if (not cap.isOpened() or not 1 <= fps <= 60 or frames <= 0 or frames / fps > MAX_DURATION):
             cap.release()
             raise PrivacyReview('unsupported_recording_stream')
+        full_plan = None
+        if sample_duration is not None:
+            full_plan = lecturer_plan(data['people'], data['cues'], frames/fps)
+            start_frame = round(offset*fps)
+            if start_frame >= frames or not cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame):
+                cap.release()
+                raise PrivacyReview('invalid_smoke_sample_bounds')
+            offset = start_frame/fps
+            frames = min(frames-start_frame, round(sample_duration*fps))
         duration = frames / fps
         people = [{**person, 'intervals': [(a-offset, b-offset) for a, b in person['intervals']]}
                   for person in data['people']]
         cues = [{**cue, 'start': cue['start']-offset, 'end': cue['end']-offset} for cue in data['cues']]
-        plan = lecturer_plan(people, cues, duration)
+        if full_plan is None:
+            plan = lecturer_plan(people, cues, duration)
+        else:
+            from .tutor_video_policy import sample_lecturer_plan
+            plan = sample_lecturer_plan(full_plan, offset, duration)
         names = {row['id']: row['name'] for row in people}
         camera_enabled = any(row['speaker_id'] is not None for row in plan['segments'])
         tracker = CameraTracker(width, height)
@@ -196,8 +207,9 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
         log = (root / 'encode.log').open('wb')
         command = [ffmpeg, '-hide_banner', '-y', '-filter_threads', '2', '-f', 'rawvideo',
             '-pix_fmt', 'bgr24', '-s', f'{width}x{height}', '-r', str(fps), '-i', 'pipe:0',
-            '-i', str(source), '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'libx264',
-            '-preset', 'veryfast', '-crf', '20', '-threads', '2', '-x264-params',
+            *(['-ss', str(offset)] if offset else []), '-i', str(source),
+            '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'libx264',
+            '-preset', 'veryfast', '-crf', '18', '-threads', '4', '-x264-params',
             'lookahead_threads=1', '-pix_fmt', 'yuv420p', '-c:a', 'copy',
             '-map_metadata', '-1', '-shortest', '-movflags', '+faststart', str(output)]
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
@@ -211,7 +223,7 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
                 if not ok:
                     raise PrivacyReview('recording_decode_incomplete')
                 second = index / fps
-                timestamp = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+                timestamp = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000 - offset
                 if abs(timestamp - second) > 0.25:
                     raise PrivacyReview('variable_frame_timing_needs_review')
                 heartbeat()
@@ -244,18 +256,28 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
             log.close()
         if code or processed != frames:
             raise PrivacyReview('prepared_video_encode_incomplete')
-        if tracker.stats['screen_frames'] + tracker.stats.get('speaker_frames', 0) < max(fps * 30, frames * 0.5):
+        verified_frames = sum(tracker.stats.get(key, 0) for key in ('screen_frames', 'speaker_frames', 'gallery_frames'))
+        if verified_frames < max(fps * 30, frames * 0.5):
             raise PrivacyReview('shared_content_not_confirmed')
         crop_seconds = time.monotonic() - crop_started
         verify_started = time.monotonic()
+        metadata = cv2.VideoCapture(str(output), cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, 2])
+        measured = (int(metadata.get(cv2.CAP_PROP_FRAME_WIDTH)), int(metadata.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+                    int(metadata.get(cv2.CAP_PROP_FRAME_COUNT)), metadata.get(cv2.CAP_PROP_FPS))
+        metadata.release()
+        if measured[:3] != (width, height, processed) or abs(measured[3]-fps) > .001:
+            raise PrivacyReview('prepared_video_frame_metadata_changed')
         # Verify the full finished file, including its copied original audio.
         check = subprocess.Popen([ffmpeg, '-nostdin', '-v', 'error', '-xerror', '-threads', '2',
             '-i', str(output), '-progress', 'pipe:1', '-f', 'null', '-'], stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, text=True)
+        decoded_frames = None
         try:
             for line in check.stdout:
                 if line.startswith('out_time_us='):
                     heartbeat()
+                elif line.startswith('frame='):
+                    decoded_frames = int(line.partition('=')[2])
                 if time.monotonic() - verify_started > max(300, duration / 4):
                     raise PrivacyReview('prepared_video_verification_timeout')
             code = check.wait(timeout=30)
@@ -264,18 +286,22 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
                 check.kill()
                 check.wait()
             check.stdout.close()
-        if code:
+        if code or decoded_frames != processed:
             raise PrivacyReview('prepared_video_decode_failed')
         heartbeat()
         current_recording(asset)  # Recheck authorization and placement after the long CPU work.
         receipt = {'version': VERSION, 'binding': binding(asset), 'output_sha256': sha256(output, heartbeat),
             'source_sha256': source_hash, 'decode_verified': True, 'duration_seconds': processed/fps,
+            'source_width': width, 'source_height': height, 'source_fps': fps,
+            'processed_frames': processed, 'decoded_frames': decoded_frames,
+            'encoder_crf': 18, 'encoder_preset': 'veryfast',
             'output_bytes': output.stat().st_size, 'library_id': asset.library_id,
             'collection_id': asset.collection_id,
             'mode': ('screen_and_tutor' if tracker.stats['screen_frames'] else 'tutor_only') if tracker.stats['camera_frames'] else 'screen_only',
             'visual_revision': VISUAL_REVISION,
             'camera_visible_seconds': tracker.stats['camera_frames']/fps,
             'speaker_only_seconds': tracker.stats.get('speaker_frames', 0)/fps,
+            'gallery_only_seconds': tracker.stats.get('gallery_frames', 0)/fps,
             'camera_hidden_seconds': tracker.stats['camera_hidden_frames']/fps,
             'unshared_seconds': tracker.stats['unshared_frames']/fps,
             'ocr_passes': tracker.stats['ocr_passes'],

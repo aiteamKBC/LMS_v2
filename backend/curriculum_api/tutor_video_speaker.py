@@ -1,7 +1,8 @@
 """One approved full-speaker layout, with the same verified lecturer identity."""
 from .tutor_video_vision import CameraTracker, crop
 
-VISUAL_REVISION = 'shared-and-verified-speaker-1'
+VISUAL_REVISION = 'shared-and-verified-speaker-2'
+SUPPORTED_VISUAL_REVISIONS = frozenset({'shared-and-verified-speaker-1', VISUAL_REVISION})
 
 
 def speaker_geometry(width, height):
@@ -9,7 +10,8 @@ def speaker_geometry(width, height):
         return tuple(round(value * (width / 1920 if index % 2 == 0 else height / 1080))
                      for index, value in enumerate(values))
     return {'cameras': [rect((0, 68, 1674, 946))], 'labels': [rect((0, 1030, 330, 50))],
-            'gap': rect((1674, 152, 244, 8)), 'sidebar': rect((1674, 8, 244, 140))}
+            'gap': rect((1674, 152, 244, 8)), 'sidebar': rect((1674, 8, 244, 140)),
+            'name_remainder': rect((330, 1030, 1344, 50))}
 
 
 def speaker_layout(frame, layout):
@@ -20,7 +22,14 @@ def speaker_layout(frame, layout):
             return 1.0
         mask = cv2.inRange(region, (0, 0, 0), (44, 44, 44))
         return cv2.countNonZero(mask) / (region.shape[0] * region.shape[1])
-    return (dark(frame[:max(1, y-2), :w]) >= 0.97
+    footer = crop(frame, layout['name_remainder'])
+    extra_names = cv2.countNonZero(cv2.inRange(footer, (161, 161, 161), (255, 255, 255)))
+    # A gallery with only one face visible can otherwise resemble a single
+    # speaker. Its other name plates or inner letterbox must disqualify it
+    # before any name can seed a reference for the entire main rectangle.
+    return (extra_names <= max(3, round(frame.shape[0]*frame.shape[1]*8/(1920*1080)))
+            and dark(frame[y+2:y+max(8, round(20*frame.shape[0]/1080)), :w]) <= 0.90
+            and dark(frame[:max(1, y-2), :w]) >= 0.97
             and dark(frame[min(frame.shape[0]-1, y+h+2):, :w]) >= 0.90
             and dark(crop(frame, layout['gap'])) >= 0.95
             and dark(crop(frame, layout['sidebar'])) <= 0.90)
@@ -40,8 +49,10 @@ class SpeakerTracker(CameraTracker):
 
     def read_names(self, frame):
         self.ocr = self.parent.ocr
+        self.name_reader = self.parent.name_reader
         names = super().read_names(frame)
         self.parent.ocr = self.ocr
+        self.parent.name_reader = self.name_reader
         return names
 
     def faces(self, frame, slot):

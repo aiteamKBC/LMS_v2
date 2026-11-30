@@ -80,6 +80,7 @@ class CameraTracker:
         import numpy as np
         self.cv, self.np = cv2, np
         self.ocr = None  # Screen-only work does not load OCR or infer a name.
+        self.name_reader = None
         self.layout = geometry(width, height)
         self.width, self.height = width, height
         self.background = np.full((height, width, 3), (39, 24, 16), dtype=np.uint8)
@@ -99,36 +100,23 @@ class CameraTracker:
         self.next_reacquire = 0
         self.names = {}
         self.speaker_view = None
+        self.gallery_view = None
         self.stats = {'camera_frames': 0, 'camera_hidden_frames': 0,
                       'screen_frames': 0, 'unshared_frames': 0, 'ocr_passes': 0}
 
     def read_names(self, frame):
-        cv, np = self.cv, self.np
-        if self.ocr is None:
-            from rapidocr import ModelType, RapidOCR
-            self.ocr = RapidOCR(params={'Global.use_cls': False, 'Global.log_level': 'warning',
-                'Det.model_type': ModelType.TINY, 'Rec.model_type': ModelType.TINY,
-                'EngineConfig.onnxruntime.intra_op_num_threads': 2,
-                'EngineConfig.onnxruntime.inter_op_num_threads': 1})
-        label_count = len(self.layout['labels'])
-        widths = [round(rect[2] * 1920 / self.width) * 2 for rect in self.layout['labels']]
-        canvas = np.full((label_count * 90, max(660, *widths)), 255, dtype=np.uint8)
-        for i, rect in enumerate(self.layout['labels']):
-            patch = cv.cvtColor(crop(frame, rect), cv.COLOR_BGR2GRAY)
-            patch = cv.resize(patch, (widths[i], 76))
-            _, patch = cv.threshold(patch, 160, 255, cv.THRESH_BINARY_INV)
-            canvas[i*90:i*90+patch.shape[0], :patch.shape[1]] = patch
-        # Each row corresponds to a validated camera-name band, never slide text.
-        data = self.ocr(cv.cvtColor(canvas, cv.COLOR_GRAY2BGR))
-        rows = {}
-        if data.boxes is not None and data.txts is not None:
-            for box, word, score in zip(data.boxes, data.txts, data.scores):
-                top, bottom = float(np.min(box[:, 1])), float(np.max(box[:, 1]))
-                if (word.strip() and float(score) >= 0.80 and int(top) // 90 == int(bottom) // 90):
-                    slot = min(label_count-1, int(top) // 90)
-                    rows.setdefault(slot, []).append((int(np.min(box[:, 0])), word.strip()))
-        self.stats['ocr_passes'] += 1
-        return {slot: name_key(' '.join(word for _, word in sorted(words))) for slot, words in rows.items()}
+        from .tutor_video_names import NameReader
+        if getattr(self, 'name_reader', None) is None:
+            self.name_reader = NameReader(self.cv, self.np, engine=self.ocr)
+        before = self.name_reader.passes
+        names = self.name_reader.read(frame, self.layout['labels'])
+        expected = name_key(getattr(self, 'expected_name', ''))
+        if expected and expected not in names.values():
+            detected = self.name_reader.detect(frame, self.layout['labels'])
+            names.update(detected)
+        self.ocr = self.name_reader.engine
+        self.stats['ocr_passes'] += self.name_reader.passes-before
+        return names
 
     def faces(self, frame, slot):
         cv = self.cv
@@ -166,6 +154,7 @@ class CameraTracker:
         return self.cv.cvtColor(image, self.cv.COLOR_BGR2GRAY)
 
     def locate(self, frame, speaker_id, speaker_name, second):
+        self.expected_name = speaker_name
         if speaker_id != self.active:
             self.active, self.last_slot, self.last_signature = speaker_id, None, None
             self.next_names = 0
@@ -254,6 +243,14 @@ class CameraTracker:
                 if rendered is not None:
                     self.stats['camera_frames'] += 1
                     self.stats['speaker_frames'] = self.stats.get('speaker_frames', 0) + 1
+                    return rendered
+                from .tutor_video_gallery import GalleryTracker
+                if getattr(self, 'gallery_view', None) is None:
+                    self.gallery_view = GalleryTracker(self)
+                rendered = self.gallery_view.compose_verified(frame, speaker_id, speaker_name, second)
+                if rendered is not None:
+                    self.stats['camera_frames'] += 1
+                    self.stats['gallery_frames'] = self.stats.get('gallery_frames', 0) + 1
                     return rendered
             self.stats['unshared_frames'] += 1
             self.last_slot, self.last_signature = None, None

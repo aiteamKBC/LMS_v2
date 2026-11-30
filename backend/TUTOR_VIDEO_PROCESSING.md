@@ -14,7 +14,7 @@ The existing worker admits one CPU task by default. The global configurable
 ceiling is six simultaneous tasks, shared across all lectures and scheduler runs.
 Each recording retains its own admission lock and idempotent launch token; extra
 recordings remain durably waiting until capacity is free. The task is disposable
-Fargate (2 vCPU, 4 GiB, 30 GiB disk); it is not an additional always-running service.
+Fargate (currently 4 vCPU, 8 GiB, 30 GiB disk); it is not an additional always-running service.
 FFmpeg, OCR and face matching run locally in that task; no LLM or metered AI API
 selects the teacher. Bunny creates the playback qualities after upload.
 
@@ -43,6 +43,23 @@ removes waiting between lectures; it does not itself speed up one recording.
    evidence or camera match yields screen and original audio only. Student audio
    is retained as requested. An unregistered external cover needs an explicit
    staff grant before their camera can be selected automatically.
+
+Before the first share and during interruptions, approved full-speaker and gallery
+layouts can show only the verified lecturer's camera. Gallery cell boundaries,
+all name-band positions, a unique lecturer name and a single verified face must
+agree. A layout or identity ambiguity produces a neutral audio slate. Name reading
+first recognizes the known text bands directly, then retries text detection when
+the expected name is missing. A bounded cache reuses only exactly matching binary
+name pixels; face/change checks still run independently. No fuzzy name match seeds
+a face reference. The lecturer plan is calculated for the full recording, including
+operator smoke samples, so a short student's discussion does not re-elect them.
+
+The timeline is retained, including the lecturer's opening discussion and student
+audio. This does not infer a semantic start of teaching or trim transcript offsets.
+Resolution and FPS remain those of the Microsoft source. Encoding uses x264
+`veryfast`, CRF 18, four encoder threads and two decoder threads. Before upload,
+metadata and a full decode must confirm the original dimensions, FPS and exact
+processed frame count. Receipts record these checks and separate gallery coverage.
 
 Attendance does not expose generic Teams screen-sharing duration. Do not invent
 that metric or treat attendance duration as time explaining. Selection depends on
@@ -73,11 +90,23 @@ the saved transcript being available and correctly correlated with the recording
   cleanup backstops. Cache loss can require a bounded full reprocessing attempt.
   Optional-cache access/network failures permit that verified-source fallback;
   a present cache whose binding, destination, size or hash differs stays blocked.
-- Approved layout only; unsupported frames become a neutral slate with audio.
-  Fewer than 30 seconds or 50% recognized shared content holds the video for
-  review. A detected face inside shared content also requires review. Size limit
+- Approved layouts only; unsupported frames become a neutral slate with audio.
+  Fewer than 30 seconds or 50% recognized shared or verified-lecturer content holds
+  the video for review. The processor's explicit shared-content policy currently
+  permits faces within the share; strict mode holds detected content faces. Neither
+  mode permits copying other participant tiles. Size limit
   is 6 GiB and recording-duration limit six hours. Full output is decoded before
   upload. This processing reduces disclosure; it is not a GDPR certification.
 
 Receipt metrics contain durations, byte counts, selection revision and camera
 coverage, without names, email addresses, face embeddings or transcript text.
+
+Reviewed visual upgrades retain the most recent ready player while a successor
+is processing. Each additional tutor revision verifies the exact previous source,
+ownership, hashes and destination; cycles, unknown revisions and detached heads
+are rejected, with traversal bounded to eight links. Ordinary library migrations
+cannot extend the chain. Existing ready visual revision 1 remains playable after
+revision 2 is released. No historical recording is reprocessed automatically.
+
+Each Microsoft recording part keeps its own import identity and existing LMS
+placement. This release does not change part duration thresholds or merge parts.

@@ -45,19 +45,29 @@ def checked_previous(asset):
 
 
 def replacement_import(asset, *, include_pending=True):
-    replacement_id = asset.scope.get(REPLACEMENT)
-    if not replacement_id:
-        return asset
-    try:
-        replacement = CurriculumVideoImport.objects.get(pk=replacement_id, target_kind='live_session')
-    except (CurriculumVideoImport.DoesNotExist, ValueError, ValidationError, TypeError):
-        raise VideoImportError('The replacement recording identity could not be verified.') from None
-    previous = checked_previous(replacement)
-    if previous is None or previous.pk != asset.pk or replacement.scope.get(REPLACEMENT):
-        raise VideoImportError('The replacement recording points to a different historical import.')
-    if replacement.status == 'superseded':
-        raise VideoImportError('The replacement recording was superseded; historical playback is retained.')
-    return replacement if include_pending or replacement.status == 'ready' else asset
+    from .tutor_video_rebuild import is_visual_upgrade
+    current, ready, seen = asset, asset, {asset.pk}
+    # Only verified tutor render upgrades may extend the existing single-hop
+    # migration. Retain the newest ready player while its successor is pending.
+    for depth in range(8):
+        replacement_id = current.scope.get(REPLACEMENT)
+        if not replacement_id:
+            return current if include_pending else ready
+        try:
+            replacement = CurriculumVideoImport.objects.get(pk=replacement_id, target_kind='live_session')
+        except (CurriculumVideoImport.DoesNotExist, ValueError, ValidationError, TypeError):
+            raise VideoImportError('The replacement recording identity could not be verified.') from None
+        previous = checked_previous(replacement)
+        if (replacement.pk in seen or previous is None or previous.pk != current.pk
+                or (depth and not is_visual_upgrade(replacement))):
+            raise VideoImportError('The replacement recording points to a different historical import.')
+        if replacement.status == 'superseded':
+            raise VideoImportError('The replacement recording was superseded; historical playback is retained.')
+        seen.add(replacement.pk)
+        current = replacement
+        if current.status == 'ready':
+            ready = current
+    raise VideoImportError('The recording replacement chain requires operator review.')
 
 
 def queue_migration(asset, *, peer_mapping=None):
