@@ -177,7 +177,7 @@ def apply(cur, actor: str, expected_fingerprint: str) -> dict[str, Any]:
     new_parent = insert_row(cur, "learner_progress_entries", {
         "learner_id": owner_id, "entry_order": order, "kind": "additional_job_activity",
         "component_ref": source_ref, "component_title": " ".join(str(evidence.get("component_name") or "Aptem Additional Hours").split())[:500], "component_type": "aptem_additional",
-        "enrolment_id": owner.get("enrolment_id"), "programme_id": owner.get("programme_id"), "aptem_id": APTTEM_ID,
+        "programme_id": owner.get("programme_id"),
         "source_system": "aptem", "source_activity_id": source_ref, "source_attempt_key": source_ref,
         "canonical_activity_key": f"aptem:{APTTEM_ID}:{source_ref}", "activity_status": "Accepted", "accepted": True,
         "actual_seconds": expected_seconds, "actual_basis": BASIS, "reporting_month": month_of(evidence.get("evidence_at")),

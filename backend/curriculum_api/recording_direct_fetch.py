@@ -6,7 +6,9 @@ or passed together to Bunny. Ambiguous fetches never cause another POST.
 """
 import hashlib
 import json
+import re
 import uuid
+from urllib.parse import unquote, urlsplit
 
 from django.db import transaction
 from django.utils import timezone
@@ -20,11 +22,40 @@ PENDING = 'direct_fetch_requested_at'
 def resolve_source(source, token, artifact):
     from coach_api.views import get_graph_settings, microsoft_graph_request
     from .session_cloud_archive import matched_recording_download
+    organizer = artifact.get('organizer_email')
+    # The verified recording URL already names the Teams owner. Calendar SMTP
+    # aliases may not resolve through /users/{alias}/drive even for that account.
+    # File identity, version and edge-byte verification still run below.
+    parsed = urlsplit(source)
+    if (parsed.scheme == 'https' and parsed.netloc == 'graph.microsoft.com'
+            and not parsed.query and not parsed.fragment):
+        owner = re.fullmatch(r'/v1\.0/users/([^/]+)/onlineMeetings/[^/]+/recordings/[^/]+/content', parsed.path)
+        if owner:
+            identity = unquote(owner[1])
+            try:
+                organizer = str(uuid.UUID(identity))
+            except ValueError:
+                pass
+    settings = get_graph_settings()
     try:
-        matched = matched_recording_download(artifact, artifact.get('organizer_email'), source, token,
-            graph_get=microsoft_graph_request, graph_base=get_graph_settings()['base_url'], include_identity=True)
+        matched = matched_recording_download(artifact, organizer, source, token,
+            graph_get=microsoft_graph_request, graph_base=settings['base_url'], include_identity=True)
     except Exception:
-        raise VideoImportError('The Microsoft file identity could not be verified. No second copy was requested.') from None
+        matched = False
+    if not matched:
+        try:
+            from coach_api.recordings_cache import recent_read
+            from .recording_channel_source import channel_index, matched_channel_recording
+
+            def channels(owner):
+                return recent_read('recording-channel-index', [settings, owner],
+                    lambda: channel_index(owner, graph_get=microsoft_graph_request, graph_base=settings['base_url']),
+                    timeout=300)
+
+            matched = matched_channel_recording(artifact, organizer, source, token,
+                graph_get=microsoft_graph_request, graph_base=settings['base_url'], cached_index=channels)
+        except Exception:
+            raise VideoImportError('The Microsoft file identity could not be verified. No second copy was requested.') from None
     if not matched:
         raise VideoImportError('A unique Microsoft file is not available for direct transfer yet.')
     return matched
@@ -66,6 +97,11 @@ def source_owner(asset, identity):
 
 def transfer_direct(asset, client, source, artifact):
     """Return this saved GUID or its alias owner's GUID, without local media."""
+    from . import shared_recordings as shared
+    if shared.is_reference(asset):
+        if source != asset.source_at_start:
+            raise VideoImportError('The shared recording source changed.')
+        return shared.use_reference(asset)
     if str(client.library_id) != asset.library_id or not asset.collection_id:
         raise VideoImportError('The recording destination has not been verified.')
     recovered = client.video(asset.video_id) if asset.video_id else client.find_import(asset.pk)
@@ -77,11 +113,17 @@ def transfer_direct(asset, client, source, artifact):
         raise VideoImportError('The direct transfer awaits confirmation. No second video was created.')
     if asset.scope.get('direct_owner_import_id') and asset.scope['direct_owner_import_id'] != str(asset.pk):
         owner = source_owner(asset, asset.scope.get('direct_source'))
+        owner = shared.claim(asset, asset.scope['direct_source'], preferred=owner)
+        if shared.is_reference(asset):
+            return shared.use_reference(asset)
         asset.status = 'processing'
         return _remember(asset, client, client.video(owner.video_id)) if owner.video_id else None
     from coach_api.views import microsoft_graph_token
     download, identity = resolve_source(source, microsoft_graph_token(), artifact)
     owner = source_owner(asset, identity)
+    owner = shared.claim(asset, identity, preferred=owner)
+    if shared.is_reference(asset):
+        return shared.use_reference(asset)
     if owner.pk != asset.pk:
         if owner.video_id:
             return _remember(asset, client, client.video(owner.video_id))

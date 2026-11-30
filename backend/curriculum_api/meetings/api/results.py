@@ -50,6 +50,7 @@ def curriculum_teams_meeting_artifacts(
     queue_sync,
     read_events,
     recording_matches_occurrence,
+    overlapping_artifact_occurrence,
     remember_teams_dial_in,
     remove_artifact_from_wrong_occurrences,
     resolve_directory_accounts,
@@ -407,9 +408,15 @@ def curriculum_teams_meeting_artifacts(
                         same_ids = {row['occurrence_id'] for row in same}
                         stored = next((row for row in group if row['id'] in same_ids), None)
                     occurrence, launch = (stored, None) if stored else launch_linked_live_occurrence(group, timestamp, launches)
-                    if (artifact_type == 'recording' and occurrence and not stored
+                    if (occurrence and not stored
                             and not recording_matches_occurrence(artifact, occurrence, linked_by_launch=bool(launch))):
-                        continue
+                        # Recurring weeks share a Teams URL. Opening a future
+                        # week's Join button must not discard today's recording
+                        # or file its transcript under that future week.
+                        occurrence = overlapping_artifact_occurrence(artifact, group)
+                        launch = None
+                        if not occurrence:
+                            continue
                     # Recordings are matched by their start; judge delivery by their actual end.
                     if occurrence and not stored and launch is None and run_not_delivery(
                             occurrence, parse_graph_datetime(artifact.get('createdDateTime')) or timestamp,

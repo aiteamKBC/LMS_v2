@@ -1,4 +1,11 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+function render(ui: Parameters<typeof testingRender>[0]) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return testingRender(ui, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+}
+
+import { act, cleanup, fireEvent, render as testingRender, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
@@ -33,8 +40,8 @@ vi.mock('@/api/reviewInstances', async (importOriginal) => ({
   submitMigratedReview: vi.fn(), signMigratedReviewAsCoach: vi.fn(), completeMigratedReview: vi.fn(), generateMigratedReviewPdf: vi.fn(),
 }));
 vi.mock('@/pages/users/wizard/steps/SignaturePad', () => ({
-  SignaturePad: ({ signatoryName, onCommit }: { signatoryName: string; onCommit: (signature: string) => void }) => <div>
-    <p>Signing as {signatoryName}</p><button type="button" onClick={() => onCommit('data:image/png;base64,c2ln')}>Confirm coach signature</button>
+  SignaturePad: ({ signatoryName, onCommit }: { signatoryName: string; onCommit: (signature: string) => void | Promise<unknown> }) => <div>
+    <p>Signing as {signatoryName}</p><button type="button" onClick={async () => { try { await onCommit('data:image/png;base64,c2ln'); } catch { /* The real pad displays the save error; the parent also renders it. */ } }}>Confirm coach signature</button>
   </div>,
 }));
 

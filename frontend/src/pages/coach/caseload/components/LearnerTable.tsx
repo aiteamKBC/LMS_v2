@@ -57,7 +57,7 @@ function Progress({ label, value, detail, metric, tone }: { label: string; value
   </div>;
 }
 
-function ActivityPlan({ learner, retry }: { learner: Learner; retry?: () => void }) {
+function ActivityPlan({ learner, retry, refreshing }: { learner: Learner; retry?: () => void; refreshing?: boolean }) {
   const plan = learner.activityPlan;
   const completedRecords = compactNumber(learner.completedRecords ?? learner.componentsCompleted);
   const updated = learner.activityPlanCalculatedAt ? `Calculated at ${new Date(learner.activityPlanCalculatedAt).toLocaleString('en-GB')}` : undefined;
@@ -67,12 +67,12 @@ function ActivityPlan({ learner, retry }: { learner: Learner; retry?: () => void
       <div className={styles.miniRatio} title={updated || "Distinct completed activities / all activities in the learner's plan"}>
         {plan.completed} / {plan.total} plan activities
       </div>
-      {learner.activityPlanState === 'updating' ? <small role="status" title={updated}>Updating…</small> : null}
+      {learner.activityPlanState === 'updating' && !refreshing ? <small role="status" title={updated}>Updating…</small> : null}
       {learner.activityPlanState === 'unavailable' ? <small role="status" title={updated}>Update delayed</small> : null}
-    </> : learner.activityPlanState === 'unavailable' ? <button type="button" className="text-xs text-primary-700 underline"
-      aria-label={`Retry activity plan for ${learner.name}`} onClick={retry}>
-      Plan unavailable · Retry
-    </button> : <span role="status" className="text-xs" aria-label={`Preparing activity plan for ${learner.name}`}>Preparing plan…</span>}
+    </> : <span className="text-xs">{learner.activityPlanState === 'unavailable' ? 'Plan unavailable' : 'Calculating activities…'}</span>}
+    {retry && learner.activityPlanState === 'unavailable' ? <button type="button" className="text-xs text-primary-700 underline block" disabled={refreshing}
+      aria-label={`${learner.activityPlanState === 'unavailable' ? 'Retry' : 'Refresh'} activity plan for ${learner.name}`}
+      onClick={retry}>{refreshing ? 'Updating…' : 'Retry update'}</button> : null}
     {completedRecords !== null ? <div className={styles.miniRatio}
       title="Completed progress records across all activity types; several records can refer to one plan activity">
       {completedRecords} completed records
@@ -124,7 +124,7 @@ function bestActivity(learner: Learner) {
   return EMPTY_VALUE;
 }
 
-export function LearnerTable({ learners, insights, sortKey, sortDirection, onSort, selectionMode, selectedLearnerIds, onToggleSelect, onOpenProfile, onOpenLearnerPage, showActivityPlan, retryActivityPlans, today = startOfToday() }: {
+export function LearnerTable({ learners, insights, sortKey, sortDirection, onSort, selectionMode, selectedLearnerIds, onToggleSelect, onOpenProfile, onOpenLearnerPage, showActivityPlan, retryActivityPlans, refreshingActivityPlanIds, today = startOfToday() }: {
   learners: Learner[];
   insights: InsightMap;
   sortKey: SortKey;
@@ -136,7 +136,8 @@ export function LearnerTable({ learners, insights, sortKey, sortDirection, onSor
   onOpenProfile: (learner: Learner) => void;
   onOpenLearnerPage: (learner: Learner) => void;
   showActivityPlan?: boolean;
-  retryActivityPlans?: () => void;
+  retryActivityPlans?: (learnerId: string) => void;
+  refreshingActivityPlanIds?: ReadonlySet<string>;
   today?: Date;
 }) {
   const sortHeader = (label: string, key: SortKey) => {
@@ -189,7 +190,8 @@ export function LearnerTable({ learners, insights, sortKey, sortDirection, onSor
             : <Progress label="OTJH" metric="otjh" tone={otjhTone(learner)} value={targetProgress} detail={otjhRatio(learner.otjhCompleted, targetHours)} />}
           </td>
           <td className={styles.progressCell}>{showActivityPlan
-            ? <ActivityPlan learner={learner} retry={retryActivityPlans} />
+            ? <ActivityPlan learner={learner} retry={retryActivityPlans ? () => retryActivityPlans(learner.id) : undefined}
+                refreshing={refreshingActivityPlanIds?.has(learner.id)} />
             : <Progress label="Activities" metric="activities" value={componentPercent(learner)} detail={ratio(learner.componentsCompleted, learner.componentsPlanned)} />}</td>
           <td className={styles.progressCell}><Progress label="Attendance" metric="attendance" value={percent(learner.liveAttendanceRate, learner.liveAttendanceRateAvailable, true)} /></td>
           <td><DateMetric value={learner.startDate} emptyLabel="" /></td>

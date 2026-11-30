@@ -4,7 +4,7 @@ import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { useCoachIdentity } from '@/hooks/useCoachIdentity';
 import { roleNavMap } from '@/mocks/navigation';
 import { Pagination } from '@/components/ui/Pagination';
-import type { MarkingKind } from '@/lib/markingKind';
+import { COACH_MARKING_KIND } from '@/features/coach/marking/api/markingApi';
 import styles from './markingQueue.module.css';
 import { useMarkingQueue } from '@/features/coach/marking/hooks/useMarkingQueue';
 import { markingActivityLabel, markingStatusLabel, markingSubmissionPreview } from '@/features/coach/marking/selectors/markingSelectors';
@@ -27,7 +27,7 @@ export default function CoachMarkingQueue() {
   const coach = useCoachIdentity();
   const [filter, setFilter] = useState<MarkingQueueFilter>('pending');
   // Only assignment submissions are marked here; activity reflections are not part of this page.
-  const kind: MarkingKind = 'assignment';
+  const kind = COACH_MARKING_KIND;
   const [page, setPage] = useState(1);
   const queue = useMarkingQueue({ scope: personal ? 'personal' : 'official', status: filter, kind, page }, coach.isInitialized && Boolean(coach.email));
   const { items, summary, pagination, refresh: loadQueue } = queue;

@@ -281,7 +281,7 @@ describe('monthly logs', () => {
     page('/learner/monthly-logs/apprenticeship/7/2026-09?workflow=mcm&source=mcm');
     expect(await screen.findByText('September 2026')).toBeVisible();
     expect(screen.queryByRole('button', { name: /Sign as learner/ })).not.toBeInTheDocument();
-    expect(screen.getByText(/learner signs the MCM once/i)).toBeVisible();
+    expect(screen.getByText(/MCM signatures appear here automatically when copied successfully/i)).toBeVisible();
     expect(getLogSummary).toHaveBeenCalledWith('7', expect.any(AbortSignal), 'learner', '2026-09', 'mcm');
   });
 

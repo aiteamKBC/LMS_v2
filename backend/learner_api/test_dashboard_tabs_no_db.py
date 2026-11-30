@@ -151,6 +151,10 @@ class DashboardMonthlyHoursTests(SimpleTestCase):
 
 class DashboardTabEndpointTests(SimpleTestCase):
     def call(self, *, kind='commercial', tab='monthly', account=None, missing=False, error=None, method='get'):
+        from django.core.cache import cache
+        # Every call below installs a different synthetic source/projection.
+        # Never reuse a successful response from a previous fixture.
+        cache.clear()
         from . import learner_detail, case_file_sources
         model = MagicMock()
         model.DoesNotExist = type('Missing', (Exception,), {})

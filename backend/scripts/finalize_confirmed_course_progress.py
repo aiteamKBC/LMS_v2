@@ -182,7 +182,7 @@ def apply_plan(cur, state, plan, args, fingerprint):
             'course_id': course['source_course_ref'], 'activity_ref': ref,
             'source_reported_completed': confirmed['source_reported_completed'],
             'completion_timestamp_known': False, 'actual_study_time_verified': False}}
-        common = {k: owner[k] for k in ('enrolment_id', 'programme_id', 'aptem_id')}
+        common = {'programme_id': owner['programme_id']}
         common.update(learner_id=owner['id'], source_activity_id=ref,
             canonical_activity_key=f"staff-confirmation:{owner['id']}:{course['source_course_ref']}:{ref}",
             activity_status='completed', accepted=False, actual_seconds=None,

@@ -224,6 +224,24 @@ class CanonicalLearningTests(unittest.TestCase):
         }))
         self.assertFalse(self.scope['counts_as_completed']({'activity_status': 'not accepted'}))
 
+    def test_native_mcm_credit_reaches_log_and_hours_without_becoming_a_component(self):
+        component = {'kind': 'component', 'activity_status': 'completed', 'accepted': True,
+                     'actual_seconds': 3600, 'ksbs': []}
+        review = {'id': 91, 'kind': 'native_review', 'component_title': 'Monthly Coaching Meeting',
+                  'component_type': 'review', 'activity_status': 'Completed', 'accepted': True,
+                  'actual_seconds': 9000, 'submitted_at': '2026-11-02T10:00:00Z',
+                  'reporting_started_at': '2026-11-02T10:00:00Z', 'reporting_month': '2026-11',
+                  'ksbs': []}
+        metrics = self.scope['metrics_from_records']([component, review], {})
+        self.assertEqual(metrics['otjh']['actual'], 3.5)
+        self.assertEqual(metrics['programme']['total'], 1)
+        self.assertEqual(metrics['programme']['completed'], 1)
+        self.query.return_value = []
+        row = self.scope['rows_for'](self.owner, [review])[0]
+        self.assertEqual(row['reporting_month'], '2026-11')
+        self.assertEqual(row['actual_hours'], 2.5)
+        self.assertTrue(row['accepted'])
+
     def test_untimed_completion_is_visible_for_review_without_awarding_hours(self):
         entry = {'id': 'subject:50:10', 'component_title': 'Synthetic reading',
                  'kind': 'component', 'completed': True, 'completion_only': True,

@@ -27,8 +27,21 @@ def monthly_hours(owner, records, targets, *, signed_months=(), current_month=No
     Allocations retain reporting month and seconds, including split entries.
     The original monthly-log summary includes closed months and the open month.
     """
-    months = defaultdict(lambda: {'actual_hours': 0, 'not_accepted_hours': 0})
     current = current_month or timezone.localdate().strftime('%Y-%m')
+    from learner_api.monthly_actuals import monthly_snapshot
+    saved = monthly_snapshot(owner, targets=targets)
+    if saved is not None:
+        empty = dict(actual_hours=0, not_accepted_hours=0, submitted_hours=0.0, verification_hours=0.0)
+        months = []
+        for month in sorted(set(saved['months']) | set(signed_months)):
+            if month > current:
+                continue
+            values = saved['months'].get(month, empty)
+            months.append({'month': month, **{key: values[key] for key in empty},
+                           'training_plan_target': targets.get(month)})
+        return {'learner': {'planned_end_date': owner.get('end_date')}, 'months': months,
+                'training_plan_totals': dict(saved['training_plan_totals'])}
+    months = defaultdict(lambda: {'actual_hours': 0, 'not_accepted_hours': 0})
     for record in records:
         for entry in canonical.allocations(record):
             month = entry.get('reporting_month')
@@ -197,7 +210,7 @@ def install_request_caches(source):
 
 @weekly_read_scope()
 @request_read_scope()
-def read_tab(source, kind, tab, request, *, canonical_contract=False):
+def read_tab(source, kind, tab, request, *, canonical_contract=False, employer_performance=False, allow_partial_attendance=False):
     from .identity import learner_profile_for_source
 
     owner = canonical.require_profile(source.pk)
@@ -233,7 +246,9 @@ def read_tab(source, kind, tab, request, *, canonical_contract=False):
                             **({'canonical_contract': True} if canonical_contract else {}))
     if tab == 'overview':
         from .dashboard_overview import read_overview
-        return read_overview(source, kind, owner, profile, request)
+        return read_overview(source, kind, owner, profile, request,
+                             **({'employer_performance': True} if employer_performance else {}),
+                             **({'allow_partial_attendance': True} if allow_partial_attendance else {}))
     raise LookupError('Dashboard not found.')
 
 

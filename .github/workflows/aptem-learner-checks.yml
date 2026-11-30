@@ -1,0 +1,52 @@
+name: Aptem status synchronization checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/ci/aptem_learner_sync.py'
+      - '.github/ci/aptem_status_checks.py'
+      - '.github/ci/test_aptem_learner_sync.py'
+      - '.github/workflows/aptem-learner-checks.yml'
+      - '.github/workflows/aptem-learner-sync.yml'
+      - 'backend/learner_api/aptem_learner_sync.py'
+      - 'backend/learner_api/management/commands/sync_aptem_learner_details.py'
+      - 'backend/learner_api/test_aptem_status_only_sync.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/ci/aptem_learner_sync.py'
+      - '.github/ci/aptem_status_checks.py'
+      - '.github/ci/test_aptem_learner_sync.py'
+      - '.github/workflows/aptem-learner-checks.yml'
+      - '.github/workflows/aptem-learner-sync.yml'
+      - 'backend/learner_api/aptem_learner_sync.py'
+      - 'backend/learner_api/management/commands/sync_aptem_learner_details.py'
+      - 'backend/learner_api/test_aptem_status_only_sync.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aptem-status-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  status-tests:
+    name: Aptem status-only regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Verify runner target guards and failure handling
+        run: python -m unittest discover -s .github/ci -p test_aptem_learner_sync.py -v
+      - name: Install the existing backend dependencies
+        run: python -m pip install -r backend/requirements.txt
+      - name: Verify all status transitions and status-only writes without external services
+        run: python .github/ci/aptem_status_checks.py

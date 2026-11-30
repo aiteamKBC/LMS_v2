@@ -3,6 +3,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CoachCaseloadContent } from './page';
 import { clearDashboardLearnerPageCache } from '@/features/coach/dashboard/api/dashboardApi';
+import type { PlanUpdate } from '@/features/coach/dashboard/api/activityPlanEvents';
 
 const { get, identity } = vi.hoisted(() => ({ get: vi.fn(), identity: { email: 'coach@example.invalid' } }));
 vi.mock('@/lib/sharedGetJson', () => ({ fetchSharedJsonGet: get }));
@@ -19,7 +20,19 @@ function Destination() { return <output data-testid="destination">{JSON.stringif
 function Page() { return <MemoryRouter><CoachCaseloadContent embedded dashboard /><Destination /></MemoryRouter>; }
 
 beforeEach(() => { get.mockReset(); identity.email = 'coach@example.invalid'; clearDashboardLearnerPageCache(); });
-afterEach(() => vi.restoreAllMocks());
+class FakeEvents {
+  static all: FakeEvents[] = [];
+  callbacks = new Map<string, (event: MessageEvent) => void>();
+  closed = false;
+  onerror: (() => void) | null = null;
+  url: string;
+  constructor(url: string) { this.url = url; FakeEvents.all.push(this); }
+  addEventListener(name: string, callback: (event: MessageEvent) => void) { this.callbacks.set(name, callback); }
+  close() { this.closed = true; }
+  plans(rows: PlanUpdate[]) { this.callbacks.get('plans')?.({ data: JSON.stringify(rows) } as MessageEvent); }
+}
+beforeEach(() => { FakeEvents.all = []; vi.stubGlobal('EventSource', FakeEvents); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('Dashboard plan activities versus completion records', () => {
   it('receives the distinct plan with the table, keeps records visible, and sends the same plan to View Profile', async () => {
@@ -40,13 +53,14 @@ describe('Dashboard plan activities versus completion records', () => {
   });
 
   it('offers an explicit retry without hiding the recorded completions or caching a failure', async () => {
-    get.mockResolvedValueOnce({ results: [{ ...row, activityPlanState: 'unavailable' }] })
-      .mockResolvedValueOnce({ results: [{ ...row, activityPlan: plan.activityPlan, activityPlanState: 'ready' }] });
+    get.mockResolvedValueOnce({ results: [{ ...row, activityPlanState: 'unavailable' }] });
     render(<Page />);
     fireEvent.click(await screen.findByRole('button', { name: 'Retry activity plan for Synthetic learner' }));
+    act(() => FakeEvents.all.at(-1)!.plans([{ ...plan, activityPlanState: 'ready' }]));
     expect(await screen.findByText('3 / 12 plan activities')).toBeVisible();
     expect(screen.getByText('9 completed records')).toBeVisible();
-    expect(get.mock.calls.filter(([url]) => url.endsWith('/learners'))).toHaveLength(2);
+    expect(get.mock.calls.filter(([url]) => url.endsWith('/learners'))).toHaveLength(1);
+    expect(FakeEvents.all.at(-1)!.url).toContain('learnerIds=7');
   });
 
   it.each([{ completed: 0, total: 12, percent: 0 }, { completed: 0, total: 0, percent: null }])(
@@ -83,10 +97,14 @@ describe('Dashboard plan activities versus completion records', () => {
     expect(screen.getAllByRole('row').slice(2).map(item => item.textContent?.includes('Synthetic learner'))).toEqual([false, true]);
   });
 
-  it('shows pending preparation without per-row requests or fabricated zeros', async () => {
+  it('subscribes to missing visible plans automatically without fabricated zeros', async () => {
     get.mockResolvedValueOnce({ results: [{ ...row, activityPlan: null, activityPlanState: 'pending' }] });
     render(<Page />);
-    expect(await screen.findByLabelText('Preparing activity plan for Synthetic learner')).toBeVisible();
+    expect(await screen.findByText('Calculating activities…')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Refresh activity plan/ })).not.toBeInTheDocument();
+    expect(FakeEvents.all.at(-1)!.url).toContain('learnerIds=7');
+    act(() => FakeEvents.all.at(-1)!.plans([{ ...plan, activityPlanState: 'ready' }]));
+    expect(screen.getByText('3 / 12 plan activities')).toBeVisible();
     expect(screen.getByText('9 completed records')).toBeVisible();
     expect(get).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('0 / 0 plan activities')).not.toBeInTheDocument();
@@ -101,63 +119,48 @@ describe('Dashboard plan activities versus completion records', () => {
     expect(get).toHaveBeenCalledTimes(1);
   });
 
-  it('refreshes all rows together, retains counts on failure, and recovers on the next poll', async () => {
+  it('never polls or refetches after time passes or tab visibility changes', async () => {
     const intervals = vi.spyOn(window, 'setInterval');
-    get.mockResolvedValueOnce({ results: [{ ...row, activityPlan: plan.activityPlan, activityPlanState: 'ready' }] })
-      .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce({ results: [{ ...row, activityPlan: { completed: 4, total: 12, percent: 33 }, activityPlanState: 'ready' }] });
+    get.mockResolvedValue({ results: [{ ...row, activityPlan: plan.activityPlan, activityPlanState: 'ready' }] });
     render(<Page />);
     await screen.findByText('3 / 12 plan activities');
-    const tick = intervals.mock.calls.find(([, delay]) => delay === 15000)?.[0] as () => void;
-    await act(async () => tick());
-    expect(screen.getByText('3 / 12 plan activities')).toBeVisible();
-    expect(screen.getByText('Update delayed')).toBeVisible();
-    await act(async () => tick());
-    expect(screen.getByText('4 / 12 plan activities')).toBeVisible();
-    expect(screen.queryByText('Update delayed')).not.toBeInTheDocument();
-    expect(get).toHaveBeenCalledTimes(3);
-    expect(get.mock.calls.every(([url]) => url.endsWith('/learners'))).toBe(true);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(120000); });
+      await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(intervals.mock.calls.some(([, delay]) => delay === 15000)).toBe(false);
+    } finally { vi.useRealTimers(); }
   });
 
-  it('does not overlap the first load or a pending poll, and ignores the previous coach response', async () => {
-    const intervals = vi.spyOn(window, 'setInterval');
-    let first!: (value: unknown) => void;
-    let oldCoach!: (value: unknown) => void;
-    get.mockReturnValueOnce(new Promise(resolve => { first = resolve; }))
-      .mockReturnValueOnce(new Promise(resolve => { oldCoach = resolve; }))
+  it('updates only the notified learner and retains hours and other learners', async () => {
+    get.mockResolvedValueOnce({ results: [{ ...row, activityPlan: plan.activityPlan, activityPlanState: 'ready' },
+      { ...row, id: '8', name: 'Another learner', activityPlan: { completed: 1, total: 5, percent: 20 } }] });
+    render(<Page />);
+    await screen.findByText('3 / 12 plan activities');
+    act(() => FakeEvents.all.at(-1)!.plans([{ ...plan, activityPlan: { completed: 4, total: 12, percent: 33.33 }, activityPlanState: 'ready' }]));
+    await screen.findByText('4 / 12 plan activities');
+    expect(screen.getByText('1 / 5 plan activities')).toBeVisible();
+    expect(screen.getAllByLabelText('OTJH: 80%')[0]).toHaveTextContent('12h / 15h');
+    expect(get).toHaveBeenCalledTimes(1);
+    act(() => FakeEvents.all.at(-1)!.onerror?.());
+    expect(screen.getByText('4 / 12 plan activities')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Reconnect live updates' })).toBeVisible();
+  });
+
+  it('closes the subscription and ignores an event from the previous coach', async () => {
+    get.mockResolvedValueOnce({ results: [{ ...row, activityPlan: plan.activityPlan }] })
       .mockResolvedValueOnce({ results: [{ ...row, name: 'Another coach learner', activityPlan: { completed: 1, total: 5, percent: 20 } }] });
     const view = render(<Page />);
-    const tick = intervals.mock.calls.find(([, delay]) => delay === 15000)?.[0] as () => void;
-    await act(async () => tick());
-    expect(get).toHaveBeenCalledTimes(1);
-    await act(async () => first({ results: [{ ...row, activityPlan: plan.activityPlan }] }));
-    await act(async () => { tick(); tick(); });
-    expect(get).toHaveBeenCalledTimes(2);
-    const previousSignal = get.mock.calls[1][1].signal;
+    await screen.findByText('3 / 12 plan activities');
+    const previous = FakeEvents.all.at(-1)!;
     identity.email = 'another-coach@example.invalid';
     view.rerender(<Page />);
-    expect(await screen.findByText('1 / 5 plan activities')).toBeVisible();
-    expect(previousSignal.aborted).toBe(true);
-    await act(async () => oldCoach({ results: [{ ...row, activityPlan: plan.activityPlan }] }));
+    await screen.findByText('1 / 5 plan activities');
+    expect(previous.closed).toBe(true);
+    act(() => previous.plans([{ ...plan, activityPlanState: 'ready' }]));
     expect(screen.queryByText('3 / 12 plan activities')).not.toBeInTheDocument();
     expect(screen.getByText('Another coach learner')).toBeVisible();
-    view.unmount();
-    await act(async () => tick());
-    expect(get).toHaveBeenCalledTimes(3);
-  });
-
-  it('skips polling while the tab is hidden and refreshes when it becomes visible', async () => {
-    const intervals = vi.spyOn(window, 'setInterval');
-    const visibility = vi.spyOn(document, 'visibilityState', 'get');
-    get.mockResolvedValue({ results: [{ ...row, activityPlan: plan.activityPlan }] });
-    render(<Page />);
-    await screen.findByText('3 / 12 plan activities');
-    const tick = intervals.mock.calls.find(([, delay]) => delay === 15000)?.[0] as () => void;
-    visibility.mockReturnValue('hidden');
-    await act(async () => tick());
-    expect(get).toHaveBeenCalledTimes(1);
-    visibility.mockReturnValue('visible');
-    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
     expect(get).toHaveBeenCalledTimes(2);
   });
 });

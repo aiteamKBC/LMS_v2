@@ -313,7 +313,13 @@ def read_state(conn) -> dict[str, Any]:
     with conn.cursor() as cur:
         owners = cur.execute('SELECT id,enrolment_id,programme_id,aptem_id,full_name FROM "Learner".learners WHERE aptem_id=ANY(%s)', [ROSTER]).fetchall()
         periods = cur.execute('SELECT "ID"::bigint AS aptem_id,"Start-Date" AS start_date,"End-Date" AS end_date FROM "Learner"."Aptem_users" WHERE "ID"=ANY(%s)', [ROSTER]).fetchall()
-        old = cur.execute('SELECT * FROM "Learner".source_lms_actual_hours WHERE aptem_id=ANY(%s) ORDER BY aptem_id,month,kind,source,ref', [ROSTER]).fetchall()
+        # The report still labels the external roster by Aptem; ownership of the
+        # historical rows is the current learners.id, never an external ID.
+        old = cur.execute('''SELECT h.*,l.aptem_id AS aptem_id
+            FROM "Learner".source_lms_actual_hours h
+            JOIN "Learner".learners l ON l.id=h.learner_id
+            WHERE h.learner_id=ANY(%s) ORDER BY l.aptem_id,h.month,h.kind,h.source,h.ref''',
+            [[int(owner['id']) for owner in owners]]).fetchall()
         ssot = cur.execute('''SELECT p.*,l.aptem_id AS owner_aptem_id FROM "Learner".learner_progress_entries p JOIN "Learner".learners l ON l.id=p.learner_id WHERE l.aptem_id=ANY(%s) AND p.accepted IS TRUE AND p.deleted_at IS NULL''', [ROSTER]).fetchall()
         sources = cur.execute('''SELECT s.*,l.aptem_id AS owner_aptem_id FROM "Learner".learner_activity_sources s JOIN "Learner".learners l ON l.id=s.learner_id WHERE l.aptem_id=ANY(%s) AND s.deleted_at IS NULL''', [ROSTER]).fetchall()
         segments = cur.execute('''SELECT s.* FROM "Learner".learner_activity_reporting_segments s JOIN "Learner".learners l ON l.id=s.learner_id WHERE l.aptem_id=ANY(%s)''', [ROSTER]).fetchall()
@@ -449,7 +455,7 @@ def build_plan(state: dict[str, Any], reviewed_report: Path) -> dict[str, Any]:
         summary[action["status"]]["rows"] += 1
         summary[action["status"]]["seconds"] += int(action.get("actual_seconds") or 0)
     plan = {"database": state["database"], "actions": actions, "summary": dict(summary), "excluded_zero": excluded_zero, "approved_104": approved_104, "scope": ROSTER, "prompt_version": PROMPT_VERSION}
-    plan["fingerprint"] = digest({"database": plan["database"], "scope": ROSTER, "summary": plan["summary"], "actions": [{"status": a["status"], "old": old_key(a["old"]), "seconds": a.get("actual_seconds"), "segments": a.get("segments", [])} for a in actions]})
+    plan["fingerprint"] = digest({"database": plan["database"], "scope": ROSTER, "summary": plan["summary"], "actions": [{"status": a["status"], "old": old_key(a["old"]), "learner_id": a["old"]["learner_id"], "legacy_learner_id": a["old"]["legacy_learner_id"], "seconds": a.get("actual_seconds"), "segments": a.get("segments", [])} for a in actions]})
     return plan
 
 
@@ -514,22 +520,35 @@ def insert_row(cur, table: str, values: dict[str, Any]) -> int:
 
 def apply_plan(plan: dict[str, Any], conn, allow_estimated: bool) -> dict[str, Any]:
     actions = [a for a in plan["actions"] if a["status"] == "NEW_LEGITIMATE" or (allow_estimated and a["status"] == "NEW_ESTIMATED")]
+    if any(a["old"].get("learner_id") is None or a["old"].get("legacy_learner_id") is None for a in actions):
+        raise ValueError("Recovery requires a fresh preview with current and legacy learner identities; archive rows stay unlinked.")
+    owner_ids = sorted({int(a["old"]["learner_id"]) for a in actions})
     owners: dict[int, dict[str, Any]] = {}
     with conn.cursor() as cur:
-        for row in cur.execute('SELECT id,enrolment_id,programme_id,aptem_id,full_name FROM "Learner".learners WHERE aptem_id=ANY(%s)', [ROSTER]).fetchall():
-            owners[int(row["aptem_id"])] = row
+        for row in cur.execute('SELECT id,programme_id FROM "Learner".learners WHERE id=ANY(%s)', [owner_ids]).fetchall():
+            owners[int(row["id"])] = row
+    if set(owners) != set(owner_ids):
+        raise ValueError("A reviewed current learner is missing; generate a fresh preview.")
     grouped: dict[tuple[int, str], list[dict[str, Any]]] = defaultdict(list)
     for action in actions:
-        grouped[(int(action["old"]["aptem_id"]), str(action["old"]["month"]))].append(action)
+        grouped[(int(action["old"]["learner_id"]), str(action["old"]["month"]))].append(action)
     conn.commit()
     inserted = 0
-    for (aid, month), group in sorted(grouped.items()):
+    for (owner_id, month), group in sorted(grouped.items()):
         try:
             with conn.cursor() as cur:
-                owner = owners[aid]
-                owner_id = int(owner["id"])
+                owner = owners[owner_id]
+                # Preserve the reviewed external labels in audit metadata only.
+                aid = int(group[0]["old"]["aptem_id"])
                 cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s),%s::integer)", [RUN_KIND, owner_id])
-                run_id = insert_row(cur, "activity_sync_runs", {"run_key": f"{RUN_KIND}:{plan['fingerprint']}:{aid}:{month}", "run_kind": RUN_KIND, "status": "running", "dry_run": False, "prompt_version": PROMPT_VERSION, "source_counts": Jsonb({"aptem_id": aid, "month": month, "estimated_allowed": allow_estimated}), "result_counts": Jsonb({})})
+                run_key = f"{RUN_KIND}:{plan['fingerprint']}:{aid}:{month}"
+                existing_run = cur.execute('SELECT id,status FROM "Learner".activity_sync_runs WHERE run_key=%s', [run_key]).fetchone()
+                if existing_run:
+                    if existing_run["status"] != "completed":
+                        raise ValueError("An unfinished recovery run needs review before retrying.")
+                    conn.commit()
+                    continue
+                run_id = insert_row(cur, "activity_sync_runs", {"run_key": run_key, "run_kind": RUN_KIND, "status": "running", "dry_run": False, "prompt_version": PROMPT_VERSION, "source_counts": Jsonb({"learner_id": owner_id, "aptem_id": aid, "month": month, "estimated_allowed": allow_estimated}), "result_counts": Jsonb({})})
                 order = int(cur.execute('SELECT COALESCE(MAX(entry_order),0) n FROM "Learner".learner_progress_entries WHERE learner_id=%s', [owner_id]).fetchone()["n"])
                 group_inserted = 0
                 for action in group:
@@ -545,8 +564,8 @@ def apply_plan(plan: dict[str, Any], conn, allow_estimated: bool) -> dict[str, A
                     payload = {"old_schema": {"aptem_id": old["aptem_id"], "month": old["month"], "kind": old["kind"], "source": old["source"], "ref": old["ref"], "activity_date": str(old.get("activity_date") or ""), "actual_hours": str(old.get("actual_hours") or "")}, "reconciliation": {"prompt_version": PROMPT_VERSION, "estimated": bool(action.get("estimated")), "approval_required": bool(action.get("estimated")), "original_activity_date": str(old.get("activity_date") or ""), "segments": segments}}
                     title = str(old.get("title") or f"Recovered Old LMS {old['ref']}")[:500]
                     canonical = f"old_lms:{old['aptem_id']}:{old['source']}:{old['ref']}:{old['month']}"
-                    parent_id = insert_row(cur, "learner_progress_entries", {"learner_id": owner_id, "entry_order": order, "kind": "reading_quiz" if norm(old["kind"]) == "reading_quiz" else norm(old["kind"]), "component_ref": source_ref, "component_title": title, "component_type": "old_lms_recovered", "enrolment_id": owner.get("enrolment_id"), "programme_id": owner.get("programme_id"), "aptem_id": aid, "source_system": "old_lms", "source_activity_id": source_ref, "source_attempt_key": source_ref, "canonical_activity_key": canonical, "activity_status": "Completed", "accepted": True, "actual_seconds": int(action["actual_seconds"]), "actual_basis": basis, "reporting_started_at": first, "reporting_ended_at": last, "reporting_month": month, "reporting_timestamp_label": "Scheduled" if action.get("estimated") else "Input", "source_payload": Jsonb(payload), "sync_run_id": run_id})
-                    insert_row(cur, "learner_activity_sources", {"learner_id": owner_id, "enrolment_id": owner.get("enrolment_id"), "programme_id": owner.get("programme_id"), "aptem_id": aid, "source_system": "old_lms", "source_activity_id": source_ref, "source_attempt_key": source_ref, "canonical_activity_key": canonical, "activity_type": norm(old["kind"]), "title": title, "activity_status": "Completed", "completed": True, "accepted": True, "actual_seconds": int(action["actual_seconds"]), "actual_basis": basis, "source_started_at": first, "source_ended_at": last, "reporting_started_at": first, "reporting_ended_at": last, "reporting_month": month, "source_payload": Jsonb(payload), "sync_run_id": run_id, "canonical_progress_id": parent_id, "source_fingerprint": digest(payload)})
+                    parent_id = insert_row(cur, "learner_progress_entries", {"learner_id": owner_id, "entry_order": order, "kind": "reading_quiz" if norm(old["kind"]) == "reading_quiz" else norm(old["kind"]), "component_ref": source_ref, "component_title": title, "component_type": "old_lms_recovered", "programme_id": owner.get("programme_id"), "source_system": "old_lms", "source_activity_id": source_ref, "source_attempt_key": source_ref, "canonical_activity_key": canonical, "activity_status": "Completed", "accepted": True, "actual_seconds": int(action["actual_seconds"]), "actual_basis": basis, "reporting_started_at": first, "reporting_ended_at": last, "reporting_month": month, "reporting_timestamp_label": "Scheduled" if action.get("estimated") else "Input", "source_payload": Jsonb(payload), "sync_run_id": run_id})
+                    insert_row(cur, "learner_activity_sources", {"learner_id": owner_id, "programme_id": owner.get("programme_id"), "source_system": "old_lms", "source_activity_id": source_ref, "source_attempt_key": source_ref, "canonical_activity_key": canonical, "activity_type": norm(old["kind"]), "title": title, "activity_status": "Completed", "completed": True, "accepted": True, "actual_seconds": int(action["actual_seconds"]), "actual_basis": basis, "source_started_at": first, "source_ended_at": last, "reporting_started_at": first, "reporting_ended_at": last, "reporting_month": month, "source_payload": Jsonb(payload), "sync_run_id": run_id, "canonical_progress_id": parent_id, "source_fingerprint": digest(payload), "legacy_actual_learner_id": old["legacy_learner_id"], "legacy_actual_kind": old["kind"], "legacy_actual_ref": old["ref"]})
                     for segment_order, segment in enumerate(segments, 1):
                         insert_row(cur, "learner_activity_reporting_segments", {"progress_id": parent_id, "learner_id": owner_id, "segment_order": segment_order, "actual_seconds": int(segment["seconds"]), "reporting_started_at": datetime.fromisoformat(segment["start"]), "reporting_ended_at": datetime.fromisoformat(segment["end"]), "reporting_month": segment["month"], "sync_run_id": run_id})
                     group_inserted += 1

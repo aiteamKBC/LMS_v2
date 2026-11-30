@@ -1446,7 +1446,7 @@ def metrics_from_records(records, monthly_targets, *, include_ksb_points=False):
     # or a KSB achievement. Keep programme completion denominators unchanged.
     records = list(records)
     main_records = main_programme_records(records)
-    counted = [item for item in main_records if item.get('kind') != 'migrated_review' and not item.get('hours_only')]
+    counted = [item for item in main_records if item.get('kind') not in {'migrated_review', 'native_review'} and not item.get('hours_only')]
     accepted = [item for item in main_records if item.get('accepted') is True]
     completed = [item for item in counted if counts_as_completed(
         item, include_source_evidence='completed' in item)]

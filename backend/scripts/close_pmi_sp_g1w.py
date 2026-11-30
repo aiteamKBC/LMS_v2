@@ -333,9 +333,7 @@ def apply_report(cur: psycopg.Cursor, report: dict[str, Any], expected_database:
             "learner_activity_sources",
             {
                 "learner_id": item["learner_id"],
-                "enrolment_id": None,
                 "programme_id": None,
-                "aptem_id": item["aptem_id"],
                 "source_system": "aptem",
                 "source_activity_id": source_ref,
                 "source_attempt_key": source_ref + ":closeout",

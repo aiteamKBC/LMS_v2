@@ -1776,11 +1776,17 @@ function AccessibleReadingMaterial({
   // The authored HTML and a saved copy with the learner's <mark>s go through
   // the same curriculum sanitiser: scripts, event handlers and unsafe links
   // never reach the page, while embeds, tables and file links stay.
-  const [html, setHtml] = useState(() => sanitizeCurriculumHtml(
+  const [html] = useState(() => sanitizeCurriculumHtml(
     savedDocument.sourceHtml === sourceHtml && savedDocument.html ? savedDocument.html : sourceHtml,
     { openLinksInNewTab: true },
   ));
+  // Highlight helpers edit text nodes in place. Keep their saved snapshot apart
+  // from the rendered markup so highlighting cannot replace an active player.
+  const documentHtmlRef = useRef(html);
   const readingPages = useMemo(() => paginateReadingHtml(html), [html]);
+  // A new innerHTML prop makes React replace embedded players, even when the
+  // markup is unchanged. Keep each page stable across timer and tool updates.
+  const readingPageMarkup = useMemo(() => readingPages.map(page => ({ __html: page })), [readingPages]);
   const [readingPage, setReadingPage] = useState(0);
   useEffect(() => {
     setReadingPage(current => Math.min(current, Math.max(0, readingPages.length - 1)));
@@ -1816,7 +1822,7 @@ function AccessibleReadingMaterial({
   const highlightSelection = () => {
     setHighlightNotice('');
     if (highlightReadingSelection(contentRef.current, preferences.highlightColour)) {
-      setHtml(contentRef.current!.innerHTML);
+      documentHtmlRef.current = contentRef.current!.innerHTML;
       setSaved(false);
       return;
     }
@@ -1828,7 +1834,7 @@ function AccessibleReadingMaterial({
     const root = contentRef.current;
     const clearedInMainReading = clearReadingHighlights(root);
     if (clearedInMainReading && root) {
-      setHtml(root.innerHTML);
+      documentHtmlRef.current = root.innerHTML;
     }
     let cleared = clearedInMainReading;
     annotations.current.forEach(actions => {
@@ -1854,7 +1860,7 @@ function AccessibleReadingMaterial({
       return;
     }
     try {
-      window.localStorage.setItem(readingStorageKey(componentId, 'document'), JSON.stringify({ sourceHtml, html }));
+      window.localStorage.setItem(readingStorageKey(componentId, 'document'), JSON.stringify({ sourceHtml, html: documentHtmlRef.current }));
       annotations.current.forEach(actions => actions.save());
       setSaved(true);
       setSaveError('');
@@ -1906,7 +1912,7 @@ function AccessibleReadingMaterial({
   };
 
   const downloadNotes = () => {
-    const documentHtml = `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>body{max-width:850px;margin:40px auto;padding:0 24px;font-family:Arial,sans-serif;font-size:${preferences.fontSize}px;line-height:${preferences.lineHeight};letter-spacing:${preferences.letterSpacing}em}mark{background:#fde047;color:#111827}</style></head><body><h1>${title}</h1>${html}</body></html>`;
+    const documentHtml = `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>body{max-width:850px;margin:40px auto;padding:0 24px;font-family:Arial,sans-serif;font-size:${preferences.fontSize}px;line-height:${preferences.lineHeight};letter-spacing:${preferences.letterSpacing}em}mark{background:#fde047;color:#111827}</style></head><body><h1>${title}</h1>${documentHtmlRef.current}</body></html>`;
     const blob = new Blob([documentHtml], { type: 'text/html;charset=utf-8' });
     const href = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
@@ -1955,8 +1961,8 @@ function AccessibleReadingMaterial({
             data-reading-text
             className="curriculum-html relative z-0 max-w-none [&_h1]:font-heading [&_h2]:font-heading [&_h3]:font-heading"
           >
-            {readingPages.map((page, index) => (
-              <div key={`${index}:${page.length}`} data-reading-pagination-page hidden={index !== readingPage} dangerouslySetInnerHTML={{ __html: page }} />
+            {readingPageMarkup.map((page, index) => (
+              <div key={`${index}:${page.__html.length}`} data-reading-pagination-page hidden={index !== readingPage} dangerouslySetInnerHTML={page} />
             ))}
           </div>
         </ReadingSurface>

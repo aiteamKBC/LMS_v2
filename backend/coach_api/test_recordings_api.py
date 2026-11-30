@@ -1147,9 +1147,23 @@ class CoachingArchiveInventoryTests(SimpleTestCase):
 
 
 class CoachingRecordingsQueriesTests(SimpleTestCase):
+    def test_explicit_test_accounts_are_excluded_but_inactive_history_is_preserved(self):
+        rows = [SimpleNamespace(id=1, email=OWNER, username='Coach', access='coach', access_extra='', status='FullUser'),
+                SimpleNamespace(id=2, email=OTHER, username='Archived coach', access='coach', access_extra='', status='archived'),
+                SimpleNamespace(id=3, email='test@example.invalid', username='Test coach', access='coach', access_extra='', status='FullUser')]
+        with patch('curriculum_api.recording_identities.policy', return_value={'excluded_staff_ids':[3]}), \
+                patch.object(api.StaffUser.objects, 'only') as staff, \
+                patch('login.models.LoginAccount.objects') as accounts:
+            staff.return_value.order_by.return_value = rows
+            accounts.filter.return_value.values_list.return_value = []
+            self.assertEqual({row['email'] for row in api._coaches()}, {OWNER,OTHER})
+            self.assertEqual([row['email'] for row in api._coaches(active_only=True)], [OWNER])
+            accounts.filter.return_value.values_list.return_value = [1]
+            self.assertEqual(api._coaches(active_only=True), [])
+
     def test_coach_directory_respects_secondary_grants_and_normalises_email(self):
-        rows = [SimpleNamespace(email=' COACH@example.invalid ', username='Coach', access='tutor', access_extra='coach'),
-                SimpleNamespace(email=OTHER, username='Other', access='curriculum', access_extra='')]
+        rows = [SimpleNamespace(id=1, email=' COACH@example.invalid ', username='Coach', access='tutor', access_extra='coach', status='FullUser'),
+                SimpleNamespace(id=2, email=OTHER, username='Other', access='curriculum', access_extra='', status='FullUser')]
         with patch.object(api.StaffUser.objects, 'only') as query:
             query.return_value.order_by.return_value = rows
             self.assertEqual(api._coaches(), [{'email': OWNER, 'name': 'Coach'}])

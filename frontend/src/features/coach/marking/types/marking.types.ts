@@ -25,6 +25,8 @@ export interface MarkingSection {
 
 /** A monthly report's answers for the two review tabs: steps 2-4 and steps 5-8. */
 export interface MonthlySections {
+  /** The report month (YYYY-MM); scopes step 5's activity table. */
+  month: string;
   assignment: MarkingSection[];
   reflection: MarkingSection[];
 }
@@ -32,8 +34,11 @@ export interface MonthlySections {
 export interface MarkingSubmission {
   version?: number;
   id: string;
+  learnerId?: string;
   learner: string;
+  initials?: string;
   programme: string;
+  group?: string;
   activityType: string;
   activityTitle: string;
   module: string;
@@ -47,6 +52,7 @@ export interface MarkingSubmission {
   coachFeedback: string | null;
   reviewedBy: string | null;
   submittedDisplay: string;
+  submittedAt?: string | null;
   elapsedDays: number;
   isOverdue: boolean;
 }

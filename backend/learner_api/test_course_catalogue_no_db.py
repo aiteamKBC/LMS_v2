@@ -13,6 +13,7 @@ from learner_api.test_canonical_learning_no_db import adapter
 class CourseCatalogueTests(unittest.TestCase):
     def setUp(self):
         self.scope = adapter(Mock())
+        self.enterContext(patch('coach_api.migrated_otjh.planned_hours_bulk', return_value={}))
         self.courses = [
             {'source_course_ref': '50', 'source_course_title': 'Course A'},
             {'source_course_ref': '60', 'source_course_title': 'Course B'},

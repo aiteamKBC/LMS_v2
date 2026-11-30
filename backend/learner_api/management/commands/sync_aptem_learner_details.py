@@ -22,12 +22,16 @@ ALIAS = "enrolment"
 
 class Command(BaseCommand):
     help = (
-        "Dry-run or sync Aptem names, programme dates and explicit withdrawal/break/completion/EPA states into "
+        "Dry-run or sync Aptem details, or mirror all supported states with --status-only, into "
         "existing learner records. Never imports activities or activates accounts."
     )
 
     def add_arguments(self, parser):
         parser.add_argument("--apply", action="store_true")
+        parser.add_argument(
+            "--status-only", action="store_true",
+            help="Mirror every supported Aptem programme state, changing only existing learner status fields.",
+        )
         scope = parser.add_mutually_exclusive_group()
         scope.add_argument("--all", action="store_true", dest="all_rows")
         scope.add_argument("--aptem-id", action="append", default=[], dest="aptem_ids")
@@ -140,7 +144,7 @@ class Command(BaseCommand):
                         values["updated_at"] = now
                     manager.using(ALIAS).filter(pk__in=[pk for pk, _ in batch]).update(**values)
 
-    def _reconcile(self, scoped_ids, apply):
+    def _reconcile(self, scoped_ids, apply, *, status_only=False):
         stats = Counter()
         review = Counter()
         owners = set()
@@ -188,7 +192,7 @@ class Command(BaseCommand):
                 continue
             profile = matches[0] if matches else None
             account = logins[0] if logins else None
-            plan = plan_update(sources[ident][0], enrolment, profile, account)
+            plan = plan_update(sources[ident][0], enrolment, profile, account, status_only=status_only)
             review.update(plan["review"])
             stats.update(f"preserved.{reason}" for reason in plan["preserved"])
             changed = any(plan[field] for field in ("enrolment", "profile", "account"))
@@ -230,7 +234,7 @@ class Command(BaseCommand):
             raise CommandError("--interval-seconds must be at least 60.")
         while True:
             try:
-                self._once(scoped_ids, apply)
+                self._once(scoped_ids, apply, status_only=options.get("status_only", False))
             except CommandError as exc:
                 if not watch:
                     raise
@@ -243,12 +247,12 @@ class Command(BaseCommand):
             connections.close_all()
             time.sleep(interval)
 
-    def _once(self, scoped_ids, apply):
+    def _once(self, scoped_ids, apply, *, status_only=False):
         try:
             with transaction.atomic(using=ALIAS) if apply else nullcontext():
                 with audit_context(actor_type="job", source="import", action="update",
                                    reason="aptem_learner_details_sync"):
-                    report = self._reconcile(scoped_ids, apply)
+                    report = self._reconcile(scoped_ids, apply, status_only=status_only)
         except DatabaseError:
             # Driver messages can contain hosts, credentials or learner data.
             raise CommandError("Aptem learner detail sync failed; changes rolled back.") from None

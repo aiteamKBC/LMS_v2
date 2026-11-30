@@ -369,7 +369,7 @@ def projection_scope():
     # Existing pure adapter compiles the production reader without Django
     # startup, schema helpers, database fixtures or external services.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from learner_api.test_canonical_learning_no_db import adapter
+    from canonical_learning_projection import adapter
     return adapter(None)
 
 
@@ -740,7 +740,7 @@ def apply_memberships(cur, owner, plan, run):
 
 def apply_completions(cur, owner, plan, run):
     from psycopg import sql
-    scope = {k: owner[k] for k in ('enrolment_id', 'programme_id', 'aptem_id')}
+    scope = {'programme_id': owner['programme_id']}
     def queued_insert(table, values):
         query = cur.connection.cursor()
         query.execute(sql.SQL('INSERT INTO "Learner".{} ({}) VALUES ({}) RETURNING id').format(

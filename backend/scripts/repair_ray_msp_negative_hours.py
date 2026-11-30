@@ -248,8 +248,8 @@ def apply(cur, learners, plan, fingerprint):
                 "learner_id": owner["id"], "entry_order": next_orders[p["aptem_id"]],
                 "kind": "attendance", "component_ref": source_ref,
                 "component_title": e["component_name"] or e["evidence_name"],
-                "component_type": "attendance", "enrolment_id": owner["enrolment_id"],
-                "programme_id": owner["programme_id"], "aptem_id": owner["aptem_id"],
+                "component_type": "attendance",
+                "programme_id": owner["programme_id"],
                 "source_system": "aptem", "source_activity_id": source_ref,
                 "canonical_activity_key": key, "activity_status": "Accepted", "accepted": True,
                 "actual_seconds": seconds, "actual_basis": "aptem:accepted-evidence-spent-minutes",
@@ -258,8 +258,8 @@ def apply(cur, learners, plan, fingerprint):
                 "sync_run_id": run_id,
             })
             insert(cur, "learner_activity_sources", {
-                "learner_id": owner["id"], "enrolment_id": owner["enrolment_id"],
-                "programme_id": owner["programme_id"], "aptem_id": owner["aptem_id"],
+                "learner_id": owner["id"],
+                "programme_id": owner["programme_id"],
                 "source_system": "aptem", "source_activity_id": source_ref,
                 "canonical_activity_key": key, "activity_type": "attendance",
                 "title": e["component_name"] or e["evidence_name"], "activity_status": "Accepted",

@@ -334,7 +334,7 @@ def write_plan(cur, state: dict[str, Any], plan: dict[str, Any]) -> dict[str, An
         parent_id = insert_row(cur, "learner_progress_entries", {
             "learner_id": owner_id, "entry_order": next_order[owner_id], "kind": "additional_job_activity",
             "component_ref": source_ref, "component_title": title, "component_type": "aptem_additional",
-            "enrolment_id": owner.get("enrolment_id"), "programme_id": owner.get("programme_id"), "aptem_id": aid,
+            "programme_id": owner.get("programme_id"),
             "source_system": "aptem", "source_activity_id": source_ref, "source_attempt_key": source_ref,
             "canonical_activity_key": f"aptem:{aid}:{source_ref}", "activity_status": "Accepted", "accepted": True,
             "actual_seconds": total, "actual_basis": BASIS,
@@ -347,13 +347,13 @@ def write_plan(cur, state: dict[str, Any], plan: dict[str, Any]) -> dict[str, An
                     [Jsonb(payload_for(evidence, segments, parent_id)), parent_id])
         created_parents += 1
         cur.execute('''INSERT INTO "Learner".learner_activity_sources
-            (learner_id,enrolment_id,programme_id,aptem_id,source_system,source_activity_id,source_attempt_key,
+            (learner_id,programme_id,source_system,source_activity_id,source_attempt_key,
              curriculum_component_id,canonical_activity_key,activity_type,title,activity_status,completed,accepted,
              actual_seconds,actual_basis,source_started_at,source_ended_at,reporting_started_at,reporting_ended_at,
              reporting_month,ksb_codes,source_payload,sync_run_id,canonical_progress_id,source_fingerprint)
-            VALUES (%s,%s,%s,%s,'aptem',%s,%s,%s,%s,'additional_job_activity',%s,'Accepted',TRUE,TRUE,
+            VALUES (%s,%s,'aptem',%s,%s,%s,%s,'additional_job_activity',%s,'Accepted',TRUE,TRUE,
                     %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''', [
-            owner_id, owner.get("enrolment_id"), owner.get("programme_id"), aid, source_ref, source_ref,
+            owner_id, owner.get("programme_id"), source_ref, source_ref,
             evidence.get("component_id"), f"aptem:{aid}:{source_ref}", title, total, BASIS,
             datetime.fromisoformat(segments[0]["start"]), datetime.fromisoformat(segments[-1]["end"]),
             datetime.fromisoformat(segments[0]["start"]), datetime.fromisoformat(segments[-1]["end"]),

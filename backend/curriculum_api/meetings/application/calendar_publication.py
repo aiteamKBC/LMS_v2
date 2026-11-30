@@ -41,7 +41,7 @@ def flag_teams_occurrence_leftovers(
 def verify_teams_calendar_with_standalones(
     request, owner_key, event_id, targets, expected_join_url='', recurring=True, occurrence_details=None,
     expected_attendees=None, *, CalendarMismatch, attendee_differences, clean_str, event_organizer_address,
-    unconfirmed_attendee_detail, verify_calendar,
+    unconfirmed_attendee_detail, verify_calendar, privacy_headers=None,
 ):
     """Verify the master series and any deleted occurrences restored separately.
 
@@ -65,6 +65,7 @@ def verify_teams_calendar_with_standalones(
         raise CalendarMismatch('The recurring Teams calendar has no verified series occurrences.')
     event = verify_calendar(
         request, owner_key, event_id, master_targets, expected_join_url, recurring,
+        privacy_headers=privacy_headers,
     )
     for target in targets:
         detail = details_by_number.get(int(target['session_number']))
@@ -77,6 +78,7 @@ def verify_teams_calendar_with_standalones(
             [target],
             clean_str(detail.get('join_url')),
             False,
+            privacy_headers=privacy_headers,
         )
         if expected_attendees is None:
             continue

@@ -1,0 +1,292 @@
+"""Actual PostgreSQL JSON selection and simultaneous leases; providers are mocked."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from threading import Barrier, Event
+import os
+import uuid
+from unittest import skipUnless
+from unittest.mock import Mock, patch
+
+from django.db import close_old_connections, connection
+from django.test import TransactionTestCase, override_settings
+
+from .models import CurriculumVideoImport
+from . import recording_retry as retry, video_imports
+from . import tutor_video_jobs as tutor_jobs
+
+
+@skipUnless(connection.vendor == 'postgresql', 'Requires a verified disposable PostgreSQL runner.')
+@override_settings(DATABASE_ROUTERS=[])
+class CoachingAdmissionPostgresTests(TransactionTestCase):
+    databases = {'default'}
+
+    def setUp(self):
+        self.assertTrue(connection.settings_dict['NAME'].startswith('test_lms_gate_'))
+        from coach_api.models import CoachingRecordingJob
+        self.model=CoachingRecordingJob
+        self.owner='coach@example.invalid'
+        self.now=retry.clock()
+
+    def make(self, *, kind='evidence', start='2026-10-01T09:00:00+00:00',
+             end='2026-10-01T10:00:00+00:00', **values):
+        key=uuid.uuid4().hex
+        context={'owner':self.owner,'event':key,'start':start,'end':end}
+        defaults={'key':key,'kind':kind,'owner_email':self.owner,'context':context,
+                  'next_run_at':self.now-timedelta(hours=3),**values}
+        return self.model.objects.create(**defaults)
+
+    def test_fresh_occurrence_and_aging_history_both_progress_under_a_backlog(self):
+        from coach_api import recordings_jobs as jobs
+        for _ in range(30):
+            old=self.make(state='idle',last_success_at=self.now-timedelta(days=3))
+            self.model.objects.filter(pk=old.pk).update(updated_at=old.last_success_at)
+        fresh=self.make(start=(self.now-timedelta(hours=2)).isoformat(),
+            end=(self.now-timedelta(hours=1)).isoformat(),state='queued',next_run_at=self.now)
+        self.assertEqual(jobs.claim_job(('evidence',)).pk,fresh.pk)
+        recovered=jobs.claim_job(('evidence',),prefer_overdue=True)
+        self.assertIsNotNone(recovered)
+        self.assertNotEqual(recovered.pk,fresh.pk)
+
+    def test_cutover_scope_keeps_an_overlapping_calendar_and_excludes_old_evidence(self):
+        from coach_api import recordings_jobs as jobs
+        from datetime import datetime,timezone
+        boundary=datetime(2026,11,26,tzinfo=timezone.utc)
+        old=self.make(state='queued')
+        calendar=self.make(kind='calendar',start='2026-11-01T00:00:00+00:00',end='2026-12-01T00:00:00+00:00')
+        self.assertEqual(jobs.claim_job(('calendar','evidence'),not_before=boundary).pk,calendar.pk)
+        old.refresh_from_db();self.assertEqual(old.state,'queued')
+
+    def test_cutover_filter_never_excludes_other_owners_from_the_global_budget(self):
+        from coach_api import recordings_jobs as jobs
+        from datetime import datetime,timezone
+        for _ in range(2):
+            self.make(state='running',owner_email='other@example.invalid',
+                lease_until=self.now+timedelta(minutes=10),next_run_at=self.now+timedelta(minutes=10))
+        new=self.make(start='2026-11-27T09:00:00+00:00',end='2026-11-27T10:00:00+00:00',state='queued')
+        self.assertIsNone(jobs.claim_job(('evidence',),owner=self.owner,
+            not_before=datetime(2026,11,26,tzinfo=timezone.utc)))
+        new.refresh_from_db();self.assertEqual(new.state,'queued')
+
+
+@skipUnless(connection.vendor == 'postgresql', 'Requires a verified disposable PostgreSQL runner.')
+class TutorAdmissionPostgresTests(TransactionTestCase):
+    databases = {'default'}
+
+    def setUp(self):
+        self.config = {'enabled':True,'activated_at':(retry.clock()-timedelta(days=1)).isoformat(),
+            'region':'eu-west-2','cluster':'synthetic-cluster','max_running':1,
+            'task_definition':'arn:aws:ecs:eu-west-2:123456789012:task-definition/synthetic-tutor:1',
+            'network':{'awsvpcConfiguration':{'subnets':['subnet-synthetic'],
+                'securityGroups':['sg-synthetic'],'assignPublicIp':'DISABLED'}}}
+        CurriculumVideoImport.objects.create(pk=tutor_jobs.POLICY_ID,target_kind=tutor_jobs.POLICY_KIND,
+            fingerprint=uuid.uuid4().hex,status=tutor_jobs.JOURNAL_STATUS,scope=self.config)
+
+    def asset(self):
+        return CurriculumVideoImport.objects.create(target_kind='live_session',target_id='synthetic-series',
+            component_id=uuid.uuid4().hex,fingerprint=uuid.uuid4().hex,
+            source_url='https://graph.microsoft.com/synthetic',source_at_start='https://graph.microsoft.com/synthetic')
+
+    def test_concurrent_distinct_recordings_cannot_exceed_the_paid_task_limit(self):
+        assets=[self.asset(),self.asset()]
+        for asset in assets:tutor_jobs._job(asset,self.config)
+        barrier=Barrier(3,timeout=15)
+        def admit(asset):
+            close_old_connections()
+            try:
+                barrier.wait()
+                return tutor_jobs.dispatch(asset,self.config).scope['state']
+            finally:
+                close_old_connections()
+        aws=Mock()
+        aws.run_task.return_value={'tasks':[{'taskArn':'synthetic-task'}]}
+        with patch.object(tutor_jobs,'_ecs',return_value=aws),ThreadPoolExecutor(2) as pool:
+            results=[pool.submit(admit,asset) for asset in assets]
+            barrier.wait()
+            states=[future.result(timeout=20) for future in results]
+        self.assertCountEqual(states,['waiting','launching'])
+        aws.run_task.assert_called_once()
+        self.assertEqual(CurriculumVideoImport.objects.filter(target_kind=tutor_jobs.JOB_KIND,
+            scope__state__in=['launching','running']).count(),1)
+
+    def test_postgres_stop_capture_queries_only_eligible_operational_holds(self):
+        operational=tutor_jobs._job(self.asset(),self.config)
+        operational.scope.update(state='review_required',reason='provider_access_requires_review',task_arn='operational-task')
+        operational.save()
+        privacy=tutor_jobs._job(self.asset(),self.config)
+        privacy.scope.update(state='review_required',reason='face_inside_shared_content',task_arn='privacy-task')
+        privacy.save()
+        aws=Mock()
+        aws.describe_tasks.return_value={'tasks':[{'taskArn':'operational-task','lastStatus':'STOPPED'}]}
+        with patch.object(tutor_jobs,'_ecs',return_value=aws),patch.dict(os.environ,TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertEqual(tutor_jobs.reconcile_jobs(),1)
+        aws.describe_tasks.assert_called_once_with(cluster='synthetic-cluster',tasks=['operational-task'])
+        operational.refresh_from_db();privacy.refresh_from_db()
+        self.assertEqual(operational.scope['stopped_task']['task_arn'],'operational-task')
+        self.assertNotIn('stopped_task',privacy.scope)
+        self.assertEqual(privacy.scope['state'],'review_required')
+
+    def test_eight_simultaneous_recordings_admit_six_global_slots_and_keep_two_waiting(self):
+        self.config['max_running']=6
+        assets=[self.asset() for _ in range(8)]
+        # Series/module scope must never turn the global paid-task ceiling into
+        # six slots per lecture, owner or worker invocation.
+        for index,asset in enumerate(assets):
+            asset.target_id=f'synthetic-series-{index}'
+            asset.save(update_fields=['target_id'])
+            tutor_jobs._job(asset,self.config)
+        barrier=Barrier(9,timeout=30)
+        def admit(asset):
+            close_old_connections()
+            try:
+                barrier.wait()
+                return tutor_jobs.dispatch(asset,self.config).scope['state']
+            finally:
+                close_old_connections()
+        aws=Mock()
+        aws.run_task.side_effect=lambda **kwargs: {'tasks':[{'taskArn':'synthetic-'+kwargs['clientToken']}]}
+        with patch.object(tutor_jobs,'_ecs',return_value=aws),ThreadPoolExecutor(8) as pool:
+            futures=[pool.submit(admit,asset) for asset in assets]
+            barrier.wait()
+            states=[future.result(timeout=30) for future in futures]
+        self.assertEqual(states.count('launching'),6)
+        self.assertEqual(states.count('waiting'),2)
+        self.assertEqual(aws.run_task.call_count,6)
+        self.assertEqual(len({call.kwargs['clientToken'] for call in aws.run_task.call_args_list}),6)
+        self.assertEqual(CurriculumVideoImport.objects.filter(target_kind=tutor_jobs.JOB_KIND,
+            scope__state__in=['launching','running']).count(),6)
+
+    def test_two_simultaneous_admissions_of_one_recording_start_only_one_processor(self):
+        self.config['max_running']=6
+        asset=self.asset()
+        tutor_jobs._job(asset,self.config)
+        barrier=Barrier(3,timeout=15)
+        def admit():
+            close_old_connections()
+            try:
+                barrier.wait()
+                return tutor_jobs.dispatch(asset,self.config).pk
+            finally:
+                close_old_connections()
+        aws=Mock()
+        aws.run_task.return_value={'tasks':[{'taskArn':'synthetic-task'}]}
+        aws.describe_tasks.return_value={'tasks':[{'taskArn':'synthetic-task','lastStatus':'RUNNING'}]}
+        with patch.object(tutor_jobs,'_ecs',return_value=aws),ThreadPoolExecutor(2) as pool:
+            futures=[pool.submit(admit) for _ in range(2)]
+            barrier.wait()
+            keys=[future.result(timeout=20) for future in futures]
+        self.assertEqual(keys[0],keys[1])
+        self.assertEqual(CurriculumVideoImport.objects.filter(target_kind=tutor_jobs.JOB_KIND).count(),1)
+        # Concurrent retries may repeat the same idempotent RunTask request if
+        # its ARN has not been journalled yet; never use a second launch token.
+        self.assertEqual(len({call.kwargs['clientToken'] for call in aws.run_task.call_args_list}),1)
+
+
+@skipUnless(connection.vendor == 'postgresql', 'Requires a verified disposable PostgreSQL runner.')
+class RecordingRetryPostgresTests(TransactionTestCase):
+    databases = {'default'}
+
+    def asset(self, **values):
+        defaults = dict(target_kind='live_session', target_id='series', component_id=str(uuid.uuid4()),
+                        fingerprint=uuid.uuid4().hex, title='Synthetic recording', source_url='https://graph.microsoft.com/synthetic',
+                        source_at_start='https://graph.microsoft.com/synthetic', scope={}, status='failed',
+                        video_id='11111111-2222-3333-4444-555555555555')
+        return CurriculumVideoImport.objects.create(**{**defaults, **values})
+
+    def test_postgres_selects_due_failure_before_limit_and_keeps_series_scope(self):
+        self.asset(scope={'recording_retry': {'next_at': retry._stamp(retry.clock() + timedelta(hours=1)), 'failures': 8}})
+        due = self.asset(target_id='selected')
+        other = self.asset(target_id='other')
+        with patch.object(video_imports, 'process') as process:
+            self.assertEqual(retry.run_pending(limit=1, kinds=('live_session',), series_ids=['selected']), 1)
+        process.assert_called_once_with(due.pk)
+        other.refresh_from_db(); self.assertEqual(other.status, 'failed')
+
+    def test_two_workers_can_only_transfer_the_same_recording_once(self):
+        asset = self.asset()
+        claimed, release = Event(), Event()
+
+        def transfer(row, **kwargs):
+            claimed.set()
+            if not release.wait(timeout=15):
+                raise RuntimeError('Synthetic worker did not release its transfer')
+            row.status = 'ready'
+
+        def process():
+            close_old_connections()
+            try:
+                return video_imports.process(asset.pk).status
+            finally:
+                close_old_connections()
+
+        with patch('curriculum_api.session_bunny.transfer_recording', side_effect=transfer) as move, \
+                patch('curriculum_api.session_bunny.publish_outcome'), ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(process)
+            try:
+                self.assertTrue(claimed.wait(timeout=15))
+                self.assertEqual(pool.submit(process).result(timeout=15), 'uploading')
+            finally:
+                release.set()
+            self.assertEqual(first.result(timeout=15), 'ready')
+        self.assertEqual(move.call_count, 1)
+        asset.refresh_from_db()
+        self.assertEqual(asset.status, 'ready')
+        self.assertIsNone(asset.lease_until)
+        self.assertEqual(asset.video_id, '11111111-2222-3333-4444-555555555555')
+        self.assertEqual(CurriculumVideoImport.objects.count(), 1)
+
+    def test_expired_process_lease_recovers_same_guid_after_restart(self):
+        asset = self.asset(status='uploading', lease_until=retry.clock() - timedelta(seconds=1))
+        def transfer(row, **kwargs): row.status = 'ready'
+        with patch('curriculum_api.session_bunny.transfer_recording', side_effect=transfer), \
+                patch('curriculum_api.session_bunny.publish_outcome'):
+            self.assertEqual(retry.run_pending(kinds=('live_session',)), 1)
+        asset.refresh_from_db()
+        self.assertEqual(asset.status, 'ready')
+        self.assertEqual(asset.video_id, '11111111-2222-3333-4444-555555555555')
+        self.assertNotIn('recording_retry', asset.scope)
+
+    def test_different_coaches_claim_one_physical_original_under_concurrency(self):
+        self.assert_shared_fetch('different-coaches')
+
+    def test_same_occurrence_aliases_still_claim_one_original_under_concurrency(self):
+        self.assert_shared_fetch('same-occurrence')
+
+    def test_tutor_and_coach_claim_one_original_across_libraries_under_concurrency(self):
+        self.assert_shared_fetch('tutor-and-coach')
+
+    def assert_shared_fetch(self, variant):
+        from . import recording_direct_fetch as direct, shared_recordings as shared
+        source = 'https://graph.microsoft.com/v1.0/users/owner/onlineMeetings/meeting/recordings/file/content'
+        assets = [self.asset(target_kind='coach_recording', target_id='occurrence-'+str(index),
+            source_url=source, source_at_start=source, library_id='999001',
+            collection_id='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', video_id='', status='queued',
+            scope={'owner_email': f'coach{index}@example.invalid', 'event_key': 'event-'+str(index)}) for index in range(2)]
+        if variant == 'same-occurrence':
+            assets[1].scope = dict(assets[0].scope)
+            assets[1].save(update_fields=['scope'])
+        elif variant == 'tutor-and-coach':
+            assets[1].target_kind, assets[1].library_id = 'live_session', '999002'
+            assets[1].scope = {'module_id': 'module', 'series_id': 'series', 'occurrence_id': 'lecture',
+                'programme_id': 'programme', 'cohort_id': 'cohort', 'group_id': 'group'}
+            assets[1].save(update_fields=['target_kind', 'library_id', 'scope'])
+        barrier = Barrier(2, timeout=15)
+        def resolve(*args):
+            barrier.wait()
+            return 'https://tenant.sharepoint.com/synthetic', {'drive': 'drive', 'item': 'item', 'version': 'v1', 'size': 1000000}
+        clients = {library: Mock(library_id=library) for library in ('999001', '999002')}
+        for client in clients.values(): client.find_import.return_value = None
+        def transfer(asset):
+            close_old_connections()
+            try: return direct.transfer_direct(asset, clients[asset.library_id], source, {})
+            finally: close_old_connections()
+        with patch.dict(os.environ, {'BUNNY_COACH_STREAM_LIBRARY_ID': '999001', 'BUNNY_LIVE_STREAM_LIBRARY_ID': '999002'}), \
+                patch.object(direct, 'resolve_source', side_effect=resolve), \
+                patch('curriculum_api.live_recording_routing.find_existing_recording', return_value=None), \
+                patch('coach_api.views.microsoft_graph_token', return_value='synthetic'), ThreadPoolExecutor(2) as pool:
+            outcomes = [pool.submit(transfer, asset) for asset in assets]
+            for future in outcomes: self.assertIsNone(future.result(timeout=25))
+        self.assertEqual(sum(client.request.call_count for client in clients.values()), 1)
+        self.assertEqual(CurriculumVideoImport.objects.filter(target_kind=shared.KIND).count(), 1)
+        saved = list(CurriculumVideoImport.objects.filter(target_kind__in=shared.KINDS))
+        self.assertEqual(len({asset.scope[shared.OWNER] for asset in saved}), 1)
+        self.assertEqual(sum(bool(asset.scope.get(direct.PENDING)) for asset in saved), 1)

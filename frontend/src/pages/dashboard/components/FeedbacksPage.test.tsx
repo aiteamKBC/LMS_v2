@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FeedbackDashboardFilters, FeedbackDashboardReport } from '@/api/feedback';
 import FeedbacksPage from '@/pages/curriculum/hubs/QualityFeedbacks';
 
-const mocks = vi.hoisted(() => ({ insightsDashboard: vi.fn(), response: vi.fn() }));
+const mocks = vi.hoisted(() => ({ insightsDashboard: vi.fn(), response: vi.fn(), qualityTickets: vi.fn().mockResolvedValue({ tickets: {} }) }));
 vi.mock('@/api/feedback', () => ({ feedbackApi: mocks }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: { id: 7 } } }) }));
 vi.mock('@/features/feedback/FormRenderer', () => ({ FormRenderer: () => <div>Saved answers</div> }));
 
 const responses = [

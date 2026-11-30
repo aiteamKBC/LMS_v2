@@ -167,7 +167,10 @@ class BunnyStream:
                     and re.fullmatch(r'/videos/[0-9a-fA-F-]{36}', path)):
                 raise VideoUploadConflict('Bunny has already received an upload for this video. Retry the saved import.')
             if not 200 <= response.status_code < 300:
-                raise VideoImportError(f'Bunny returned HTTP {response.status_code}. The original video is unchanged.', status_code=response.status_code)
+                failure = VideoImportError(f'Bunny returned HTTP {response.status_code}. The original video is unchanged.', status_code=response.status_code)
+                from .recording_backoff import header_delay
+                failure.retry_after = header_delay(getattr(response, 'headers', None))
+                raise failure
             try:
                 result = response.json()
             except ValueError:

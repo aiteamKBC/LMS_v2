@@ -1,160 +1,248 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
-import { feedbackApi, type FeedbackDashboardReport, type FeedbackResponse, type FeedbackScoreClass } from "@/api/feedback";
+import { ArrowUpRight, CircleAlert, CircleCheck, CircleMinus, MessagesSquare } from "lucide-react";
+import { feedbackApi, type FeedbackDashboardReport, type FeedbackQualityTicket, type FeedbackResponse, type FeedbackScoreClass } from "@/api/feedback";
 import { FormRenderer } from "@/features/feedback/FormRenderer";
 import { qualityDashboardFeedbackTypeEntries } from "@/features/feedback/feedbackDashboardData";
-import { TIME_ZONE_LABEL } from "@/pages/curriculum/recordings/utils";
+import { QUALITY_TICKET_CHANGED } from "@/features/feedback/qualityTicketEvents";
+import { useAuth } from "@/hooks/useAuth";
 import { isQualityDashboardHiddenFormName } from "@/lib/qualityDashboardFeedback";
+import QualityModal from "@/pages/coaching-recordings/QualityModal";
+import FeedbackTicketPanel from "@/pages/dashboard/components/FeedbackTicketPanel";
+import FeedbackAssignmentCell from "@/pages/dashboard/components/FeedbackAssignmentCell";
+import styles from "@/pages/dashboard/components/FeedbacksPage.module.css";
 
-const classes: Record<FeedbackScoreClass, { label: string; action: string; tone: string }> = {
-  negative: { label: "Critical", action: "Review required", tone: "bg-red-50 text-red-700 ring-red-200" },
-  neutral: { label: "Needs review", action: "Check the response", tone: "bg-amber-50 text-amber-800 ring-amber-200" },
-  positive: { label: "Positive", action: "No action needed", tone: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
-  unscored: { label: "Unscored", action: "No scored answers", tone: "bg-background-100 text-foreground-600 ring-background-300" },
+const classes: Record<FeedbackScoreClass, { label: string; tone: string }> = {
+  negative: { label: "Negative", tone: "bg-red-50 text-red-700" },
+  neutral: { label: "Neutral", tone: "bg-amber-50 text-amber-800" },
+  positive: { label: "Positive", tone: "bg-emerald-50 text-emerald-700" },
+  unscored: { label: "Unscored", tone: "bg-background-100 text-foreground-600" },
 };
-
-const selectClass = "w-full rounded-md border border-background-300 bg-background-50 px-3 py-2 text-[12px] text-foreground-900 focus:border-primary-400";
+const metrics = [
+  { kind: null, label: "Completed responses in report", icon: MessagesSquare },
+  { kind: "negative", label: "Negative responses", icon: CircleAlert },
+  { kind: "neutral", label: "Neutral responses", icon: CircleMinus },
+  { kind: "positive", label: "Positive responses", icon: CircleCheck },
+] as const;
+type TicketScope = "all" | "open" | "closed" | "none";
+const ticketScope = (ticket: FeedbackQualityTicket | undefined): Exclude<TicketScope, "all"> =>
+  !ticket ? "none" : ["closed", "resolved"].includes(ticket.status.toLowerCase()) ? "closed" : "open";
 const dateLabel = (value: string | null) => value
-  ? new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: TIME_ZONE_LABEL }).format(new Date(value))
-  : "Date not recorded";
+  ? new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Europe/London" }).format(new Date(value))
+  : "Not recorded";
 
 export default function FeedbacksPage() {
+  const { auth } = useAuth();
+  const accountId = auth.account?.id ?? null;
   const [searchParams, setSearchParams] = useSearchParams();
-  const requestedClassification = searchParams.get("classification");
-  const classification = requestedClassification === "review"
-    ? "review"
-    : requestedClassification && requestedClassification in classes ? requestedClassification as FeedbackScoreClass : null;
-  // "Feedback to review" mode: only Neutral and Negative responses and cards are shown.
-  const reviewMode = classification === "review"
-    || (searchParams.get("scope") === "review" && (classification === "neutral" || classification === "negative"));
-  const [formType, setFormType] = useState<string>("all");
+  const requested = searchParams.get("classification");
+  const classification = requested === "review" ? "review" : requested && Object.prototype.hasOwnProperty.call(classes, requested) ? requested as FeedbackScoreClass : null;
+  const reviewMode = classification === "review" || (searchParams.get("scope") === "review" && (classification === "neutral" || classification === "negative"));
+  const [answersOnly, setAnswersOnly] = useState(false);
+  const [formType, setFormType] = useState("all");
   const [formId, setFormId] = useState("");
-  const [availableForms, setAvailableForms] = useState<NonNullable<FeedbackDashboardReport["forms"]>>([]);
+  const [groupId, setGroupId] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [search, setSearch] = useState("");
+  const [scope, setScope] = useState<TicketScope>("all");
+  const [notes, setNotes] = useState("all");
+  const [assigned, setAssigned] = useState("all");
+  const [showFilters, setShowFilters] = useState(false);
+  const [sortNewest, setSortNewest] = useState(true);
   const [retry, setRetry] = useState(0);
+  const [ticketRetry, setTicketRetry] = useState(0);
+  const [catalog, setCatalog] = useState<{ accountId: number; forms: NonNullable<FeedbackDashboardReport["forms"]>; groups: FeedbackDashboardReport["groups"] } | null>(null);
   const [result, setResult] = useState<{ key: string; report?: FeedbackDashboardReport; error?: string } | null>(null);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [ticketResult, setTicketResult] = useState<{ key: string; tickets?: Record<string, FeedbackQualityTicket>; automationReady?: boolean | null; error?: string } | null>(null);
+  const [selected, setSelected] = useState<{ accountId: number; id: number } | null>(null);
   const [detail, setDetail] = useState<FeedbackResponse | null>(null);
   const [detailError, setDetailError] = useState("");
   const [detailRetry, setDetailRetry] = useState(0);
-
-  const filters = {
-    includeForms: true,
-    ...(formType !== "all" ? { formType } : {}),
-    ...(formId ? { formId: Number(formId) } : {}),
-  };
-  const key = JSON.stringify([filters, retry]);
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const ticketRevision = useRef(0);
+  const filters = { includeForms: true, ...(formType !== "all" ? { formType } : {}),
+    ...(formId ? { formId: Number(formId) } : {}), ...(groupId ? { groupId } : {}),
+    ...(from ? { submittedFrom: from } : {}), ...(to ? { submittedTo: to } : {}) };
+  const key = JSON.stringify([accountId, filters, retry]);
   const report = result?.key === key ? result.report : undefined;
   const error = result?.key === key ? result.error : undefined;
+  const tickets = ticketResult?.key === key ? ticketResult.tickets : undefined;
+  const ticketError = ticketResult?.key === key ? ticketResult.error : undefined;
+  const selectedId = selected?.accountId === accountId ? selected.id : null;
 
   useEffect(() => {
+    if (accountId === null) return;
     let active = true;
-    const [request] = JSON.parse(key) as [typeof filters, number];
-    void feedbackApi.insightsDashboard(request)
-      .then(({ analytics }) => {
-        if (!analytics.insights?.classification) throw new Error("Feedback classifications are unavailable.");
-        if (active) { setAvailableForms(analytics.forms ?? []); setResult({ key, report: analytics }); }
-      })
-      .catch(reason => {
-        if (active) setResult({ key, error: reason instanceof Error ? reason.message : "Feedback could not be loaded." });
-      });
+    const [, request] = JSON.parse(key) as [number, typeof filters, number];
+    void feedbackApi.insightsDashboard(request).then(({ analytics }) => {
+      if (!analytics.insights?.classification) throw new Error("Feedback classifications are unavailable.");
+      if (active) {
+        setResult({ key, report: analytics });
+        setCatalog({ accountId, forms: analytics.forms ?? [], groups: analytics.groups });
+      }
+    }).catch(reason => {
+      if (active) setResult({ key, error: reason instanceof Error ? reason.message : "Feedback could not be loaded." });
+    });
     return () => { active = false; };
-  }, [key]);
+  }, [key, accountId]);
 
   useEffect(() => {
-    if (selectedId === null) { setDetail(null); setDetailError(""); return; }
+    if (!report) return;
     let active = true;
-    setDetail(null);
-    setDetailError("");
-    void feedbackApi.response(selectedId)
-      .then(({ response }) => { if (active) setDetail(response); })
-      .catch(reason => { if (active) setDetailError(reason instanceof Error ? reason.message : "Response could not be loaded."); });
+    const revision = ++ticketRevision.current;
+    void feedbackApi.qualityTickets(report.insights!.classification!.responses.map(row => row.responseId))
+      .then(value => { if (active && revision === ticketRevision.current) setTicketResult({ key, ...value }); })
+      .catch(reason => { if (active && revision === ticketRevision.current) setTicketResult({ key, error: reason instanceof Error ? reason.message : "Ticket states are unavailable." }); });
+    return () => { active = false; };
+  }, [report, key, ticketRetry]);
+
+  useEffect(() => {
+    const refresh = () => setTicketRetry(value => value + 1);
+    window.addEventListener(QUALITY_TICKET_CHANGED, refresh);
+    window.addEventListener("focus", refresh);
+    const interval = window.setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 30000);
+    return () => { window.removeEventListener(QUALITY_TICKET_CHANGED, refresh); window.removeEventListener("focus", refresh); window.clearInterval(interval); };
+  }, []);
+
+  useEffect(() => {
+    setDirty(false); setBusy(false);
+  }, [selectedId]);
+
+  useEffect(() => {
+    setDetail(null); setDetailError("");
+    if (selectedId == null) return;
+    let active = true;
+    void feedbackApi.response(selectedId).then(({ response }) => {
+      if (response.id !== selectedId) throw new Error("The requested response is unavailable.");
+      if (active) setDetail(response);
+    }).catch(reason => { if (active) setDetailError(reason instanceof Error ? reason.message : "Response could not be loaded."); });
     return () => { active = false; };
   }, [selectedId, detailRetry]);
 
-  const counts = report?.insights?.classification;
-  const visibleForms = availableForms.filter(form => !isQualityDashboardHiddenFormName(form.title));
-  const rows = (counts?.responses ?? [])
-    .filter(row => !classification || (classification === "review"
-      ? row.classification === "neutral" || row.classification === "negative"
-      : row.classification === classification))
-    .sort((a, b) => (b.submittedAt ?? "").localeCompare(a.submittedAt ?? ""));
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
   const selectClassification = (next: FeedbackScoreClass | "review" | null) => {
-    setSelectedId(null);
     setSearchParams(current => {
       const params = new URLSearchParams(current);
       params.delete("scope");
-      if (reviewMode && next !== null) {
-        // Inside review mode, clicking a card narrows to it; clicking it again returns to Neutral + Negative.
+      if (reviewMode && (next === "neutral" || next === "negative" || next === "review")) {
         if (next === classification || next === "review") params.set("classification", "review");
         else { params.set("classification", next); params.set("scope", "review"); }
-      } else if (next && next !== classification) params.set("classification", next);
-      else params.delete("classification");
+      } else if (next && next !== classification) params.set("classification", next); else params.delete("classification");
       return params;
     }, { replace: true });
   };
-  const cards = counts ? (reviewMode ? [
-    { label: "Feedback to review", value: counts.neutral + counts.negative, kind: "review", tone: "border-violet-100 bg-white text-violet-900" },
-    { label: "Neutral responses", value: counts.neutral, kind: "neutral", tone: "border-amber-50 bg-amber-50 text-amber-800" },
-    { label: "Negative responses", value: counts.negative, kind: "negative", tone: "border-rose-50 bg-rose-50 text-rose-800" },
-  ] : [
-    { label: "Completed responses in report", value: counts.total, kind: null, tone: "border-violet-100 bg-white text-violet-900" },
-    { label: "Positive responses", value: counts.positive, kind: "positive", tone: "border-emerald-50 bg-emerald-50 text-emerald-800" },
-    { label: "Neutral responses", value: counts.neutral, kind: "neutral", tone: "border-amber-50 bg-amber-50 text-amber-800" },
-    { label: "Negative responses", value: counts.negative, kind: "negative", tone: "border-rose-50 bg-rose-50 text-rose-800" },
-  ]) : [];
+  const reset = () => {
+    setFormType("all"); setFormId(""); setGroupId(""); setFrom(""); setTo(""); setSearch("");
+    setScope("all"); setNotes("all"); setAssigned("all"); selectClassification(null);
+  };
+  const counts = report?.insights?.classification;
+  const query = search.trim().toLocaleLowerCase();
+  const classified = (counts?.responses ?? []).filter(row =>
+    (!classification || (classification === "review" ? ["neutral", "negative"].includes(row.classification) : row.classification === classification))
+    && (!query || [row.respondent, row.formTitle, row.contextTitle, row.groupName, tickets?.[row.responseId]?.publicId, tickets?.[row.responseId]?.assignedTo]
+      .some(value => value?.toLocaleLowerCase().includes(query))));
+  const ticketCounts = { all: classified.length, open: 0, closed: 0, none: 0 };
+  if (tickets) classified.forEach(row => {
+    const state = ticketScope(tickets[row.responseId]);
+    if (state !== "none" || row.classification === "positive") ticketCounts[state] += 1;
+  });
+  const rows = classified.filter(row => {
+    const ticket = tickets?.[row.responseId];
+    return (scope === "all" || (tickets && ticketScope(ticket) === scope))
+      && (scope !== "none" || row.classification === "positive")
+      && (notes === "all" || (tickets && (notes === "with" ? Boolean(ticket?.notesCount) : !ticket?.notesCount)))
+      && (assigned === "all" || (tickets && (assigned === "none" ? !ticket?.assignedTo : ticket?.assignedTo === assigned)));
+  }).sort((a, b) => (sortNewest ? -1 : 1) * ((a.submittedAt ?? "").localeCompare(b.submittedAt ?? "") || a.responseId - b.responseId));
+  const closeDetail = () => {
+    if (!busy && (!dirty || window.confirm("Discard unsaved ticket changes and close this response?"))) setSelected(null);
+  };
+  const saveTicket = (responseId: number, ticket: FeedbackQualityTicket) => {
+    ticketRevision.current += 1;
+    setTicketResult(current => current?.key === key && current.tickets
+      ? { ...current, tickets: { ...current.tickets, [responseId]: ticket } } : current);
+    setTicketRetry(value => value + 1);
+    window.dispatchEvent(new CustomEvent(QUALITY_TICKET_CHANGED, { detail: { responseId, status: ticket.status } }));
+  };
+  const label = (text: string, control: ReactNode) => <label>{text}{control}</label>;
+  const allForms = catalog?.accountId === accountId ? catalog.forms.filter(form => !isQualityDashboardHiddenFormName(form.title)) : [];
+  const groups = catalog?.accountId === accountId ? catalog.groups : [];
 
-  return <section aria-label="Quality feedback" className="space-y-4">
-    <header>
-      <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-foreground-400">Voice of the customer</p>
-      <h2 className="mt-1 font-heading text-[19px] font-semibold text-foreground-950">Feedbacks</h2>
-      <p className="mt-1 text-[12px] text-foreground-600">Submitted feedback from Engagement. Critical and Needs review are score based follow-up labels, not approved QMS assessments.</p>
+  return <section aria-label="Quality feedback" className={styles.page}>
+    <header className={styles.heading}><div><h2>Feedbacks</h2><p>Review submitted feedback and manage its linked Quality tickets.</p></div>
+      <button className={styles.button} type="button" onClick={() => { setRetry(value => value + 1); setTicketRetry(value => value + 1); }}>Refresh feedback</button>
     </header>
-
-    <div className="grid gap-3 rounded-lg border border-background-200 bg-background-50 p-4 sm:grid-cols-2">
-      <label className="text-[11px] font-semibold text-foreground-600">Feedback type
-        <select aria-label="Quality feedback type" className={`mt-1 ${selectClass}`} value={formType} onChange={event => { setFormType(event.target.value); setFormId(""); }}>
-          <option value="all">All feedback types</option>
-          {qualityDashboardFeedbackTypeEntries(visibleForms).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
-      </label>
-      <label className="text-[11px] font-semibold text-foreground-600">Feedback form
-        <select aria-label="Quality feedback form" className={`mt-1 ${selectClass}`} value={formId} onChange={event => setFormId(event.target.value)}>
-          <option value="">All forms</option>
-          {visibleForms.filter(form => formType === "all" || form.formType === formType).map(form =>
-            <option key={form.id} value={form.id}>{form.title}</option>)}
-        </select>
-      </label>
-    </div>
-
-    {classification ? <p className="text-[11px] text-foreground-600">Showing {classification === "review" ? "neutral and negative" : classification} responses{reviewMode ? " that need a quality review" : ""}. <button type="button" className="font-semibold underline" onClick={() => selectClassification(null)}>Show all responses</button></p> : null}
-    {error ? <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-[12px] text-red-800">{error} <button type="button" className="font-semibold underline" onClick={() => setRetry(value => value + 1)}>Retry</button></div> : null}
-    {!report && !error ? <div role="status" className="rounded-lg border border-background-200 bg-background-50 p-6 text-[12px] text-foreground-600">Loading feedback…</div> : null}
-    {counts ? <>
-      <div className={`grid gap-3 sm:grid-cols-2 ${reviewMode ? "xl:grid-cols-3" : "xl:grid-cols-4"}`}>
-        {cards.map(card => <button type="button" key={card.label} aria-pressed={classification === card.kind} onClick={() => selectClassification(card.kind as FeedbackScoreClass | "review" | null)} className={`rounded-2xl border p-4 text-left transition-shadow hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 sm:p-5 ${card.tone} ${classification === card.kind ? "ring-2 ring-current" : ""}`}><span className="block text-xs font-semibold">{card.label}</span><strong className="mt-2 block text-2xl">{card.value}</strong></button>)}
+    {report && <div className={styles.metrics}>{metrics.filter(({ kind }) => !reviewMode || kind === "neutral" || kind === "negative").map(({ kind, label: title, icon: Icon }) => {
+        const value = kind === null ? counts!.total : counts![kind];
+        return <button key={title} className={styles.metric} type="button" data-classification={kind ?? "all"}
+          aria-label={title + " (" + value + ")"}
+          aria-pressed={classification === kind} onClick={() => selectClassification(kind)}>
+          <span className={styles.metricHeader}><span>{title}</span><span className={styles.metricIcon}><Icon size={18} aria-hidden="true" /></span></span>
+          <span className={styles.metricValue}><strong>{value}</strong><ArrowUpRight className={styles.metricArrow} size={18} aria-hidden="true" /></span>
+        </button>;
+      })}</div>}
+    <div className={styles.controls}>
+      <div className={styles.toolbar}>
+        <label className={styles.search}><span className="sr-only">Search feedback</span><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search respondent, form, session, group, ticket or assigned staff…" /></label>
+        <button className={styles.button} type="button" aria-expanded={showFilters} aria-controls="feedback-filters" onClick={() => setShowFilters(value => !value)}>Filters</button>
+        <button className={styles.button} type="button" onClick={reset}>Clear filters</button>
       </div>
-      <p className="text-[11px] text-foreground-600">{rows.length} of {reviewMode ? counts.neutral + counts.negative : counts.total} responses shown{!reviewMode && counts.unscored ? ` · ${counts.unscored} unscored` : ""}. Positive feedback needs no follow-up.</p>
-      <ul className="divide-y divide-background-200 rounded-lg border border-background-200 bg-background-50">
-        {rows.map(row => {
-          const triage = classes[row.classification];
-          const currentDetail = detail?.id === row.responseId ? detail : null;
-          return <li key={row.responseId} className="p-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><strong className="text-[13px] text-foreground-950">{row.contextTitle || row.formTitle}</strong><span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${triage.tone}`}>{triage.label}</span></div>
-                <p className="mt-1 text-[11px] text-foreground-600">{row.formTitle} · v{row.version}{row.groupName ? ` · ${row.groupName}` : ""} · {row.respondent}</p>
-                <p className="mt-1 text-[11px] text-foreground-500">{triage.action} · {dateLabel(row.submittedAt)}{row.score === null ? "" : ` · ${Math.round(row.score)}%`}</p>
-              </div>
-              <button type="button" className="rounded-md border border-background-300 px-3 py-1.5 text-[11px] font-semibold text-primary-700 hover:bg-background-100" aria-expanded={selectedId === row.responseId} onClick={() => setSelectedId(selectedId === row.responseId ? null : row.responseId)}>{selectedId === row.responseId ? "Close answers" : "View answers"}</button>
-            </div>
-            {selectedId === row.responseId ? <div className="mt-4 border-t border-background-200 pt-4">
-              {detailError ? <p role="alert" className="text-[12px] text-red-700">{detailError} <button type="button" className="font-semibold underline" onClick={() => setDetailRetry(value => value + 1)}>Retry</button></p> : null}
-              {!currentDetail && !detailError ? <p role="status" className="text-[12px] text-foreground-600">Loading answers…</p> : null}
-              {currentDetail ? <FormRenderer sections={currentDetail.sections || []} answers={Object.fromEntries((currentDetail.sections || []).flatMap(section => section.questions.map(question => [String(question.id), question.answer ?? null])))} readOnly /> : null}
-            </div> : null}
-          </li>;
-        })}
-        {!rows.length ? <li className="p-8 text-center text-[12px] text-foreground-600">No responses match these filters.</li> : null}
-      </ul>
-    </> : null}
+      <div className={styles.tabs}>{([["all", "All responses"], ["open", "Open tickets"], ["closed", "Closed tickets"], ["none", "Without a ticket"]] as const).map(([value, text]) =>
+        <button key={value} type="button" className={styles.tab} aria-pressed={scope === value} disabled={value !== "all" && !tickets} onClick={() => setScope(value)}>{text} <span>{value === "all" || tickets ? ticketCounts[value] : "—"}</span></button>)}</div>
+      <div className={styles.classifications}><span>Feedback classification</span>
+        <button className={styles.chip} type="button" aria-pressed={!classification && scope === "all"} onClick={() => { setScope("all"); selectClassification(null); }}>All <small>{counts?.total ?? "—"}</small></button>
+        {Object.entries(classes).filter(([value]) => value !== "unscored").map(([value, item]) => <button key={value} type="button" className={styles.chip} aria-pressed={classification === value} onClick={() => selectClassification(value as FeedbackScoreClass)}>{item.label} <small>{counts?.[value as FeedbackScoreClass] ?? "—"}</small></button>)}
+        <button className={styles.chip} type="button" aria-pressed={classification === "review"} onClick={() => selectClassification("review")}>Needs review <small>{counts ? counts.neutral + counts.negative : "—"}</small></button>
+      </div>
+      {<div id="feedback-filters" className={styles.filters}>
+        {label("Feedback type", <select aria-label="Quality feedback type" value={formType} onChange={event => { setFormType(event.target.value); setFormId(""); setGroupId(""); }}><option value="all">All feedback types</option>{qualityDashboardFeedbackTypeEntries(allForms).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select>)}
+        {label("Feedback form", <select aria-label="Quality feedback form" value={formId} onChange={event => setFormId(event.target.value)}><option value="">All forms</option>{allForms.filter(form => formType === "all" || form.formType === formType).map(form => <option key={form.id} value={form.id}>{form.title}</option>)}</select>)}
+        {showFilters && label("Group", <select aria-label="Feedback group" value={groupId} onChange={event => setGroupId(event.target.value)}><option value="">All groups</option>{groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select>)}
+        {showFilters && label("Submitted from (UK)", <input aria-label="Submitted from (UK)" type="date" value={from} max={to || undefined} onChange={event => setFrom(event.target.value)} />)}
+        {showFilters && label("Submitted to (UK)", <input aria-label="Submitted to (UK)" type="date" value={to} min={from || undefined} onChange={event => setTo(event.target.value)} />)}
+        {showFilters && label("Assigned staff", <select aria-label="Filter assigned staff" value={assigned} disabled={!tickets} onChange={event => setAssigned(event.target.value)}><option value="all">All staff</option><option value="none">Unassigned</option>{[...new Set(Object.values(tickets ?? {}).map(ticket => ticket.assignedTo).filter(Boolean))].sort().map(name => <option key={name} value={name}>{name}</option>)}</select>)}
+        {showFilters && label("Internal notes", <select aria-label="Filter internal notes" value={notes} disabled={!tickets} onChange={event => setNotes(event.target.value)}><option value="all">All responses</option><option value="with">Has internal notes</option><option value="without">No internal notes</option></select>)}
+      </div>}
+    </div>
+    {error && <div role="alert" className={styles.error}>{error} <button type="button" onClick={() => setRetry(value => value + 1)}>Retry</button></div>}
+    {tickets && ticketResult?.automationReady === false && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+      Automatic Quality ticket creation is awaiting database setup. Existing ticket states and filters are available.
+    </p>}
+    {ticketError && <div role="alert" className={styles.error}>{ticketError} Ticket filters are unavailable; feedback responses remain visible. <button className={styles.button} type="button" onClick={() => setTicketRetry(value => value + 1)}>Retry tickets</button></div>}
+    {!report && !error && <p role="status" className={styles.empty}>Loading feedback…</p>}
+    {report && <>
+      {classification && <p>{classification === "review" ? "Showing neutral and negative responses that need a quality review." : `Showing ${classification} responses.`} <button type="button" onClick={() => selectClassification(null)}>Show all responses</button></p>}
+      <p>{rows.length} of {reviewMode ? counts!.neutral + counts!.negative : counts!.total} responses shown.</p>
+      {!tickets && !ticketError && <p role="status" className="text-xs text-foreground-500">Loading linked ticket states…</p>}
+      <div role="region" aria-label="Feedback responses table" tabIndex={0} className={styles.tableWrap}>
+        <table className={styles.table}><thead><tr><th>Respondent</th><th>Form / session</th><th>Score</th><th>Classification</th><th><button type="button" onClick={() => setSortNewest(value => !value)}>Submitted {sortNewest ? "↓" : "↑"}</button></th><th>Quality ticket</th><th>Assigned</th><th>Internal notes</th><th>View</th></tr></thead>
+          <tbody>{rows.map(row => {
+            const ticket = tickets?.[row.responseId];
+            return <tr key={row.responseId}><td>{row.respondent || "Anonymous respondent"}</td><td><strong>{row.contextTitle || row.formTitle}</strong><small>{row.formTitle} · v{row.version}</small></td><td>{row.score == null ? "—" : Math.round(row.score) + "%"}</td>
+              <td><span className={[styles.badge, classes[row.classification].tone].join(" ")}>{classes[row.classification].label}</span>{row.classification === "positive" && <small>No action needed</small>}</td><td>{dateLabel(row.submittedAt)}</td>
+              <td>{!tickets ? ticketError ? "Unavailable" : "Loading…" : ticket ? <><span className={[styles.badge, ticketScope(ticket) === "closed" ? "bg-background-100 text-foreground-600" : "bg-emerald-50 text-emerald-700"].join(" ")}>{ticket.status}</span><small>{ticket.publicId}{ticket.syncPending ? " · Sync pending" : ""}</small></> : "No ticket"}</td>
+              <td><FeedbackAssignmentCell key={String(accountId) + ":" + row.responseId} responseId={row.responseId} ticket={ticket} available={Boolean(tickets)} onSaved={saved => saveTicket(row.responseId, saved)} /></td><td>{tickets ? ticket?.notesCount ?? 0 : "—"}</td><td><button type="button" className={styles.view} aria-label={"View feedback response " + row.responseId} onClick={() => { if (accountId !== null) setSelected({ accountId, id: row.responseId }); setAnswersOnly(false); }}>View</button><button type="button" onClick={() => { if (accountId !== null) { setSelected({ accountId, id: row.responseId }); setAnswersOnly(true); } }}>View answers</button></td></tr>;
+          })}</tbody></table>
+        {!rows.length && <p className={styles.empty}>{scope !== "all" && !tickets ? "Ticket states are unavailable. Retry tickets or clear filters." : "No responses match these filters."}</p>}
+      </div>
+      <footer className={styles.footer}><span>{rows.length} matching responses · Open tickets includes active statuses; closed includes resolved.{scope === "none" ? " Without a ticket shows Positive feedback only." : ""}</span></footer>
+    </>}
+    {selectedId != null && <QualityModal title="Feedback response" onClose={closeDetail}>
+      <div className="space-y-6">
+        {!answersOnly && <FeedbackTicketPanel key={String(accountId) + ":" + selectedId} responseId={selectedId} onSaved={saved => saveTicket(selectedId, saved)} onDirtyChange={setDirty} onBusyChange={setBusy} />}
+        <section aria-label="Feedback answers"><h3 className="mb-3 text-sm font-bold text-foreground-950">Original feedback answers</h3>
+          {detailError ? <p role="alert" className={styles.error}>{detailError} <button type="button" onClick={() => setDetailRetry(value => value + 1)}>Retry answers</button></p> : detail?.id === selectedId ?
+            <><p className="mb-4 text-xs text-foreground-500">{detail.formTitle} · {dateLabel(detail.submittedAt)}</p><FormRenderer sections={detail.sections || []} answers={Object.fromEntries((detail.sections || []).flatMap(section => section.questions.map(question => [String(question.id), question.answer ?? null])))} readOnly /></>
+            : <p role="status">Loading answers…</p>}
+        </section>
+      </div>
+    </QualityModal>}
   </section>;
 }

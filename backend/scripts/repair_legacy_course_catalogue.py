@@ -198,7 +198,7 @@ def projections(state, *, include_placements=True):
     # Run the existing pure catalogue reader through its established no-startup
     # adapter. Hydrate its source/journal/segment inputs without a Django server.
     sys.path.insert(0, str(ROOT))
-    from learner_api.test_canonical_learning_no_db import adapter
+    from canonical_learning_projection import adapter
     scope = adapter(None)
     definitions = {d['id']: d for d in state['definitions'] if d['deleted_at'] is None}
     course = state['course']
@@ -393,8 +393,8 @@ def apply_plan(cur, state, plan, fingerprint):
         payload = {'catalogue_repair': {'run_id': run, 'previous_catalogue_ref': link['old_ref'],
                    'original_source_ref': metadata(p['source_payload']).get('original_source_ref'),
                    'basis': 'retained-course-export-typed-component', 'progress_id': p['id']}}
-        insert(cur, 'learner_activity_sources', dict(learner_id=p['learner_id'], enrolment_id=p['enrolment_id'],
-            programme_id=p['programme_id'], aptem_id=p['aptem_id'], source_system='old_lms',
+        insert(cur, 'learner_activity_sources', dict(learner_id=p['learner_id'],
+            programme_id=p['programme_id'], source_system='old_lms',
             source_activity_id=link['new_ref'], canonical_activity_key=p['canonical_activity_key'],
             activity_type='quiz' if link['new_ref'].startswith('quiz:') else 'reading',
             title=p['component_title'], activity_status=p['activity_status'],
@@ -414,8 +414,8 @@ def apply_plan(cur, state, plan, fingerprint):
             'retained_history_progress_id': item.get('retained_history_id'),
             'actual_time_review_required': True,
             'timing_note': 'Calendar elapsed time is not verified study time.'}}
-        common = dict(learner_id=owner['id'], enrolment_id=owner['enrolment_id'],
-            programme_id=owner['programme_id'], aptem_id=owner['aptem_id'], source_system='old_lms',
+        common = dict(learner_id=owner['id'],
+            programme_id=owner['programme_id'], source_system='old_lms',
             source_activity_id=item['ref'], canonical_activity_key=f"old_lms:{owner['id']}:{state['course']['source_course_ref']}:{item['ref']}",
             activity_status='completed', accepted=False, actual_seconds=None,
             actual_basis='retained-snapshot:completion-confirmed-time-unverified',
