@@ -57,6 +57,11 @@ def read_review(identity=None, review_id=None):
           ('identity=%s' if identity else 'id=%s'), [identity or review_id]).fetchone())
 
 
+def needs_quality_ticket(form):
+    return any(item.get('rating') == 'red' for item in form.get('criteria', {}).values()
+               if isinstance(item, dict))
+
+
 def save_review(snapshot, *, expected, request_id, actor):
     from psycopg.types.json import Jsonb
     request_hash = digest([snapshot, expected, actor])
@@ -109,10 +114,17 @@ def save_review(snapshot, *, expected, request_id, actor):
                 raise ReviewConflict('Another reviewer just created this review. Reload its saved version.')
         connection.execute('''INSERT INTO lms_quality.revision (review_id,version,request_id,request_hash,actor,payload)
           VALUES (%s,%s,%s,%s,%s,%s)''', [review_id,saved['version'],request_id,request_hash,actor,Jsonb(saved)])
+        # Queue only a newly saved qualifying review. Historical reviews are
+        # never scanned or backfilled by the dashboard.
+        if (saved['status'] == 'completed' and (not current or _payload(current).get('status') != 'completed')
+                and needs_quality_ticket(saved['form'])):
+            ticket_id = uuid.uuid5(uuid.NAMESPACE_URL, f'lms-quality-review:{review_id}')
+            connection.execute('''INSERT INTO lms_quality.review_ticket (review_id,ticket_id)
+              VALUES (%s,%s) ON CONFLICT (review_id) DO NOTHING''', [review_id, ticket_id])
         return saved
 
 
-def list_reviews(start,end,coach='',status='',offset=0,search='',review_type='',pdf=''):
+def list_reviews(start,end,coach='',status='',offset=0,search='',review_type='',pdf='',page_size=30):
     from .quality_review_types import type_sql
     where = "r.starts_at >= %s AND r.starts_at < %s AND coalesce(r.payload->>'scope','coaching')='coaching'"
     params = [start,end]
@@ -137,7 +149,7 @@ def list_reviews(start,end,coach='',status='',offset=0,search='',review_type='',
           FROM lms_quality.review r
           WHERE ''' + where + '''
           ORDER BY r.starts_at DESC,r.id
-          LIMIT 31 OFFSET %s
+          LIMIT %s OFFSET %s
         )
         SELECT paged.id,paged.coach_email,paged.learner_id,paged.learner_name,paged.starts_at,paged.status,paged.version,paged.updated_at,
           paged.payload->'meeting'->>'title' AS title,paged.payload->'coach'->>'name' AS coach_name,paged.payload->'definition'->>'title' AS form_title,
@@ -154,8 +166,8 @@ def list_reviews(start,end,coach='',status='',offset=0,search='',review_type='',
           FROM paged
           LEFT JOIN LATERAL jsonb_each(COALESCE(paged.payload->'form'->'criteria','{}'::jsonb)) AS criterion(key,value) ON TRUE
           GROUP BY paged.id,paged.coach_email,paged.learner_id,paged.learner_name,paged.starts_at,paged.status,paged.version,paged.updated_at,paged.payload
-          ORDER BY paged.starts_at DESC,paged.id''', [*params,offset]).fetchall()
-    return rows[:30], offset+30 if len(rows)>30 else None
+          ORDER BY paged.starts_at DESC,paged.id''', [*params,page_size+1,offset]).fetchall()
+    return rows[:page_size], offset+page_size if len(rows)>page_size else None
 
 
 def save_image(review_id, section, filename, content):
