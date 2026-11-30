@@ -2123,7 +2123,6 @@ function ProgrammeDetailContent() {
     () => PROGRAMME.cohorts.flatMap(cohortItem => cohortItem.groups.map(group => ({ cohort: cohortItem, group }))),
     [PROGRAMME.cohorts],
   );
-  const archivedGroupCount = allGroups.filter(({ group }) => group.archived).length;
   const activeGroups = allGroups.filter(({ cohort, group }) => !cohort.archived && !group.archived);
   const totalGroups = activeGroups.length;
   const unstaffedGroupCount = activeGroups.filter(({ group }) => !isStaffAssigned(group.coach)).length;
@@ -2163,6 +2162,11 @@ function ProgrammeDetailContent() {
     () => groupCohorts.find(cohortItem => cohortItem.id === selectedCohort) || groupCohorts[0] || null,
     [groupCohorts, selectedCohort],
   );
+  // The groups table lists one cohort's groups, so its status options count
+  // that cohort's groups; the header and tab keep the programme-wide total.
+  const cohortGroupCount = activeCohort?.groups.length ?? 0;
+  const cohortArchivedGroupCount = (activeCohort?.groups ?? []).filter(group => group.archived).length;
+  const cohortActiveGroupCount = activeCohort?.archived ? 0 : cohortGroupCount - cohortArchivedGroupCount;
   const filteredGroups = useMemo(() => {
     const query = normalise(groupSearch);
     return (activeCohort?.groups || []).filter(group => {
@@ -3380,9 +3384,9 @@ function ProgrammeDetailContent() {
                   value: groupStatusFilter,
                   onChange: value => setGroupStatusFilter(value as RecordStatusFilter),
                   options: [
-                    { value: 'active', label: `Active (${totalGroups})` },
-                    { value: 'archived', label: `Archived (${archivedGroupCount})` },
-                    { value: 'all', label: `All records (${allGroups.length})` },
+                    { value: 'active', label: `Active (${cohortActiveGroupCount})` },
+                    { value: 'archived', label: `Archived (${cohortArchivedGroupCount})` },
+                    { value: 'all', label: `All records (${cohortGroupCount})` },
                   ],
                 },
                 {

@@ -59,7 +59,7 @@ describe('useRefreshOnReturn', () => {
     renderHook(() => useRefreshOnReturn(refresh));
 
     act(() => { document.dispatchEvent(new Event('visibilitychange')); });
-    vi.advanceTimersByTime(1_100);
+    vi.advanceTimersByTime(60_100);
     act(() => { window.dispatchEvent(new Event('online')); });
 
     expect(refresh).toHaveBeenCalledTimes(2);
@@ -80,12 +80,27 @@ describe('useRefreshOnReturn', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
+  it('does not start a second read while the first is still running', () => {
+    // A programme page re-read can take longer than the gap; stacking another
+    // full rebuild on top of an unfinished one only slows both.
+    let finish: () => void = () => undefined;
+    const refresh = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+    renderHook(() => useRefreshOnReturn(refresh));
+
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    vi.advanceTimersByTime(60_100);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+
+    expect(refresh).toHaveBeenCalledTimes(1);
+    finish();
+  });
+
   it('reads again once the throttle window has passed', () => {
     const refresh = vi.fn();
     renderHook(() => useRefreshOnReturn(refresh));
 
     act(() => { window.dispatchEvent(new Event('focus')); });
-    vi.advanceTimersByTime(1_100);
+    vi.advanceTimersByTime(60_100);
     act(() => { window.dispatchEvent(new Event('focus')); });
 
     expect(refresh).toHaveBeenCalledTimes(2);

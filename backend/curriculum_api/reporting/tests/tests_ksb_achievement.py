@@ -403,10 +403,12 @@ class LearnerProgressOtjhVisibilityTests(SimpleTestCase):
                 views.learner_progress_ksb_consumption([19], ['K1'])
 
         sql = cursor.executed[0][0]
-        self.assertIn('left join lateral (', sql)
-        from learner_api.ksb_domain import official_progress_relation
-        self.assertIn(official_progress_relation(), sql)
-        self.assertIn(') ksb on true', sql)
+        # LEFT: an entry with no official KSB keeps its row (and its hours).
+        self.assertIn('left join ksb on ksb.progress_id = p.id', sql)
+        # The links are the official relation's, resolved in staged steps.
+        from curriculum_api.catalogue.domain.read_contracts import official_progress_link_ctes
+        self.assertIn(official_progress_link_ctes('entries', filter_deleted=True), sql)
+        self.assertNotIn('left join lateral', sql)
 
     def test_a_code_this_scope_never_authored_keeps_the_activity(self):
         """Filtering a KSB out must not take the activity's hours with it."""

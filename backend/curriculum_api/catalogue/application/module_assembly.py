@@ -8,8 +8,6 @@ from collections import defaultdict
 from ..domain.module_selection import structure_ksb_codes
 
 from curriculum_api.catalogue.application.module_projection import curriculum_module_from_authoring_payload as _default_curriculum_module_from_authoring_payload
-from curriculum_api.catalogue.application.scope_identity import authoring_summary_delivery_signature as _default_authoring_summary_delivery_signature
-from curriculum_api.catalogue.application.scope_identity import module_delivery_signature as _default_module_delivery_signature
 from curriculum_api.catalogue.application.scope_identity import programme_identifier_looks_exact as _default_programme_identifier_looks_exact
 from curriculum_api.catalogue.domain.hierarchy_values import programme_config_json_list as _default_programme_config_json_list
 from curriculum_api.catalogue.domain.programme_identity import programme_config_identity as _default_programme_config_identity
@@ -238,12 +236,10 @@ def enrich_modules_with_authoring(
     COURSE_PRICING_FIELDS,
     authoring_catalogue_summaries,
     authoring_summary_catalogue_item,
-    authoring_summary_delivery_signature=_default_authoring_summary_delivery_signature,
     best_authoring_summary=_default_best_authoring_summary,
     clean_str=_default_clean_str,
     is_canonical_module_catalogue_id,
     logger,
-    module_delivery_signature=_default_module_delivery_signature,
     parse_int=_default_parse_int,
     programme_deleted_row,
     unique=_default_unique,
@@ -258,16 +254,10 @@ def enrich_modules_with_authoring(
             for summary in authoring_by_id.values()
             if summary.get('sourceType') == 'training_plan' and summary.get('sourceId')
         }
-        delivery_modules_by_signature = defaultdict(list)
-        for module in modules:
-            if clean_str(module.get('sourceType')) != 'authoring':
-                delivery_modules_by_signature[module_delivery_signature(module)].append(module)
-        authoring_by_delivery_signature = defaultdict(list)
-        for summary in authoring_by_id.values():
-            signature = authoring_summary_delivery_signature(summary)
-            if signature:
-                authoring_by_delivery_signature[signature].append(summary)
-
+        # A delivery module meets its authoring record by id only (its
+        # moduleCatalogueId, or the training-plan source id it was built
+        # from). It is never paired by programme/title/cohort/group, and a
+        # module that shares those with another is still listed.
         enriched = []
         seen = set()
         for module in modules:
@@ -278,16 +268,9 @@ def enrich_modules_with_authoring(
                 explicit_catalogue_id = ''
             catalogue_id = explicit_catalogue_id or clean_str(module.get('sourceId') or module.get('id'))
             source_key = clean_str(module.get('sourceId')) if module.get('sourceType') == 'training_plan' else ''
-            signature = module_delivery_signature(module)
-            signature_matches = (
-                authoring_by_delivery_signature.get(signature, [])
-                if not explicit_catalogue_id and not invalid_explicit_id and len(delivery_modules_by_signature.get(signature, [])) == 1
-                else []
-            )
             authoring_candidates = [
                 authoring_by_id.get(explicit_catalogue_id),
                 authoring_by_training_source.get(source_key) if not explicit_catalogue_id and not invalid_explicit_id else None,
-                *signature_matches,
             ]
             saved = best_authoring_summary(authoring_candidates)
             if saved:
@@ -361,14 +344,12 @@ def enrich_modules_with_authoring(
                 seen.add(authoring_catalogue_id)
                 if source_key:
                     seen.add(f'training_plan:{source_key}')
-                seen.add(f'signature:{signature}')
             enriched.append(module)
             seen.add(catalogue_id)
         existing_keys = {clean_str(module.get('catalogueId') or module.get('sourceId') or module.get('id')) for module in enriched}
         for catalogue_id, saved in authoring_by_id.items():
             training_source_key = f'training_plan:{clean_str(saved.get("sourceId"))}' if saved.get('sourceType') == 'training_plan' else ''
-            signature_key = f'signature:{authoring_summary_delivery_signature(saved)}'
-            if catalogue_id in existing_keys or catalogue_id in seen or (training_source_key and training_source_key in seen) or signature_key in seen:
+            if catalogue_id in existing_keys or catalogue_id in seen or (training_source_key and training_source_key in seen):
                 continue
             enriched.append(authoring_summary_catalogue_item(saved))
         return enriched

@@ -95,7 +95,6 @@ class KsbCountCompatibilityTests(unittest.TestCase):
             'authoring_module_content_counts', 'authoring_summary_score',
             'best_authoring_summary', 'resolve_stored_module_catalogue_id',
             'resolve_authoring_catalogue_id', 'training_module_identifier',
-            'authoring_summary_delivery_signature',
         }, self.ns)
         archive = load_functions('catalogue/infrastructure/archive_sql.py', {'live_sql'}, {})
         relation_ns = {

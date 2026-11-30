@@ -126,11 +126,14 @@ def lecture_components(module_ids):
                    ORDER BY c.id''', list(module_ids))
 
 
+# Evidence is keyed by the learner profile: ``learner_id`` is the foreign key
+# onto "Learner".learners that replaced the old enrolment_id column, and the
+# unique constraint is (learner_id, occurrence_id).
 INSERT_SQL = '''INSERT INTO curriculum.qr_attendance
-    (enrolment_id, programme_id, module_id, occurrence_id,
+    (learner_id, programme_id, module_id, occurrence_id,
      assigned_group_id, attended_group_id, assigned_cohort_id, attended_cohort_id)
     VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-    ON CONFLICT (enrolment_id, occurrence_id) DO NOTHING
+    ON CONFLICT (learner_id, occurrence_id) DO NOTHING
     RETURNING confirmed_at'''
 
 
@@ -141,7 +144,7 @@ def insert_evidence(cursor, values):
     if inserted:
         return True, inserted[0]
     cursor.execute('''SELECT confirmed_at FROM curriculum.qr_attendance
-                      WHERE enrolment_id=%s AND occurrence_id=%s''', [values[0], values[3]])
+                      WHERE learner_id=%s AND occurrence_id=%s''', [values[0], values[3]])
     existing = cursor.fetchone()
     if not existing:
         raise RuntimeError('QR evidence disappeared during confirmation')
@@ -164,7 +167,7 @@ def register_row(cursor, enrolment_id, module_id, occurrence_id):
     if not occurrence:
         return None
     cursor.execute('''SELECT id,confirmed_at FROM curriculum.qr_attendance
-                      WHERE enrolment_id=%s AND occurrence_id=%s''', [enrolment_id, occurrence_id])
+                      WHERE learner_id=%s AND occurrence_id=%s''', [profiles[0][0], occurrence_id])
     qr = cursor.fetchone()
     if not qr:
         return None
@@ -206,8 +209,16 @@ def confirm(email, module_id, occurrence_id):
         # Preserve the selected delivery placement, even when its meeting is
         # hosted by a module in another programme. Never reassign the student.
         selected = eligible[module_id]
+        # The evidence row names the learner profile (FK), so the enrolment must
+        # resolve to exactly one. More than one is ambiguous: record nothing.
+        profile_ids = sorted(getattr(student, 'profile_ids', None) or ())
+        if len(profile_ids) != 1:
+            raise AttendanceError(
+                'Your learner attendance profile could not be matched. Nothing was recorded.',
+                'attendance_profile_unavailable', 409,
+            )
         with connection.cursor() as cursor:
-            result = insert_evidence(cursor, [student.id, programme_id, module_id, occurrence_id,
+            result = insert_evidence(cursor, [profile_ids[0], programme_id, module_id, occurrence_id,
                 placement['group_id'], selected.get('group_id') or None,
                 placement['cohort_id'], selected.get('cohort_id') or selected.get('group_cohort_id') or None])
             final_row = register_row(cursor, student.id, module_id, occurrence_id)
