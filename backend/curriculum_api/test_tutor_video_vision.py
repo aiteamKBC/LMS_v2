@@ -22,6 +22,7 @@ class TutorVideoVisionTests(unittest.TestCase):
         tracker = CameraTracker.__new__(CameraTracker)
         tracker.cv, tracker.np = cv2, np
         tracker.width, tracker.height = 960, 540
+        tracker.background = np.full((540, 960, 3), (39, 24, 16), dtype=np.uint8)
         tracker.layout = geometry(960, 540)
         tracker.stats = dict.fromkeys(('camera_frames', 'camera_hidden_frames', 'screen_frames', 'unshared_frames'), 0)
         tracker.last_slot = tracker.last_signature = None
@@ -66,3 +67,26 @@ class TutorVideoVisionTests(unittest.TestCase):
     def test_unapproved_size_requires_review(self):
         with self.assertRaises(PrivacyReview):
             geometry(1280, 1024)
+
+    def test_next_frame_cannot_retain_a_previous_camera_or_change_returned_pixels(self):
+        tracker,frame=self.tracker(),self.frame()
+        tracker.locate.return_value=0
+        x,y,w,h=tracker.layout['cameras'][0]
+        frame[y:y+h,x:x+w]=(50,100,150)
+        first=tracker.compose(frame,'tutor','Example Tutor',0,camera_enabled=True)
+        retained=first.copy()
+        tracker.locate.return_value=None
+        second=tracker.compose(frame,'tutor','Example Tutor',1,camera_enabled=True)
+        self.assertTrue(np.all(second[y:y+h,x:x+w] == (39,24,16)))
+        self.assertTrue(np.array_equal(first,retained))
+        self.assertFalse(np.shares_memory(first,second))
+        self.assertFalse(np.any(np.all(second == (10,120,240),axis=2)))
+
+    def test_audio_slate_text_does_not_survive_into_a_later_valid_frame(self):
+        tracker=self.tracker()
+        gallery=np.full((540,960,3),(10,120,240),np.uint8)
+        tracker.compose(gallery,None,'',0,camera_enabled=False)
+        valid=tracker.compose(self.frame(),'tutor','Example Tutor',1,camera_enabled=True)
+        screen=np.zeros((540,960),dtype=bool)
+        x,y,w,h=tracker.layout['screen'];screen[y:y+h,x:x+w]=True
+        self.assertTrue(np.all(valid[~screen] == (39,24,16)))

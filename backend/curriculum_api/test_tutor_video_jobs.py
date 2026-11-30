@@ -68,6 +68,36 @@ class TutorVideoJobsTests(TestCase):
         with patch.object(jobs, 'configuration', side_effect=AssertionError('No tutor lookup')):
             self.assertFalse(self.transfer())
 
+    def test_six_slots_allow_parallel_lectures_and_the_seventh_waits(self):
+        self.config['max_running']=6
+        assets=[self.asset]
+        for _ in range(6):
+            values={field:getattr(self.asset,field) for field in (
+                'target_kind','target_id','source_url','source_at_start','library_id','collection_id')}
+            assets.append(CurriculumVideoImport.objects.create(**values,
+                component_id=uuid.uuid4().hex,fingerprint=uuid.uuid4().hex))
+        states=[jobs.dispatch(asset,self.config).scope['state'] for asset in assets]
+        self.assertEqual(states,['launching']*6+['waiting'])
+        self.assertEqual(self.aws.run_task.call_count,6)
+        last=jobs._job(assets[-1],self.config)
+        self.assertEqual(last.scope['attempt'],0)
+        self.assertNotIn('task_arn',last.scope)
+
+    def test_reconfiguring_capacity_keeps_activation_and_rejects_excessive_limits(self):
+        from django.core.management import call_command,CommandError
+        from io import StringIO
+        cutoff=self.config['activated_at']
+        options=dict(enable=True,region=self.config['region'],cluster=self.config['cluster'],
+            task_definition=self.config['task_definition'],subnet=['subnet-123'],
+            security_group=['sg-123'],stdout=StringIO())
+        call_command('configure_tutor_video',max_running=6,**options)
+        saved=jobs.configuration()
+        self.assertEqual(saved,{**self.config,'max_running':6})
+        self.assertEqual(saved['activated_at'],cutoff)
+        with self.assertRaises(CommandError):
+            call_command('configure_tutor_video',max_running=7,**options)
+        self.assertEqual(jobs.configuration(),saved)
+
     def test_rejected_launch_retries_with_a_new_token(self):
         self.aws.run_task.side_effect = [{'tasks': [], 'failures': [{'reason': 'RESOURCE:CPU'}]},
                                         {'tasks': [{'taskArn': 'arn:example:task'}]}]
