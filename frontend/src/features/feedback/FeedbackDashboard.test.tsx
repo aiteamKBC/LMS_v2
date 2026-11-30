@@ -7,7 +7,7 @@ import { FeedbackDashboard } from './FeedbackDashboard';
 import { dashboardPeriod, negativeCategories, rankedQuestions, ukCalendarDate, weeklyClassifications } from './feedbackDashboardData';
 import { notifyQualityTicketClosed } from './qualityTicketEvents';
 
-vi.mock('@/api/feedback', async original => ({ ...await original<typeof import('@/api/feedback')>(), feedbackApi: { insightsDashboard: vi.fn(), createQualityTicket: vi.fn().mockResolvedValue({ ticket: { id: 'quality-ticket', assignedTeam: 'Quality Team', status: 'Open' } }), qualityTicketStatus: vi.fn().mockResolvedValue({ ticket: { id: 'quality-ticket', assignedTeam: 'Quality Team', status: 'Open' } }) } }));
+vi.mock('@/api/feedback', async original => ({ ...await original<typeof import('@/api/feedback')>(), feedbackApi: { insightsDashboard: vi.fn(), qualityTickets: vi.fn(), createQualityTicket: vi.fn().mockResolvedValue({ ticket: { id: 'quality-ticket', assignedTeam: 'Quality Team', status: 'Open' } }), qualityTicketStatus: vi.fn().mockResolvedValue({ ticket: { id: 'quality-ticket', assignedTeam: 'Quality Team', status: 'Open' } }) } }));
 // jsdom supplies no layout; keep real Recharts and supply only missing dimensions.
 vi.mock('recharts', async original => ({ ...await original<typeof import('recharts')>(), ResponsiveContainer: ({ children }: { children: ReactElement<{ width?: number; height?: number }> }) => cloneElement(children, { width: 500, height: 235 }) }));
 
@@ -28,7 +28,14 @@ function report(): FeedbackDashboardReport {
   };
 }
 
+function ticketBatch(status = 'Open'): Awaited<ReturnType<typeof feedbackApi.qualityTickets>> {
+  return { automationReady: true, tickets: { '1': { id: 'quality-ticket', publicId: 'KBC-1', status,
+    assignedTo: '', assignedAccountId: null, notesCount: 0, lastUpdate: null,
+    version: 'a'.repeat(64), syncPending: false } } };
+}
+
 beforeEach(() => {
+  vi.mocked(feedbackApi.qualityTickets).mockReset().mockResolvedValue(ticketBatch());
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-10-26T12:00:00Z'));
   vi.mocked(feedbackApi.insightsDashboard).mockReset().mockResolvedValue({ analytics: report() });
@@ -56,10 +63,10 @@ describe('independent feedback insights dashboard', () => {
     await screen.findByText('Quality ticket: Open');
     rerender(<FeedbackDashboard active={false} onViewResponse={open} />);
     const reports = vi.mocked(feedbackApi.insightsDashboard).mock.calls.length;
-    const statusReads = vi.mocked(feedbackApi.qualityTicketStatus).mock.calls.length;
+    const statusReads = vi.mocked(feedbackApi.qualityTickets).mock.calls.length;
     act(() => window.dispatchEvent(new Event('focus')));
     expect(feedbackApi.insightsDashboard).toHaveBeenCalledTimes(reports);
-    expect(feedbackApi.qualityTicketStatus).toHaveBeenCalledTimes(statusReads);
+    expect(feedbackApi.qualityTickets).toHaveBeenCalledTimes(statusReads);
     rerender(<FeedbackDashboard active onViewResponse={open} />);
     expect(screen.getByRole('region', { name: 'Submitted feedback' })).toBeVisible();
     await waitFor(() => expect(feedbackApi.insightsDashboard).toHaveBeenCalledTimes(reports + 1));
@@ -86,13 +93,13 @@ describe('independent feedback insights dashboard', () => {
     expect(feedbackApi.createQualityTicket).toHaveBeenCalledTimes(creations);
   });
   it('ignores an older status read that finishes after the email closes the ticket', async () => {
-    let finish!: (value: Awaited<ReturnType<typeof feedbackApi.qualityTicketStatus>>) => void;
-    vi.mocked(feedbackApi.qualityTicketStatus).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    let finish!: (value: Awaited<ReturnType<typeof feedbackApi.qualityTickets>>) => void;
     render(<FeedbackDashboard onViewResponse={vi.fn()} />);
     await screen.findByText('Quality ticket: Open');
+    vi.mocked(feedbackApi.qualityTickets).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     act(() => window.dispatchEvent(new Event('focus')));
     act(() => notifyQualityTicketClosed(1));
-    await act(async () => finish({ ticket: { id: 'quality-ticket', assignedTeam: 'Quality Team', status: 'Open' } }));
+    await act(async () => finish(ticketBatch()));
     expect(screen.getByText('Quality ticket: Closed')).toBeVisible();
   });
   it('uses real score classifications, displays the reference panels and opens original negative answers', async () => {
@@ -111,15 +118,15 @@ describe('independent feedback insights dashboard', () => {
   });
 
   it('displays the current Ticketing system status after a negative response is synced', async () => {
-    vi.mocked(feedbackApi.createQualityTicket).mockResolvedValueOnce({ ticket: { id: 'quality-ticket', assignedTeam: 'Quality Team', status: 'Closed' } });
+    vi.mocked(feedbackApi.qualityTickets).mockResolvedValueOnce(ticketBatch('Closed'));
     render(<FeedbackDashboard onViewResponse={vi.fn()} />);
     expect(await screen.findByText('Quality ticket: Closed')).toBeVisible();
   });
 
   it('refreshes the displayed status when the dashboard regains focus', async () => {
-    vi.mocked(feedbackApi.qualityTicketStatus).mockResolvedValueOnce({ ticket: { id: 'quality-ticket', assignedTeam: 'Quality Team', status: 'Closed' } });
     render(<FeedbackDashboard onViewResponse={vi.fn()} />);
     await screen.findByText('Quality ticket: Open');
+    vi.mocked(feedbackApi.qualityTickets).mockResolvedValueOnce(ticketBatch('Closed'));
     window.dispatchEvent(new Event('focus'));
     expect(await screen.findByText('Quality ticket: Closed')).toBeVisible();
   });

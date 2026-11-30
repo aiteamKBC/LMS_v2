@@ -440,8 +440,8 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
     let active = true;
     setConvertDetailLoading(true);
     setConvertDetail(null);
-    // Reads the nested cohorts -> groups only: no stats, components or week components.
-    fetchCurriculumProgrammeDetail(convertProgrammeId, controller.signal, { visibility: 'all', deferStats: true, omitComponents: true, omitWeekComponents: true })
+    // Reads the nested cohorts -> groups only: no stats, components, week components or holiday calendars.
+    fetchCurriculumProgrammeDetail(convertProgrammeId, controller.signal, { visibility: 'all', deferStats: true, omitComponents: true, omitWeekComponents: true, omitHolidayCalendar: true })
       .then(detail => { if (active) setConvertDetail(detail); })
       .catch(() => { if (active) setConvertDetail(null); })
       .finally(() => { if (active) setConvertDetailLoading(false); });
@@ -461,7 +461,7 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
     setImportDetail(null);
     // The picker lists module-level fields and the import sends only the
     // module id, so stats, components and week components are left out.
-    fetchCurriculumProgrammeDetail(importProgrammeId, controller.signal, { visibility: 'all', deferStats: true, omitComponents: true, omitWeekComponents: true, skipCache: true })
+    fetchCurriculumProgrammeDetail(importProgrammeId, controller.signal, { visibility: 'all', deferStats: true, omitComponents: true, omitWeekComponents: true, omitHolidayCalendar: true, skipCache: true })
       .then(detail => { if (active) setImportDetail(detail); })
       .catch(() => { if (active) setImportDetail(null); })
       .finally(() => { if (active) setImportLoading(false); });

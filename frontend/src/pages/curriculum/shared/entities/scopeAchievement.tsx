@@ -1525,7 +1525,7 @@ export function ScopeAchievementPanel({
     generationRef.current = generation;
     setLoading(true);
     setError(null);
-    fetchCurriculumScopeLearnerKsbImpact(readScope, readIdentifier, { learnerStatus }, signal)
+    fetchCurriculumScopeLearnerKsbImpact(readScope, readIdentifier, { learnerStatus, view: 'achievement' }, signal)
       .then(result => {
         if (signal?.aborted || generationRef.current !== generation) return;
         setData(result);
@@ -2260,7 +2260,7 @@ export function ScopeLearnerAchievementDetail({
     // 'all' rather than the default: a learner whose placement has since been
     // paused or completed still earned what they earned here, and a roster row
     // the reader can see must not open onto "learner not found".
-    fetchCurriculumScopeLearnerKsbImpact(scope, identifier, { learnerStatus: 'all' }, signal)
+    fetchCurriculumScopeLearnerKsbImpact(scope, identifier, { learnerStatus: 'all', view: 'achievement' }, signal)
       .then(result => {
         if (signal?.aborted || generationRef.current !== generation) return;
         setData(result);

@@ -226,22 +226,25 @@ def close_feedback_ticket(*, ticket_id, enrolment_id, actor_name):
     Remote commits first. A local commit failure remains retryable: the next
     attempt sees the remote Closed state and finishes the local update once.
     The local row lock also serializes ticket creation and staff updates.
+
+    Returns ``(outcome, status)``: ``('closed', 'Closed')``, ``('no_ticket', None)``
+    when no learner-owned row exists, or ``('not_open', <current status>)``.
     """
     with transaction.atomic(using='enrolment'), connections['enrolment'].cursor() as cursor:
         learner_id = canonical_learner_id(cursor, enrolment_id)
         cursor.execute(f'SELECT data, learner_id FROM {TABLE} WHERE id=%s FOR UPDATE', [str(ticket_id)])
         row = cursor.fetchone()
         if not row:
-            return 'not_required'
+            return 'no_ticket', None
         saved = unpack(row)
         if str(row[1]) != str(learner_id) or saved.get('assignedTeam') != 'Quality Team':
             raise TicketError('The linked Quality ticket does not match this feedback response.', 409)
         if saved.get('status') not in {'open', 'closed'}:
-            return 'not_required'
+            return 'not_open', saved.get('status')
         remote_status = assistant_conversations.close_open_quality_ticket(ticket_id=str(ticket_id))
         if remote_status != 'Closed':
             # Pending and any other non-open remote status are preserved.
-            return 'not_required'
+            return 'not_open', remote_status
         if saved.get('status') != 'closed':
             now = timezone.now().isoformat()
             saved['status'], saved['lastUpdate'] = 'closed', now
@@ -251,7 +254,7 @@ def close_feedback_ticket(*, ticket_id, enrolment_id, actor_name):
             })
             cursor.execute(f'UPDATE {TABLE} SET data=%s::jsonb WHERE id=%s',
                            [json.dumps(saved), str(ticket_id)])
-        return 'closed'
+        return 'closed', 'Closed'
 
 
 def detail(request, account, body, ticket_id, *, staff):

@@ -1,8 +1,6 @@
 """Resolve catalogue scopes, hydrate their children and preserve scope filtering."""
 
-from curriculum_api.catalogue.application.scope_identity import authoring_row_delivery_signature as _default_authoring_row_delivery_signature
 from curriculum_api.catalogue.application.scope_identity import programme_identifier_looks_exact as _default_programme_identifier_looks_exact
-from curriculum_api.catalogue.application.scope_identity import training_row_delivery_signature as _default_training_row_delivery_signature
 from curriculum_api.catalogue.application.scope_identity import training_row_matches_programme_identifier as _default_training_row_matches_programme_identifier
 from curriculum_api.catalogue.domain.hierarchy_values import matches_curriculum_identifier as _default_matches_curriculum_identifier
 from curriculum_api.catalogue.domain.programme_identity import programme_identity as _default_programme_identity
@@ -14,7 +12,6 @@ def authoring_scope_module_rows(
     scope='',
     identifier='',
     *,
-    authoring_row_delivery_signature=_default_authoring_row_delivery_signature,
     clean_str=_default_clean_str,
     ensure_module_authoring_tables,
     get_program_config_rows,
@@ -29,7 +26,6 @@ def authoring_scope_module_rows(
     resolve_authoring_catalogue_id,
     resolve_group_row,
     training_index_reads,
-    training_row_delivery_signature=_default_training_row_delivery_signature,
     training_row_matches_programme_identifier=_default_training_row_matches_programme_identifier,
     training_row_module_catalogue_id,
 ):
@@ -49,127 +45,34 @@ def authoring_scope_module_rows(
     ensure_module_authoring_tables()
     # The shared module index (no ksb_remap_report, which nothing reading a
     # scope's modules looks at): one read per request with the other readers.
-    if scope == 'programme':
-        # The programme branch builds the training rows below; their group and
-        # cohort reads go out with this module read in one round trip.
-        prefetch_authoring_reads(training_index_reads())
     module_rows = module_index_rows()
     ident = clean_str(identifier)
     if scope == 'module':
         resolved = resolve_authoring_catalogue_id(ident) or ident
         module_rows = [row for row in module_rows if clean_str(row.get('module_catalogue_id')) == resolved]
     elif scope == 'programme':
-        configs_by_id = program_config_by_id(get_program_config_rows())
-        programme_training_rows = [
-            row for row in get_training_rows()
-            if training_row_matches_programme_identifier(row, ident, configs_by_id)
+        # Membership is the module's programme_id foreign key, nothing else: no
+        # training-row bridge, no name and no title/cohort/group signature.
+        module_rows = [
+            row for row in module_rows
+            if matches_curriculum_identifier(row.get('programme_id'), ident)
         ]
-        training_ids = {clean_str(row.get('id')) for row in programme_training_rows if clean_str(row.get('id'))}
-        linked_module_ids = {
-            training_row_module_catalogue_id(row)
-            for row in programme_training_rows
-            if training_row_module_catalogue_id(row)
-        }
-        unlinked_training_rows = [
-            row for row in programme_training_rows
-            if not training_row_module_catalogue_id(row)
-        ]
-        delivery_signatures = {
-            signature for signature in (
-                training_row_delivery_signature(row, configs_by_id)
-                for row in unlinked_training_rows
-            )
-            if signature
-        }
-        exact_identifier = programme_identifier_looks_exact(ident)
-        if linked_module_ids:
-            # Explicit canonical links are authoritative. The source/signature paths
-            # below are temporary compatibility for legacy delivery rows that have
-            # not yet been backfilled with module_catalogue_id.
-            programme_id_candidates = {ident}
-            programme_name_candidates = set()
-            for row in programme_training_rows:
-                identity = programme_identity(row, configs_by_id)
-                if clean_str(identity.get('sourceId')):
-                    programme_id_candidates.add(clean_str(identity.get('sourceId')))
-                if clean_str(identity.get('name')):
-                    programme_name_candidates.add(clean_str(identity.get('name')))
-            linked_rows = [
-                row for row in module_rows
-                if clean_str(row.get('module_catalogue_id')) in linked_module_ids
-            ]
-            legacy_rows = [
-                row for row in module_rows
-                if clean_str(row.get('module_catalogue_id')) not in linked_module_ids
-                and (
-                    (
-                        clean_str(row.get('source_type')) == 'training_plan'
-                        and clean_str(row.get('source_id')) in {
-                            clean_str(item.get('id')) for item in unlinked_training_rows if clean_str(item.get('id'))
-                        }
-                    )
-                    or authoring_row_delivery_signature(row) in delivery_signatures
-                )
-            ]
-            standalone_authoring_rows = [
-                row for row in module_rows
-                if clean_str(row.get('module_catalogue_id')) not in linked_module_ids
-                and not (
-                    clean_str(row.get('source_type')) == 'training_plan'
-                    and clean_str(row.get('source_id')) in training_ids
-                )
-                and (
-                    any(matches_curriculum_identifier(row.get('programme_id'), candidate) for candidate in programme_id_candidates)
-                    or (
-                        not programme_identifier_looks_exact(row.get('programme_id'))
-                        and (
-                            any(normalise(row.get('programme_name')) == normalise(name) for name in programme_name_candidates)
-                            or (not exact_identifier and matches_curriculum_identifier(row.get('programme_name'), ident))
-                        )
-                    )
-                )
-            ]
-            module_rows = [*linked_rows, *legacy_rows, *standalone_authoring_rows]
-        else:
-            # Temporary compatibility for older rows. Remove after all delivery rows
-            # have a canonical training_plan.module_catalogue_id link.
-            module_rows = [
-                row for row in module_rows
-                if matches_curriculum_identifier(row.get('programme_id'), ident)
-                or (not exact_identifier and matches_curriculum_identifier(row.get('programme_name'), ident))
-                or (
-                    clean_str(row.get('source_type')) == 'training_plan'
-                    and clean_str(row.get('source_id')) in training_ids
-                )
-                or authoring_row_delivery_signature(row) in delivery_signatures
-            ]
     elif scope == 'cohort':
+        # Membership is the module's cohort_id foreign key; a name never places
+        # a module.
         module_rows = [
             row for row in module_rows
             if matches_curriculum_identifier(row.get('cohort_id'), ident)
-            or matches_curriculum_identifier(row.get('cohort_name'), ident)
         ]
     elif scope == 'group':
-        # Group names are unique only inside their cohort, so a bare-name match
-        # would pull in a same-named group from another cohort. Resolve the group
-        # row first and prefer its canonical id; the name path is kept for legacy
-        # callers but is fenced by the resolved cohort.
+        # Membership is the module's group_id foreign key. The group row is
+        # resolved by id only so a legacy-shaped identifier still lands on its
+        # canonical id; a group name never places a module.
         group_row = resolve_group_row(ident) or {}
         group_ident = clean_str(group_row.get('group_id')) or ident
-        group_name = clean_str(group_row.get('group_name')) or ident
-        cohort_id_key = normalise(group_row.get('cohort_id'))
-        cohort_name_key = normalise(group_row.get('cohort_name'))
         module_rows = [
             row for row in module_rows
             if matches_curriculum_identifier(row.get('group_id'), group_ident)
-            or (
-                matches_curriculum_identifier(row.get('group_name'), group_name)
-                and (
-                    not (cohort_id_key or cohort_name_key)
-                    or normalise(row.get('cohort_id')) == cohort_id_key
-                    or normalise(row.get('cohort_name')) == cohort_name_key
-                )
-            )
         ]
     return module_rows
 

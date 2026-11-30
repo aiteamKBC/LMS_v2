@@ -106,9 +106,12 @@ class WorkspaceParity(SimpleTestCase):
             self.compare('programme_identifier_looks_exact', ident)
         rows = [{'module_catalogue_id': key, 'programme_id': 'P', 'title': 'Duplicate', 'quality_score': quality}
                 for key, quality in [('A', 1), ('B', 20), ('C', 20)]]
-        self.compare('authoring_row_delivery_signature', rows[0])
-        for mappings in ([], [{'module_catalogue_id': 'A'}]):
-            self.compare('dedupe_authoring_module_rows', rows, mappings, [], [])
+        # Modules sharing programme/title/cohort/group are distinct modules:
+        # dedupe collapses repeated ids only, so all three survive.
+        self.assertEqual(
+            [row['module_catalogue_id'] for row in views.dedupe_authoring_module_rows(rows, [], [], [])],
+            ['A', 'B', 'C'],
+        )
 
     def test_training_identity_and_signatures_keep_exact_identifier_precedence(self):
         self.enterContext(composition_fixture(views, 'programme_identity', return_value={'sourceId': 'PROG-ONE', 'name': 'Shared'}))
@@ -117,10 +120,10 @@ class WorkspaceParity(SimpleTestCase):
         self.enterContext(bind_test_defaults(scope_identity, programme_identity=views.programme_identity,
                                             actual_cohort_identity=views.actual_cohort_identity,
                                             actual_group_identity=views.actual_group_identity))
-        for ident in ('PROG-ONE', 'PROG-OTHER', 'Shared', ''):
-            self.compare('training_row_matches_programme_identifier', {}, ident, {})
-        self.compare('training_row_delivery_signature', {}, {})
-        self.compare('training_row_delivery_signature', {'module_name': 'Module'}, {})
+        # The programme id is the only identity: the programme name 'Shared'
+        # no longer matches.
+        for ident, expected in (('PROG-ONE', True), ('PROG-OTHER', False), ('Shared', False), ('', False)):
+            self.assertIs(views.training_row_matches_programme_identifier({}, ident, {}), expected)
 
     def fixture_scopes(self):
         modules = [dict(module_catalogue_id='MOD-A', programme_id='PROG-ONE', programme_name='Programme',

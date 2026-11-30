@@ -521,6 +521,7 @@ class FeedbackForm(models.Model):
     TYPE_CHOICES = [
         ('general', 'General'), ('post_lecture', 'Live Sessions Feedback'),
         ('post_event', 'Post-event'), ('event_rsvp', 'Event RSVP'),
+        ('attendee_feedback', 'Online Event Feedback'),
         ('post_mcm_review', 'MCM Feedback'),
         ('post_progress_review', 'Progress Review Feedback'),
         ('post_epa_review', 'EPA Feedback'),
@@ -762,11 +763,13 @@ class FeedbackEventCampaign(models.Model):
 
 
 class FeedbackEventRecipient(models.Model):
-    """One attendee granted token-scoped access to every open form for an event."""
+    """An event attendee, or a recipient of one independent attendee form."""
 
     INVITE_STATUS_CHOICES = [('pending', 'Pending'), ('sent', 'Sent'), ('failed', 'Failed')]
 
-    event = models.ForeignKey(Event, on_delete=models.PROTECT, related_name='feedback_recipients', db_column='event_id')
+    event = models.ForeignKey(Event, on_delete=models.PROTECT, related_name='feedback_recipients', db_column='event_id', null=True, blank=True)
+    form = models.ForeignKey(FeedbackForm, on_delete=models.PROTECT, related_name='attendee_recipients', db_column='form_id', null=True, blank=True)
+    organization = models.CharField(max_length=255, blank=True, default='')
     attendee_name = models.CharField(max_length=255)
     attendee_email = models.EmailField(max_length=320)
     enrolment_id = models.CharField(max_length=100, blank=True, default='', db_column='learner_id')
@@ -785,6 +788,21 @@ class FeedbackEventRecipient(models.Model):
     class Meta:
         managed = False
         db_table = 'Feedback"."feedback_event_recipients'
+
+
+class FeedbackAttendeeEmailSetting(models.Model):
+    """Saved invitation copy owned by one Online Event Feedback form."""
+
+    form = models.OneToOneField(FeedbackForm, on_delete=models.CASCADE, primary_key=True,
+                               related_name='attendee_email_setting', db_column='form_id')
+    subject = models.CharField(max_length=255)
+    body = models.TextField()
+    updated_by = models.CharField(max_length=255)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = 'Feedback"."attendee_email_settings'
 
 
 class EventEmailTemplate(models.Model):

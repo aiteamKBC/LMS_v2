@@ -27,7 +27,7 @@ describe('Quality review form', () => {
       startsAt: occurrence.meetingStartsAt, endsAt: occurrence.meetingEndsAt, recordingsReference: 'renewed-reference' } } as LinkedCoachingMeeting);
     vi.mocked(uploadQualityImage).mockReset().mockResolvedValue({ id: 'saved-image' });
     vi.mocked(saveQualityReview).mockReset().mockImplementation(async payload => ({ ...context().snapshot, id: 'review-one', version: 1, templateId: 'portfolio-sampling-v1', identity: 'saved',
-      learner: { id: '1', name: 'Learner One' }, reviewType: payload.reviewType, status: payload.status, form: payload.form, reviewer: context().observer, updatedAt: '2026-10-20T12:00:00Z', updatedBy: 'staff:1' }) as QualityReview);
+      learner: { id: '1', name: 'Learner One' }, reviewType: payload.reviewType, status: payload.status, form: payload.form, reviewer: context().observer, updatedAt: '2026-10-20T12:00:00Z', updatedBy: 'staff:1', ticketSync: 'synced' }) as Awaited<ReturnType<typeof saveQualityReview>>);
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
   it('renews a stale reference on opening and keeps using it when choosing a form', async () => {
@@ -236,7 +236,7 @@ describe('Quality review form', () => {
   });
   it('prevents edits during a pending save and preserves unsaved close cancellation', async () => {
     let complete!: (value: QualityReview) => void;
-    vi.mocked(saveQualityReview).mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    vi.mocked(saveQualityReview).mockImplementationOnce(() => new Promise(resolve => { complete = value => resolve({ ...value, ticketSync: 'synced' }); }));
     const close = vi.fn(), confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const dirty = vi.fn(), busy = vi.fn();
     render(<QualityReviewDialog initialLearnerId="1" onClose={close} onDirtyChange={dirty} onBusyChange={busy} />);

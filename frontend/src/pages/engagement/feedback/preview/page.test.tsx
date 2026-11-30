@@ -1,0 +1,28 @@
+import type { ReactNode } from 'react';
+import { cleanup, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, expect, it, vi } from 'vitest';
+import { feedbackApi, type FeedbackForm } from '@/api/feedback';
+import FeedbackPreviewPage from './page';
+
+vi.mock('@/api/feedback', () => ({ feedbackApi: { getForm: vi.fn(), saveResponse: vi.fn() } }));
+vi.mock('@/components/feature/WorkspaceShell', () => ({ WorkspaceShell: ({ children }: { children: ReactNode }) => <main>{children}</main> }));
+vi.mock('@/hooks/useOperatorIdentity', () => ({ useOperatorIdentity: () => ({ name: 'Synthetic reviewer', role: 'staff' }) }));
+afterEach(cleanup);
+
+it('shows the selected form and its questions read-only without any submission action', async () => {
+  vi.mocked(feedbackApi.getForm).mockResolvedValue({ form: {
+    id: 5, title: 'Online Event Feedback example', description: 'Synthetic form',
+    sections: [{ id: 1, title: 'Your experience', description: '', icon: 'ri-star-line',
+      questions: [{ id: 9, type: 'long_text', text: 'What did you enjoy?', required: true, helpText: '', config: {} }] }],
+  } as FeedbackForm });
+  render(<MemoryRouter initialEntries={['/engagement/reports/feedback/forms/5/preview']}><Routes>
+    <Route path="/engagement/reports/feedback/forms/:formId/preview" element={<FeedbackPreviewPage />} />
+  </Routes></MemoryRouter>);
+  expect(await screen.findByRole('heading', { name: 'Online Event Feedback example' })).toBeInTheDocument();
+  expect(feedbackApi.getForm).toHaveBeenCalledExactlyOnceWith(5);
+  expect(screen.getByText('What did you enjoy?')).toBeInTheDocument();
+  expect(screen.getByRole('textbox')).toBeDisabled();
+  expect(screen.queryByRole('button', { name: /submit|send/i })).not.toBeInTheDocument();
+  expect(feedbackApi.saveResponse).not.toHaveBeenCalled();
+});

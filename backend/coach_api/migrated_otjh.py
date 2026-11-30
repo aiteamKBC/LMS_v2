@@ -58,6 +58,42 @@ def query(sql, params=()):
         return [dict(zip([col[0] for col in cursor.description], row)) for row in cursor.fetchall()] if cursor.description else []
 
 
+def require_mcm_credit_month(owner, month):
+    """Let a new MCM add its hours after log signing, retaining other closures."""
+    locks = query(f'''SELECT source_system FROM {table("learner_monthly_locks")}
+        WHERE learner_id=%s AND report_month=%s AND locked_at IS NOT NULL AND unlocked_at IS NULL''',
+        [owner['id'], month])
+    if locks:
+        roles = query(f'''SELECT signer_role FROM {table("learner_monthly_signatures")}
+            WHERE learner_id=%s AND report_month=%s AND review_confirmed IS TRUE
+              AND signer_role IN ('learner','coach')''', [owner['id'], month])
+        if (any(row.get('source_system') != 'lms' for row in locks)
+                or {row['signer_role'] for row in roles} != {'learner', 'coach'}):
+            raise ValueError('This Activity Log month is locked.')
+    if owner.get('aptem_id'):
+        events = query(f'''SELECT event_type FROM {table("manual_month_finalization_events")}
+            WHERE aptem_id=%s AND report_month=%s ORDER BY id DESC LIMIT 1''',
+            [owner['aptem_id'], month])
+        if events and events[0]['event_type'] == 'finalized':
+            raise ValueError('This Activity Log month is finalized.')
+        if query(f'''SELECT report_month FROM {table("monthly_audit_signoffs")}
+            WHERE learner_id=%s AND report_month=%s AND review_confirmed IS TRUE''',
+            [str(owner['aptem_id']), month]):
+            raise ValueError('This Activity Log month has an audit signature.')
+
+
+def require_credit_month(overlay, owner, month):
+    family = (overlay.template_snapshot.get('templateSource') or {}).get('family') or overlay.migrated_template.review_family
+    if family == 'MCM':
+        return require_mcm_credit_month(owner, month)
+    from curriculum_api.learner_activity_status import require_open_month
+    from old_otjh.service import ServiceError
+    try:
+        require_open_month(owner, month)
+    except ServiceError as exc:
+        raise ValueError(str(exc)) from exc
+
+
 def record_completion(overlay):
     """Caller owns the overlay lock; never re-credit or revalue a completion."""
     if not connection.in_atomic_block:
@@ -106,12 +142,8 @@ def record_completion(overlay):
             if getattr(exc.__cause__, "sqlstate", None) == "55P03":
                 raise ValueError("The learner's hours are being updated. Please retry the review completion.") from exc
             raise
-    from curriculum_api.learner_activity_status import require_open_month
-    from old_otjh.service import ServiceError
-    try:
-        require_open_month(owner, at.astimezone(UK).strftime("%Y-%m"))
-    except ServiceError as exc:
-        raise ValueError(str(exc)) from exc
+    credit_month = at.astimezone(UK).strftime("%Y-%m")
+    require_credit_month(overlay, owner, credit_month)
     seconds = Decimal(str(hours)) * 3600
     payload = {"original_source_ref": reference, "reviewOtjh": {
         "overlayId": overlay.pk, "sourceReviewId": overlay.source_review_id,

@@ -1,14 +1,17 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
 import { feedbackApi, type FeedbackQualityTicket } from '@/api/feedback';
+import { qualityReviewTicketDetail, updateQualityReviewTicket } from '@/api/coachingQualityReviews';
 import styles from './FeedbacksPage.module.css';
 
-export default function FeedbackAssignmentCell({ responseId, ticket, available, onSaved }: {
-  responseId: number;
+type TicketOwner = { responseId: number; reviewId?: never } | { reviewId: string; responseId?: never };
+
+export default function FeedbackAssignmentCell({ responseId, reviewId, ticket, available, onSaved }: TicketOwner & {
   ticket?: FeedbackQualityTicket;
   available: boolean;
   onSaved: (ticket: FeedbackQualityTicket) => void;
 }) {
+  const ownerLabel = reviewId ? `quality audit ${reviewId}` : `feedback response ${responseId}`;
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const select = useRef<HTMLSelectElement>(null);
@@ -35,7 +38,7 @@ export default function FeedbackAssignmentCell({ responseId, ticket, available, 
     if (!editing) return;
     let active = true;
     setLoading(true); setDetail(null); setError('');
-    void feedbackApi.qualityTicketDetail(responseId).then(result => {
+    void (reviewId ? qualityReviewTicketDetail(reviewId) : feedbackApi.qualityTicketDetail(responseId!)).then(result => {
       if (!active) return;
       setDetail(result.ticket); setAssignees(result.assignees);
       setChoice(current => current ?? (result.ticket?.assignedAccountId == null ? '' : String(result.ticket.assignedAccountId)));
@@ -43,7 +46,7 @@ export default function FeedbackAssignmentCell({ responseId, ticket, available, 
       if (active) setError(reason instanceof Error ? reason.message : 'Assignment options could not be loaded.');
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [editing, responseId, retry]);
+  }, [editing, responseId, reviewId, retry]);
   useEffect(() => {
     if (editing) (loading ? cancel.current : select.current ?? cancel.current)?.focus();
   }, [editing, loading]);
@@ -63,9 +66,10 @@ export default function FeedbackAssignmentCell({ responseId, ticket, available, 
     if (!operation.current || operation.current.accountId !== accountId) operation.current = { accountId, requestId: crypto.randomUUID() };
     inFlight.current = true; setSaving(true); setError('');
     try {
-      const result = await feedbackApi.updateQualityTicket(responseId, {
+      const payload = {
         action: 'assign', accountId, requestId: operation.current.requestId, expectedVersion: detail.version,
-      });
+      } as const;
+      const result = await (reviewId ? updateQualityReviewTicket(reviewId, payload) : feedbackApi.updateQualityTicket(responseId!, payload));
       if (!alive.current) return;
       onSaved(result.ticket);
       operation.current = null;
@@ -79,14 +83,14 @@ export default function FeedbackAssignmentCell({ responseId, ticket, available, 
   };
 
   if (!editing) return available ? <button ref={trigger} type="button" className={styles.assignmentButton}
-    disabled={!ticket || ticket.syncPending} aria-label={`Change assignment for feedback response ${responseId}`}
-    aria-expanded={false} title={!ticket ? 'No Quality ticket is linked to this response.' : ticket.syncPending ? 'Finish ticket synchronization before assigning staff.' : 'Change assigned staff'}
+    disabled={!ticket || ticket.syncPending} aria-label={`Change assignment for ${ownerLabel}`}
+    aria-expanded={false} title={!ticket ? `No Quality ticket is linked to this ${reviewId ? 'audit' : 'response'}.` : ticket.syncPending ? 'Finish ticket synchronization before assigning staff.' : 'Change assigned staff'}
     onClick={() => { setChoice(null); setError(''); operation.current = null; setEditing(true); }}>
-    <span>{ticket?.assignedTo || 'Unassigned'}</span><Pencil size={12} aria-hidden="true" />
+    <span>{ticket ? ticket.assignedTo || 'Unassigned' : reviewId ? 'No ticket' : 'Unassigned'}</span><Pencil size={12} aria-hidden="true" />
   </button> : <span>—</span>;
 
   const unavailable = Boolean(choice && !assignees.some(item => String(item.id) === choice));
-  return <form className={styles.assignmentEditor} aria-label={`Assign feedback response ${responseId}`} aria-busy={loading || saving}
+  return <form className={styles.assignmentEditor} aria-label={`Assign ${ownerLabel}`} aria-busy={loading || saving}
     onSubmit={event => { event.preventDefault(); void save(); }} onKeyDown={event => {
       if (event.key === 'Escape' && !inFlight.current) { event.preventDefault(); event.stopPropagation(); setEditing(false); }
     }}>
@@ -102,7 +106,7 @@ export default function FeedbackAssignmentCell({ responseId, ticket, available, 
       {detail.assignedAccountId == null && detail.assignedTo && <p>Currently assigned to {detail.assignedTo}</p>}
       {detail.syncPending && <p>Finish ticket synchronization before assigning staff.</p>}
     </>}
-    {!loading && !detail && !error && <p>No Quality ticket is linked to this response.</p>}
+    {!loading && !detail && !error && <p>No Quality ticket is linked to this {reviewId ? 'audit' : 'response'}.</p>}
     <div className={styles.assignmentActions}>
       <button type="submit" className={styles.button} disabled={loading || saving || !detail || detail.syncPending || !changed || unavailable}>{saving ? 'Saving…' : 'Save assignment'}</button>
       <button ref={cancel} type="button" className={styles.button} disabled={saving} onClick={() => setEditing(false)}>Cancel</button>

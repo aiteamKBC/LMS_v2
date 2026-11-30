@@ -1,7 +1,6 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
 import Panel from "@/components/base/Panel";
 import RagBadge from "@/components/base/RagBadge";
 import FilterBar from "@/components/qms/FilterBar";
@@ -11,7 +10,6 @@ import HealthOverview from "@/pages/executive/components/HealthOverview";
 import RegistryTable from "@/pages/executive/components/RegistryTable";
 import QualityDonuts from "@/pages/executive/components/QualityDonuts";
 import MeetingTypesModal from "@/pages/executive/components/MeetingTypesModal";
-import { addDays, TIME_ZONE_LABEL, todayIso } from "@/pages/curriculum/recordings/utils";
 import {
   RAG_META,
   RAG_ORDER,
@@ -42,7 +40,6 @@ const DEFAULT_FILTERS: DashboardFilters = {
 };
 
 export default function ExecutiveOverview({ attentionPanel }: { attentionPanel?: ReactNode }) {
-  const navigate = useNavigate();
   const [filters, setFilters] = useState<DashboardFilters>(DEFAULT_FILTERS);
   const [showPolicy, setShowPolicy] = useState(false);
   const [data, setData] = useState<LiveQmsData | null>(null);
@@ -109,26 +106,6 @@ export default function ExecutiveOverview({ attentionPanel }: { attentionPanel?:
     (top, point) => (point.total > top.total ? point : top),
     trend[0] ?? { label: "—", total: 0 },
   );
-  const auditDateRange = useMemo(() => {
-    const dates = records
-      .filter((record) => record.category === "Quality Audit")
-      .map((record) => record.assessedOn)
-      .sort();
-    const end = todayIso(TIME_ZONE_LABEL);
-    return { from: dates[0] ?? addDays(end, -30), to: dates.at(-1) ?? end };
-  }, [records]);
-  const openAuditType = (formId: string) => {
-    const params = new URLSearchParams({
-      type: formId,
-      from: auditDateRange.from,
-      to: auditDateRange.to,
-      zone: TIME_ZONE_LABEL,
-      status: "all",
-    });
-    setAuditTypesOpen(false);
-    navigate(`/curriculum/coaching-recordings/reviews?${params.toString()}`);
-  };
-
   if (loading) {
     return <div className="rounded-xl border border-background-200 bg-background-50 p-8 text-sm text-foreground-600"><LoadingSkeleton label={"Loading live quality forms and saved reviews…"} /></div>;
   }
@@ -246,7 +223,7 @@ export default function ExecutiveOverview({ attentionPanel }: { attentionPanel?:
 
       <OverviewKpis records={records} forms={forms} availability={live.availability} onOpenAuditTypes={openAuditTypes} />
 
-      {auditTypesOpen ? <MeetingTypesModal records={records} onClose={() => setAuditTypesOpen(false)} onOpenType={openAuditType} /> : null}
+      {auditTypesOpen ? <MeetingTypesModal records={records} onClose={() => setAuditTypesOpen(false)} onReviewSaved={() => setRetry(value => value + 1)} /> : null}
 
       <QualityDonuts records={records} selectedCoach={appliedFilters.coach} selectedTutor={appliedFilters.tutor} feedbackAvailable={live.availability.feedbackScores} />
 

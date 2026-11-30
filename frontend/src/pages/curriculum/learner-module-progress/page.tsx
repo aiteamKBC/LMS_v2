@@ -250,7 +250,7 @@ export default function LearnerModuleProgressPage() {
       return () => controller.abort();
     }
     Promise.all([
-      fetchCurriculumScopeLearnerKsbImpact('module', moduleId, { learnerStatus: 'all', moduleProgress: true }, controller.signal),
+      fetchCurriculumScopeLearnerKsbImpact('module', moduleId, { learnerStatus: 'all', moduleProgress: true, learnerId, enrolmentId }, controller.signal),
       fetchCurriculumScopeLearnerRoster('module', moduleId, { learnerStatus: 'all' }, controller.signal),
       // Use the same stored sequence as Module Builder, including unnumbered weeks.
       fetchCurriculumJson<{ weekStructure: Array<{ id: string }> }>(
@@ -335,7 +335,7 @@ export default function LearnerModuleProgressPage() {
           moduleProgressOtjh: updateSummary(current.moduleProgressOtjh, fixedAttendance ? 0 : hoursDelta, fixedAttendance ? 0 : missingDelta) };
       });
       try {
-        const refreshed = await fetchCurriculumScopeLearnerKsbImpact('module', moduleId, { learnerStatus: 'all', moduleProgress: true });
+        const refreshed = await fetchCurriculumScopeLearnerKsbImpact('module', moduleId, { learnerStatus: 'all', moduleProgress: true, learnerId, enrolmentId });
         if (activeScope.current === scopeKey) setData(refreshed);
       } catch { if (activeScope.current === scopeKey) setSaveError('Status saved. Could not refresh summaries; reload this page before editing again.'); }
     } finally { setSavingStatus(false); }

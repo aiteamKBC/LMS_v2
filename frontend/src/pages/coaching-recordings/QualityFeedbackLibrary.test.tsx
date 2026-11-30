@@ -27,7 +27,7 @@ describe('Feedback forms and original evidence', () => {
     vi.mocked(qualityContext).mockReset().mockImplementation(async (_event, _reference, _learner, _signal, kind = '') => ({ template: definition(kind), learners: [learner], review: null, observer: reviewer, snapshot: { coach, learner, meeting, reviewType: kind } }));
     vi.mocked(qualityDefinition).mockReset().mockImplementation(async (_signal, kind = '') => ({ template: templateState(kind), fieldTypes: ['rating','file'] }));
     vi.mocked(saveQualityReview).mockReset().mockImplementation(async payload => ({ id: 'saved-' + payload.reviewType, version: payload.expectedVersion + 1, templateId: 'portfolio-sampling-v1', identity: 'identity', reviewType: payload.reviewType,
-      status: payload.status, form: payload.form, coach, learner, meeting, reviewer, updatedAt: '2026-10-26T12:00:00Z', updatedBy: reviewer.id }) as QualityReview);
+      status: payload.status, form: payload.form, coach, learner, meeting, reviewer, updatedAt: '2026-10-26T12:00:00Z', updatedBy: reviewer.id, ticketSync: 'synced' }) as Awaited<ReturnType<typeof saveQualityReview>>);
     vi.mocked(uploadQualityEvidence).mockReset().mockImplementation(async (_id, section, file) => ({ id: file.name, section, filename: file.name, size: file.size, contentType: 'application/octet-stream', hasPreview: false }));
     vi.mocked(createQualityForm).mockReset().mockResolvedValue(templateState('FORM_CUSTOM_TEST'));
     vi.mocked(saveQualityDefinition).mockReset().mockImplementation(async payload => ({ ...templateState(payload.definition.reviewType!), revision: 1, draft: payload.definition, published: { ...payload.definition, version: 2 } }));

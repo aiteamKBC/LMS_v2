@@ -49,7 +49,15 @@ def curriculum_programme_tree_detail(
     omit = query_list(request, 'omit')
     include_components = 'components' not in omit
     include_tree = 'tree' not in omit
-    include_week_components = 'weekComponents' not in omit
+    # query_list lower-cases every name: compared as 'weekComponents' this never
+    # matched, and every caller asking for the outline got all the components.
+    include_week_components = 'weekcomponents' not in omit
+    # ``omit=holidayCalendar`` drops each module's ``holidayCalendar``: the full
+    # holiday list and its effective subset, repeated on every module -- 6.4 MB
+    # of PROG-PCP-L6's 11 MB once the week components are left out. For a
+    # caller that lists cohorts, groups and modules only (the free-course
+    # convert and import pickers).
+    include_holiday_calendar = 'holidaycalendar' not in omit
     # Read-only endpoint: repair runs with allow_writes=False (a no-op), so nothing
     # here mutates curriculum data. Invalidating the shared cache from this GET
     # wiped every cached payload on each wizard open, forcing the programmes list
@@ -65,6 +73,8 @@ def curriculum_programme_tree_detail(
         )
         if not payload:
             return encode_json_error_entry('Programme not found.', status=404)
+        if not include_holiday_calendar:
+            payload = _without_holiday_calendars(payload)
         issues = canonical_programme_detail_issues(payload)
         if issues:
             return encode_json_entry({
@@ -83,7 +93,8 @@ def curriculum_programme_tree_detail(
         entry = cached_curriculum_value(
             f'programme-detail-response:authored-v3:{visibility}:{clean_str(identifier)}:'
             f'{"nostats" if defer_stats else "stats"}:{"components" if include_components else "nocomponents"}:'
-            f'{"tree" if include_tree else "notree"}:{"weeks" if include_week_components else "weekoutline"}',
+            f'{"tree" if include_tree else "notree"}:{"weeks" if include_week_components else "weekoutline"}'
+            f'{"" if include_holiday_calendar else ":noholidays"}',
             build_detail_entry,
             # The programme, cohorts and groups carry learner counts.
             ttl=CURRICULUM_LEARNER_DATA_TTL_SECONDS,
@@ -94,6 +105,30 @@ def curriculum_programme_tree_detail(
     except CurriculumOverviewUnavailable:
         entry = encode_json_error_entry('Programme sessions could not be loaded. Please try again.', status=503)
     return conditional_json_response(request, entry)
+
+
+def _without_holiday_calendars(payload):
+    """The payload with no module's ``holidayCalendar``, in ``flat`` or the tree.
+
+    Copies rather than edits: the module dicts come from shared, cached builders.
+    """
+    def modules(rows):
+        return [{key: value for key, value in row.items() if key != 'holidayCalendar'}
+                if isinstance(row, dict) else row for row in rows or []]
+
+    result = dict(payload)
+    if isinstance(result.get('flat'), dict) and 'modules' in result['flat']:
+        result['flat'] = {**result['flat'], 'modules': modules(result['flat']['modules'])}
+    if isinstance(result.get('cohorts'), list):
+        result['cohorts'] = [
+            {**cohort, 'groups': [
+                {**group, 'modules': modules(group['modules'])}
+                if isinstance(group, dict) and isinstance(group.get('modules'), list) else group
+                for group in cohort['groups']
+            ]} if isinstance(cohort, dict) and isinstance(cohort.get('groups'), list) else cohort
+            for cohort in result['cohorts']
+        ]
+    return result
 
 
 def curriculum_programme_detail_section(

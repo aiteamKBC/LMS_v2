@@ -6,6 +6,7 @@ from .csrf import coach_csrf_token
 from .recordings_api import coaching_recordings_calendar, coaching_recording_session, coaching_recording_content, coaching_recordings_learners, coaching_saved_evidence_download, coaching_saved_evidence_pdf
 from .recordings_quality_api import coaching_quality_suggestion
 from .quality_review_api import review_context, reviews, review_detail, review_image, review_document, review_attachment, review_evidence_file
+from .quality_review_tickets import collection as quality_review_tickets, detail as quality_review_ticket
 from .quality_form_api import quality_form, quality_forms
 from .recordings_link_api import coaching_linked_meeting
 from .completion_api import completion_notifications
@@ -101,6 +102,8 @@ urlpatterns = [
     path('coaching-recordings/quality/form', quality_form, name='coaching-quality-form'),
     path('coaching-recordings/quality/forms', quality_forms, name='coaching-quality-forms'),
     path('coaching-recordings/quality/reviews', reviews, name='coaching-quality-reviews'),
+    path('coaching-recordings/quality/tickets', quality_review_tickets, name='coaching-quality-tickets'),
+    path('coaching-recordings/quality/tickets/<uuid:review_id>', quality_review_ticket, name='coaching-quality-ticket'),
     path('coaching-recordings/quality/reviews/<uuid:review_id>', review_detail, name='coaching-quality-detail'),
     path('coaching-recordings/quality/reviews/<uuid:review_id>/pdf', review_document, name='coaching-quality-pdf'),
     path('coaching-recordings/quality/reviews/<uuid:review_id>/documents/<int:version>', review_attachment, name='coaching-quality-attachment'),

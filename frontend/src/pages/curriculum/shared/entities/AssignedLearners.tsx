@@ -8,6 +8,7 @@ import { createLearnerStatusCountStore } from './learnerStatusCountStore';
 import { learnerStatusLabel } from './learnerStatusLabels';
 import { useLiveRefresh } from '@/hooks/useRefreshOnReturn';
 import { AssignedLearnerList } from './AssignedLearnerList';
+import { createProgressLoader } from './assignedLearnerProgressLoader';
 
 export function LearnerDirectoryProvider({ children }: { children: ReactNode }) {
   const store = useMemo(createCountStore, []);
@@ -54,6 +55,10 @@ function DirectoryDialog({ target, store, onClose, onManage, initialStatus = 'ac
   const [membershipBusy, setMembershipBusy] = useState(false);
   const [membershipNotice, setMembershipNotice] = useState('');
   const latest = useRef(0);
+  // One progress queue per dialog: it outlives the learner list, which remounts
+  // on every filter, search and page change.
+  const [progressLoader] = useState(() => createProgressLoader(target));
+  useEffect(() => { progressLoader.start(); return () => progressLoader.stop(); }, [progressLoader]);
   useEffect(() => {
     const controller = new AbortController(), version = ++latest.current;
     setLoading(true); setError(''); setResult(null);
@@ -94,7 +99,7 @@ function DirectoryDialog({ target, store, onClose, onManage, initialStatus = 'ac
     </div>
     <p  className="mb-3 text-xs text-foreground-500">{loading ? <LoadingSkeleton label="Loading assigned learners…" variant="text" /> : result ? `${result.total} assigned learners${search.trim() ? ` · ${result.filteredTotal} matching` : ''}` : ''}</p>
     {error && <div role="alert" className="rounded-lg border border-primary-200 bg-primary-50 p-3 text-sm">{error}<button type="button" onClick={() => setRetry(value => value + 1)} className="ml-2 font-semibold underline">Retry</button></div>}
-    {result && <><AssignedLearnerList target={target} learners={result.learners} onChanged={reloadMembership} onBusyChange={setMembershipBusy} />{!result.learners.length && <p className="py-6 text-center text-sm text-foreground-500">{search.trim() ? 'No learners match this search.' : 'No assigned learners in this view.'}</p>}
+    {result && <><AssignedLearnerList target={target} learners={result.learners} progressLoader={progressLoader} onChanged={reloadMembership} onBusyChange={setMembershipBusy} />{!result.learners.length && <p className="py-6 text-center text-sm text-foreground-500">{search.trim() ? 'No learners match this search.' : 'No assigned learners in this view.'}</p>}
       {result.filteredTotal > result.pageSize && <nav aria-label="Learner pages" className="mt-3 flex items-center justify-end gap-3 text-xs">
         <button type="button" disabled={page <= 1 || loading || membershipBusy} onClick={() => setPage(value => value - 1)}>Previous</button>
         <span>Page {page} of {Math.ceil(result.filteredTotal / result.pageSize)}</span>
