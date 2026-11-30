@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { feedbackApi, type FeedbackQualityTicket } from '@/api/feedback';
+import { qualityReviewTicketDetail, updateQualityReviewTicket } from '@/api/coachingQualityReviews';
 import FeedbackAssignmentCell from './FeedbackAssignmentCell';
 
 vi.mock('@/api/feedback', () => ({ feedbackApi: { qualityTicketDetail: vi.fn(), updateQualityTicket: vi.fn() } }));
+vi.mock('@/api/coachingQualityReviews', () => ({ qualityReviewTicketDetail: vi.fn(), updateQualityReviewTicket: vi.fn() }));
 const ticket: FeedbackQualityTicket = {
   id: 'ticket-12', publicId: 'KBC-12', status: 'Open', assignedTo: 'Original Reviewer', assignedAccountId: 8,
   notesCount: 2, lastUpdate: '2026-11-29T09:00:00Z', version: 'a'.repeat(64), syncPending: false,
@@ -20,6 +22,7 @@ async function open() {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(feedbackApi.qualityTicketDetail).mockResolvedValue({ ticket, assignees: people });
+  vi.mocked(qualityReviewTicketDetail).mockResolvedValue({ ticket, assignees: people });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -101,5 +104,20 @@ describe('Table assignment editor', () => {
     expect(form).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
     await act(async () => finish({ ticket: { ...ticket, assignedAccountId: 9, assignedTo: 'Other Reviewer' } }));
+  });
+
+  it('assigns an existing Quality audit ticket from the same editor', async () => {
+    const updated = { ...ticket, assignedTo: 'Other Reviewer', assignedAccountId: 9 };
+    vi.mocked(updateQualityReviewTicket).mockResolvedValue({ ticket: updated });
+    render(<FeedbackAssignmentCell reviewId="synthetic-audit" ticket={ticket} available onSaved={saved} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Change assignment for quality audit synthetic-audit' }));
+    fireEvent.change(await screen.findByLabelText('Assigned staff member'), { target: { value: '9' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save assignment' }));
+    await waitFor(() => expect(saved).toHaveBeenCalledWith(updated));
+    expect(qualityReviewTicketDetail).toHaveBeenCalledWith('synthetic-audit');
+    expect(updateQualityReviewTicket).toHaveBeenCalledWith('synthetic-audit', expect.objectContaining({
+      action: 'assign', accountId: 9, expectedVersion: ticket.version,
+    }));
+    expect(feedbackApi.updateQualityTicket).not.toHaveBeenCalled();
   });
 });

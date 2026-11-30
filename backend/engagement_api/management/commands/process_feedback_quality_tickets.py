@@ -1,13 +1,14 @@
 """Run explicitly after migration/target verification; no process starts on import."""
 import json
+import logging
 import time
 from uuid import UUID
 
 from django.core.management.base import BaseCommand, CommandError
-from django.db import DatabaseError
 
-from engagement_api.quality_ticket_automation import retry_pending, reconcile_closures
-from learner_api.support_tickets import TicketError
+from engagement_api.quality_ticket_automation import reconcile_all, retry_pending
+
+logger = logging.getLogger(__name__)
 
 
 class Command(BaseCommand):
@@ -17,8 +18,8 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--watch', action='store_true', help='Continue processing every --interval seconds.')
         parser.add_argument('--interval', type=int, default=30)
-        parser.add_argument('--limit', type=int, default=100)
-        parser.add_argument('--after-id', default='', help='Resume the closure scan at a previously returned cursor.')
+        parser.add_argument('--limit', type=int, default=100, help='Page size; every page is processed on each pass.')
+        parser.add_argument('--after-id', default='', help='Start the first closure scan after this ticket UUID.')
 
     def handle(self, *args, **options):
         if not 1 <= options['limit'] <= 1000 or options['interval'] < 10:
@@ -31,16 +32,23 @@ class Command(BaseCommand):
                 raise CommandError('Use a valid ticket UUID cursor.') from None
         try:
             while True:
-                result = {'creation': retry_pending(limit=options['limit']),
-                          'closures': reconcile_closures(limit=options['limit'], after_id=cursor)}
-                self.stdout.write(json.dumps(result, sort_keys=True))
-                cursor = result['closures']['nextCursor']
+                try:
+                    result = {'creation': retry_pending(limit=options['limit']),
+                              'closures': reconcile_all(limit=options['limit'], after_id=cursor)}
+                except Exception:  # noqa: BLE001 - in watch mode the worker keeps running.
+                    if not options['watch']:
+                        raise CommandError('Quality ticket reconciliation is unavailable. '
+                                           'No successful synchronization is assumed.') from None
+                    logger.exception('Quality ticket pass failed; retrying after the interval.')
+                    result = None
+                cursor = ''
+                if result is not None:
+                    self.stdout.write(json.dumps(result, sort_keys=True))
                 if not options['watch']:
-                    if result['creation']['failed'] or result['closures']['unavailable']:
+                    if (result['creation']['failed'] or result['closures']['unavailable']
+                            or result['closures']['skipped']):
                         raise CommandError('Some ticket synchronizations are still pending; inspect the counts above.')
                     return
                 time.sleep(options['interval'])
-        except (DatabaseError, TicketError):
-            raise CommandError('Quality ticket reconciliation is unavailable. No successful synchronization is assumed.') from None
         except KeyboardInterrupt:
             return

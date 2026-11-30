@@ -45,10 +45,10 @@ class RecordingIdentityCommandTests(TestCase):
         self.assertEqual(row.scope['excluded_staff_ids'],[])
         self.assertEqual(row.scope['operator_note'],'retained')
 
-    def bind(self):
+    def bind(self, **options):
         self.query.filter.return_value.values_list.return_value = []
         call_command('configure_recording_identity', staff_id=7, microsoft_user_id=USER,
-                     verified_email='teams@example.invalid', stdout=StringIO())
+                     verified_email='teams@example.invalid', stdout=StringIO(), **options)
 
     def test_verified_binding_only_writes_the_configuration_journal(self):
         self.bind()
@@ -79,3 +79,35 @@ class RecordingIdentityCommandTests(TestCase):
             self.bind()
         self.assertFalse(CurriculumVideoImport.objects.exists())
         self.graph.assert_called_once()
+
+    def test_other_mails_are_not_automatically_enabled_as_teaching_addresses(self):
+        self.user['otherMails'] = ['academic@example.invalid']
+        self.bind()
+        self.assertNotIn('attendance_emails', CurriculumVideoImport.objects.get(pk=POLICY_ID).scope['microsoft_identities'][0])
+
+    def test_explicit_directory_attendance_alias_is_saved_without_changing_mailbox(self):
+        CurriculumVideoImport.objects.create(pk=POLICY_ID, target_kind=POLICY_KIND, status='reserved',
+            fingerprint='pending', scope={'pending_microsoft_identities': [{'staff_id':7}, {'staff_id':8}]})
+        self.user['otherMails'] = ['academic@example.invalid']
+        self.bind(attendance_email=[' Academic@Example.invalid '])
+        value = CurriculumVideoImport.objects.get(pk=POLICY_ID).scope
+        identity = value['microsoft_identities'][0]
+        self.assertEqual(identity['email'], 'teams@example.invalid')
+        self.assertEqual(identity['attendance_emails'], ['academic@example.invalid'])
+        self.assertEqual(value['pending_microsoft_identities'], [{'staff_id':8}])
+        self.assertTrue(all(call.args[0] == 'GET' for call in self.graph.call_args_list))
+        self.staff.update.assert_not_called(); self.accounts.update.assert_not_called()
+
+    def test_unlisted_attendance_address_cannot_be_enabled(self):
+        self.user['otherMails'] = ['different@example.invalid']
+        with self.assertRaisesRegex(CommandError, 'attendance address'):
+            self.bind(attendance_email=['academic@example.invalid'])
+        self.assertFalse(CurriculumVideoImport.objects.exists())
+        self.graph.assert_called_once()
+
+    def test_attendance_alias_owned_by_another_login_is_rejected(self):
+        self.user['otherMails'] = ['academic@example.invalid']
+        self.accounts.using.return_value.filter.return_value.exclude.return_value.exists.side_effect = [False, True]
+        with self.assertRaisesRegex(CommandError, 'another LMS login'):
+            self.bind(attendance_email=['academic@example.invalid'])
+        self.assertFalse(CurriculumVideoImport.objects.exists())

@@ -72,6 +72,7 @@ export interface QualityRecord {
   category: FormCategory;
   subjectType: SubjectType;
   subjectName: string;
+    learnerName?: string | null;
   coachName?: string | null;
   tutorName?: string | null;
   feedbackType?: string | null;

@@ -45,6 +45,19 @@ def document_state(saved):
         return {'state':'failed','version':saved['version'],'message':'Your review was saved. Its PDF could not be prepared. Use Preview PDF to retry.'}
 
 
+def ticket_state(saved):
+    """'synced', 'pending' (another worker is creating it), 'failed' or None."""
+    if not store.queues_quality_ticket(saved):
+        return None
+    from .quality_review_tickets import process
+    try:
+        state = process(saved['id'])
+    except (store.ReviewUnavailable, DatabaseError):
+        logger.warning('Quality review saved; ticket synchronization remains pending (%s).', saved['id'])
+        return 'failed'
+    return 'pending' if state == 'busy' else state if state in {'synced', 'failed'} else None
+
+
 def actor(request):
     staff = _staff(request.login_account)
     if not staff or not accesses_for_staff(staff) & {ACCESS_CURRICULUM,ACCESS_SUPER_ADMIN}:
@@ -196,14 +209,18 @@ def reviews(request):
             raise InvalidReview('Choose a valid PDF filter.')
         if not start<end or end-start>timedelta(days=366,hours=1) or not 0<=offset<=100000 or status not in ('','draft','completed') or len(search)>200:
             raise InvalidReview('Choose a valid review period and filter.')
+        overview = request.GET.get('overview') == '1'
         args=(start,end,request.GET.get('coachEmail','').strip().casefold(),status,offset,search)
-        rows,next_offset = store.list_reviews(*args,**({'review_type':kind,'pdf':pdf} if kind or pdf else {}))
+        options = {'review_type':kind,'pdf':pdf} if kind or pdf else {}
+        if overview:
+            options['page_size'] = 200
+        rows,next_offset = store.list_reviews(*args,**options)
         return _response({'reviews':[{'id':str(row['id']),'coachEmail':row['coach_email'],'coachName':row['coach_name'],
           'learnerId':row['learner_id'],'learnerName':row['learner_name'],'startsAt':row['starts_at'].isoformat(),
           'status':row['status'],'version':row['version'],'updatedAt':row['updated_at'].isoformat(),
           'reviewerName':row.get('reviewer_name') or '',
           'title':row['title'],'reviewType':row.get('review_type',''),'formTitle':row.get('form_title'),'actionCount':row['action_count'],
-          'ratingCounts':rating_counts(row),'pdfVersion':row.get('pdf_version')} for row in rows], 'nextOffset':next_offset,'coaches':_coaches()})
+          'ratingCounts':rating_counts(row),'pdfVersion':row.get('pdf_version')} for row in rows], 'nextOffset':next_offset,'coaches':[] if overview else _coaches()})
     value = body(request)
     data,failure = context(request,value.get('learnerId',''),value.get('reviewType'))
     if failure is not None:
@@ -217,7 +234,7 @@ def reviews(request):
     validate_answers(value,definition)
     saved = store.save_review({**data['snapshot'],'definition':definition,'form':value['form'],'status':value['status'],
       'reviewer':request.quality_actor},expected=value['expectedVersion'],request_id=value['requestId'],actor=request.quality_actor['id'])
-    return _response({'review':saved,'document':document_state(saved)},201)
+    return _response({'review':saved,'document':document_state(saved),'ticketSync':ticket_state(saved)},201)
 
 
 @require_http_methods(['GET','PUT'])
@@ -247,7 +264,8 @@ def review_detail(request,review_id):
     # A type switch previews the other published form without writing. Saving
     # creates a new revision of the same learner/meeting review and keeps PDFs.
     kind=(review_type(request.GET.get('reviewType','')) if request.method=='GET' else '') or saved_type(saved)
-    return _response({'review':saved,'reviewType':kind,'template':selected_definition(saved,kind),**({'document':document_state(saved)} if request.method=='PUT' else {})})
+    return _response({'review':saved,'reviewType':kind,'template':selected_definition(saved,kind),
+      **({'document':document_state(saved),'ticketSync':ticket_state(saved)} if request.method=='PUT' else {})})
 
 
 @require_http_methods(['GET','POST'])

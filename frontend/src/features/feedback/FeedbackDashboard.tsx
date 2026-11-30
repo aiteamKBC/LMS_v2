@@ -45,7 +45,7 @@ function QuestionRanking({ report, kind }: { report: FeedbackDashboardReport; ki
   </Panel>;
 }
 
-function ReviewList({ report, onViewResponse, active: enabled }: { report: FeedbackDashboardReport; onViewResponse: (id: number) => void; active: boolean }) {
+export function ReviewList({ report, onViewResponse, active: enabled }: { report: FeedbackDashboardReport; onViewResponse: (id: number) => void; active: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const [page, setPage] = useState(1);
   const negatives = useMemo(() => report.insights!.classification!.responses.filter(item => item.classification === 'negative'), [report]);
@@ -58,44 +58,38 @@ function ReviewList({ report, onViewResponse, active: enabled }: { report: Feedb
     .replace(/[-_]+/g, ' ')
     .replace(/\b\w/g, character => character.toUpperCase());
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !negatives.length) return;
     let active = true;
-    const revisions: Record<number, number> = {};
-    negatives.forEach(item => {
-      const revision = revisions[item.responseId] || 0;
-      setQualityTickets(value => ({ ...value, [item.responseId]: 'pending' }));
-      setQualityErrors(value => ({ ...value, [item.responseId]: '' }));
-      feedbackApi.createQualityTicket(item.responseId).then(({ ticket }) => {
-        if (active && (revisions[item.responseId] || 0) === revision) setQualityTickets(value => ({ ...value, [item.responseId]: ticket.status || 'Open' }));
+    let revision = 0;
+    // Read-only: tickets are created by the submission worker or explicitly by
+    // Quality staff. One batched collection request (200 ids per call).
+    const refreshStatuses = (initial = false) => {
+      const current = ++revision;
+      if (initial) setQualityTickets(value => Object.fromEntries(negatives.map(item => [item.responseId, value[item.responseId] ?? 'pending'])));
+      feedbackApi.qualityTickets(negatives.map(item => item.responseId)).then(({ tickets }) => {
+        if (!active || current !== revision) return;
+        setQualityTickets(Object.fromEntries(negatives.map(item => [item.responseId, tickets[item.responseId]?.status ?? 'none'])));
+        setQualityErrors(Object.fromEntries(negatives.map(item => [item.responseId, tickets[item.responseId]?.error ?? ''])));
       }).catch(error => {
-        if (active && (revisions[item.responseId] || 0) === revision) {
-          setQualityTickets(value => ({ ...value, [item.responseId]: 'error' }));
-          setQualityErrors(value => ({ ...value, [item.responseId]: error instanceof Error ? error.message : 'Quality ticket creation failed.' }));
-        }
-      });
-    });
-    const refreshStatuses = () => {
-      negatives.forEach(item => {
-        const revision = revisions[item.responseId] || 0;
-        feedbackApi.qualityTicketStatus(item.responseId).then(({ ticket }) => {
-          if (active && (revisions[item.responseId] || 0) === revision) setQualityTickets(value => ({ ...value, [item.responseId]: ticket.status || 'Open' }));
-        }).catch(() => {
-          // Keep the last known state visible when a transient refresh fails.
-        });
+        if (!active || current !== revision) return;
+        // Keep the last known states; only mark rows that never loaded.
+        setQualityTickets(value => Object.fromEntries(negatives.map(item => [item.responseId, value[item.responseId] && value[item.responseId] !== 'pending' ? value[item.responseId] : 'error'])));
+        setQualityErrors(value => Object.fromEntries(negatives.map(item => [item.responseId, value[item.responseId] || (error instanceof Error ? error.message : 'Ticket states are unavailable.')])));
       });
     };
+    refreshStatuses(true);
     const refreshOnFocus = () => refreshStatuses();
     const ticketChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ responseId: number; status: string }>).detail;
       if (negatives.some(item => item.responseId === detail.responseId)) {
-        revisions[detail.responseId] = (revisions[detail.responseId] || 0) + 1;
+        revision += 1;  // Invalidate any in-flight read older than this change.
         setQualityTickets(value => ({ ...value, [detail.responseId]: detail.status }));
         setQualityErrors(value => ({ ...value, [detail.responseId]: '' }));
       }
     };
     window.addEventListener(QUALITY_TICKET_CHANGED, ticketChanged);
     window.addEventListener('focus', refreshOnFocus);
-    const interval = window.setInterval(refreshStatuses, 30000);
+    const interval = window.setInterval(() => { if (document.visibilityState === 'visible') refreshStatuses(); }, 30000);
     return () => {
       active = false;
       window.removeEventListener('focus', refreshOnFocus);
@@ -104,7 +98,7 @@ function ReviewList({ report, onViewResponse, active: enabled }: { report: Feedb
     };
   }, [negatives, enabled]);
   return <Panel title="Action Needed — Feedback to Review" subtitle={`Negative scores below ${NEUTRAL_SCORE_MIN}% · review the original answers`} icon={<TriangleAlert size={25} />} className={styles.action} right={<button type="button" className={styles.link} disabled={!negatives.length} onClick={() => { setExpanded(value => !value); setPage(1); }}>{expanded ? 'Show latest' : `View all ${negatives.length}`} →</button>}>
-    {visible.length ? <div className={styles.reviewRows}>{visible.map(item => { const ticket = qualityTickets[item.responseId]; const normalizedStatus = ticket && !['pending', 'error'].includes(ticket) ? ticket.toLowerCase().replace(/[-_\s]+/g, '-') : ''; return <article key={item.responseId} className={styles.reviewRow}><span className={styles.negativePill}><TriangleAlert size={12} />Needs review</span><div><strong>{item.contextTitle || item.formTitle}</strong><small>{item.formTitle} · v{item.version}{item.groupName ? ` · ${item.groupName}` : ''}</small><small>{item.scoredQuestions} scored questions · {item.respondent}</small></div><time dateTime={item.submittedAt || undefined}>{item.submittedAt ? dateLabel(item.submittedAt) : 'Date unavailable'}</time><span className={styles.score}>{item.score == null ? '—' : `${Math.round(item.score)}%`}</span><span className={styles.reviewActions}><button type="button" className={styles.reviewButton} aria-label={`Review response ${item.responseId}`} onClick={() => onViewResponse(item.responseId)}>Review<ChevronRight size={12} /></button>{ticket && <span className={`${styles.qualityStatus} ${ticket === 'pending' ? '' : ticket === 'error' ? styles.qualityFailed : normalizedStatus === 'open' ? styles.qualityOpen : normalizedStatus === 'closed' ? styles.qualityClosed : normalizedStatus === 'resolved' ? styles.qualityResolved : normalizedStatus === 'in-progress' ? styles.qualityInProgress : ''}`}>{ticket === 'pending' ? 'Opening Quality ticket…' : ticket === 'error' ? 'Quality ticket failed' : `Quality ticket: ${formatQualityStatus(ticket)}`}</span>}{qualityErrors[item.responseId] && <small className={styles.qualityError}>{qualityErrors[item.responseId]}</small>}</span></article>; })}</div> : <div className={styles.empty}>No negative responses in this selection.</div>}
+    {visible.length ? <div className={styles.reviewRows}>{visible.map(item => { const ticket = qualityTickets[item.responseId]; const normalizedStatus = ticket && !['pending', 'error', 'none'].includes(ticket) ? ticket.toLowerCase().replace(/[-_\s]+/g, '-') : ''; return <article key={item.responseId} className={styles.reviewRow}><span className={styles.negativePill}><TriangleAlert size={12} />Needs review</span><div><strong>{item.contextTitle || item.formTitle}</strong><small>{item.formTitle} · v{item.version}{item.groupName ? ` · ${item.groupName}` : ''}</small><small>{item.scoredQuestions} scored questions · {item.respondent}</small></div><time dateTime={item.submittedAt || undefined}>{item.submittedAt ? dateLabel(item.submittedAt) : 'Date unavailable'}</time><span className={styles.score}>{item.score == null ? '—' : `${Math.round(item.score)}%`}</span><span className={styles.reviewActions}><button type="button" className={styles.reviewButton} aria-label={`Review response ${item.responseId}`} onClick={() => onViewResponse(item.responseId)}>Review<ChevronRight size={12} /></button>{ticket && <span className={`${styles.qualityStatus} ${ticket === 'pending' ? '' : ticket === 'error' ? styles.qualityFailed : normalizedStatus === 'open' ? styles.qualityOpen : normalizedStatus === 'closed' ? styles.qualityClosed : normalizedStatus === 'resolved' ? styles.qualityResolved : normalizedStatus === 'in-progress' ? styles.qualityInProgress : ''}`}>{ticket === 'pending' ? 'Loading Quality ticket…' : ticket === 'error' ? 'Quality ticket status unavailable' : ticket === 'none' ? 'No Quality ticket yet' : `Quality ticket: ${formatQualityStatus(ticket)}`}</span>}{qualityErrors[item.responseId] && <small className={styles.qualityError}>{qualityErrors[item.responseId]}</small>}</span></article>; })}</div> : <div className={styles.empty}>No negative responses in this selection.</div>}
     {expanded && pages > 1 && <div className={styles.pager}><button type="button" className={styles.link} disabled={current === 1} onClick={() => setPage(current - 1)}>Previous</button><span>{current} / {pages}</span><button type="button" className={styles.link} disabled={current === pages} onClick={() => setPage(current + 1)}>Next</button></div>}
   </Panel>;
 }

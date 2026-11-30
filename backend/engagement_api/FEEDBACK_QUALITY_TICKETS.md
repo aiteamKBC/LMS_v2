@@ -155,3 +155,68 @@ and concurrent-submit protection. `npm.cmd --prefix frontend run lint` and
 above. Teams baseline and expanded backend checks: NOT REQUIRED. Live Teams and
 live browser/assignment validation: NOT RUN.
 `npm.cmd --prefix frontend run type-check` and `git diff --check`: PASS.
+
+## Deployment incident and guard, 30 November 2026
+
+The deployed Feedbacks page reported 404 for the ticket collection endpoint.
+Read-only GitHub deployment records established an out-of-order release:
+
+- [Run 46391331731](https://github.com/aiteamKBC/LMS_v2/actions/runs/46391331731)
+  deployed Feedbacks commit `9f9ed33f3`; API rollout started at 11:39 Cairo.
+- [Run 46388624087](https://github.com/aiteamKBC/LMS_v2/actions/runs/46388624087)
+  subsequently deployed older commit `c5f5000bf`; API rollout started at 11:54
+  Cairo, and its frontend was uploaded afterwards. That older source does not
+  register the `feedback/quality-tickets/` routes.
+
+An unauthenticated 401 does not verify that a route exists: the global
+`login.api_gate.ApiSessionGateMiddleware` rejects requests before URL resolution,
+including requests to nonexistent routes. Do not use this response alone as a
+ticket-route smoke check.
+
+The local CI fix adds `.github/ci/deployment_freshness.py` inside the existing
+deployment concurrency lock, before credentials, candidate upload, schema work,
+promotion or frontend upload. It refreshes remote main without switching the
+candidate checkout, verifies main ancestry, and requires an automatic candidate
+to equal the fresh main tip. Default manual runs receive the same protection.
+An explicitly supplied manual `ref` retains the existing intentional rollback
+path, still restricted to commits merged into main. No extra token permissions
+are introduced.
+
+A stale run fails rather than succeeding with skipped publication, so it cannot
+become a false changed-files baseline. Existing tests, security/schema gates,
+parallel checks, one-at-a-time deployments and failure rollback remain in place.
+If main advances after a candidate's CI begins, that candidate is blocked and
+the newer run must pass its own checks; operators can explicitly select an older
+reviewed ref for an intentional recovery. The successful guard writes only
+candidate/main SHAs and its mode to `.deploy-state/freshness.json`.
+
+Offline validation from the repository root:
+
+```powershell
+.\backend\.venv\Scripts\python.exe -m unittest discover -s .github/ci -p test_deployment_freshness.py -v
+$taskGitBin = 'D:\Git\bin'
+$env:PATH = $taskGitBin + ';' + $env:PATH
+.\backend\.venv\Scripts\python.exe -m unittest discover -s .github/ci -p 'test_calendar_*.py' -v
+.\backend\.venv\Scripts\python.exe -m unittest discover -s .github/ci -p test_tutor_video_release.py -v
+```
+
+Results: PASS (17 freshness tests, 55 existing deployment/schema/change-detection
+tests, 5 Tutors release tests). The first shell-suite attempt selected Windows
+WSL Bash, which is not configured, and failed; selecting the installed Git Bash
+in the command environment resolved that prerequisite without changing tests.
+Both changed workflow files also parsed with the existing `js-yaml` dependency;
+`bash -n .github/ci/deploy.sh` and `git diff --check` passed.
+
+Teams baseline/expanded checks: NOT REQUIRED (no listed Teams file or consumed
+function/type/API changed). Live Teams: NOT RUN. No application, database,
+running deployment, commit, push, PR or published site was changed by this fix.
+The fix is local and still needs review, merge and an explicitly authorized
+release. Recovery should publish the latest reviewed main backend and frontend
+together; a backend-only rollout does not republish a frontend replaced by an
+older deployment. Existing historical feedback is not backfilled by this guard.
+Runs already created from the old workflow do not gain this guard retroactively.
+Before the first protected recovery release, let those old deployment jobs finish
+or have an authorized operator explicitly cancel them. Then publish the latest
+reviewed main for both application parts and verify the ticket endpoint inside
+an authenticated Quality staff session. The local fix did not perform those
+release or authenticated live-verification steps.
