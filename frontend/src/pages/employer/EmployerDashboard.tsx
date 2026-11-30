@@ -176,7 +176,7 @@ export function EmployerDashboard({ data, metrics, attendance: attendanceByLearn
   const onTrack = knownRisks.filter(learner => riskOf(metrics.data, learner) === 'on-track');
   const atRisk = knownRisks.filter(learner => riskOf(metrics.data, learner) === 'at-risk');
   const attention = knownRisks.filter(learner => ['need-attention', 'at-risk'].includes(riskOf(metrics.data, learner))).length;
-  const riskAvailable = metrics.status === 'ready' && knownRisks.length === active;
+  const riskAvailable = knownRisks.length === active && (active > 0 || metrics.status === 'ready');
   const buckets = [
     { key: 'on-track', label: 'On track', color: 'var(--employer-primary)' },
     { key: 'need-attention', label: 'Needs attention', color: 'var(--employer-warning)' },

@@ -1627,9 +1627,17 @@ def _catchup_time_error(owner_email, scheduled_date, scheduled_time, duration_mi
     return _error("Your coach is not available at that time. Choose one of the available times.", 409)
 
 
-def _coach_session_time_error(owner_email, scheduled_date, scheduled_time, duration_minutes, *, record=None):
+def _coach_session_time_error(owner_email, scheduled_date, scheduled_time, duration_minutes, *, record=None, session_type=""):
     """Require verified Outlook working time and LMS availability for direct bookings."""
+    from coach_api.booking_hours import validate_coach_session_start
     from .coach_availability import AvailabilityUnavailable, coach_session_slot_is_free
+    try:
+        validate_coach_session_start(
+            getattr(record, 'event_type', None) or session_type,
+            scheduled_date, scheduled_time, duration_minutes, existing=record,
+        )
+    except ValueError as exc:
+        return _error(str(exc), 400)
     try:
         if coach_session_slot_is_free(owner_email, scheduled_date, scheduled_time,
                                       duration_minutes, record=record):
@@ -2434,7 +2442,8 @@ def learner_calendar_book(request, kind, pk):
             )
 
         if session_type in DIRECT_COACH_BOOKING_TYPES:
-            busy_error = _coach_session_time_error(owner_email, scheduled_date, scheduled_time, duration_minutes)
+            busy_error = _coach_session_time_error(owner_email, scheduled_date, scheduled_time, duration_minutes,
+                                                  session_type=session_type)
             if busy_error:
                 return busy_error
 

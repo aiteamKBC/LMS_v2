@@ -119,6 +119,8 @@ export interface EmployerLearnerCard {
   learnerEndDate?: string;
   /** On programme — their card leads with performance rather than paperwork. */
   isActive: boolean;
+  /** Saved OTJ status from the validated profile, available before metric requests finish. */
+  otjhRisk?: EmployerDashboardMetrics['learners'][string]['risk'];
   /** Documents this employer can sign right now but hasn't. */
   outstandingCount: number;
   documentsTotal: number;

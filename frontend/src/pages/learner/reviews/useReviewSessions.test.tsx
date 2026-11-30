@@ -1,18 +1,24 @@
 import { useState } from 'react';
-import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import CoachingHome from '../monthly-coaching/CoachingHome';
+import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchLearnerCalendarEvents, type BookSessionResponse, type LearnerCalendarEvent } from '@/api/learnerCalendar';
 import { fetchLearnerDetail } from '@/api/learnerDetail';
 import { fetchLearnerReviewSessions } from '@/api/reviewSessions';
 import { fetchReviewHistory } from '@/api/reviewHistory';
-import { useReviewSessions } from './useReviewSessions';
+import { isReviewSession, useReviewSessions } from './useReviewSessions';
 import { useMeetingBooking } from './useMeetingBooking';
 
-vi.mock('@/api/learnerCalendar', () => ({ fetchLearnerCalendarEvents: vi.fn() }));
-vi.mock('@/api/learnerDetail', () => ({ fetchLearnerDetail: vi.fn() }));
-vi.mock('@/api/reviewSessions', () => ({ fetchLearnerReviewSessions: vi.fn() }));
+const api = vi.hoisted(() => ({
+  calendar: vi.fn(), detail: vi.fn(), reviews: vi.fn(),
+  learner: { kind: 'commercial' as 'apprenticeship' | 'commercial', id: '121' },
+}));
+vi.mock('@/api/learnerCalendar', () => ({ fetchLearnerCalendarEvents: api.calendar }));
+vi.mock('@/api/learnerDetail', () => ({ fetchLearnerDetail: api.detail }));
+vi.mock('@/api/reviewSessions', () => ({ fetchLearnerReviewSessions: api.reviews }));
 vi.mock('@/api/reviewHistory', () => ({ fetchReviewHistory: vi.fn() }));
-vi.mock('@/hooks/useMyLearner', () => ({ useLinkedLearner: () => ({ kind: 'commercial', id: '121' }) }));
+vi.mock('@/hooks/useMyLearner', () => ({ useLinkedLearner: () => api.learner }));
 vi.mock('@/hooks/useRefreshOnReturn', () => ({ useLiveRefresh: vi.fn() }));
 let bookingResponse: BookSessionResponse;
 vi.mock('./MeetingBookingDialog', () => ({ default: ({ onBooked }: { onBooked: (response: BookSessionResponse) => void }) =>
@@ -26,7 +32,7 @@ function imported(type: string, status: string, id = '401'): LearnerCalendarEven
     date: '2026-11-18', targetDate: '2026-11-18', scheduledDate: null, scheduledTime: null,
     durationMinutes: 60, coachName: 'Synthetic coach', coachEmail: '', meetingProvider: '', meetingLink: '', notes: '' };
 }
-beforeEach(() => { vi.mocked(fetchLearnerDetail).mockResolvedValue({ studentActivityAvailable: false } as Awaited<ReturnType<typeof fetchLearnerDetail>>); });
+beforeEach(() => { api.learner.kind = 'commercial'; api.calendar.mockResolvedValue({ events: [] }); api.reviews.mockResolvedValue({ events: [] }); vi.mocked(fetchLearnerDetail).mockResolvedValue({ studentActivityAvailable: false } as Awaited<ReturnType<typeof fetchLearnerDetail>>); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe.each(['Monthly Coaching Meeting', 'Progress Review', 'Progress Review (+ Skills Radar)'])('%s source-owned sessions', type => {
@@ -93,4 +99,81 @@ it.each(['Monthly Coaching Meeting', 'Progress Review', 'Progress Review (+ Skil
   expect(events[0]).toMatchObject({ id: event.id, eventKey: event.eventKey, reviewId: '401', aptemReviewId: 'A-401',
     calendarEventKey: 'existing-appointment', calendarEventId: '55', status: 'scheduled', sourceStatus: 'not-scheduled' });
   expect(events[0].importedReview).toEqual(event.importedReview);
+});
+
+function meeting(sequence: number, overrides: Partial<LearnerCalendarEvent> = {}): LearnerCalendarEvent {
+  const date = `2027-${String(sequence).padStart(2, '0')}-15`;
+  return {
+    id: `imported-review:${sequence}`, eventKey: `imported-review:${sequence}`,
+    title: 'Monthly Coaching Meeting', source: 'mcr', type: 'coaching',
+    reviewSource: 'aptem', importedReviewType: 'Monthly Coaching Meeting',
+    sequence, occurrenceNumber: sequence, status: 'not-scheduled',
+    date, targetDate: date, scheduledDate: null, scheduledTime: null,
+    durationMinutes: 60, coachName: 'Test Coach', coachEmail: 'coach@example.test',
+    meetingProvider: '', meetingLink: '', notes: '', ...overrides,
+  };
+}
+
+function Home() {
+  const { sessions, loading, error, myLearner } = useReviewSessions('mcr');
+  return <CoachingHome sessions={sessions} attendance={[]} learner={myLearner}
+    today="2026-11-30" loading={loading} error={error} canAct={false} busy={false}
+    onSchedule={vi.fn()} onAttend={vi.fn()} onReport={vi.fn()} />;
+}
+
+
+describe('monthly coaching programme sessions', () => {
+  it.each(['apprenticeship', 'commercial'] as const)(
+    'shows eight programme meetings and the completed MCM 1 for a %s learner', async kind => {
+      api.learner.kind = kind;
+      const completed = meeting(1, { status: 'completed', date: '2026-10-27', targetDate: '2026-10-27' });
+      const legacyBooking = meeting(1, {
+        id: 'legacy-booking', eventKey: 'mcr:legacy:1', importedReviewType: undefined,
+        bookingOnly: true, reviewSource: 'unlinked-booking', status: 'scheduled',
+        date: completed.date, targetDate: completed.targetDate, scheduledDate: completed.date,
+        scheduledTime: '10:00', reviewAttendance: 'pending',
+      });
+      const events = [legacyBooking, completed, ...Array.from({ length: 7 }, (_, index) => meeting(index + 2))];
+      api.calendar.mockResolvedValue({ events });
+      render(<MemoryRouter><Home /></MemoryRouter>);
+
+      const timeline = await screen.findByRole('region', { name: 'Monthly coaching programme timeline' });
+      expect(within(timeline).getByText('8 meetings')).toBeVisible();
+      expect(within(timeline).getAllByRole('button', { name: /^.+, .+, (Attended|Planned)$/ })).toHaveLength(8);
+      expect(within(timeline).getByRole('button', { name: /27 Oct 2026, Attended$/ })).toHaveTextContent('MCM 1');
+      expect(within(timeline).getAllByText('MCM 1', { exact: true })).toHaveLength(1);
+      expect(within(timeline).queryByRole('button', { name: /Awaiting attendance$/ })).not.toBeInTheDocument();
+      // Calendar appointments and attendance evidence remain in the original response.
+      expect(events).toHaveLength(9);
+      expect(events[0]).toBe(legacyBooking);
+    },
+  );
+
+  it('retains distinct programme meetings on the same day and their durable identities', async () => {
+    const events = [meeting(1), meeting(2, { date: '2027-01-15', targetDate: '2027-01-15' })];
+    api.calendar.mockResolvedValue({ events });
+    const { result } = renderHook(() => useReviewSessions('mcr'));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.sessions).toEqual(events);
+  });
+
+  it('retains native and migrated MCM forms but excludes standalone bookings', () => {
+    const native = meeting(1, {
+      reviewSource: 'curriculum', importedReviewType: undefined,
+      reviewTemplateId: 'template-1', reviewTypeCode: 'mcm',
+    });
+    expect(isReviewSession(native, 'mcr')).toBe(true);
+    expect(isReviewSession(meeting(1, { migratedForm: true }), 'mcr')).toBe(true);
+    expect(isReviewSession({ ...native, bookingOnly: true }, 'mcr')).toBe(false);
+    expect(isReviewSession(meeting(1, { bookingOnly: true }), 'mcr')).toBe(false);
+  });
+
+  it('preserves progress-review and ordinary-review classification', () => {
+    expect(isReviewSession(meeting(1, { source: 'progress-review', importedReviewType: 'Progress Review' }), 'progress-review')).toBe(true);
+    expect(isReviewSession(meeting(1, {
+      source: 'review', importedReviewType: undefined, reviewTemplateId: 'ordinary-template',
+    }), 'review')).toBe(true);
+    expect(isReviewSession(meeting(1), 'progress-review')).toBe(false);
+    expect(isReviewSession(meeting(1), 'review')).toBe(false);
+  });
 });

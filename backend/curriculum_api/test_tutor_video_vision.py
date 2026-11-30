@@ -82,12 +82,28 @@ class TutorVideoVisionTests(unittest.TestCase):
         tracker, frame = self.tracker(), self.frame()
         frame[200:240, 100:140] = (60, 70, 80)  # Synthetic slide illustration.
         tracker.shared_contains_face = Mock(return_value=True)
-        self.assertTrue(tracker.review_shared_content(frame, allow_faces=True))
+        self.assertFalse(tracker.review_shared_content(frame, allow_faces=True))
+        tracker.shared_contains_face.assert_not_called()
         output = tracker.compose(frame, None, '', 0, camera_enabled=False)
         expected = cv2.resize(crop(frame, tracker.layout['screen']), (960, 540), interpolation=cv2.INTER_CUBIC)
         self.assertTrue(np.array_equal(output, expected))
         self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
         tracker.locate.assert_not_called()
+
+    def test_strict_slide_without_a_face_still_runs_its_requested_scan(self):
+        tracker = self.tracker()
+        tracker.shared_contains_face = Mock(return_value=False)
+        self.assertFalse(tracker.review_shared_content(self.frame()))
+        tracker.shared_contains_face.assert_called_once()
+
+    def test_allowing_shared_content_keeps_the_independent_camera_identity_check(self):
+        tracker, frame = self.tracker(), self.frame()
+        tracker.shared_contains_face = Mock(side_effect=AssertionError('Unneeded slide scan'))
+        self.assertFalse(tracker.review_shared_content(frame, allow_faces=True))
+        output = tracker.compose(frame, 'tutor', 'Example Tutor', 0, camera_enabled=True)
+        tracker.locate.assert_called_once_with(frame, 'tutor', 'Example Tutor', 0)
+        self.assertEqual(tracker.stats['camera_hidden_frames'], 1)
+        self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
 
     def test_allowing_slide_portraits_does_not_admit_unknown_gallery_pixels(self):
         tracker = self.tracker()

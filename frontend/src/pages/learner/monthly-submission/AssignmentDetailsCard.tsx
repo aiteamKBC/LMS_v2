@@ -11,6 +11,8 @@ import { AssignmentSubmissions, type AssignmentSubmissionHistory } from './Assig
 import { AssignmentAttachment } from './AssignmentAttachment';
 import { formatSubmissionHours } from './submissionHours';
 import { useMonthlyAssignmentDetail } from './useMonthlySubmission';
+import { AssignmentFeedbackButton } from './AssignmentFeedbackButton';
+import { AssignmentAmendmentButton } from './AssignmentAmendmentButton';
 
 /** Authored text: rich text is sanitised, plain text keeps its line breaks. */
 function BriefText({ value }: { value: string }) {
@@ -33,6 +35,7 @@ export function AssignmentDetailsCard({ assignment: row, group, kind, learnerId,
   const assignment: MonthlyAssignmentRow = details.data ? { ...row, ...details.data, componentId: row.componentId } : row;
   const briefPending = loadDetails && !details.data;
   const [history, setHistory] = useState<AssignmentSubmissionHistory | null>(null);
+  const [revision, setRevision] = useState(0);
   const selectedHistory = history?.kind === kind && history.learnerId === learnerId && history.activityId === assignment.id ? history : null;
   const latestAttempt = selectedHistory?.attempts[selectedHistory.attempts.length - 1];
   const actualHours = assignment.submissionCount === 0 || assignment.status === 'todo' ? 'Not submitted yet'
@@ -61,9 +64,17 @@ export function AssignmentDetailsCard({ assignment: row, group, kind, learnerId,
         <h2 id="assignment-details-title">{monthName(group.month)}</h2>
         {(group.label !== monthName(group.month) || otherTopics.length > 0) && <p className={styles.focus}>{[group.label !== monthName(group.month) ? group.label : '', ...otherTopics].filter(Boolean).join(' · ')}</p>}
       </div></div>
-      <span className={styles.status} data-status={assignment.status}>
-        {assignment.submitted && <CheckCircle2 size={14} aria-hidden="true" />}{statusLabels[assignment.status] || assignment.status.replaceAll('_', ' ') || 'Status unavailable'}
-      </span>
+      <div className={styles.feedbackActions}>
+        <AssignmentAmendmentButton key={`edit:${kind}:${learnerId}:${assignment.id}`} kind={kind} learnerId={learnerId}
+          activityId={assignment.id} submission={selectedHistory?.submission} onSaved={() => setRevision(value => value + 1)} />
+        <AssignmentFeedbackButton key={`${kind}:${learnerId}:${assignment.id}`} attempt={latestAttempt}
+          marking={assignment.marking} status={assignment.status}
+          disabled={assignment.status !== 'todo' && assignment.submissionCount !== 0 && (!selectedHistory || selectedHistory.loading)}
+          error={selectedHistory?.error} />
+        <span className={styles.status} data-status={assignment.status}>
+          {assignment.submitted && <CheckCircle2 size={14} aria-hidden="true" />}{statusLabels[assignment.status] || assignment.status.replaceAll('_', ' ') || 'Status unavailable'}
+        </span>
+      </div>
     </div>
     <div className={styles.heroBody}>
       <div className={styles.brief}>
@@ -98,7 +109,7 @@ export function AssignmentDetailsCard({ assignment: row, group, kind, learnerId,
         {attachmentUrl && <AssignmentAttachment key={`${kind}:${learnerId}:${assignment.id}:${attachmentUrl}`} url={attachmentUrl} fileName={assignment.fileName} title={assignment.title} />}
         {extraFiles.map(file => <AssignmentAttachment key={`${kind}:${learnerId}:${assignment.id}:${file.url}`} url={file.url} fileName={file.fileName} title={assignment.title} />)}
         <AssignmentSubmissions key={`${kind}:${learnerId}:${assignment.id}`} kind={kind} learnerId={learnerId} activityId={assignment.id}
-          month={group.month} marking={assignment.marking} status={assignment.status} submissionCount={assignment.submissionCount} onHistoryChange={setHistory} />
+          month={group.month} marking={assignment.marking} status={assignment.status} submissionCount={assignment.submissionCount} onHistoryChange={setHistory} feedbackInDialog revision={revision} />
         {ksbs.length > 0 && <div className={styles.ksbs}><p className={styles.eyebrow}>Knowledge, skills & behaviours</p><div>
           {ksbs.map(mapping => <span key={mapping.code} title={mapping.description || undefined}>{mapping.code}</span>)}
         </div></div>}

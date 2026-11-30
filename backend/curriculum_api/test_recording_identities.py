@@ -91,3 +91,26 @@ class RecordingIdentityTests(SimpleTestCase):
                     identities.policy()
                 imports.filter.return_value.first.return_value = SimpleNamespace(target_kind=identities.POLICY_KIND, status='reserved', scope={'excluded_staff_ids':[8]})
                 self.assertEqual(identities.policy()['excluded_staff_ids'], [8])
+
+    def test_selected_attendance_alias_obeys_staff_tenant_and_disabled_login_guards(self):
+        value = self.configured(microsoft_identities=[{**ALIAS, 'attendance_emails': ['academic@example.invalid']}])
+        person = SimpleNamespace(id=7, email=ALIAS['staff_email'], access='tutor', access_extra='', status='FullUser')
+        aliases = identities.teaching_aliases([person], value)
+        self.assertIn('academic@example.invalid', teaching_addresses([person], aliases))
+        person.access = 'staff'
+        self.assertEqual(teaching_addresses([person], aliases), set())
+        person.access = 'tutor'
+        disabled = [{'subject_id': 7, 'email': person.email, 'is_active': False}]
+        self.assertEqual(teaching_addresses([person], aliases + disabled), set())
+        self.assertEqual(teaching_addresses([person], aliases, excluded_staff_ids=[7]), set())
+        with patch.dict(os.environ, MICROSOFT_GRAPH_TENANT_ID=str(uuid.uuid4())):
+            self.assertEqual(identities.teaching_aliases([person], value), [])
+
+    def test_attendance_alias_cannot_be_malformed_or_shared_across_staff(self):
+        other = {**ALIAS, 'staff_id': 8, 'staff_email': 'other@example.invalid',
+                 'email': 'other-ms@example.invalid', 'user_id': str(uuid.uuid4())}
+        for extra in ('academic@example.invalid', [None], ['https://other.invalid'],
+                      [ALIAS['email']], ['academic@example.invalid', ' Academic@Example.invalid '],
+                      [other['email']]):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                identities.validate_policy({'microsoft_identities': [{**ALIAS, 'attendance_emails': extra}, other]})
