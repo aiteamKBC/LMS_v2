@@ -23,9 +23,9 @@ import {
   createReviewType,
   fetchReviewDetail,
   fetchReviewTypes,
-  fetchCurriculumProgrammeDetail,
+  fetchCurriculumProgrammeDetailShell,
   type ReviewApplicability,
-  type CurriculumProgrammeDetail,
+  type CurriculumProgrammeDetailShell,
   updateReviewTemplate,
   type CreateReviewInput,
   type ListItemConfiguration,
@@ -839,7 +839,7 @@ export function ReviewFormModal({ programmeId, review, defaultStartDate, onClose
   const [addingType, setAddingType] = useState(false);
   const [statuses, setStatuses] = useState<string[]>([]);
   const [applicability, setApplicability] = useState<ReviewApplicability>({ scope: 'programme', ids: [] });
-  const [placement, setPlacement] = useState<CurriculumProgrammeDetail | null>(null);
+  const [placement, setPlacement] = useState<CurriculumProgrammeDetailShell | null>(null);
   const [placementError, setPlacementError] = useState('');
   const [placementRevision, setPlacementRevision] = useState(0);
   const [signatures, setSignatures] = useState<ReviewRoleFlags>(emptyRoleFlags());
@@ -888,9 +888,10 @@ export function ReviewFormModal({ programmeId, review, defaultStartDate, onClose
     if (applicability.scope === 'programme') return;
     const controller = new AbortController();
     setPlacementError('');
-    // Only flat.cohorts and flat.groups are read, so the stats, components,
-    // nested tree and week components are left out of the response.
-    fetchCurriculumProgrammeDetail(programmeId, controller.signal, { deferStats: true, omitComponents: true, omitTree: true, omitWeekComponents: true })
+    // Only flat.cohorts and flat.groups are read: the shell section carries
+    // exactly those (37 KB for PROG-PCP-L6, against 7.6 MB for the detail
+    // document with every module and its holiday calendar).
+    fetchCurriculumProgrammeDetailShell(programmeId, controller.signal)
       .then(value => { if (!controller.signal.aborted) setPlacement(value); })
       .catch(error => { if (!controller.signal.aborted) setPlacementError(error instanceof Error ? error.message : 'Could not load cohorts and groups.'); });
     return () => controller.abort();

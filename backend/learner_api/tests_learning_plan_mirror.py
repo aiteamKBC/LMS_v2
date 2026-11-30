@@ -214,6 +214,10 @@ class CanonicalComponentMappingTests(SimpleTestCase):
         self.assertNotIn('learner_training_plan_components"."component_ref', sql)
         self.assertNotIn('learner_training_plan_components"."component_title', sql)
         self.assertIn('curriculum"."components', sql)
+        # The plan reads only the component id and title; the wide columns stay
+        # in the database (settings_json was ~21 MB for one large learner).
+        self.assertNotIn('"components"."settings_json"', sql)
+        self.assertNotIn('"components"."description"', sql)
 
     def test_compatibility_properties_use_the_curriculum_relationship(self):
         from curriculum_api.models import ModuleAuthoringComponent

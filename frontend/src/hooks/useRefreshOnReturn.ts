@@ -21,8 +21,14 @@ import { subscribeCurriculumRemoteWrites, UNKNOWN_WRITE_PATH } from '@/lib/curri
  * programme list and the question bank.
  */
 
-/** Focus/visibility bursts arrive in pairs; one read is enough. */
-const RETURN_THROTTLE_MS = 1_000;
+/**
+ * Minimum gap between two return refreshes. Focus fires on every click back
+ * from DevTools, another window or a dialog in another app, and each one re-read
+ * the whole page -- programme pages paid 10-30 s of rebuilds per alt-tab even
+ * when every answer was a 304. A minute keeps "come back and see the truth"
+ * without re-reading on every glance away.
+ */
+const RETURN_THROTTLE_MS = 60_000;
 /** One user action can be several writes (a tree save is many calls). */
 const REMOTE_WRITE_DEBOUNCE_MS = 300;
 
@@ -59,27 +65,40 @@ function useLatest<T>(value: T) {
   return ref;
 }
 
-/** Re-reads when the tab regains focus, becomes visible, or comes back online. */
-export function useRefreshOnReturn(refresh: () => void, options: RefreshOptions = {}): void {
+/**
+ * Re-reads when the tab regains focus, becomes visible, or comes back online.
+ *
+ * A refresh that returns a promise is tracked: while it is still running, a
+ * second return does not start another one on top of it. Coming back online
+ * skips the minute gap (the reads while offline failed) but not that guard.
+ */
+export function useRefreshOnReturn(refresh: () => void | Promise<unknown>, options: RefreshOptions = {}): void {
   const { enabled = true } = options;
   const refreshRef = useLatest(refresh);
 
   useEffect(() => {
     if (!enabled) return;
     let lastRun = 0;
-    const onReturn = () => {
-      if (documentHidden()) return;
+    let inFlight = false;
+    const run = (ignoreGap: boolean) => {
+      if (documentHidden() || inFlight) return;
       const now = Date.now();
-      if (now - lastRun < RETURN_THROTTLE_MS) return;
+      if (!ignoreGap && now - lastRun < RETURN_THROTTLE_MS) return;
       lastRun = now;
-      refreshRef.current();
+      const result = refreshRef.current();
+      if (result && typeof (result as Promise<unknown>).then === 'function') {
+        inFlight = true;
+        void (result as Promise<unknown>).catch(() => undefined).finally(() => { inFlight = false; });
+      }
     };
+    const onReturn = () => run(false);
+    const onOnline = () => run(true);
     window.addEventListener('focus', onReturn);
-    window.addEventListener('online', onReturn);
+    window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onReturn);
     return () => {
       window.removeEventListener('focus', onReturn);
-      window.removeEventListener('online', onReturn);
+      window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onReturn);
     };
   }, [enabled, refreshRef]);
@@ -119,7 +138,7 @@ export function useRefreshOnRemoteWrite(refresh: () => void, options: RemoteWrit
 }
 
 /** Both triggers. What a curriculum page that reads shared records wants. */
-export function useLiveRefresh(refresh: () => void, options: RemoteWriteOptions = {}): void {
+export function useLiveRefresh(refresh: () => void | Promise<unknown>, options: RemoteWriteOptions = {}): void {
   useRefreshOnReturn(refresh, options);
   useRefreshOnRemoteWrite(refresh, options);
 }

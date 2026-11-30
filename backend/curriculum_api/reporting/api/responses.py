@@ -100,8 +100,10 @@ def scope_learner_roster_entry(
     scope = clean_str(scope) or 'programme'
     identifier = clean_str(identifier)
     learner_status = clean_str(request.GET.get('learnerStatus') or request.GET.get('status')).lower()
-    cohort = normalise(clean_str(request.GET.get('cohort')))
-    group = normalise(clean_str(request.GET.get('group')))
+    # The same placement-id filters the payload narrows by (cohortId / groupId);
+    # a filter missing from this key would serve one filter's roster to another.
+    cohort = clean_str(request.GET.get('cohortId'))
+    group = clean_str(request.GET.get('groupId'))
     compact = '1' if truthy(request.GET.get('compact')) else '0'
     key = f'learner-roster-response:{scope}:{identifier}:{learner_status}:{cohort}:{group}:{compact}'
     return cached_curriculum_value(

@@ -92,7 +92,7 @@ def sync_progress_ksbs(mappings_by_component, *, actor='curriculum-ksb-sync'):
             return {'components': len(desired), 'progress_rows': 0, 'revisions': 0}
         cursor.execute('''
             SELECT p.id,p.learner_id,p.reporting_month,
-                   coalesce(nullif(p.curriculum_component_ref,''),nullif(p.component_ref,'')) AS component_id,
+                   coalesce(p.curriculum_component_fk,nullif(p.curriculum_component_ref,''),nullif(p.component_ref,'')) AS component_id,
                    k.position,k.ksb_code,k.standard_ksb_id,k.ksb_description,k.source_type,k.source_id,
                    k.classification,k.weight,k.weight_class,k.legacy_definition_snapshot,
                    k.is_excluded,k.exclusion_reason,k.exclusion_metadata

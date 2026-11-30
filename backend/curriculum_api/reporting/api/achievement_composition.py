@@ -37,6 +37,7 @@ from curriculum_api.reporting.infrastructure.progress_runtime import out_of_scop
 from curriculum_api.reporting.infrastructure.progress_runtime import progress_evidence_index
 from curriculum_api.reporting.infrastructure.progress_runtime import progress_scope_predicate
 from curriculum_api.reporting.infrastructure.progress_runtime import reflection_submission_ksb_consumption
+from curriculum_api.reporting.infrastructure.progress_runtime import scope_impact_fingerprint
 from curriculum_api.reporting.infrastructure.source_catalogue_runtime import annotate_coverage_sources
 from curriculum_api.reporting.infrastructure.source_catalogue_runtime import mappings_with_inferred_sources
 from curriculum_api.reporting.infrastructure.source_catalogue_runtime import programme_row_ksb_source
@@ -54,6 +55,8 @@ def scope_learner_ksb_impact_payload(request, scope, identifier):
     return implementation(
         request, scope, identifier,
         _scope_learner_ksb_impact_payload=_scope_learner_ksb_impact_payload, curriculum_read_scope=curriculum_read_scope,
+        cached_curriculum_value=cached_curriculum_value, request_bypasses_curriculum_cache=request_bypasses_curriculum_cache,
+        scope_impact_fingerprint=scope_impact_fingerprint, ttl=CURRICULUM_LEARNER_DATA_TTL_SECONDS,
     )
 
 

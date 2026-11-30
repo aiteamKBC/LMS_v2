@@ -14,10 +14,17 @@ def progress_scope_predicate(component_ids, lineage_column='', scope_ref='', *, 
     entry's component is one of ``component_ids``, or its stamped lineage
     column equals ``scope_ref``. Values are compared trimmed, as clean_str does.
     """
-    parts = ["btrim(coalesce(p.component_ref, '')) = any(%s)"]
+    from curriculum_api.catalogue.domain.read_contracts import official_progress_link_ctes, progress_component_sql
+    # The component comes from the curriculum FK first (see
+    # progress_component_sql). The stamped text lineage only places an entry
+    # the FK does not resolve; an entry whose FK names a component outside this
+    # scope stays out of it whatever its lineage label says.
+    parts = [f'{progress_component_sql("p")} = any(%s)']
     params = [sorted(component_ids)]
     if lineage_column in PROGRESS_LINEAGE_COLUMN_BY_SCOPE.values() and scope_ref:
-        parts.append(f"btrim(coalesce(p.{quote_ident(lineage_column)}, '')) = %s")
+        parts.append(
+            f"(p.curriculum_component_fk is null and btrim(coalesce(p.{quote_ident(lineage_column)}, '')) = %s)"
+        )
         params.append(scope_ref)
     return '(' + ' or '.join(parts) + ')', params
 
@@ -26,20 +33,27 @@ def out_of_scope_progress_count(learner_ids, predicate, predicate_params, *, and
     """How many consumption rows lie outside the scope, without reading them.
 
     One row per (entry, KSB code), or one for an entry with no counted KSB --
-    the same rows progress_consumption_rows() would have returned for them.
+    the same rows progress_consumption_rows() would have returned for them,
+    from the same staged official links (see official_progress_link_ctes; a
+    lateral over the official relation per entry was ~2 s for one module).
+    and_not_excluded is not applied, for the reason given there.
     """
-    not_excluded = and_not_excluded('k', connection)
     with connection.cursor() as cursor:
         cursor.execute(
             '''
-            select coalesce(sum(greatest(1, codes.n)), 0)
-            from "Learner"."learner_progress_entries" p
-            cross join lateral (
-                select count(distinct k.ksb_code) as n
-                from ''' + official_progress_relation() + ''' k
-                where k.progress_id = p.id''' + not_excluded + '''
-            ) codes
-            where p.learner_id = any(%s) and not ''' + predicate,
+            with entries as materialized (
+                select p.* from "Learner"."learner_progress_entries" p
+                where p.learner_id = any(%s) and not ''' + predicate + '''
+            ),
+            ''' + official_progress_link_ctes('entries', filter_deleted=True) + '''
+            select coalesce(sum(greatest(1, coalesce(codes.n, 0))), 0)
+            from entries p
+            left join (
+                select k.progress_id, count(distinct k.ksb_code) as n
+                from official k
+                group by k.progress_id
+            ) codes on codes.progress_id = p.id
+            ''',
             [learner_ids, *predicate_params],
         )
         return int(cursor.fetchone()[0] or 0)
@@ -87,8 +101,13 @@ def progress_consumption_rows(learner_ids, codes=None, scope_predicate=None, ach
     that count as achieved and leaves the reflection text (``feedback``)
     behind -- for a caller reading neither.
     """
-    not_excluded = and_not_excluded('k', connection)
-    code_sql = ' and upper(btrim(k.ksb_code)) = any(%s)' if codes is not None else ''
+    # The KSB arrays come from the staged official links (see
+    # official_progress_link_ctes), not a lateral over the official relation per
+    # entry. and_not_excluded is not applied: it re-finds each official row by
+    # its own (progress_id, position, ksb_code), so on these rows it is always
+    # true, and it was the second per-entry pass over the relation.
+    codes_cte = 'wanted_codes as (select unnest(%s::text[]) as code),' if codes is not None else ''
+    code_sql = ' and upper(btrim(d.ksb_code)) in (select code from wanted_codes)' if codes is not None else ''
     code_params = [list(codes)] if codes is not None else []
     scope_sql, scope_params = (f' and {scope_predicate[0]}', list(scope_predicate[1])) if scope_predicate else ('', [])
     with connection.cursor() as cursor:
@@ -100,7 +119,32 @@ def progress_consumption_rows(learner_ids, codes=None, scope_predicate=None, ach
             scope_params += outcome[1]
         cursor.execute(
             '''
-            select p.learner_id, p.id as progress_id, p.kind, p.component_ref,
+            with ''' + codes_cte + '''
+            entries as materialized (
+                select p.* from "Learner"."learner_progress_entries" p
+                where p.learner_id = any(%s)''' + scope_sql + '''
+            ),
+            ''' + official_progress_link_ctes('entries', filter_deleted=True, link_filter=code_sql) + ''',
+            ksb as (
+                select g.progress_id,
+                       array_agg(g.ksb_code order by g.ksb_code) as codes,
+                       array_agg(g.weight order by g.ksb_code) as weights,
+                       array_agg(g.weight_class order by g.ksb_code) as classes
+                from (
+                    -- Rows the KSB standards migration registered as not
+                    -- counting drop out in official; the activity and its hours stay.
+                    select k.progress_id, k.ksb_code,
+                           coalesce(max(k.weight), 0) as weight,
+                           coalesce(max(nullif(k.weight_class, '')), 'soft') as weight_class
+                    from official k
+                    group by k.progress_id, k.ksb_code
+                ) g
+                group by g.progress_id
+            )
+            select p.learner_id, p.id as progress_id, p.kind,
+                   -- FK first; the legacy text references only where it is null.
+                   ''' + progress_component_sql('p') + ''' as component_ref,
+                   p.curriculum_component_fk as component_fk,
                    p.component_type, p.quiz_ref, p.submitted_at,
                    p.reported_time, ''' + ("''::text as feedback" if achieved_only else 'p.feedback') + ''', p.passed,
                    p.programme_ref, p.cohort_ref, p.group_ref,
@@ -119,27 +163,12 @@ def progress_consumption_rows(learner_ids, codes=None, scope_predicate=None, ach
                    (m.module_catalogue_id is not null) as module_found,
                    coalesce(m.status in ('inactive', 'archived'), false) as module_deleted,
                    ksb.codes as ksb_codes, ksb.weights as ksb_weights, ksb.classes as ksb_classes
-            from "Learner"."learner_progress_entries" p
-            left join curriculum.components c on c.id = p.component_ref
+            from entries p
+            left join curriculum.components c on c.id = ''' + progress_component_sql('p') + '''
             left join curriculum.weeks w on w.id = c.week_id
             left join curriculum.modules m
                    on m.module_catalogue_id = coalesce(c.module_catalogue_id, w.module_catalogue_id)
-            left join lateral (
-                select array_agg(g.ksb_code order by g.ksb_code) as codes,
-                       array_agg(g.weight order by g.ksb_code) as weights,
-                       array_agg(g.weight_class order by g.ksb_code) as classes
-                from (
-                    select k.ksb_code,
-                           coalesce(max(k.weight), 0) as weight,
-                           coalesce(max(nullif(k.weight_class, '')), 'soft') as weight_class
-                    from ''' + official_progress_relation() + ''' k
-                    -- Rows the KSB standards migration registered as not
-                    -- counting drop out here; the activity and its hours stay.
-                    where k.progress_id = p.id''' + not_excluded + code_sql + '''
-                    group by k.ksb_code
-                ) g
-            ) ksb on true
-            where p.learner_id = any(%s)''' + (' and ksb.codes is not null' if codes is not None else '') + scope_sql + '''
+            left join ksb on ksb.progress_id = p.id''' + (' where ksb.codes is not null' if codes is not None else '') + '''
             order by p.submitted_at desc nulls last, p.id desc
             ''',
             [*code_params, learner_ids, *scope_params],
@@ -156,4 +185,4 @@ def progress_consumption_rows(learner_ids, codes=None, scope_predicate=None, ach
             rows.append({**entry, 'ksb_code': ksb_code, 'weight': weight, 'weight_class': weight_class})
     return rows
 
-from learner_api.ksb_domain import official_progress_relation
+from curriculum_api.catalogue.domain.read_contracts import official_progress_link_ctes, progress_component_sql

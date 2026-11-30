@@ -1,5 +1,7 @@
 """Reflection metadata and SQL reads; no identity inference or projection rules."""
 
+from curriculum_api.catalogue.domain.read_contracts import progress_component_sql
+
 
 def reflection_columns(*, connection, learner_schema_columns, learner_schema_table_exists):
     if connection.vendor != 'postgresql' or not learner_schema_table_exists('learning_reflection_submissions'):
@@ -46,11 +48,14 @@ def reflection_rows(profile_ids, scoped_component_ids, columns, *, connection, l
         ', pe.learner_id as progress_learner_id'
         ', pe.kind as progress_kind'
         ', pe.passed as progress_passed'
-        ', pe.component_ref as progress_component_ref'
-        ', pe.component_title as progress_component_title'
+        f', {progress_component_sql("pe")} as progress_component_ref'
+        # Titles resolve live through the component FK chain (component ->
+        # week -> module); the label stamped on the progress row is only the
+        # fallback for an entry whose component no longer resolves.
+        ", coalesce(nullif(c.title, ''), pe.component_title) as progress_component_title"
         ', pe.component_type as progress_component_type'
-        ', pe.module_title as progress_module_title'
-        ', pe.week_title as progress_week_title'
+        ", coalesce(nullif(btrim(m.title), ''), pe.module_title) as progress_module_title"
+        ", coalesce(nullif(btrim(w.title), ''), pe.week_title) as progress_week_title"
         ', pe.expected_otjh as progress_expected_otjh'
         ', pe.submitted_at as progress_submitted_at'
         ', c.expected_otjh as component_expected_otjh'
@@ -60,7 +65,10 @@ def reflection_rows(profile_ids, scoped_component_ids, columns, *, connection, l
         ' left join "Learner"."learner_progress_entries" pe'
         f' on pe.id = r.{quote_ident("progress_entry_id")}'
         ' left join curriculum.components c'
-        f' on c.id = coalesce(pe.component_ref, {reflection_component_sql})'
+        f' on c.id = coalesce({progress_component_sql("pe")}, {reflection_component_sql})'
+        ' left join curriculum.weeks w on w.id = c.week_id'
+        ' left join curriculum.modules m'
+        ' on m.module_catalogue_id = coalesce(c.module_catalogue_id, w.module_catalogue_id)'
     )
     where_parts = []
     params = []

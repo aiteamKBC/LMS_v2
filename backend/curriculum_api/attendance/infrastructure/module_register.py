@@ -34,7 +34,7 @@ def match_session(component, sessions):
     return candidates[0] if len(candidates) == 1 else None
 
 
-def read_attendance(plan, components, module_id, read, table, *, now=None, saved_rows=None):
+def read_attendance(plan, components, module_id, read, table, *, now=None, saved_rows=None, protected_months_for=None):
     activities = [row for row in plan if is_attendance(row)]
     learner_ids = sorted({int(row['learnerId']) for row in activities})
     if not learner_ids:
@@ -60,8 +60,12 @@ def read_attendance(plan, components, module_id, read, table, *, now=None, saved
         if row['learner_profile_id'] is not None:
             by_owner[(str(row['learner_profile_id']), str(row['occurrence_id']))].append(row)
     now = now or timezone.now()
-    from learner_api.attendance_otjh import protected_months
-    frozen = protected_months(learner_ids, read, table)
+    if protected_months_for is not None:
+        # The caller's one read of these learners' protected months.
+        frozen = protected_months_for(learner_ids)
+    else:
+        from learner_api.attendance_otjh import protected_months
+        frozen = protected_months(learner_ids, read, table)
     result = {}
     credited = set()
     for activity in activities:

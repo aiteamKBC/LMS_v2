@@ -130,14 +130,10 @@ from .catalogue.application.programme_structure import (
     _empty_programme_structure_counts,
 )
 from .catalogue.application.scope_identity import (
-    authoring_row_delivery_signature,
-    authoring_summary_delivery_signature,
     dedupe_authoring_module_rows,
-    module_delivery_signature,
     module_matches_programme,
     module_matches_visible_programmes,
     programme_identifier_looks_exact,
-    training_row_delivery_signature,
     training_row_matches_programme_identifier,
 )
 from .catalogue.application.session_plans import (

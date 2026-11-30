@@ -32,29 +32,48 @@ def _scope_learner_ksb_impact_payload(
     scope_placement_lineage,
     read_required_ksbs,
 ):
+    from config.performance import stage
+
     scope = clean_str(scope) or 'programme'
     identifier = clean_str(identifier)
-    lineage = scope_placement_lineage(scope, identifier)
-    module_rows, week_rows, component_rows, mapping_rows = authoring_scope_data(scope, identifier)
+    with stage('impact-lineage'):
+        lineage = scope_placement_lineage(scope, identifier)
+    with stage('impact-authoring'):
+        module_rows, week_rows, component_rows, mapping_rows = authoring_scope_data(scope, identifier)
     if not lineage.get('found') and not module_rows:
         return None, (f'{scope.title()} not found.', 404)
-    mapping_rows = mappings_with_inferred_sources(mapping_rows, module_rows)
-    required_ksbs = read_required_ksbs(module_rows, scope, identifier)
-    coverage = annotate_coverage_sources(build_coverage(
-        required_ksbs,
-        mapping_rows,
-        module_rows,
-        week_rows,
-        component_rows,
-        include_mapping_only=not bool(required_ksbs),
-    ))
+    with stage('impact-coverage'):
+        mapping_rows = mappings_with_inferred_sources(mapping_rows, module_rows)
+        required_ksbs = read_required_ksbs(module_rows, scope, identifier)
+        coverage = annotate_coverage_sources(build_coverage(
+            required_ksbs,
+            mapping_rows,
+            module_rows,
+            week_rows,
+            component_rows,
+            include_mapping_only=not bool(required_ksbs),
+        ))
     learner_status = clean_str(query.get('learnerStatus') or query.get('status'))
-    learners = assigned_learners_for_scope(
-        scope,
-        identifier,
-        '' if learner_status.lower() in {'', 'all'} else learner_status,
-        lineage=lineage,
-    )
+    with stage('impact-learners'):
+        learners = assigned_learners_for_scope(
+            scope,
+            identifier,
+            '' if learner_status.lower() in {'', 'all'} else learner_status,
+            lineage=lineage,
+        )
+    # One learner's page (Learner Module Progress) names that learner, so every
+    # read below -- progress, reflections, evidence and the learner-by-component
+    # activity plan -- is built for them alone instead of the whole scope it then
+    # discarded (903 kB / ~20 s for a 19-learner module). The two ids are
+    # separate namespaces, matched the way the page resolves its learner: an
+    # enrolment id never matches a profile id that happens to be equal. Scope
+    # roll-ups in a narrowed response describe that learner only.
+    only_enrolment = clean_str(query.get('enrolmentId'))
+    only_learner = clean_str(query.get('learnerId'))
+    if only_enrolment:
+        learners = [row for row in learners if clean_str(row.get('enrolmentId')) == only_enrolment]
+    elif only_learner:
+        learners = [row for row in learners if clean_str(row.get('id')) == only_learner]
     learner_ids = [
         int(row.get('sourceId') if row.get('sourceKind') == 'learner' else row.get('id'))
         for row in learners
@@ -75,65 +94,72 @@ def _scope_learner_ksb_impact_payload(
     # history for one module -- stays in the database and is only counted.
     # The Achievement panels list it under Activity, so they still read it.
     in_scope_only = query.get('moduleProgress') == '1' and not include_unattributed
-    progress_totals, progress_rows, excluded_progress_rows = learner_progress_ksb_consumption(
-        learner_ids, scope_codes, component_ids, include_unattributed,
-        restrict_to_components=not include_unattributed,
-        scope=scope,
-        scope_identifier=identifier,
-        in_scope_only=in_scope_only,
-    )
+    with stage('impact-progress'):
+        progress_totals, progress_rows, excluded_progress_rows = learner_progress_ksb_consumption(
+            learner_ids, scope_codes, component_ids, include_unattributed,
+            restrict_to_components=not include_unattributed,
+            scope=scope,
+            scope_identifier=identifier,
+            in_scope_only=in_scope_only,
+        )
     out_of_scope_count = None
     if in_scope_only and learner_ids and is_postgresql():
-        try:
-            out_of_scope_count = out_of_scope_progress_count(learner_ids, *progress_scope_predicate(
-                {clean_str(value) for value in component_ids if clean_str(value)},
-                PROGRESS_LINEAGE_COLUMN_BY_SCOPE.get(scope) or '', clean_str(identifier),
-            ))
-        except Exception as exc:
-            logger.warning('Could not count out-of-scope progress: %s', exc)
-    (
-        reflection_declared_totals,
-        reflection_rows,
-        excluded_reflection_rows,
-        unlinked_reflection_rows,
-    ) = reflection_submission_ksb_consumption(
-        learners, scope_codes, component_ids,
-        restrict_to_components=not include_unattributed,
-        include_unattributed=include_unattributed,
-    )
-    evidence_by_progress = progress_evidence_index(
-        [row.get('progressId') for row in progress_rows]
-        + [row.get('progressId') for row in excluded_progress_rows]
-        + [row.get('progressEntryId') for row in reflection_rows]
-        + [row.get('progressEntryId') for row in excluded_reflection_rows]
-    )
-    activities = learner_activity_trace(
-        progress_rows,
-        excluded_progress_rows,
-        reflection_rows,
-        excluded_reflection_rows,
-        evidence_by_progress,
-    )
-    learners = apply_reflection_otjh_to_learners(learners, reflection_rows)
-    learner_plans = learner_plans_for_scope(plan, learners)
+        with stage('impact-out-of-scope'):
+            try:
+                out_of_scope_count = out_of_scope_progress_count(learner_ids, *progress_scope_predicate(
+                    {clean_str(value) for value in component_ids if clean_str(value)},
+                    PROGRESS_LINEAGE_COLUMN_BY_SCOPE.get(scope) or '', clean_str(identifier),
+                ))
+            except Exception as exc:
+                logger.warning('Could not count out-of-scope progress: %s', exc)
+    with stage('impact-reflections'):
+        (
+            reflection_declared_totals,
+            reflection_rows,
+            excluded_reflection_rows,
+            unlinked_reflection_rows,
+        ) = reflection_submission_ksb_consumption(
+            learners, scope_codes, component_ids,
+            restrict_to_components=not include_unattributed,
+            include_unattributed=include_unattributed,
+        )
+    with stage('impact-evidence'):
+        evidence_by_progress = progress_evidence_index(
+            [row.get('progressId') for row in progress_rows]
+            + [row.get('progressId') for row in excluded_progress_rows]
+            + [row.get('progressEntryId') for row in reflection_rows]
+            + [row.get('progressEntryId') for row in excluded_reflection_rows]
+        )
+    with stage('impact-trace'):
+        activities = learner_activity_trace(
+            progress_rows,
+            excluded_progress_rows,
+            reflection_rows,
+            excluded_reflection_rows,
+            evidence_by_progress,
+        )
+        learners = apply_reflection_otjh_to_learners(learners, reflection_rows)
+        learner_plans = learner_plans_for_scope(plan, learners)
     # One row per learner per component of their plan: 293k rows / ~220 MB for
     # a single group of 34 learners, and only the module progress screens read
     # it (learner_activity_status / module_progress_metrics, ?moduleProgress=1).
     # Every other caller -- the scope Achievement panels -- never looks at it.
     include_activity_plan = query.get('moduleProgress') == '1'
-    activity_plan = learner_activity_plan(
-        learners, component_rows, module_rows, week_rows, activities, plan, learner_plans,
-    ) if include_activity_plan else None
-    learner_consumption = learner_consumption_payload(
-        learners,
-        coverage.get('items', []),
-        progress_totals,
-        reflection_declared_totals,
-        expected_by_learner={
-            learner_id: entry.get('ksbWeights') or {}
-            for learner_id, entry in learner_plans.items()
-        },
-    )
+    with stage('impact-activity-plan'):
+        activity_plan = learner_activity_plan(
+            learners, component_rows, module_rows, week_rows, activities, plan, learner_plans,
+        ) if include_activity_plan else None
+    with stage('impact-rollups'):
+        learner_consumption = learner_consumption_payload(
+            learners,
+            coverage.get('items', []),
+            progress_totals,
+            reflection_declared_totals,
+            expected_by_learner={
+                learner_id: entry.get('ksbWeights') or {}
+                for learner_id, entry in learner_plans.items()
+            },
+        )
     out_of_scope_progress = [
         row for row in excluded_progress_rows
         if row.get('scopeStatus') in {'out_of_scope', 'unattributed'}
@@ -142,10 +168,11 @@ def _scope_learner_ksb_impact_payload(
         row for row in excluded_progress_rows
         if row.get('scopeStatus') not in {'out_of_scope', 'unattributed'}
     ]
-    otjh = scope_otjh_summary(plan, learner_plans, learners, activities)
-    ksb = scope_ksb_achievement(
-        coverage.get('items', []), learner_consumption, learners, plan, learner_plans,
-    )
+    with stage('impact-rollups-2'):
+        otjh = scope_otjh_summary(plan, learner_plans, learners, activities)
+        ksb = scope_ksb_achievement(
+            coverage.get('items', []), learner_consumption, learners, plan, learner_plans,
+        )
     payload = {
         'scope': scope,
         'identifier': identifier,
@@ -236,12 +263,14 @@ def _scope_learner_roster_payload_uncached(
         '' if learner_status.lower() in {'', 'all'} else learner_status,
         lineage=lineage,
     )
-    cohort_filter = normalise(clean_str(query.get('cohort')))
-    group_filter = normalise(clean_str(query.get('group')))
+    # Narrow by placement id (the learners' cohort_id / group_id foreign keys),
+    # never by a cohort or group name: names repeat across cohorts.
+    cohort_filter = clean_str(query.get('cohortId'))
+    group_filter = clean_str(query.get('groupId'))
     if cohort_filter:
-        learners = [row for row in learners if normalise(row.get('cohort')) == cohort_filter]
+        learners = [row for row in learners if clean_str(row.get('cohortId')) == cohort_filter]
     if group_filter:
-        learners = [row for row in learners if normalise(row.get('group')) == group_filter]
+        learners = [row for row in learners if clean_str(row.get('groupId')) == group_filter]
 
     by_cohort = Counter()
     by_group = Counter()

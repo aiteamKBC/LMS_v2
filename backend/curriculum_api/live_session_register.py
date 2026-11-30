@@ -21,14 +21,12 @@ def load_qr_evidence(cursor, rows):
     module_ids = sorted({str(row['module_catalogue_id']) for row in rows if row.get('module_catalogue_id')})
     if not (profile_ids and occurrence_ids and module_ids):
         return {}
-    cursor.execute('''SELECT q.id,p.id,q.occurrence_id,q.module_id,q.confirmed_at
+    # qr_attendance.learner_id is the FK onto the learner profile itself, so no
+    # enrolment bridge (and no duplicate-profile guard) is needed any more.
+    cursor.execute('''SELECT q.id,q.learner_id,q.occurrence_id,q.module_id,q.confirmed_at
         FROM curriculum.qr_attendance q
-        JOIN "Learner".learners p ON p.enrolment_id=q.enrolment_id
-        WHERE p.id=ANY(%s) AND q.occurrence_id=ANY(%s) AND q.module_id=ANY(%s)
-          AND NOT EXISTS (
-              SELECT 1 FROM "Learner".learners duplicate
-              WHERE duplicate.enrolment_id=p.enrolment_id AND duplicate.id<>p.id
-          )''', [profile_ids, occurrence_ids, module_ids])
+        WHERE q.learner_id=ANY(%s) AND q.occurrence_id=ANY(%s) AND q.module_id=ANY(%s)''',
+        [profile_ids, occurrence_ids, module_ids])
     return {
         (int(profile_id), str(occurrence_id), str(module_id)): {
             'id': qr_id, 'confirmed_at': confirmed_at,

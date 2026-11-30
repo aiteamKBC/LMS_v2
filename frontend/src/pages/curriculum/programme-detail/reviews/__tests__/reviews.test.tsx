@@ -84,7 +84,7 @@ const api = vi.hoisted(() => ({
   archiveReviewTemplate: vi.fn(),
   cloneReviewTemplates: vi.fn(),
   fetchCurriculumProgrammes: vi.fn(),
-  fetchCurriculumProgrammeDetail: vi.fn(),
+  fetchCurriculumProgrammeDetailShell: vi.fn(),
   fetchReviewSchedule: vi.fn(),
   resolveReviewClash: vi.fn(),
 }));
@@ -105,7 +105,7 @@ beforeEach(() => {
   api.fetchProgrammeReviews.mockResolvedValue([]);
   api.fetchReviewTypes.mockResolvedValue(reviewTypes);
   api.fetchCurriculumProgrammes.mockResolvedValue(programmes);
-  api.fetchCurriculumProgrammeDetail.mockResolvedValue({ flat: {
+  api.fetchCurriculumProgrammeDetailShell.mockResolvedValue({ flat: {
     cohorts: [{ id: 'C-1', name: 'September cohort' }],
     groups: [{ id: 'G-1', name: 'Group A', cohort: 'September cohort' }],
   } });

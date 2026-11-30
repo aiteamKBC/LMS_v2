@@ -92,60 +92,9 @@ def training_row_matches_programme_identifier(
     identity = programme_identity(row, configs_by_id)
     expected = curriculum_identifier_candidates(identifier)
     source_candidates = curriculum_identifier_candidates(identity.get('sourceId'))
-    if expected.intersection(source_candidates):
-        return True
-    if programme_identifier_looks_exact(identifier):
-        return False
-    return bool(expected.intersection(curriculum_identifier_candidates(identity.get('name'))))
-
-
-def module_delivery_signature(module):
-    return '|'.join([
-        normalise(module.get('programme')),
-        normalise(module.get('name') or module.get('title')),
-        normalise(module.get('cohortId') or module.get('cohort_id') or module.get('cohort')),
-        normalise(module.get('groupId') or module.get('group_id') or module.get('group')),
-    ])
-
-
-def training_row_delivery_signature(
-    row,
-    configs_by_id,
-    *,
-    actual_cohort_identity=_default_actual_cohort_identity,
-    actual_group_identity=_default_actual_group_identity,
-    clean_str=_default_clean_str,
-    module_delivery_signature=module_delivery_signature,
-    programme_identity=_default_programme_identity,
-):
-    if not clean_str(row.get('module_name')):
-        return ''
-    identity = programme_identity(row, configs_by_id)
-    cohort = actual_cohort_identity(row, identity['name'])
-    if not cohort:
-        return ''
-    group = actual_group_identity(row, cohort['id'])
-    if not group:
-        return ''
-    return module_delivery_signature({
-        'programme': identity['name'],
-        'name': row.get('module_name') or '',
-        'cohortId': cohort['id'],
-        'cohort': cohort['name'],
-        'groupId': group['id'],
-        'group': group['name'],
-    })
-
-
-def authoring_row_delivery_signature(row, *, module_delivery_signature=module_delivery_signature):
-    return module_delivery_signature({
-        'programme': row.get('programme_name') or row.get('programme_id') or '',
-        'name': row.get('title') or '',
-        'cohortId': row.get('cohort_id') or '',
-        'cohort': row.get('cohort_name') or '',
-        'groupId': row.get('group_id') or '',
-        'group': row.get('group_name') or '',
-    })
+    # The programme id (the modules.programme_id foreign key) is the only
+    # identity; a programme name never matches.
+    return bool(expected.intersection(source_candidates))
 
 
 def dedupe_authoring_module_rows(
@@ -155,7 +104,6 @@ def dedupe_authoring_module_rows(
     week_rows=None,
     *,
     counts=None,
-    authoring_row_delivery_signature=authoring_row_delivery_signature,
     clean_str=_default_clean_str,
     parse_int=_default_parse_int,
 ):
@@ -169,7 +117,10 @@ def dedupe_authoring_module_rows(
     order = {}
     for index, row in enumerate(module_rows):
         module_id = clean_str(row.get('module_catalogue_id'))
-        signature = authoring_row_delivery_signature(row) or f'id:{module_id}'
+        # One entry per module id. Two modules that share a programme, title,
+        # cohort and group are two modules (a duplicate is its own module);
+        # only a repeated row for the same id collapses.
+        signature = f'id:{module_id}'
         order.setdefault(signature, index)
         score = (
             mapping_counts.get(module_id, 0),
@@ -182,12 +133,3 @@ def dedupe_authoring_module_rows(
         if not current or score > current[0]:
             selected[signature] = (score, row)
     return [item[1] for _, item in sorted(selected.items(), key=lambda pair: order.get(pair[0], 0))]
-
-
-def authoring_summary_delivery_signature(summary):
-    return '|'.join([
-        normalise(summary.get('programmeName')),
-        normalise(summary.get('title')),
-        normalise(summary.get('cohortId') or summary.get('cohort')),
-        normalise(summary.get('groupId') or summary.get('group')),
-    ])
