@@ -1,7 +1,7 @@
 import type { OverviewModule } from '@/api/dashboardTabs';
 import type { EmployerLearnerCard } from '@/api/employerPortal';
 import { learnerKey } from './employerDashboardData';
-import { combinedModuleFacts, combinedModulePercent, employerModuleGroups, employerModuleKey } from './employerModuleGroups';
+import { combinedModuleFacts, employerModuleGroups, employerModuleKey } from './employerModuleGroups';
 import type { EmployerLearningRecords } from './useEmployerLearningSummary';
 
 export type JourneyEntry = {
@@ -16,6 +16,19 @@ export type JourneyModule = {
   id: string; title: string; start: string; end: string; hue: number;
   programmes: Set<string>; entries: JourneyEntry[];
 };
+
+/** Completion uses the recorded hours, before any percentage display rounding. */
+export function journeyHoursProgress(hours: OverviewModule['hoursProgress']): {
+  percent: number | null; status: 'Complete' | 'In progress' | 'Not started' | 'Hours unavailable';
+} {
+  const actual = hours?.actual, planned = hours?.planned;
+  if (actual == null || !Number.isFinite(actual) || actual < 0
+    || planned == null || !Number.isFinite(planned) || planned <= 0) {
+    return { percent: null, status: 'Hours unavailable' };
+  }
+  return { percent: Math.min(100, actual / planned * 100),
+    status: actual >= planned ? 'Complete' : actual > 0 ? 'In progress' : 'Not started' };
+}
 
 const progressLabel = (entry: JourneyEntry) => entry.percent == null ? 'Progress unavailable'
   : entry.percent >= 100 ? 'Completed' : entry.percent > 0 ? 'In progress' : 'Not started';
@@ -78,15 +91,12 @@ export function buildJourneyTimeline(allLearners: EmployerLearnerCard[], learner
   const rows = learners.map(learner => {
     const resource = records[learnerKey(learner)];
     const entries = employerModuleGroups(resource?.data).map(row => {
-      // Activity completion places learners on the road. Keep the learner
-      // card's hours indicator independent, including unavailable planned hours.
-      const progress = row.facts.map(fact => {
-        const actual = fact.hoursProgress?.actual, planned = fact.hoursProgress?.planned;
-        return actual != null && Number.isFinite(actual) && planned != null && Number.isFinite(planned) && planned > 0
-          ? Math.round(actual / planned * 10000) / 100 : null;
-      });
-      const entry: JourneyEntry = { id: row.id, title: row.title, percent: row.percent, hoursPercent: combinedModulePercent(progress),
-        start: row.start, end: row.end, facts: combinedModuleFacts(row) };
+      // Pins show activity progress. Hours compare the combined actual and
+      // planned totals, so duplicate sources cannot add up to false completion.
+      const facts = combinedModuleFacts(row);
+      const entry: JourneyEntry = { id: row.id, title: row.title, percent: row.percent,
+        hoursPercent: journeyHoursProgress(facts?.hoursProgress).percent,
+        start: row.start, end: row.end, facts };
       const group = modules.get(row.id) || { id: row.id, title: row.title, start: '', end: '',
         hue: hues.get(row.id) ?? 270, programmes: new Set<string>(), entries: [] };
       if (entry.start && (!group.start || entry.start < group.start)) group.start = entry.start;

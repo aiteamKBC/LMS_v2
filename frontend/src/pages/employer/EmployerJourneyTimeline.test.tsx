@@ -1,0 +1,65 @@
+import { cleanup, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { EmployerLearnerCard } from '@/api/employerPortal';
+import type { OverviewModule } from '@/api/dashboardTabs';
+import { dashboardOverviewFixture } from '@/test/dashboardOverviewFixture';
+import { EmployerJourneyTimeline } from './EmployerJourneyTimeline';
+
+vi.mock('./useEmployerJourneyHolidays', () => ({
+  useEmployerJourneyHolidays: () => ({ records: {}, retry: vi.fn() }),
+}));
+afterEach(cleanup);
+
+const learner: EmployerLearnerCard = {
+  id: 'one', kind: 'apprenticeship', name: 'Example Learner', email: 'learner@example.test',
+  programme: 'Example programme', cohort: '', programmeStatus: 'Active', onboardingStatus: '',
+  isActive: true, outstandingCount: 0, documentsTotal: 0, otjhProgress: { actual: null, planned: null, percent: null },
+};
+
+function showModule(hours: OverviewModule['hoursProgress'], activityPercent = 100, duplicateHours?: OverviewModule['hoursProgress']) {
+  const data = dashboardOverviewFixture();
+  data.modules[0].hoursProgress = hours;
+  data.programme[0].percent = activityPercent;
+  if (duplicateHours !== undefined) {
+    data.modules.push({ ...data.modules[0], id: 'second-source', hoursProgress: duplicateHours });
+    data.programme.push({ ...data.programme[0], id: 'second-source' });
+  }
+  render(<MemoryRouter><EmployerJourneyTimeline employerId="preview" learners={[learner]} filtered={[learner]}
+    records={{ 'apprenticeship:one': { status: 'ready', data } }} onRetry={() => {}} /></MemoryRouter>);
+  return screen.getByRole('article', { name: `${data.modules[0].title} journey segment` });
+}
+
+describe('journey module completion by planned hours', () => {
+  it.each([10, 12])('marks a module complete at %s actual hours against 10 planned, independently of activities', actual => {
+    const module = showModule({ actual, planned: 10 }, 0);
+    expect(module).toHaveAttribute('data-complete', 'true');
+    expect(within(module).getByText('Complete', { exact: true })).toBeVisible();
+    expect(module).toHaveTextContent('0% Activity average');
+    expect(module).toHaveTextContent('100% Hours average');
+  });
+
+  it.each([0, 9, 9.9999])('does not mark completed activities as a completed module with %s / 10 hours', actual => {
+    const module = showModule({ actual, planned: 10 });
+    expect(module).toHaveAttribute('data-complete', 'false');
+    expect(within(module).queryByText('Complete', { exact: true })).not.toBeInTheDocument();
+    expect(module).toHaveTextContent('100% Activity average');
+    expect(within(module).getByText(actual ? 'In progress' : 'Not started', { exact: true })).toBeVisible();
+  });
+
+  it.each([null, { actual: 10, planned: null }, { actual: null, planned: 10 }, { actual: 10, planned: 0 },
+    { actual: 10, planned: -1 }, { actual: -1, planned: 10 }, { actual: Infinity, planned: 10 }])(
+    'requires valid actual and positive planned hours: %j', hours => {
+      const module = showModule(hours);
+      expect(module).toHaveAttribute('data-complete', 'false');
+      expect(within(module).getByText('Hours unavailable', { exact: true })).toBeVisible();
+    },
+  );
+
+  it('compares combined hour totals instead of adding percentages for duplicate sources', () => {
+    const module = showModule({ actual: 6, planned: 10 }, 100, { actual: 6, planned: 30 });
+    expect(module).toHaveAttribute('data-complete', 'false');
+    expect(module).toHaveTextContent('30% Hours average');
+    expect(within(module).getByText('In progress', { exact: true })).toBeVisible();
+  });
+});

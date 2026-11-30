@@ -23,6 +23,7 @@
 .canvas { display: grid; gap: 4px; width: 100%; padding-inline: 20px; box-sizing: border-box; }
 .moduleSegment { --module-color: hsl(var(--module-hue) 85% 31%); --module-tint: color-mix(in srgb, var(--module-color) 5%, var(--employer-surface)); min-width: 0; display: grid; grid-row: span 2; grid-template-rows: subgrid; row-gap: 0; border-radius: 9px; background: linear-gradient(125deg, var(--module-tint), color-mix(in srgb, var(--module-tint) 65%, var(--employer-surface))); }
 .moduleSegment:last-child { border-right: 0; }
+.moduleSegment[data-complete='true'] { --module-tint: color-mix(in srgb, var(--module-color) 14%, var(--employer-surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--module-color) 25%, transparent); }
 /* Share header height across modules when status text wraps onto another line. */
 .moduleHeader { min-width: 0; min-height: 210px; position: relative; padding: 20px 24px 16px; border-top: 5px solid var(--module-color); border-radius: 9px 9px 0 0; }
 .moduleMeta { display: flex; justify-content: space-between; align-items: center; gap: 6px; color: var(--module-color); font-size: 12px; font-weight: 750; letter-spacing: 1px; }
@@ -33,6 +34,7 @@
 .moduleStats { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-top: 14px; color: var(--employer-muted); font-size: 12px; }
 .moduleStats strong { color: var(--module-color); font-size: 15px; }
 .moduleStats > span:last-child { display: flex; align-items: center; gap: 2px; }
+.moduleStats > .completeStatus { align-self: center; gap: 4px; padding: 3px 8px; border-radius: 999px; background: var(--employer-success); color: var(--employer-surface); font-weight: 750; }
 .pinField { position: relative; min-height: calc(224px + var(--pin-lane-offset, 0px)); flex: 1 0 auto; }
 .sharedRail { position: absolute; top: calc(73px + var(--pin-lane-offset, 0px)); inset-inline: var(--progress-inset); height: 4px; background: var(--module-color); opacity: .55; }
 .curvedRail { position: absolute; inset: 0; top: var(--pin-lane-offset, 0px); width: 100%; height: 340px; overflow: hidden; pointer-events: none; }

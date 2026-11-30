@@ -92,7 +92,7 @@ export function programmePercent(metrics: EmployerDashboardMetrics | undefined, 
 
 export const riskLabels = { 'on-track': 'On track', 'need-attention': 'Needs attention', 'at-risk': 'At risk', unavailable: 'Not available' };
 export function riskOf(metrics: EmployerDashboardMetrics | undefined, learner: EmployerLearnerCard) {
-  return learner.isActive ? metrics?.learners[learner.id]?.risk || 'unavailable' : 'unavailable';
+  return learner.isActive ? metrics?.learners[learner.id]?.risk ?? learner.otjhRisk ?? 'unavailable' : 'unavailable';
 }
 
 export function programmeAverages(learners: EmployerLearnerCard[], metrics?: EmployerDashboardMetrics) {

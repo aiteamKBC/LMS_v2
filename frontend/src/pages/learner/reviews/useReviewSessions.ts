@@ -10,6 +10,9 @@ import { reviewCategory } from '@/lib/reviewCategory';
 export type ReviewSessionSource = 'mcr' | 'progress-review' | 'review';
 
 export function isReviewSession(event: LearnerCalendarEvent, source: ReviewSessionSource) {
+  // Standalone legacy bookings stay in the calendar; they do not add a
+  // programme MCM occurrence alongside the learner's imported review.
+  if (source === 'mcr' && event.bookingOnly) return false;
   // Imported ordinary reviews share the legacy Progress Review booking source.
   // Classify their display by the stored type without changing booking identity.
   const importedReviewType = event.importedReviewType ?? event.importedReview?.type;

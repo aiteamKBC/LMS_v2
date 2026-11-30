@@ -62,7 +62,7 @@ describe('employer duplicate modules', () => {
     const model = buildJourneyTimeline(learners, learners, records);
     expect(model.modules).toHaveLength(1);
     expect(model.modules[0].entries.map(entry => entry.percent)).toEqual([75, 10]);
-    expect(model.modules[0].entries.map(entry => entry.hoursPercent)).toEqual([50, 10]);
+    expect(model.modules[0].entries.map(entry => entry.hoursPercent)).toEqual([25, 10]);
     expect(model.rows[0].pins).toHaveLength(1);
     expect(model.rows[0].parallelPins).toHaveLength(0);
     expect(model.rows[0].entries[0].facts).toMatchObject({ hoursProgress: { actual: 50, planned: 200 } });
@@ -72,13 +72,13 @@ describe('employer duplicate modules', () => {
     expect(result.measures.every(measure => measure.available === 2)).toBe(true);
   });
 
-  it('uses available indicators without converting missing facts into zero progress', () => {
+  it('requires complete hours evidence on the journey while retaining available performance indicators', () => {
     const data = duplicateModules();
     data.modules[0].hoursProgress = null;
     data.modules[0].hours.actual = null;
     const people = [learner('one')];
     const records: EmployerLearningRecords = { 'apprenticeship:one': { status: 'ready', data } };
-    expect(buildJourneyTimeline(people, people, records).rows[0].entries[0]).toMatchObject({ percent: 75, hoursPercent: 30 });
+    expect(buildJourneyTimeline(people, people, records).rows[0].entries[0]).toMatchObject({ percent: 75, hoursPercent: null });
     expect(modulePerformance(people, records, 'current:M1').measures[0].value).toBe(40);
     data.modules[1].hoursProgress = null;
     data.modules[1].hours.actual = null;
