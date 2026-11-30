@@ -57,6 +57,8 @@ def main():
             'curriculum_api.test_tutor_video_recovery',
             'curriculum_api.test_tutor_video_vision',
             'curriculum_api.test_tutor_video_speaker',
+            'curriculum_api.test_tutor_video_names',
+            'curriculum_api.test_tutor_video_gallery',
             'curriculum_api.test_tutor_video_rebuild',
             'curriculum_api.test_session_captions',
             'curriculum_api.test_session_worker_preflight',
