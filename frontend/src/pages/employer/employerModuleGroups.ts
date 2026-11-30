@@ -43,15 +43,19 @@ export function employerModuleGroups(data?: DashboardOverviewPayload) {
 /** Raw counts in journey tooltips retain all the grouped source evidence. */
 export function combinedModuleFacts(group: ReturnType<typeof employerModuleGroups>[number]): OverviewModule | undefined {
   if (!group.facts.length) return undefined;
-  const sum = (get: (fact: OverviewModule) => number | null | undefined) => {
-    const values = group.facts.map(get);
-    return values.every((value): value is number => value != null && Number.isFinite(value))
+  const sum = (get: (fact: OverviewModule) => number | null | undefined, facts = group.facts) => {
+    const values = facts.map(get);
+    return values.length && values.every((value): value is number => value != null && Number.isFinite(value))
       ? values.reduce((total, value) => total + value, 0) : null;
   };
+  // A title-only empty placeholder is not a second source of hours. Retain
+  // incomplete evidence for real activities instead of turning it into zero.
+  const hoursFacts = group.facts.filter(fact => !fact.id.startsWith('unlinked:') || fact.activities.total > 0
+    || fact.hoursProgress?.actual != null || fact.hoursProgress?.planned != null);
   return { id: group.id, title: group.title, start: group.start, end: group.end,
     activities: { completed: sum(fact => fact.activities.completed)!, total: sum(fact => fact.activities.total)! },
     hours: { actual: sum(fact => fact.hours.actual), planned: sum(fact => fact.hours.planned) },
-    hoursProgress: { actual: sum(fact => fact.hoursProgress?.actual), planned: sum(fact => fact.hoursProgress?.planned) },
+    hoursProgress: { actual: sum(fact => fact.hoursProgress?.actual, hoursFacts), planned: sum(fact => fact.hoursProgress?.planned, hoursFacts) },
     attendance: group.facts.every(fact => fact.attendance) ? { attended: sum(fact => fact.attendance?.attended)!, total: sum(fact => fact.attendance?.total)! } : null,
     ksb: group.facts.every(fact => fact.ksb) ? { completed: sum(fact => fact.ksb?.completed)!, total: sum(fact => fact.ksb?.total)! } : null,
   };

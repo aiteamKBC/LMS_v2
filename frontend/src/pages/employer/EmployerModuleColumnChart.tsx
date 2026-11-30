@@ -13,9 +13,17 @@ const labels = ['Off-the-job hours', 'KSBs', 'Assignment submission', 'Attendanc
 /** Every assigned module has four columns using the existing learner-average rules. */
 export function EmployerModuleColumnChart({ learners, records, moduleId }: Props) {
   const selected = employerModuleSelection(records, moduleId);
-  const modules = [...new Map(learners.flatMap(learner => employerModuleGroups(records[learnerKey(learner)]?.data))
-    .map(module => [module.id, module])).values()].filter(module => !selected || module.id === selected)
-    .sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+  const assignedModules = new Map<string, { id: string; title: string; start: string }>();
+  for (const learner of learners) {
+    for (const module of employerModuleGroups(records[learnerKey(learner)]?.data)) {
+      const existing = assignedModules.get(module.id);
+      // Shared modules use the earliest available start across the selected learners.
+      if (!existing) assignedModules.set(module.id, { id: module.id, title: module.title, start: module.start });
+      else if (module.start && (!existing.start || module.start < existing.start)) existing.start = module.start;
+    }
+  }
+  const modules = [...assignedModules.values()].filter(module => !selected || module.id === selected)
+    .sort((a, b) => Number(!a.start) - Number(!b.start) || a.start.localeCompare(b.start));
   const loading = learners.some(learner => !records[learnerKey(learner)] || records[learnerKey(learner)].status === 'loading');
   const failed = learners.some(learner => records[learnerKey(learner)]?.status === 'error');
   return <section className={styles.chartPanel} aria-labelledby="module-performance-title">

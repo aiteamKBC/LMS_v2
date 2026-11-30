@@ -221,10 +221,13 @@ class CameraTracker:
         selection and removal of participant pixels stay in compose(), and an
         unknown gallery still becomes a neutral audio slate.
         """
-        if not shared_layout(frame, self.layout):
+        if not shared_layout(frame, self.layout) or allow_faces:
             return False
+        # In allow mode the content-face result cannot change the decision.
+        # Do not scan a full slide just to collect unused telemetry. Camera
+        # identity verification still runs independently on its own rectangles.
         detected = self.shared_contains_face(frame)
-        if detected and not allow_faces:
+        if detected:
             raise PrivacyReview('face_inside_shared_content')
         return detected
 

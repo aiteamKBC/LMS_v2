@@ -179,15 +179,18 @@ describe('employer home dashboard', () => {
 
     showPage();
     const segment = within(await screen.findByRole('article', { name: 'Module journey segment' }));
-    expect(segment.getByText(/Activity average/)).toHaveTextContent('40%');
+    expect(segment.getByText(/Activity average/).parentElement).toHaveTextContent('40%');
     expect(segment.getByText(/Hours average/)).toHaveTextContent(hoursLabel);
-    expect(segment.getByText('In progress')).toBeVisible();
+    expect(segment.getByLabelText('Recorded OTJ hours')).toHaveTextContent('6 hours recorded');
+    expect(segment.getByLabelText('Planned OTJ hours')).toHaveTextContent(`${planned ?? '—'} hours planned`);
+    expect(segment.getByText(planned ? 'In progress' : 'Hours unavailable')).toBeVisible();
     const pin = segment.getByRole('button', { name: /Alex Learner, Module, Activity progress 40%, In progress/ });
     expect(pin.style.left).toBeTruthy();
     await userEvent.click(pin);
     const tooltip = within(await screen.findByRole('tooltip'));
     expect(tooltip.getByText('Activities').nextElementSibling).toHaveTextContent('2 / 5');
     expect(tooltip.getByText('Hours progress').nextElementSibling).toHaveTextContent(hoursLabel);
+    expect(tooltip.getByText('Module status').nextElementSibling).toHaveTextContent(planned ? 'In progress' : 'Hours unavailable');
   });
 
   it('shows duplicate modules once across the journey, chart, progress table and module filter', async () => {
@@ -504,7 +507,7 @@ describe('employer home dashboard', () => {
     expect(screen.queryByText('No attendance records yet')).not.toBeInTheDocument();
   });
 
-  it('shows booked meetings to attend with learner, UK time and safe join links', async () => {
+  it('shows planned and booked meetings with learner, UK time and safe join links', async () => {
     api.reviews.mockImplementation(async (_employer, _kind, id) => ({ events: [
       makeReview(`booked-${id}`, { scheduledDate: '2099-12-21', scheduledTime: '14:30', meetingLink: 'https://teams.microsoft.com/l/meetup-join/example', invited: true }),
       makeReview(`planned-${id}`, { title: 'Unbooked review', scheduledDate: null, status: 'not-scheduled' }),
@@ -514,13 +517,46 @@ describe('employer home dashboard', () => {
       makeReview(`history-${id}`, { title: 'Completed meeting', status: 'completed' }),
     ], definitions: {} }));
     showPage();
-    const panel = within(await screen.findByRole('region', { name: 'Meetings to attend (2)' }));
-    expect(panel.getByRole('link', { name: 'Alex Learner' })).toHaveAttribute('href', '/employers/8/learner/apprenticeship/11?tab=reviews');
-    expect(panel.getByRole('link', { name: 'Morgan Learner' })).toHaveAttribute('href', '/employers/8/learner/commercial/12?tab=reviews');
+    const panel = within(await screen.findByRole('region', { name: 'Meetings to attend (4)' }));
+    panel.getAllByRole('link', { name: 'Alex Learner' }).forEach(link =>
+      expect(link).toHaveAttribute('href', '/employers/8/learner/apprenticeship/11?tab=reviews'));
+    panel.getAllByRole('link', { name: 'Morgan Learner' }).forEach(link =>
+      expect(link).toHaveAttribute('href', '/employers/8/learner/commercial/12?tab=reviews'));
     expect(panel.getAllByText(/21 Dec 2099 · 14:30/)).toHaveLength(2);
-    expect(panel.getAllByText('With Coach')).toHaveLength(2);
+    expect(panel.getAllByText('With Coach')).toHaveLength(4);
     expect(panel.getByRole('link', { name: 'Join Alex Learner: Progress review' })).toHaveAttribute('href', 'https://teams.microsoft.com/l/meetup-join/example');
-    expect(panel.queryByText(/Unbooked|Past meeting|Cancelled meeting|Signature only|Completed meeting/)).not.toBeInTheDocument();
+    expect(panel.getAllByRole('link', { name: 'Unbooked review' })).toHaveLength(2);
+    expect(panel.getAllByText('Planned date: 15 Oct 2026 · Time to be confirmed')).toHaveLength(2);
+    expect(panel.queryByText(/Past meeting|Cancelled meeting|Signature only|Completed meeting/)).not.toBeInTheDocument();
+  });
+
+  it('shows native and imported planned dates in order without treating them as confirmed appointments', async () => {
+    portal.learners = portal.learners.slice(0, 1);
+    api.reviews.mockResolvedValue({ events: [
+      makeReview('undated', { title: 'Undated review', status: 'planned', scheduledDate: null, targetDate: null, date: null }),
+      makeReview('gateway', { title: 'Planned gateway', importedReviewType: 'Gateway Review', status: 'not-scheduled', scheduledDate: null, targetDate: '2026-12-01' }),
+      makeReview('imported', { title: 'Imported planned review', reviewSource: 'aptem', status: 'scheduled',
+        scheduledDate: '2027-01-01', targetDate: '2026-11-01',
+        importedReview: { id: 'imported', aptemReviewId: 'source-review', name: 'Imported planned review',
+          type: 'Progress Review', reviewerName: 'Coach', plannedDate: '2026-11-01', plannedTime: null,
+          status: 'scheduled', completedDate: null, extractionStatus: 'ready', detailsAvailable: true, sections: [] },
+        meetingLink: 'https://teams.example.test/unbooked', invited: true, syncState: 'synced' }),
+      makeReview('overdue', { title: 'Overdue planned review', status: 'not-scheduled', scheduledDate: null, targetDate: '2026-10-01' }),
+      makeReview('support', { title: 'Support plan', importedReviewType: 'Personal Support Plan', status: 'planned', scheduledDate: null }),
+    ], definitions: {} });
+    showPage();
+    const panel = within(await screen.findByRole('region', { name: 'Meetings to attend (4)' }));
+    expect(panel.getAllByRole('link', { name: /^(Overdue planned review|Imported planned review|Planned gateway|Undated review)$/ })
+      .map(link => link.textContent)).toEqual(['Overdue planned review', 'Imported planned review', 'Planned gateway', 'Undated review']);
+    expect(panel.getByText('Planned date: 1 Oct 2026 · Time to be confirmed')).toBeVisible();
+    expect(panel.getByText('Planned date: 1 Nov 2026 · Time to be confirmed')).toBeVisible();
+    expect(panel.getByText('Planned date to be confirmed · Time to be confirmed')).toBeVisible();
+    expect(panel.getAllByText('Awaiting booking with the coach.')).toHaveLength(4);
+    expect(panel.queryByRole('link', { name: /^Join / })).not.toBeInTheDocument();
+    expect(panel.queryByText('Support plan')).not.toBeInTheDocument();
+    expect(panel.getByRole('link', { name: 'Imported planned review' })).toHaveAttribute('href',
+      '/employers/8/learner/apprenticeship/11?tab=reviews&reviewId=imported');
+    expect(panel.queryByText(/No planned reviews/)).not.toBeInTheDocument();
   });
 
   it('keeps unconfirmed invitations and invalid links out of meeting join actions', async () => {
