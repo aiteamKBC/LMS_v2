@@ -280,7 +280,7 @@ def send_event_invitations(event, recipients):
 def recipient_for_token(token):
     if not token:
         return None
-    return FeedbackEventRecipient.objects.select_related('event').filter(
+    return FeedbackEventRecipient.objects.select_related('event', 'form').filter(
         token_hash=hash_token(token), token_expires_at__gt=timezone.now(),
         revoked_at__isnull=True,
     ).first()

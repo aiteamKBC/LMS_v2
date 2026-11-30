@@ -19,7 +19,7 @@ from .models import FeedbackQualityTicket
 class QualityManagementTests(unittest.TestCase):
     def setUp(self):
         self.actor = SimpleNamespace(pk=7, display_name='Synthetic Reviewer', email='reviewer@example.test')
-        self.response = SimpleNamespace(pk=12, learner_id='34')
+        self.response = SimpleNamespace(pk=12, enrolment_id='34')
         self.ticket = dict(id=str(quality_ticket_id(12)), assignedTeam='Quality Team', assignedTo='',
                            status='open', lastUpdate='2026-11-29T09:00:00Z', description='Preserve description',
                            replies=[{'id': 'reply-1', 'body': 'Original learner reply'}], timeline=[])
@@ -92,16 +92,14 @@ class QualityManagementTests(unittest.TestCase):
 
     def test_assignment_resolves_active_staff_on_server(self):
         assignee = SimpleNamespace(pk=9, display_name='Assigned Reviewer', email='staff@example.test')
-        with patch.object(api.LoginAccount.objects, 'filter') as accounts:
-            accounts.return_value.first.return_value = assignee
+        with patch.object(api, '_eligible_assignees', return_value=[assignee]) as accounts:
             result = api.update(self.response, self.body(action='assign', accountId=9), self.actor)
-        accounts.assert_called_once_with(pk=9, is_active=True, subject_type='staff', role__in=['staff', 'admin'])
+        accounts.assert_called_once_with([9])
         self.assertEqual(result['assignedAccountId'], 9)
         self.assertEqual(self.ticket['assignedTo'], 'Assigned Reviewer')
 
     def test_assignment_refuses_non_staff_or_inactive_accounts(self):
-        with patch.object(api.LoginAccount.objects, 'filter') as accounts:
-            accounts.return_value.first.return_value = None
+        with patch.object(api, '_eligible_assignees', return_value=[]):
             with self.assertRaises(api.support.TicketError):
                 api.update(self.response, self.body(action='assign', accountId=9), self.actor)
         self.assertEqual(self.saved, [])
@@ -151,23 +149,68 @@ class QualityManagementTests(unittest.TestCase):
         self.assertEqual(self.ticket['status'], 'closed')
         self.assertEqual(self.cursor.execute.call_count, 1)
 
-    def test_pending_remote_update_cannot_overwrite_intervening_local_edit(self):
+    def test_pending_remote_update_does_not_overwrite_intervening_local_edit(self):
         self.portal['pending'] = dict(requestId=str(uuid4()), hash='a', status='Closed', actor='Reviewer', baseLocalVersion='older')
         self.portal['status'] = 'Closed'
-        with self.assertRaises(api.support.TicketError) as error:
-            api.update(self.response, self.body(action='sync'), self.actor)
-        self.assertEqual(error.exception.status, 409)
-        self.assertEqual(self.saved, [])
+        self.ticket.update(assignedTo='Newer assignee', _qualityManagement={'notes': [{'body': 'Newer note'}]})
+        api.update(self.response, self.body(action='sync'), self.actor)
+        # Only the status is adopted and the marker acknowledged; other edits stay.
+        self.assertEqual(self.ticket['status'], 'closed')
+        self.assertEqual(self.ticket['assignedTo'], 'Newer assignee')
+        self.assertEqual(self.ticket[api.PRIVATE_KEY]['notes'], [{'body': 'Newer note'}])
+        self.assertFalse(api._summary(self.ticket, self.portal)['syncPending'])
 
     def test_other_ticket_and_learner_identities_are_refused(self):
         for learner, ticket in [('99', self.ticket), ('34', {**self.ticket, 'assignedTeam': 'Other Team'}), ('34', {**self.ticket, 'id': str(uuid4())})]:
             with self.subTest(learner=learner), self.assertRaises(api.support.TicketError):
                 api._validate_owner(ticket, learner, self.response)
 
-    def test_missing_remote_copy_is_not_reported_as_no_ticket(self):
+    def test_missing_remote_copy_is_reported_as_unavailable_not_no_ticket(self):
+        summary = api._summary(self.ticket, None)
+        self.assertEqual(summary['status'], 'unavailable')
+        self.assertTrue(summary['error'])
+        self.assertEqual(summary['id'], self.ticket['id'])
+        self.assertEqual(len(summary['version']), 64)
+
+    def test_changes_are_refused_while_remote_copy_is_unavailable(self):
+        api._portal_rows.side_effect = lambda *_, **__: {}
         with self.assertRaises(api.support.TicketError) as error:
-            api._summary(self.ticket, None)
+            api.update(self.response, dict(requestId=str(uuid4()), expectedVersion=api._summary(self.ticket, None)['version'],
+                                           action='note', body='Note'), self.actor)
         self.assertEqual(error.exception.status, 503)
+        self.assertEqual(self.saved, [])
+
+    def test_detail_result_exposes_learner_replies_and_local_status_mismatch(self):
+        self.ticket['status'] = 'in-progress'
+        result = api._result(self.ticket, self.portal)
+        self.assertEqual(result['replies'][0]['body'], 'Original learner reply')
+        self.assertEqual(result['localStatus'], 'in-progress')
+        self.assertTrue(result['statusMismatch'])
+        self.ticket['status'] = 'open'
+        self.assertFalse(api._result(self.ticket, self.portal)['statusMismatch'])
+
+    def test_noop_assignment_and_status_are_refused(self):
+        self.ticket[api.PRIVATE_KEY] = {'assignedAccountId': 9}
+        self.ticket['assignedTo'] = 'Assigned Reviewer'
+        assignee = SimpleNamespace(pk=9, display_name='Assigned Reviewer', email='staff@example.test')
+        with patch.object(api, '_eligible_assignees', return_value=[assignee]), self.assertRaises(api.support.TicketError):
+            api.update(self.response, self.body(action='assign', accountId=9), self.actor)
+        with self.assertRaises(api.support.TicketError):
+            api.update(self.response, self.body(action='status', status='Open'), self.actor)
+        self.assertEqual(self.saved, [])
+
+    def test_stuck_pending_change_adopts_portal_status_when_portal_changed(self):
+        pending = dict(requestId=str(uuid4()), hash='a', status='Closed', actor='Reviewer', baseLocalVersion=self.ticket['lastUpdate'])
+        self.portal.update(pending=pending, status='Open')
+        self.ticket[api.PRIVATE_KEY] = {'notes': [{'body': 'Keep me'}]}
+        result = api.update(self.response, self.body(action='sync'), self.actor)
+        self.assertFalse(result['syncPending'])
+        self.assertEqual(self.ticket['status'], 'open')
+        self.assertIn('not confirmed', self.ticket['timeline'][-1]['detail'])
+        self.assertEqual(self.ticket[api.PRIVATE_KEY]['notes'], [{'body': 'Keep me'}])
+        # Unlocked: an ordinary note now saves.
+        api.update(self.response, self.body(action='note', body='After'), self.actor)
+        self.assertEqual(len(self.ticket[api.PRIVATE_KEY]['notes']), 2)
 
     def test_only_explicit_action_fields_are_accepted(self):
         with self.assertRaises(api.support.TicketError):
@@ -195,9 +238,8 @@ class QualityEndpointSecurityTests(unittest.TestCase):
                         patch.object(api.FeedbackResponse.objects, 'filter') as responses, \
                         patch.object(api, '_read_local', return_value=None), \
                         patch.object(api, 'update', return_value={'id': 'synthetic'}), \
-                        patch.object(api.LoginAccount.objects, 'filter') as accounts:
+                        patch.object(api, '_eligible_assignees', return_value=[]):
                     responses.return_value.exclude.return_value.first.return_value = SimpleNamespace(pk=1)
-                    accounts.return_value.order_by.return_value.values.return_value = []
                     request = getattr(self.factory, method.lower())('/quality-tickets/1/', data='{}' if method == 'POST' else None, content_type='application/json')
                     request._dont_enforce_csrf_checks = True
                     result = api.detail(request, 1)
@@ -250,7 +292,7 @@ class GeneralManagementTests(unittest.TestCase):
     def setUp(self):
         FeedbackQualityTicket.objects.all().delete()
         self.addCleanup(lambda: FeedbackQualityTicket.objects.all().delete())
-        self.response = SimpleNamespace(pk=12, learner_id='')
+        self.response = SimpleNamespace(pk=12, enrolment_id='')
         self.ticket = dict(id=str(quality_ticket_id(12)), feedbackStorage='feedback', feedbackResponseId=12,
                            assignedTeam='Quality Team', status='open', timeline=[], replies=[],
                            lastUpdate='2026-11-29T09:00:00Z')
@@ -357,14 +399,72 @@ class PortalReadTests(unittest.TestCase):
         self.assertEqual(params, [['ticket-1']])
         self.assertEqual(result['ticket-1']['pending']['requestId'], 'request-1')
 
-    def test_duplicate_or_wrong_team_portal_identity_fails_closed(self):
+    def test_duplicate_or_wrong_team_portal_identity_is_omitted_per_row(self):
         row = ('ticket-1', 50, 'KBC-000050', 'Open', 'Quality Team', 'stamp', None)
-        for rows in ([row, row], [(*row[:4], 'Other Team', *row[5:])]):
+        good = ('ticket-2', 51, 'KBC-000051', 'Open', 'Quality Team', 'stamp', None)
+        for rows in ([row, row, good], [(*row[:4], 'Other Team', *row[5:]), good], [row, (*row[:4], 'Other Team', *row[5:]), good]):
             cursor = MagicMock()
             cursor.__enter__.return_value = cursor
             cursor.fetchall.return_value = rows
             connections = MagicMock()
             connections.databases = {'assistant_conversations': {}}
             connections.__getitem__.return_value.cursor.return_value = cursor
-            with self.subTest(rows=len(rows)), patch.object(api, 'connections', connections), self.assertRaises(api.support.TicketError):
-                api._portal_rows(['ticket-1'])
+            with self.subTest(rows=len(rows)), patch.object(api, 'connections', connections):
+                result = api._portal_rows(['ticket-1', 'ticket-2'])
+            self.assertNotIn('ticket-1', result)
+            self.assertEqual(result['ticket-2']['publicId'], 'KBC-000051')
+
+    def test_one_bad_ticket_does_not_fail_the_batch(self):
+        FeedbackQualityTicket.objects.all().delete()
+        self.addCleanup(lambda: FeedbackQualityTicket.objects.all().delete())
+        good, bad = SimpleNamespace(pk=12, enrolment_id='34'), SimpleNamespace(pk=13, enrolment_id='35')
+        tickets = [(dict(id=str(quality_ticket_id(12)), assignedTeam='Quality Team', status='open'), 34),
+                   (dict(id=str(quality_ticket_id(13)), assignedTeam='Quality Team', status='open'), 99),  # wrong owner
+                   ]
+        cursor = MagicMock()
+        cursor.__enter__.return_value = cursor
+        cursor.fetchall.return_value = [(ticket, owner) for ticket, owner in tickets]
+        connection = MagicMock()
+        connection.cursor.return_value = cursor
+        portal = {str(quality_ticket_id(12)): dict(pk=1, publicId='KBC-1', status='Open', updatedAt='s', pending=None)}
+        with patch.object(api, 'connections', {'enrolment': connection}), \
+                patch.object(api.FeedbackResponse.objects, 'filter') as responses, \
+                patch.object(api, '_portal_rows', return_value=portal):
+            responses.return_value.only.return_value = [good, bad]
+            result = api.summaries([{'responseId': 12}, {'responseId': 13}])
+        self.assertEqual(result['12']['status'], 'Open')
+        self.assertEqual(result['13']['status'], 'unavailable')
+        self.assertIn('does not match', result['13']['error'])
+
+
+class AssigneeEligibilityTests(unittest.TestCase):
+    def test_only_curriculum_or_super_admin_staff_are_assignable(self):
+        from learner_api.models import StaffUser
+        accounts = [SimpleNamespace(pk=1, subject_id=11), SimpleNamespace(pk=2, subject_id=12),
+                    SimpleNamespace(pk=3, subject_id=13), SimpleNamespace(pk=4, subject_id=14)]
+        rows = [SimpleNamespace(pk=11, access='curriculum'), SimpleNamespace(pk=12, access='support'),
+                SimpleNamespace(pk=13, access='super-admin')]
+        staff = MagicMock()
+        staff.filter.return_value.only.return_value = rows
+        with patch.object(api.LoginAccount.objects, 'filter') as login, patch.object(StaffUser, 'objects', staff), \
+                patch('login.identity.accesses_for_staff', side_effect=lambda row: frozenset({row.access})):
+            login.return_value.order_by.return_value = accounts
+            self.assertEqual([account.pk for account in api._eligible_assignees()], [1, 3])
+
+
+class EscalationEndpointTests(unittest.TestCase):
+    def test_manual_create_requires_curriculum_access(self):
+        from . import feedback
+        factory = RequestFactory()
+        for grants, allowed in [({'support'}, False), ({'curriculum'}, True)]:
+            actor = SimpleNamespace(role='staff', is_active=True)
+            request = factory.post('/responses/12/quality-ticket/')
+            request._dont_enforce_csrf_checks = True
+            with self.subTest(grants=grants), patch('login.permissions.authenticate_request', return_value=actor), \
+                    patch('login.permissions._accesses_of', return_value=frozenset(grants)), \
+                    patch.object(feedback.FeedbackResponse.objects, 'select_related') as responses, \
+                    patch.object(feedback, 'ensure_quality_ticket_for_response', return_value=None) as create:
+                responses.return_value.get.return_value = SimpleNamespace(id=12, form=SimpleNamespace(title='Form'))
+                result = feedback.response_quality_ticket(request, 12)
+            self.assertEqual(result.status_code == 403, not allowed)
+            self.assertEqual(create.called, allowed)

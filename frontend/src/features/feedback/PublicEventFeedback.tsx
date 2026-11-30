@@ -68,17 +68,17 @@ export function PublicEventFeedback({ token }: { token: string }) {
     } finally { setSaving(false); }
   }
 
-  if (loading) return <PublicShell><p className="text-center text-sm text-foreground-500">Opening your event feedback…</p></PublicShell>;
+  if (loading) return <PublicShell><p className="text-center text-sm text-foreground-500">Opening your feedback…</p></PublicShell>;
   if (error && !data) return <PublicShell><div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div></PublicShell>;
-  if (!data || !active) return <PublicShell><p className="text-center text-sm text-foreground-500">There are no open feedback forms for this event.</p></PublicShell>;
+  if (!data || !active) return <PublicShell><p className="text-center text-sm text-foreground-500">There are no open feedback forms for this link.</p></PublicShell>;
 
   const completed = active.response.status === 'completed' && !active.allowEditAfterSubmission;
   return <PublicShell>
     <div className="mb-5 rounded-xl bg-primary-50 p-4">
-      <p className="text-xs font-semibold uppercase tracking-wide text-primary-700">Post-event feedback</p>
+      <p className="text-xs font-semibold uppercase tracking-wide text-primary-700">{data.formType === 'attendee_feedback' ? 'Online Event Feedback' : 'Post-event feedback'}</p>
       <h1 className="mt-1 text-xl font-bold text-foreground-900">{data.event.title}</h1>
-      <p className="mt-1 text-xs text-foreground-500">{data.event.date} · {data.event.location}</p>
-      <p className="mt-3 text-sm text-foreground-700">Welcome, {data.recipient.name}. This personal link gives access only to your event forms.</p>
+      {data.formType !== 'attendee_feedback' && <p className="mt-1 text-xs text-foreground-500">{data.event.date} · {data.event.location}</p>}
+      <p className="mt-3 text-sm text-foreground-700">Welcome, {data.recipient.name}. This personal link gives access only to your assigned forms.</p>
     </div>
     {data.forms.length > 1 && <div className="mb-5 flex flex-wrap gap-2" role="tablist" aria-label="Event feedback forms">
       {data.forms.map(form => <button key={form.id} type="button" role="tab" aria-selected={form.id === active.id} onClick={() => chooseForm(form.id)} className={`rounded-lg px-3 py-2 text-xs font-semibold ${form.id === active.id ? 'bg-primary-600 text-white' : 'bg-background-100 text-foreground-700'}`}>{form.title}{form.response.status === 'completed' ? ' ✓' : ''}</button>)}
@@ -96,5 +96,5 @@ export function PublicEventFeedback({ token }: { token: string }) {
 }
 
 function PublicShell({ children }: { children: React.ReactNode }) {
-  return <main className="min-h-screen bg-background-100 px-4 py-8"><section className="mx-auto max-w-4xl rounded-2xl border border-foreground-200/60 bg-white p-5 shadow-sm sm:p-8">{children}<footer className="mt-8 border-t border-foreground-200 pt-4 text-center text-xs text-foreground-400">Kent Business College · Secure event feedback</footer></section></main>;
+  return <main className="min-h-screen bg-background-100 px-4 py-8"><section className="mx-auto max-w-4xl rounded-2xl border border-foreground-200/60 bg-white p-5 shadow-sm sm:p-8">{children}<footer className="mt-8 border-t border-foreground-200 pt-4 text-center text-xs text-foreground-400">Kent Business College · Secure feedback</footer></section></main>;
 }
