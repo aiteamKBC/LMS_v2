@@ -551,6 +551,7 @@ export async function fetchCoachSessionSlots(
   const query = new URLSearchParams({
     date, timezoneOffsetMinutes: String(ukOffsetForDate(date)), durationMinutes: String(durationMinutes),
     purpose: options.sessionType === 'catch-up' ? 'catch-up' : 'coach-session',
+    sessionType: options.sessionType,
   });
   if (options.excludeEventKey) query.set('excludeEventKey', options.excludeEventKey);
   const response = await fetch(`${BASE}/${kind}/${id}/coach-availability/?${query}`, {
