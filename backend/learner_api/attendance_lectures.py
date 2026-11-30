@@ -468,6 +468,19 @@ def lecture_register(
                 if schedule is None:
                     continue
                 if row.get('source') == 'live-register':
+                    if schedule['scheduled_end'] > now:
+                        # A pre-created register row must not turn a future
+                        # authored occurrence into an absence.
+                        result.append(schedule)
+                        continue
+                    if (row.get('attendance_basis') == 'teams'
+                            and row.get('attendance_status') == 'absent'
+                            and schedule.get('attendance_status') in {'pending', 'unmarked'}):
+                        # A normalized provider row can outlive a replaced or
+                        # withdrawn report. Keep the current occurrence's
+                        # unmarked state; explicit staff decisions still win.
+                        result.append(schedule)
+                        continue
                     # Keep Teams/report metadata from the scheduled row while
                     # replacing only the learner outcome saved by Bulk.
                     saved_report = str(row.get('attendance_report_id') or '').strip()
@@ -512,7 +525,14 @@ def lecture_register(
     if attended_alternatives:
         result = projection_call('attendance_recovery', _apply_attended_alternatives, result, source.id, attended_alternatives, **({} if preloaded is None else {'targets': preloaded['targets']}))
     from .parallel_attendance import apply_parallel_attendance
-    result = projection_call('attendance_parallel', apply_parallel_attendance, result, source, records=records)
+    result = projection_call(
+        'attendance_parallel', apply_parallel_attendance, result, source, records=records,
+        **({} if preloaded is None else {
+            'alternatives': preloaded.get('parallel_alternatives'),
+            'evidence': preloaded.get('parallel_evidence'),
+            'assigned': preloaded.get('parallel_assigned'),
+        }),
+    )
     result = projection_call('attendance_catchups', _apply_completed_catchups, result, source.id, **({} if preloaded is None else {'completed': preloaded['completed']}))
     from .attendance_confirmation import apply_confirmations, read_confirmations
     merged = _merge_register_duplicates(apply_confirmations(result, (projection_call('attendance_confirmations', read_confirmations, source.id) if preloaded is None else preloaded['confirmations'])))

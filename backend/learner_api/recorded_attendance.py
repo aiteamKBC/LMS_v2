@@ -21,6 +21,27 @@ def saved_delivery_mode(learner_id):
     return 'lazy' if row and row[0] == 'lazy' else 'live'
 
 
+def saved_delivery_modes(learner_ids):
+    """Bulk form of ``saved_delivery_mode`` for canonical list projections."""
+    learner_ids = sorted({int(value) for value in learner_ids if value is not None})
+    if not learner_ids:
+        return {}
+    from django.db import connections
+    from .attendance_mode import TABLE, _ready
+    with connections['enrolment'].cursor() as cursor:
+        if not _ready(cursor):
+            return {learner_id: 'live' for learner_id in learner_ids}
+        cursor.execute(
+            f'SELECT learner_id,mode FROM {TABLE} WHERE learner_id=ANY(%s)',
+            [learner_ids],
+        )
+        saved = {int(learner_id): mode for learner_id, mode in cursor.fetchall()}
+    return {
+        learner_id: 'lazy' if saved.get(learner_id) == 'lazy' else 'live'
+        for learner_id in learner_ids
+    }
+
+
 def apply_recorded_attendance(rows, source, *, mode=None, kind=None, watched=None, now=None):
     now = now or timezone.now()
     candidates = [row for row in rows if row.get('source') in {'microsoft-teams', 'kbc-attendance'}

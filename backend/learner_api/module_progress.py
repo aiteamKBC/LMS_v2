@@ -218,7 +218,7 @@ def _reusable_register(source, components, register, register_module_ids):
 
 
 def canonical_module_facts(source, profile, *, read_projection=None, as_of=None,
-                           register=None, register_module_ids=None):
+                           register=None, register_module_ids=None, owner=None):
     """The shared calculation plus private metadata needed by Review targets.
 
     ``register`` is an already-built ``lecture_register`` for this ``source``,
@@ -230,7 +230,7 @@ def canonical_module_facts(source, profile, *, read_projection=None, as_of=None,
     from .student_activity_access import student_activity_available
     from .student_activity_data import summarize_activities
 
-    owner = canonical_learning.require_profile(source.pk)
+    owner = canonical_learning.require_profile(source.pk) if owner is None else owner
     if owner['id'] != profile.pk or profile.enrolment_id != source.pk:
         raise ServiceError('The consolidated learner identity needs review.', 'identity_review_required', 409)
     # Module progress always uses the Student journal perspective. Restore the
@@ -279,11 +279,11 @@ def canonical_module_facts(source, profile, *, read_projection=None, as_of=None,
 
 
 def canonical_module_progress(source, profile, *, read_projection=None,
-                              register=None, register_module_ids=None):
+                              register=None, register_module_ids=None, owner=None):
     """Keep the existing Dashboard/Coach response and counting rule unchanged."""
     return canonical_module_facts(
         source, profile, read_projection=read_projection,
-        register=register, register_module_ids=register_module_ids,
+        register=register, register_module_ids=register_module_ids, owner=owner,
     )['modules']
 
 

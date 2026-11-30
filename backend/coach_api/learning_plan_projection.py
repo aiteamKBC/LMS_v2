@@ -323,7 +323,8 @@ def read_journey(context, module_id=None, week_id=None):
     )
     if context.source is None:
         raise LookupError('Learner enrolment is unavailable.')
-    owner = canonical_learning.require_profile(context.source.pk)
+    owner = (context.canonical_owner() if callable(getattr(context, 'canonical_owner', None))
+             else canonical_learning.require_profile(context.source.pk))
     if owner['id'] != context.profile.pk or context.profile.enrolment_id != context.source.pk:
         from old_otjh.service import ServiceError
         raise ServiceError('The consolidated learner identity needs review.', 'identity_review_required', 409)
@@ -376,9 +377,15 @@ def read_timeline(context):
     from learner_api.training_plan_dashboard import attach_curriculum_slots
 
     from .selectors.otjh import learner_programme_window
-    owner = canonical_learning.require_profile(context.source.pk)
-    install_canonical_training_plan_module_ids(context.source, owner)
-    ids = list(dict.fromkeys([*_effective_plan_ids(context.source, {}), *canonical_learning.curriculum_module_ids_for(owner)]))
+    facts = getattr(context, '_learning_plan_facts', None)
+    owner = (context.canonical_owner() if callable(getattr(context, 'canonical_owner', None))
+             else canonical_learning.require_profile(context.source.pk))
+    if facts:
+        assigned_ids = facts[2].get('_assigned_ids', [])
+    else:
+        install_canonical_training_plan_module_ids(context.source, owner)
+        assigned_ids = _effective_plan_ids(context.source, {})
+    ids = list(dict.fromkeys([*assigned_ids, *canonical_learning.curriculum_module_ids_for(owner)]))
     with connections['enrolment'].cursor() as cur:
         cur.execute(f'''SELECT m.module_catalogue_id AS id,m.title,m.start_date,m.end_date,
             (SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id AND {visible_week_sql('w')}) AS weeks_number,m.sessions_number,m.cohort_id,
@@ -409,6 +416,8 @@ def read_timeline(context):
             GROUP BY s.module_catalogue_id''', [ids])
         session_dates = {row['module_id']: row for row in rows(cur)}
     progress_options = {'read_projection': lambda: canonical_progress_facts(context)}
+    if callable(getattr(context, 'canonical_owner', None)):
+        progress_options['owner'] = owner
     if callable(getattr(context, 'attendance_register', None)):
         register = context.attendance_register()
         facts = getattr(context, '_learning_plan_facts', None)
@@ -429,7 +438,6 @@ def read_timeline(context):
         WHERE m.learner_id=%s AND m.deleted_at IS NULL AND c.source_system='old_lms' ''', [owner['id']])
     links = {f"legacy:{row['source_course_ref']}": row['curriculum_module_ref'] for row in courses}
     by_id = {row['id']: row for row in scheduled}
-    facts = getattr(context, '_learning_plan_facts', None)
     history = facts[1] if facts else read_history(context.source, owner)
     history_dates = defaultdict(list)
     for item in (history or {}).get('activities', []):

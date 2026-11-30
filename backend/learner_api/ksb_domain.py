@@ -90,6 +90,31 @@ def official_progress_relation(*, progress_relation=None):
                OR owner.standard_ref=programme.standard_ref))'''
 
 
+def official_evidenced_codes_sql():
+    """Scoped accepted-evidence codes from a caller-owned ``canonical`` CTE.
+
+    Keeping this in the KSB domain prevents batch readers from reimplementing
+    the pinned-standard and verified-mapping eligibility rules. The caller must
+    scope ``canonical`` to accepted, non-deleted main-programme progress.
+    """
+    return '''SELECT entry.learner_id,d.ksb_code
+        FROM canonical entry
+        JOIN "Learner".ksb_learner_progress k ON k.progress_id=entry.id
+        JOIN "Learner".learners owner ON owner.id=entry.learner_id
+        LEFT JOIN curriculum.programmes programme ON programme.programme_id=owner.programme_id
+        JOIN curriculum.ksb_standard_versions version
+          ON version.standard_ref=coalesce(owner.standard_ref,programme.standard_ref)
+         AND version.standard_version=coalesce(owner.standard_version,programme.standard_version)
+        JOIN curriculum.ksb_standard_definitions d ON d.id=k.standard_ksb_id
+          AND d.standard_ref=version.standard_ref AND d.standard_version=version.standard_version
+        WHERE k.is_excluded=false AND k.mapping_status='verified'
+          AND entry.free_course_ref IS NULL AND entry.free_component_ref IS NULL
+          AND (owner.standard_ref IS NULL OR programme.standard_ref IS NULL
+               OR owner.standard_ref=programme.standard_ref)
+          AND d.ksb_code IS NOT NULL
+        GROUP BY entry.learner_id,d.ksb_code'''
+
+
 def point_counts_sql():
     """Existing accepted-evidence point formula over canonical eligible links."""
     return f'''WITH canonical AS (
