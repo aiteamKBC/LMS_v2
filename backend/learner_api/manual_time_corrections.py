@@ -81,8 +81,10 @@ def require_open_month(owner, month, *, query=None):
     if events and events[0]['event_type'] == 'finalized':
         raise ServiceError('This monthly log is finalized. No time was changed.', 'month_finalized', 409)
     if owner.get('aptem_id'):
-        if query('''SELECT report_month FROM "Learner".monthly_audit_signoffs
-            WHERE learner_id=%s AND report_month=%s AND review_confirmed IS TRUE''', [str(owner['aptem_id']), month]):
+        from .finalization_locks import audit_protected_months_sql
+        audit_scopes = audit_protected_months_sql()
+        if query(f'''SELECT report_month FROM ({audit_scopes}) protected
+            WHERE learner_id=%s AND report_month=%s LIMIT 1''', [str(owner['aptem_id']), month]):
             raise ServiceError('This monthly log has an audit signature. No time was changed.', 'month_signed', 409)
 
 

@@ -325,6 +325,8 @@ def read_audit_hour_totals(cursor, aptem_id):
 
 def read_audit_hour_totals_bulk(cursor, aptem_ids):
     """Shared coach/learner totals from accepted, non-deleted progress rows."""
+    from learner_api import canonical_learning
+
     ids = sorted({int(str(value).strip()) for value in aptem_ids or []
                   if str(value or '').strip().isdigit() and int(str(value).strip()) > 0})
     if not ids:
@@ -334,7 +336,8 @@ def read_audit_hour_totals_bulk(cursor, aptem_ids):
           WHERE t.learner_id=l.id) AS planned,
         coalesce((SELECT sum(p.actual_seconds) / 3600.0
           FROM "Learner".learner_progress_entries p
-          WHERE p.learner_id=l.id AND p.deleted_at IS NULL AND p.accepted IS TRUE),0) AS actual
+          WHERE p.learner_id=l.id AND p.deleted_at IS NULL AND p.accepted IS TRUE
+            AND ''' + canonical_learning.main_programme_progress_sql('p') + '''),0) AS actual
         FROM "Learner".learners l WHERE l.aptem_id=ANY(%s)
           AND (SELECT count(*) FROM "Learner".learners other WHERE other.aptem_id=l.aptem_id)=1
         ''', [ids])
@@ -345,6 +348,8 @@ def read_audit_hour_totals_bulk(cursor, aptem_ids):
 
 
 def read_evidenced_ksb_counts_bulk(cursor, aptem_ids):
+    from learner_api import canonical_learning
+
     ids = sorted({int(str(value).strip()) for value in aptem_ids or []
                   if str(value or '').strip().isdigit() and int(str(value).strip()) > 0})
     if not ids:
@@ -355,6 +360,7 @@ def read_evidenced_ksb_counts_bulk(cursor, aptem_ids):
           ON p.learner_id=l.id AND p.deleted_at IS NULL AND p.accepted IS TRUE
         LEFT JOIN ''' + official_progress_relation() + ''' k ON k.progress_id=p.id''' + and_not_excluded('k', getattr(cursor, 'db', None)) + '''
         WHERE l.aptem_id=ANY(%s)
+          AND (p.id IS NULL OR ''' + canonical_learning.main_programme_progress_sql('p') + ''')
           AND (SELECT count(*) FROM "Learner".learners other WHERE other.aptem_id=l.aptem_id)=1
         GROUP BY l.aptem_id''', [ids])
     return {int(item[0]): int(item[1]) for item in cursor.fetchall()}

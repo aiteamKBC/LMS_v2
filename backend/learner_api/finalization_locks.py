@@ -13,6 +13,20 @@ LOCK_SQL = """SELECT pg_advisory_xact_lock(hashtextextended(
 
 ISOLATION_SQL = "SELECT current_setting('transaction_isolation') AS isolation"
 
+COMPATIBILITY_AUDIT_SIGNOFFS = '"Learner".monthly_audit_signoffs'
+ACTIVE_AUDIT_SIGNOFFS = '"Audit".monthly_audit_signoffs'
+
+
+def audit_protected_months_sql(compatibility=COMPATIBILITY_AUDIT_SIGNOFFS,
+                               active=ACTIVE_AUDIT_SIGNOFFS):
+    """Return confirmed source-identity sign-off months without duplicates."""
+    sources = [f'''SELECT learner_id,report_month FROM {compatibility}
+        WHERE review_confirmed IS TRUE''']
+    if active:
+        sources.append(f'''SELECT learner_id,report_month FROM {active}
+        WHERE review_confirmed IS TRUE''')
+    return '\n        UNION\n        '.join(sources)
+
 
 def _require_read_committed(isolation):
     if isolation != 'read committed':
@@ -54,16 +68,15 @@ def signed_scopes(cursor, scopes):
     scopes = normalized(scopes)
     if not scopes:
         return set()
-    cursor.execute('''WITH scopes AS (
+    audit_scopes = audit_protected_months_sql()
+    cursor.execute(f'''WITH scopes AS (
         SELECT * FROM unnest(%s::bigint[],%s::text[]) AS v(learner_id,report_month))
         SELECT s.learner_id,s.report_month FROM scopes s JOIN "Learner".learners l ON l.id=s.learner_id
         WHERE EXISTS(SELECT 1 FROM "Learner".learner_monthly_targets t WHERE t.learner_id=s.learner_id
             AND t.report_month=s.report_month AND t.month_status IN ('partially_signed','locked'))
         OR EXISTS(SELECT 1 FROM "Learner".learner_monthly_signatures t WHERE t.learner_id=s.learner_id
             AND t.report_month=s.report_month AND t.review_confirmed IS TRUE)
-        OR EXISTS(SELECT 1 FROM "Learner".monthly_audit_signoffs t WHERE t.learner_id=l.aptem_id::text
-            AND t.report_month=s.report_month AND t.review_confirmed IS TRUE)
-        OR EXISTS(SELECT 1 FROM "Audit".monthly_audit_signoffs t WHERE t.learner_id=l.aptem_id::text
-            AND t.report_month=s.report_month AND t.review_confirmed IS TRUE)''',
+        OR EXISTS(SELECT 1 FROM ({audit_scopes}) t WHERE t.learner_id=l.aptem_id::text
+            AND t.report_month=s.report_month)''',
         [[s[0] for s in scopes], [s[1] for s in scopes]])
     return set(cursor.fetchall())

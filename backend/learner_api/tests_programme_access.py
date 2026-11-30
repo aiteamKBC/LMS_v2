@@ -161,7 +161,7 @@ class ProgrammeAccessTests(SimpleTestCase):
             manager.only.return_value.get.return_value = self.source
             for path in ['/learner_api/time-tracking/start/', '/learner_api/videos/video-1/complete/',
                          '/learner_api/components/reading-1/complete/', '/learner_api/quizzes/1/submit/',
-                         '/learner_api/evidence/commercial/499/', '/learner_api/monthly-reports/commercial/499/']:
+                         '/learner_api/evidence/commercial/499/']:
                 with self.subTest(path=path):
                     self.assertEqual(middleware(RequestFactory().post(path, {})).status_code, 403)
             handler.assert_not_called()
@@ -212,7 +212,7 @@ class ProgrammeAccessTests(SimpleTestCase):
             for path in ['/learner_api/time-tracking/start/', '/learner_api/quizzes/1/submit/',
                          '/learner_api/videos/video-1/complete/', '/learner_api/components/reading-1/complete/',
                          '/learner_api/student-activity/commercial/499/1/2/attempts/',
-                         '/learner_api/monthly-reports/commercial/499/', '/learner_api/evidence/commercial/499/',
+                         '/learner_api/evidence/commercial/499/',
                          '/learner_api/reflection/some-new-endpoint/',
                          '/learner_api/evidence/commercial/499/upload/extra/']:
                 with self.subTest(path=path):

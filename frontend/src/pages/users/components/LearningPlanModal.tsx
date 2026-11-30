@@ -361,7 +361,7 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
 
   // The whole off-the-job commitment: taught modules plus the reviews that
   // count towards OTJH. The footer figure staff read is this one.
-  const totalHours = moduleHours + meetingHours + (apprenticeship ? 0 : freeCourseHours);
+  const totalHours = moduleHours + meetingHours;
 
   const dirty = useMemo(() => {
     if (!data) return false;
@@ -954,9 +954,9 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
           <section aria-label="Assigned free courses">
             <div className="mb-2 space-y-1">
               <h3 className="text-[13px] font-semibold text-foreground-800">Free courses</h3>
-              <p className="text-[11px] text-foreground-500">{apprenticeship
-                ? 'Additional learning: excluded from planned hours. Actual hours follow the usual completion rules.'
-                : 'Additional learning. Course hours are included in the plan total.'}</p>
+              <p className="text-[11px] text-foreground-500">
+                Additional learning: planned and actual hours are tracked separately from the main programme.
+              </p>
             </div>
 
             {displayedFreeCourses.length === 0 ? (
@@ -964,9 +964,10 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
                 {readOnly ? 'No free courses assigned.' : 'No free courses assigned yet — add one below.'}
               </p>
             ) : (
-              <ul className="rounded-xl border border-foreground-200/60 divide-y divide-foreground-200/40">
-                {displayedFreeCourses.map((f, index) => (
-                  <li key={f.freeCourseId} className="flex items-center justify-between gap-3 px-3 py-2">
+              <div>
+                <ul className="rounded-xl border border-foreground-200/60 divide-y divide-foreground-200/40">
+                  {displayedFreeCourses.map((f, index) => (
+                    <li key={f.freeCourseId} className="flex items-center justify-between gap-3 px-3 py-2">
                     <span className="text-[13px] text-foreground-900 inline-flex items-center gap-2 min-w-0">
                       <i className="ri-gift-line text-primary-600 shrink-0" />
                       <span className="truncate">{f.courseName || f.freeCourseId}</span>
@@ -1001,9 +1002,14 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
                         ><i className="ri-close-line" /></button>
                       </span>
                     )}
-                  </li>
-                ))}
-              </ul>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-2 flex items-baseline justify-end gap-2 text-[13px]">
+                  <span className="font-semibold text-foreground-700">Free Course planned total</span>
+                  <strong className="text-foreground-900">{formatHours(freeCourseHours)}</strong>
+                </div>
+              </div>
             )}
 
             {!readOnly && (() => {
@@ -1120,8 +1126,8 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
                   )}
                 </table>
               </div>
-              {/* Planned total follows the learner type; additional learning
-                  never increases an apprenticeship target. */}
+              {/* Free Course planned hours have their own subtotal and never
+                  increase the main programme commitment. */}
               {meetings.length > 0 && (
                 <div className="mt-2 flex items-baseline justify-end gap-2 text-[13px]">
                   <span className="font-semibold text-foreground-700">Plan total</span>

@@ -21,8 +21,8 @@ function fixture(assigned = true, learnerType: 'commercial' | 'apprenticeship' =
     standaloneCourses: [{ freeCourseId: 'FC-1', moduleId: 'M2', courseName: 'Standalone skills' }],
     planVersion: 'plan-v1', freeCourses: [], freeCourseAssignmentVersion: '', saved: true, programmes: [], totals: {
       moduleCount: 1, moduleHours: 10, freeCourseCount: assigned ? 1 : 0,
-      freeCourseHours: assigned ? 6 : 0, plannedFreeCourseHours: assigned && learnerType === 'commercial' ? 6 : 0,
-      meetingCount: 0, meetingHours: 0, totalHours: assigned && learnerType === 'commercial' ? 16 : 10,
+      freeCourseHours: assigned ? 6 : 0, plannedFreeCourseHours: assigned ? 6 : 0,
+      meetingCount: 0, meetingHours: 0, totalHours: 10,
     },
   };
 }
@@ -34,12 +34,14 @@ beforeEach(() => {
 });
 
 describe('Learning plan free-course assignments', () => {
-  it('shows assigned builder courses in the free-course section and counts hours once', async () => {
+  it('shows assigned courses with a separate planned subtotal', async () => {
     renderPlan();
     const section = within(await screen.findByRole('region', { name: 'Assigned free courses' }));
     expect(section.getByText('Standalone skills')).toBeVisible();
-    expect(section.getByText('6h')).toBeVisible();
-    expect(screen.getByText((_content, element) => element?.tagName === 'SPAN' && element.textContent === '1 module · 1 free course · 16h total')).toBeVisible();
+    expect(section.getByText('Free Course planned total')).toBeVisible();
+    expect(section.getAllByText('6h')).toHaveLength(2);
+    expect(screen.getByText((_content, element) => element?.tagName === 'SPAN' && element.textContent === '1 module · 1 free course · 10h total')).toBeVisible();
+    expect(section.getByText(/tracked separately from the main programme/)).toBeVisible();
     expect(screen.queryByText('Standalone skills', { selector: 'td' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Extras.*no hours/)).not.toBeInTheDocument();
   });
@@ -50,7 +52,7 @@ describe('Learning plan free-course assignments', () => {
     const select = await screen.findByLabelText('Free course to add');
     fireEvent.change(select, { target: { value: 'FC-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add free course' }));
-    expect(screen.getByText((_content, element) => element?.tagName === 'SPAN' && element.textContent === '1 module · 1 free course · 16h total')).toBeVisible();
+    expect(screen.getByText((_content, element) => element?.tagName === 'SPAN' && element.textContent === '1 module · 1 free course · 10h total')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Save learning plan' }));
     await waitFor(() => expect(saveLearningPlan).toHaveBeenCalledWith('7', ['M1', 'M2'], 'plan-v1'));
   });
@@ -133,8 +135,9 @@ describe('Learning plan free-course assignments', () => {
     vi.mocked(fetchLearningPlan).mockResolvedValue(data);
     renderPlan();
     const section = await screen.findByRole('region', { name: 'Assigned free courses' });
-    expect(within(section).getByText('6h')).toBeVisible();
-    expect(within(section).getByText(/excluded from planned hours/)).toBeVisible();
+    expect(within(section).getByText('Free Course planned total')).toBeVisible();
+    expect(within(section).getAllByText('6h')).toHaveLength(2);
+    expect(within(section).getByText(/tracked separately from the main programme/)).toBeVisible();
     expect(screen.queryByText('Standalone skills', { selector: 'td' })).not.toBeInTheDocument();
     expect(section.compareDocumentPosition(screen.getByRole('heading', { name: 'Meetings' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByText((_content, element) => element?.tagName === 'SPAN' && element.textContent === '1 module · 1 free course · 1 meeting · 12h total')).toBeVisible();

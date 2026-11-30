@@ -63,7 +63,7 @@ from .learner_progression import advance_learner
 from .mappers import ValidationError, _s, get_training_plan, stored_training_plan, training_plan_field
 from .models import EnrolmentUser, LearnerProfile
 from .placement_links import placement_ids, placement_payload
-from .planned_learning import learner_type, planned_modules
+from .planned_learning import learner_type
 from .projection_performance import projection_call, projection_operation
 from .training_plan_editor_contract import (
     parse_training_plan_editor_request,
@@ -667,7 +667,7 @@ def _totals(modules, meetings=None, *, kind='commercial'):
     free_courses = [module for module in modules if module.get('isFreeCourse')]
     module_hours = round(sum(float(m.get("hours") or 0) for m in core_modules), 2)
     free_hours = round(sum(float(m.get('hours') or 0) for m in free_courses), 2)
-    planned_free_hours = round(sum(float(m.get('hours') or 0) for m in planned_modules(free_courses, kind)), 2)
+    planned_free_hours = free_hours
     meeting_hours = round(sum(float(m.get("hours") or 0) for m in (meetings or [])), 2)
     return {
         "moduleCount": len(core_modules),
@@ -677,7 +677,7 @@ def _totals(modules, meetings=None, *, kind='commercial'):
         "plannedFreeCourseHours": planned_free_hours,
         "meetingCount": len(meetings or []),
         "meetingHours": meeting_hours,
-        "totalHours": round(module_hours + planned_free_hours + meeting_hours, 2),
+        "totalHours": round(module_hours + meeting_hours, 2),
     }
 
 

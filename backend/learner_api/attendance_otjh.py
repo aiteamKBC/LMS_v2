@@ -19,12 +19,19 @@ def protected_months(profile_ids, read, table=None):
         return {}
     slots = ','.join(['%s'] * len(ids))
     original_read = read
+    from .finalization_locks import audit_protected_months_sql
     if table is not None:
+        audit_scopes = audit_protected_months_sql(
+            table('monthly_audit_signoffs', 'Learner'),
+            table('monthly_audit_signoffs', 'Audit'),
+        )
         def read(sql, params):
             for name in ('learner_monthly_signatures', 'learner_monthly_targets', 'learners',
                          'manual_month_finalization_events', 'monthly_audit_signoffs'):
                 sql = sql.replace(f'"Learner".{name}', table(name))
             return original_read(sql, params)
+    else:
+        audit_scopes = audit_protected_months_sql()
     rows = read(f'''SELECT learner_id,report_month,signature_data
         FROM "Learner".learner_monthly_signatures
         WHERE learner_id IN ({slots}) AND review_confirmed IS TRUE
@@ -42,8 +49,8 @@ def protected_months(profile_ids, read, table=None):
             WHERE newer.learner_id=e.learner_id AND newer.report_month=e.report_month AND newer.id>e.id)
         UNION
         SELECT l.id AS learner_id,s.report_month FROM "Learner".learners l
-        JOIN "Learner".monthly_audit_signoffs s ON s.learner_id=CAST(l.aptem_id AS text)
-        WHERE l.id IN ({slots}) AND s.review_confirmed IS TRUE''', ids * 3)
+        JOIN ({audit_scopes}) s ON s.learner_id=CAST(l.aptem_id AS text)
+        WHERE l.id IN ({slots})''', ids * 3)
     for item in locks:
         result[int(item['learner_id'])].setdefault(item['report_month'], {})
     return dict(result)
@@ -56,6 +63,8 @@ def read_bulk(owners, read, *, now=None):
     now = now or timezone.now()
     ids = list(owners)
     slots = ','.join(['%s'] * len(ids))
+    from .finalization_locks import audit_protected_months_sql
+    audit_scopes = audit_protected_months_sql()
     # Signatures, other month locks and the final attendance register share the
     # same owner scope. Read them in one round trip; the row discriminator below
     # preserves the previous protected-month and lecture projections exactly.
@@ -82,8 +91,8 @@ def read_bulk(owners, read, *, now=None):
               WHERE newer.learner_id=e.learner_id AND newer.report_month=e.report_month AND newer.id>e.id)
           UNION
           SELECT l.id,s.report_month FROM "Learner".learners l
-          JOIN "Learner".monthly_audit_signoffs s ON s.learner_id=CAST(l.aptem_id AS text)
-          WHERE l.id IN ({slots}) AND s.review_confirmed IS TRUE
+          JOIN ({audit_scopes}) s ON s.learner_id=CAST(l.aptem_id AS text)
+          WHERE l.id IN ({slots})
         ) locked
         UNION ALL
         SELECT 'lecture',r.learner_profile_id,NULL,NULL,

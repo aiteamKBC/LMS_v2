@@ -1,6 +1,6 @@
 import { LoadingControl, LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { AppIcon } from '@/components/feature/AppIcon';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { restrictToParentElement, restrictToVerticalAxis } from '@dnd-kit/modifiers';
@@ -13,7 +13,12 @@ import { DatePickerField } from '@/components/feature/DatePickerField';
 import { cohortDeliveryWindow, formatDateLabel, moduleCohortDateError, moduleSoftStartDate } from '../shared/entities/model';
 import { curriculumNavItems } from '@/mocks/navigation';
 import { formatHoursMinutes } from '@/lib/format';
-import { CurriculumApiError, cloneModuleToFreeCourseAuthoring, createFreeCourseAuthoring, createFreeCourseQuiz, deleteFreeCourseAuthoring, fetchCurriculumProgrammeDetail, fetchCurriculumProgrammes, fetchFreeCourseAuthoringCatalogue, fetchFreeCourseAuthoringCatalogueWithDocuments, fetchFreeCourseAuthoringCourse, injectFreeCourseIntoGroup, unlinkFreeCourseQuiz, updateFreeCourseAuthoring, type ConvertFreeCourseResult, type CurriculumModule, type CurriculumProgramme, type CurriculumProgrammeDetail, type FreeCourseAuthoringDocument, type FreeProgrammeModule } from '@/lib/curriculumApi';
+// Free courses render with the Module Builder catalogue card's own styles, so
+// both tabs of the catalogue read as one list.
+import catalogueStyles from '../module-builder/ModuleCatalogue.module.css';
+import { FreeCourseCreateDrawer } from './FreeCourseCreateDrawer';
+import { FreeCourseLearnersDialog } from './FreeCourseLearnersDialog';
+import { CurriculumApiError, archiveFreeCourse, fetchFreeCourseCatalogueSummary, restoreFreeCourse, type FreeCourseCatalogueSummary, cloneModuleToFreeCourseAuthoring, createFreeCourseAuthoring, createFreeCourseQuiz, deleteFreeCourseAuthoring, fetchCurriculumProgrammeDetail, fetchCurriculumProgrammes, fetchFreeCourseAuthoringCatalogue, fetchFreeCourseAuthoringCatalogueWithDocuments, fetchFreeCourseAuthoringCourse, injectFreeCourseIntoGroup, unlinkFreeCourseQuiz, updateFreeCourseAuthoring, type ConvertFreeCourseResult, type CurriculumModule, type CurriculumProgramme, type CurriculumProgrammeDetail, type FreeCourseAuthoringDocument, type FreeProgrammeModule } from '@/lib/curriculumApi';
 import {
   fetchWeekTemplateDetail,
   fetchWeekTemplates,
@@ -253,6 +258,13 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
   const [weekTitleOverrides, setWeekTitleOverrides] = useState<Record<string, string>>({});
   const [weekOrderIds, setWeekOrderIds] = useState<string[]>([]);
   const [savedCoursesLoading, setSavedCoursesLoading] = useState(true);
+  // Learner counts and archive state (curriculum.free_courses.status: inactive = archived). Null until read.
+  const [catalogueSummary, setCatalogueSummary] = useState<FreeCourseCatalogueSummary | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  // Module Builder's "+ Free course" opens main's drawer instead of the wizard.
+  const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
+  // The learner badge opens this course's learners popup.
+  const [learnersFor, setLearnersFor] = useState<SavedFreeCourseCard | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [editingCourseKey, setEditingCourseKey] = useState<string | null>(null);
   const navigate = useNavigate();
@@ -462,17 +474,38 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
     quizzes: course.components.filter(item => item.kind === 'quiz').length,
   }), [course.components, selectedWeekIds.size]);
 
-  const allSavedCourseCards = useMemo(() => groupSavedFreeCourses(savedModules, documentsByCourse), [savedModules, documentsByCourse]);
+  const everySavedCourseCard = useMemo(() => groupSavedFreeCourses(savedModules, documentsByCourse), [savedModules, documentsByCourse]);
+  const archivedIds = useMemo(() => new Set(catalogueSummary?.archivedCourseIds || []), [catalogueSummary]);
+  // Archived courses leave the catalogue (and its counts); they are listed only under View archive.
+  const allSavedCourseCards = useMemo(() => everySavedCourseCard.filter(card => !archivedIds.has(card.courseId)), [everySavedCourseCard, archivedIds]);
+  const archivedCourseCards = useMemo(() => everySavedCourseCard.filter(card => archivedIds.has(card.courseId)), [everySavedCourseCard, archivedIds]);
+  const viewingArchive = showArchived && archivedCourseCards.length > 0;
   const savedCourseCards = useMemo(() => {
+    const source = viewingArchive ? archivedCourseCards : allSavedCourseCards;
     const term = search.trim().toLowerCase();
-    if (!term) return allSavedCourseCards;
-    return allSavedCourseCards.filter(card => `${card.title} ${card.description}`.toLowerCase().includes(term));
-  }, [allSavedCourseCards, search]);
+    if (!term) return source;
+    return source.filter(card => `${card.title} ${card.description}`.toLowerCase().includes(term));
+  }, [allSavedCourseCards, archivedCourseCards, viewingArchive, search]);
   useEffect(() => {
     if (!savedCoursesLoading) onCountChange?.(allSavedCourseCards.length, savedCourseCards.length);
   }, [allSavedCourseCards.length, savedCourseCards.length, savedCoursesLoading, onCountChange]);
 
+  const loadCatalogueSummary = async (signal?: AbortSignal) => {
+    try {
+      const summary = await fetchFreeCourseCatalogueSummary(signal);
+      if (!signal?.aborted) setCatalogueSummary(summary);
+    } catch {
+      // Cards still render; the learner badge says the count is unavailable.
+    }
+  };
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadCatalogueSummary(controller.signal);
+    return () => controller.abort();
+  }, []);
+
   const refreshSavedCourses = async () => {
+    void loadCatalogueSummary();
     const { catalogue, documents } = await loadCanonicalFreeCourses();
     setCatalogueRevision(catalogue.revision);
     setDocumentsByCourse(Object.fromEntries(documents.map(document => [document.course.courseId, document])));
@@ -531,7 +564,8 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
 
   useEffect(() => {
     if (addRequest > 0) {
-      openAddWizard();
+      if (embedded) setCreateDrawerOpen(true);
+      else openAddWizard();
       onAddHandled?.();
     }
     // Only a new request opens the wizard; openAddWizard is recreated every render.
@@ -917,6 +951,90 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
     });
   };
 
+  const archiveCourse = async (card: SavedFreeCourseCard) => {
+    await showCurriculumConfirm({
+      title: 'Archive free course?',
+      text: `"${card.title}" leaves the catalogue. Its learners, progress and content are kept, and you can restore it from View archive.`,
+      confirmButtonText: 'Archive free course',
+      cancelButtonText: 'Keep it',
+      onConfirm: async () => {
+        await archiveFreeCourse(card.courseId);
+        await loadCatalogueSummary();
+      },
+      successTitle: 'Free course archived',
+      successText: `"${card.title}" is in View archive.`,
+    });
+  };
+
+  const restoreCourse = async (card: SavedFreeCourseCard) => {
+    await restoreFreeCourse(card.courseId);
+    await loadCatalogueSummary();
+    if (archivedCourseCards.length <= 1) setShowArchived(false);
+    await showCurriculumAlert({ title: 'Free course restored', text: `"${card.title}" is back in the catalogue.`, icon: 'success', timer: 1800 });
+  };
+
+  const duplicateCourse = async (card: SavedFreeCourseCard) => {
+    const quizLinks = (documentsByCourse[card.courseId]?.weeks || [])
+      .flatMap(week => week.components)
+      .filter(component => String((component.settings || {}).linkedQuizId || '').trim()).length;
+    await showCurriculumConfirm({
+      title: 'Duplicate free course?',
+      text: `A new course "${card.title} (copy)" is created with the same weeks, components and image. No learners are copied`
+        + (quizLinks ? `, and its ${quizLinks} quiz component${quizLinks === 1 ? ' starts' : 's start'} without a linked quiz (a quiz belongs to one course).` : '.'),
+      confirmButtonText: 'Duplicate free course',
+      cancelButtonText: 'Cancel',
+      onConfirm: async () => {
+        const source = documentsByCourse[card.courseId] ?? await fetchFreeCourseAuthoringCourse(card.courseId);
+        const weeks = source.weeks.map((week, weekIndex) => ({
+          clientId: `copy-week:${weekIndex}:${week.freeCourseWeekId}`,
+          legacyCopiedFromWeekId: week.legacyCopiedFromWeekId,
+          weekNumber: week.weekNumber,
+          title: week.title,
+          summary: week.summary || '',
+          learningOutcomes: week.learningOutcomes || [],
+          status: week.status || 'active',
+          holidayNoteEnabled: week.holidayNoteEnabled || false,
+          holidayNote: week.holidayNote || '',
+          displayOrder: week.displayOrder,
+          components: week.components.map((component, componentIndex) => {
+            // A linked quiz belongs to its own course; the copy starts unlinked.
+            const { linkedQuizId: _linkedQuizId, ...settings } = (component.settings || {}) as Record<string, unknown>;
+            return {
+              clientId: `copy-component:${weekIndex}:${componentIndex}:${component.id}`,
+              displayOrder: component.displayOrder,
+              type: component.type,
+              title: component.title,
+              description: component.description,
+              expectedOtjh: component.expectedOtjh,
+              points: component.points,
+              reflectionRequired: component.reflectionRequired,
+              workplaceEvidenceRequired: component.workplaceEvidenceRequired,
+              tutorValidationRequired: component.tutorValidationRequired,
+              settings,
+            };
+          }),
+        }));
+        await createFreeCourseAuthoring({
+          expectedRevision: catalogueRevision,
+          clientId: requestKey('course-client'),
+          course: {
+            courseName: `${source.course.courseName} (copy)`,
+            description: source.course.description,
+            isForSale: source.course.isForSale,
+            price: source.course.isForSale ? source.course.price : null,
+            currency: source.course.currency || 'GBP',
+            coverImageUrl: source.course.coverImageUrl,
+            courseType: source.course.courseType || 'free',
+          },
+          weeks,
+        }, requestKey('duplicate'));
+        await refreshSavedCourses();
+      },
+      successTitle: 'Free course duplicated',
+      successText: `"${card.title} (copy)" is in the catalogue.`,
+    });
+  };
+
   const openConvertWizard = (card: SavedFreeCourseCard) => {
     setConvertCard(card);
     setConvertProgrammeId('');
@@ -939,7 +1057,7 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
     if (!convertDestinationValid) {
       await showCurriculumAlert({
         title: 'Pick a destination',
-        text: 'Choose the programme, cohort and group to inject this course into.',
+        text: 'Choose the programme, cohort and group to move this course into.',
         icon: 'warning',
       });
       return;
@@ -956,13 +1074,15 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
     const groupLabel = convertGroups.find(group => group.id === groupId)?.name || 'the selected group';
     const programmeLabel = programme?.name || 'the programme';
     let result: ConvertFreeCourseResult | null = null;
+    let archiveFailure = '';
     setConverting(true);
     try {
       await showCurriculumConfirm({
-        title: 'Add to this group?',
-        text: `"${card.title}" will be added as a module to "${groupLabel}" in ${programmeLabel}. The free course stays exactly as it is.`,
+        title: 'Move to this group?',
+        text: `"${card.title}" becomes a module in "${groupLabel}" (${programmeLabel}), with the same weeks and components. `
+          + 'The free course is then archived, not deleted: you can restore it from View archive, and its learners keep their free-course progress there.',
         icon: 'question',
-        confirmButtonText: 'Add module',
+        confirmButtonText: 'Move to module',
         cancelButtonText: 'Cancel',
         onConfirm: async () => {
           result = await injectFreeCourseIntoGroup('FREE-COURSES', {
@@ -972,13 +1092,25 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
             startDate: convertStartDate,
             endDate: convertEndDate,
           });
+          try {
+            await archiveFreeCourse(card.courseId);
+          } catch (archiveError) {
+            archiveFailure = archiveError instanceof Error ? archiveError.message : 'The free course could not be archived.';
+          }
           await refreshSavedCourses();
         },
-        successTitle: 'Module added',
-        successText: 'Opening the Module Builder to add KSBs and hours.',
+        successTitle: 'Course moved',
+        successText: 'The module is in the group. Opening the Module Builder to add KSBs and hours.',
       });
     } finally {
       setConverting(false);
+    }
+    if (result && archiveFailure) {
+      await showCurriculumAlert({
+        title: 'Module created, free course not archived',
+        text: `The module was created in the group, but the free course is still listed: ${archiveFailure} Archive it from its card.`,
+        icon: 'warning',
+      });
     }
     if (result) {
       setConvertCard(null);
@@ -1054,37 +1186,72 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
     }
   };
 
+  const learnersDialog = learnersFor ? (
+    <FreeCourseLearnersDialog
+      courseId={learnersFor.courseId}
+      courseName={learnersFor.title}
+      canAssign={!archivedIds.has(learnersFor.courseId)}
+      onClose={() => setLearnersFor(null)}
+      onChanged={() => { void loadCatalogueSummary(); }}
+    />
+  ) : null;
+
+  const createDrawer = embedded ? (
+    <FreeCourseCreateDrawer
+      open={createDrawerOpen}
+      onClose={() => setCreateDrawerOpen(false)}
+      onContinue={details => {
+        // Open the same Module Builder screen as Edit components, for a course
+        // that is created on its first save (an empty course cannot be saved).
+        setCreateDrawerOpen(false);
+        const query = new URLSearchParams({ freeCourse: 'new', returnTo: `${location.pathname}${location.search}` });
+        navigate(`/curriculum/module-builder?${query.toString()}`, { state: { freeCourseDraft: details } });
+      }}
+    />
+  ) : null;
+
   const listSection = (
-        <section className="overflow-hidden rounded-lg border border-background-200 bg-white shadow-sm">
-          <div className="border-b border-background-200 bg-background-50 px-5 py-5 md:px-7">
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <div>
+        // Inside Module Builder the cards sit straight under the catalogue search,
+        // like the module cards in the other tabs: no extra frame or heading.
+        <section className={embedded ? '' : 'overflow-hidden rounded-lg border border-background-200 bg-white shadow-sm'}>
+          <div className={embedded ? '' : 'border-b border-background-200 bg-background-50 px-5 py-5 md:px-7'}>
+            <div className={embedded ? (savedCoursesLoading || archivedCourseCards.length ? 'mb-3 flex items-center justify-between gap-3' : 'hidden') : 'mb-3 flex items-center justify-between gap-3'}>
+              {embedded ? <span /> : <div>
                 <h2 className="text-sm font-bold uppercase tracking-wide text-foreground-700">Created free courses</h2>
                 <p className="mt-1 text-xs text-foreground-400">Courses saved for the curriculum team.</p>
-              </div>
+              </div>}
               <div className="flex items-center gap-2">
                 {savedCoursesLoading && <AppIcon name="ri-loader-4-line" className="animate-spin text-foreground-400" size={16} />}
-                {embedded && (
+                {archivedCourseCards.length > 0 && (
                   <button
                     type="button"
-                    onClick={openImportPicker}
-                    className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-primary-300 bg-white px-3 text-xs font-bold text-primary-800 transition hover:bg-primary-50"
+                    onClick={() => setShowArchived(value => !value)}
+                    aria-pressed={viewingArchive}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-background-200 bg-background-50 px-3 text-[11px] font-bold text-foreground-700 transition-smooth hover:border-primary-200 hover:bg-primary-50 hover:text-primary-700"
                   >
-                    <AppIcon name="ri-download-2-line" size={15} />
-                    Import from a programme
+                    <AppIcon name={viewingArchive ? 'ri-arrow-left-line' : 'ri-archive-line'} size={15} />
+                    {viewingArchive ? 'Back to free courses' : `View archive (${archivedCourseCards.length})`}
                   </button>
                 )}
               </div>
             </div>
             {savedCourseCards.length > 0 ? (
-  <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              <div className={catalogueStyles.moduleList}>
                 {savedCourseCards.map(card => (
                   <SavedFreeCourseCardView
                     key={card.key}
                     card={card}
+                    archived={viewingArchive}
+                    learnerCount={catalogueSummary ? catalogueSummary.learnerCounts[card.courseId] || 0 : null}
                     onEdit={() => openCourseBuilder(card)}
                     onDelete={() => { void deleteFreeCourse(card); }}
                     onConvert={() => openConvertWizard(card)}
+                    onDuplicate={() => { void duplicateCourse(card); }}
+                    onLearners={() => setLearnersFor(card)}
+                    onArchive={() => { void archiveCourse(card); }}
+                    onRestore={() => { void restoreCourse(card).catch(async error => {
+                      await showCurriculumAlert({ title: 'Could not restore free course', text: error instanceof Error ? error.message : 'Please try again.', icon: 'error' });
+                    }); }}
                   />
                 ))}
               </div>
@@ -1514,8 +1681,8 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
               <div className="mx-auto max-w-[560px] overflow-hidden rounded-xl bg-white shadow-2xl">
                 <div className="flex items-center justify-between gap-3 border-b border-background-200 px-5 py-4">
                   <div>
-                    <h2 className="font-heading text-xl font-bold text-foreground-950">Convert to programme</h2>
-                    <p className="mt-1 text-sm text-foreground-500">Turn “{convertCard.title}” into a real, enrolable programme module.</p>
+                    <h2 className="font-heading text-xl font-bold text-foreground-950">Move to module</h2>
+                    <p className="mt-1 text-sm text-foreground-500">Make “{convertCard.title}” a module in a programme group. The free course is archived afterwards, not deleted.</p>
                   </div>
                   <button
                     type="button"
@@ -1622,8 +1789,8 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
                     disabled={converting || convertDetailLoading || !convertDestinationValid || !convertDatesValid}
                     className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary-700 px-4 text-sm font-bold text-white transition hover:bg-primary-600 disabled:opacity-60"
                   >
-                    <AppIcon name={converting ? 'ri-loader-4-line' : 'ri-exchange-line'} className={converting ? 'animate-spin' : ''} size={15} />
-                    Add module
+                    <AppIcon name={converting ? 'ri-loader-4-line' : 'ri-arrow-right-line'} className={converting ? 'animate-spin' : ''} size={15} />
+                    Move to module
                   </button>
                 </div>
               </div>
@@ -1846,7 +2013,7 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
         </section>
   );
 
-  if (embedded) return listSection;
+  if (embedded) return <>{listSection}{createDrawer}{learnersDialog}</>;
 
   return (
     <WorkspaceShell
@@ -1896,6 +2063,7 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
         />
 
         {listSection}
+        {learnersDialog}
       </main>
     </WorkspaceShell>
   );
@@ -1944,106 +2112,167 @@ function groupSavedFreeCourses(modules: FreeProgrammeModule[], documents: Record
   }));
 }
 
-function SavedFreeCourseCardView({ card, onEdit, onDelete, onConvert }: { card: SavedFreeCourseCard; onEdit: () => void; onDelete: () => void; onConvert: () => void }) {
-  const shownWeeks = card.weeks.slice(0, 3);
-  const hiddenWeekCount = Math.max(0, card.weeks.length - shownWeeks.length);
+function SavedFreeCourseCardView({ card, archived = false, learnerCount, onEdit, onDelete, onConvert, onDuplicate, onArchive, onRestore, onLearners }: {
+  card: SavedFreeCourseCard;
+  archived?: boolean;
+  /** Assigned learners from Learner.learner_free_courses; null while unknown. */
+  learnerCount: number | null;
+  onEdit: () => void;
+  onDelete: () => void;
+  onConvert: () => void;
+  onDuplicate: () => void;
+  onArchive: () => void;
+  onRestore: () => void;
+  onLearners: () => void;
+}) {
+  // Same layout and styles as the Module Builder catalogue card (production):
+  // identity and badges, description, fact pills, cover on the right, actions below.
+  const hasContent = card.componentCount > 0;
+  const weekCount = card.weeks.length;
   const otjhLabel = formatHoursMinutes(card.totalOtjh);
-  const [coverBroken, setCoverBroken] = useState(false);
-  const showCoverImage = Boolean(card.coverImageUrl && !coverBroken);
-
-  useEffect(() => {
-    setCoverBroken(false);
-  }, [card.coverImageUrl]);
+  const imageActionLabel = card.coverImageUrl ? 'Change image' : 'Upload image';
 
   return (
-    <article className="group flex min-h-[620px] w-full flex-col overflow-hidden rounded-lg border border-background-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-primary-200 hover:shadow-md">
-      <div className="relative h-60 overflow-hidden bg-background-100">
-        {showCoverImage ? (
-          <img
-            src={card.coverImageUrl}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-            onError={() => setCoverBroken(true)}
-          />
-        ) : (
-          <div className="flex h-full items-center justify-center bg-[linear-gradient(135deg,#f7f4ff_0%,#ffffff_48%,#ecfdf5_100%)]">
-            <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-white text-primary-700 shadow-sm ring-1 ring-primary-100">
-              <AppIcon name="ri-graduation-cap-line" size={24} />
+    <article className={`${catalogueStyles.card} ${hasContent ? '' : catalogueStyles.emptyCard}`}>
+      <header className={`${catalogueStyles.cardHeading} ${card.coverImageUrl ? catalogueStyles.coverHeader : ''}`}>
+        <div className={catalogueStyles.cardMain}>
+          <div className={catalogueStyles.cardHeader}>
+            {!card.coverImageUrl && <span className={`hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl sm:flex ${hasContent ? 'bg-primary-50 text-primary-600 ring-1 ring-primary-100' : 'bg-amber-50 text-amber-700 ring-1 ring-amber-100'}`}>
+              <AppIcon className={hasContent ? 'ri-layout-4-line text-lg' : 'ri-draft-line text-lg'}></AppIcon>
+            </span>}
+            <div className={catalogueStyles.identity}>
+              <h3 className="max-w-full break-words text-[15px] font-heading font-bold text-foreground-950">{card.title}</h3>
+              <div className={catalogueStyles.badges}>
+                <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800 ring-1 ring-emerald-200">Free course</span>
+                <span className={catalogueStyles.newLms}>
+                  <AppIcon className="ri-stack-line text-[10px]" />
+                  New LMS
+                </span>
+                {archived && <span className="rounded-full bg-background-100 px-2 py-0.5 text-[10px] font-bold text-foreground-600 ring-1 ring-background-200">Archived</span>}
+                <span className={catalogueStyles.learnerBadge}>
+                  {/* Same pill as the module card's learner count; opens the learners popup. */}
+                  <button type="button" onClick={onLearners} disabled={learnerCount == null}
+                    title={learnerCount == null ? 'Learner count unavailable. Reload to try again.' : 'Show the learners with this course in their training plan'}
+                    className="inline-flex min-h-9 items-center justify-center rounded-lg border border-primary-200 bg-primary-50 px-3 text-[11px] font-bold text-primary-700 hover:bg-primary-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 disabled:cursor-not-allowed disabled:opacity-60">
+                    {learnerCount == null ? 'Learners unavailable' : `${learnerCount} learner${learnerCount === 1 ? '' : 's'}`}
+                  </button>
+                </span>
+                {card.isForSale && card.price !== '' && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900 ring-1 ring-amber-200">
+                  For sale · {new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(Number(card.price))}
+                </span>}
+                {!hasContent && (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-700 ring-1 ring-amber-100">
+                    <AppIcon className="ri-error-warning-line text-[10px]"></AppIcon>
+                    No components
+                  </span>
+                )}
+              </div>
             </div>
           </div>
-        )}
-        <div className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-white/95 px-2.5 py-1 text-[10px] font-bold uppercase text-primary-800 shadow-sm ring-1 ring-white/60">
-          <AppIcon name="ri-book-open-line" size={12} />
-          Free course
-        </div>
-      </div>
-
-      <div className="flex flex-1 flex-col p-5">
-        <div className="min-h-[96px]">
-          <h3 className="line-clamp-2 font-heading text-base font-bold leading-6 text-foreground-950">{card.title}</h3>
-          {card.isForSale && <p className="mt-1 text-xs font-semibold text-primary-700">
-            For sale · {new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(Number(card.price))}
-          </p>}
-          <p className="mt-1.5 line-clamp-2 text-xs leading-5 text-foreground-500">{card.description || 'No description added yet.'}</p>
-        </div>
-
-        <div className="mt-4 grid grid-cols-3 overflow-hidden rounded-lg border border-background-200 bg-background-50">
-          <CourseStat icon="ri-calendar-line" label="Weeks" value={card.weeks.length} />
-          <CourseStat icon="ri-stack-line" label="Parts" value={card.componentCount} />
-          <CourseStat icon="ri-time-line" label="OTJH" value={otjhLabel} />
-        </div>
-
-        <div className="mt-4 space-y-2">
-          {shownWeeks.map((week, index) => (
-            <div key={week.id} className="grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-background-100 bg-white px-2.5 py-2 text-[11px] shadow-[0_1px_0_rgba(15,23,42,0.03)]">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary-50 text-[10px] font-bold text-primary-700 ring-1 ring-primary-100">
-                {week.weekNumber || index + 1}
-              </span>
-              <span className="min-w-0 truncate font-bold text-foreground-700">{week.weekTitle || 'Untitled week'}</span>
-              <span className="shrink-0 rounded-full bg-background-100 px-2 py-0.5 text-[10px] font-bold text-foreground-500">
-                {week.componentCount || week.components?.length || 0}
-              </span>
+          <div className={catalogueStyles.cardBody}>
+            {card.description && <FreeCourseDescription text={card.description} />}
+            <div className={catalogueStyles.facts}>
+              <div className={catalogueStyles.overviewRow}>
+                <div className={catalogueStyles.programme}>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-primary-100 bg-primary-50 px-2.5 py-1 text-[10px] text-primary-700" title="Course: Independent">
+                    <AppIcon className="ri-graduation-cap-line text-[11px] text-primary-600"></AppIcon>
+                    <span className="font-bold uppercase tracking-wide opacity-70">Course</span>
+                    <span className="font-semibold">Independent</span>
+                  </span>
+                </div>
+                <div className={catalogueStyles.metrics}>
+                  <FreeCourseMetric icon="ri-stack-line" value={String(weekCount)} label={weekCount === 1 ? 'week' : 'weeks'} />
+                  <FreeCourseMetric icon="ri-puzzle-line" value={String(card.componentCount)} label={card.componentCount === 1 ? 'component' : 'components'} muted={!hasContent} />
+                  <FreeCourseMetric icon="ri-time-line" value={otjhLabel} label="OTJH" muted={!card.totalOtjh} />
+                </div>
+              </div>
+              <p className="mt-3 text-[11px] font-semibold text-foreground-500">Independent course. Assign it from a learner's training plan; their existing programme and group stay unchanged.</p>
             </div>
-          ))}
-          {hiddenWeekCount > 0 && (
-            <div className="flex items-center justify-center rounded-lg border border-dashed border-background-200 bg-background-50 px-3 py-2 text-[11px] font-bold text-foreground-500">
-              +{hiddenWeekCount} more week{hiddenWeekCount === 1 ? '' : 's'}
-            </div>
-          )}
+          </div>
         </div>
+        <div className={card.coverImageUrl ? catalogueStyles.mediaPanel : catalogueStyles.emptyMedia}>
+          {!archived && <button type="button" onClick={onEdit} className={catalogueStyles.imageAction} aria-label={imageActionLabel} title={`${imageActionLabel} for ${card.title}`}>
+            <AppIcon name={card.coverImageUrl ? 'ri-image-edit-line' : 'ri-image-add-line'} size={17} />
+          </button>}
+          {card.coverImageUrl && <div className={catalogueStyles.coverFrame}>
+            <FreeCourseCover key={card.coverImageUrl} url={card.coverImageUrl} title={card.title} />
+          </div>}
+        </div>
+      </header>
 
-        <div className="mt-auto space-y-2 pt-5">
-          <div className="grid grid-cols-[minmax(0,1fr)_44px] gap-3">
-            <button type="button" onClick={onEdit} className="primary-action inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-primary-700 px-3 text-sm font-bold text-white transition hover:bg-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-200">
-              <AppIcon name="ri-edit-2-line" size={15} />
-              Edit
-            </button>
-            <button type="button" onClick={onDelete} className="inline-flex h-11 items-center justify-center rounded-lg bg-red-50 text-red-600 transition hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-100" aria-label={`Delete ${card.title}`}>
-              <AppIcon name="ri-delete-bin-line" size={16} />
+      {archived ? (
+        <div className={catalogueStyles.actions}>
+          <div className={catalogueStyles.primaryActions}>
+            <button type="button" onClick={onRestore} className={`${catalogueStyles.buildAction} inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary-600 px-4 font-bold text-white shadow-sm transition-smooth hover:bg-primary-700 hover:shadow`}>
+              <AppIcon name="ri-inbox-unarchive-line" size={16}></AppIcon>
+              Restore free course
             </button>
           </div>
-          <button type="button" onClick={onConvert} className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-background-300 bg-white px-3 text-sm font-bold text-foreground-700 transition hover:border-primary-300 hover:bg-primary-50 hover:text-primary-800 focus:outline-none focus:ring-2 focus:ring-primary-100">
-            <AppIcon name="ri-exchange-line" size={15} />
-            Convert to programme
-          </button>
+          <div className={catalogueStyles.secondaryActions}>
+            {/* Permanent delete lives only here. The server still refuses a course with learners, progress or quiz history. */}
+            <FreeCourseActionButton label="Delete permanently" icon="ri-delete-bin-line" tone="danger" onClick={onDelete} />
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className={catalogueStyles.actions}>
+          <div className={catalogueStyles.primaryActions}>
+            <button type="button" onClick={onEdit} className={`${catalogueStyles.buildAction} inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary-600 px-4 font-bold text-white shadow-sm transition-smooth hover:bg-primary-700 hover:shadow`}>
+              <AppIcon name="ri-hammer-line" size={16}></AppIcon>
+              Edit components
+            </button>
+          </div>
+          <div className={catalogueStyles.secondaryActions}>
+            <FreeCourseActionButton label="Duplicate free course" icon="ri-file-copy-line" onClick={onDuplicate} />
+            <FreeCourseActionButton label="Move to module" icon="ri-arrow-right-line" onClick={onConvert} />
+            <FreeCourseActionButton label="Archive free course" icon="ri-archive-line" tone="danger" onClick={onArchive} />
+          </div>
+        </div>
+      )}
     </article>
   );
 }
 
-function CourseStat({ icon, label, value }: { icon: string; label: string; value: number | string }) {
+function FreeCourseActionButton({ label, icon, onClick, tone = 'default' }: { label: string; icon: string; onClick: () => void; tone?: 'default' | 'danger' }) {
+  const classes = tone === 'danger'
+    ? 'border-red-100 bg-red-50 text-red-600 hover:border-red-200 hover:bg-red-100 hover:text-red-700 focus:ring-red-100'
+    : 'border-background-200 bg-background-50 text-foreground-700 hover:border-primary-200 hover:bg-primary-50 hover:text-primary-700 focus:ring-primary-100';
   return (
-    <div className="border-r border-background-200 px-2.5 py-2.5 last:border-r-0">
-      <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase text-foreground-400">
-        <AppIcon name={icon} size={12} />
-        {label}
-      </div>
-      <p className="mt-1 truncate text-sm font-bold text-foreground-900">{value}</p>
-    </div>
+    <button type="button" onClick={onClick} className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border px-3 text-[11px] font-bold transition-smooth focus:outline-none focus:ring-2 focus:ring-offset-1 ${classes} ${tone === 'danger' ? catalogueStyles.dangerAction : ''}`}>
+      <AppIcon name={icon} size={15}></AppIcon>
+      {label}
+    </button>
   );
+}
+
+function FreeCourseMetric({ icon, value, label, muted = false }: { icon: string; value: string; label: string; muted?: boolean }) {
+  const classes = muted ? 'border-amber-200 bg-amber-50 text-amber-700' : 'border-background-200 bg-background-50 text-foreground-600';
+  return (
+    <span role="group" aria-label={`${value} ${label}`} className={`${catalogueStyles.metric} ${icon === 'ri-time-line' ? catalogueStyles.hours : ''} ${classes}`}>
+      <AppIcon className={`${icon} text-[11px]`}></AppIcon>
+      <span><strong>{value}</strong><span>{label}</span></span>
+    </span>
+  );
+}
+
+function FreeCourseDescription({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const descriptionId = useId();
+  return <div className={`${catalogueStyles.descriptionBlock} ${expanded ? catalogueStyles.descriptionOpen : ''}`}>
+    <p id={descriptionId} className={expanded ? catalogueStyles.expandedDescription : catalogueStyles.description}>{text}</p>
+    <button type="button" aria-expanded={expanded} aria-controls={descriptionId} onClick={() => setExpanded(value => !value)} className={catalogueStyles.descriptionToggle}>
+      <AppIcon name={expanded ? 'ri-arrow-up-s-line' : 'ri-arrow-down-s-line'} />
+      {expanded ? 'Show less' : 'Show full description'}
+    </button>
+  </div>;
+}
+
+function FreeCourseCover({ url, title }: { url: string; title: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <div role="img" aria-label={`Cover unavailable for ${title}`} className={catalogueStyles.coverFallback}>
+    <AppIcon name="ri-image-line" size={28} aria-hidden="true" />
+    <span>Image unavailable</span>
+  </div>;
+  return <img src={url} alt={`Cover for ${title}`} className={catalogueStyles.cover} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
 }
 
 function SortableCourseComponentRow({

@@ -54,7 +54,8 @@ def year_activities(owner):
     # included in that projection, so do not supplement it again.
     if int(owner['id']) in full_hour_projection_ids([owner]):
         months = {}
-        for entry in canonical.entries_for(owner, lineage_only=True):
+        for entry in canonical.main_programme_records(
+                canonical.entries_for(owner, lineage_only=True)):
             for record in canonical.allocations(entry):
                 month = record.get('reporting_month')
                 row = months.setdefault(month, {'month': month, 'activities': 0, 'accepted_hours': 0,
@@ -81,8 +82,9 @@ def year_activities(owner):
           FILTER (WHERE nullif(reporting_month,'') IS NULL) AS unallocated_activities
         FROM (SELECT id,component_title,actual_seconds,accepted,
             {STORED_REPORTING_MONTH_SQL} AS reporting_month
-            FROM "Learner".learner_progress_entries
-            WHERE learner_id=%s AND deleted_at IS NULL) p
+            FROM "Learner".learner_progress_entries progress
+            WHERE learner_id=%s AND deleted_at IS NULL
+              AND {canonical.main_programme_progress_sql('progress')}) p
         GROUP BY reporting_month''', [owner['id']])
     # The PostgreSQL JSON text loader also handles aggregates. Decode before
     # iterating, preserving undated activities and their stored hours.
@@ -121,8 +123,10 @@ def project_year(learner, year):
                    for item in row.get('unallocated_activities') or []}
     targets = canonical.targets_for(owner)
     signs = query('''SELECT report_month AS month,
-        bool_or(signer_role='learner') AS learner_signed,
-        bool_or(signer_role='coach') AS coach_signed
+        bool_or(signer_role='learner' AND source_system='lms'
+          AND source_ref LIKE 'lms-monthly:%%') AS learner_signed,
+        bool_or(signer_role='coach' AND source_system='lms'
+          AND source_ref LIKE 'lms-monthly:%%') AS coach_signed
         FROM "Learner".learner_monthly_signatures
         WHERE learner_id=%s AND review_confirmed IS TRUE GROUP BY report_month''', [owner['id']])
     activity_by_month = {row['month']: row for row in activities if row['month']}

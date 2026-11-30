@@ -44,7 +44,6 @@ urlpatterns = [
     restricted_path('advanced-admin/learners/<int:profile_id>/messages/', advanced_admin.learner_messages, name='advanced-admin-learner-messages'),
     restricted_path('advanced-admin/learners/<int:profile_id>/monthly-logs/', advanced_admin.learner_monthly_logs, name='advanced-admin-learner-monthly-logs'),
     restricted_path('advanced-admin/learners/<int:profile_id>/evidence/', advanced_admin.learner_evidence, name='advanced-admin-learner-evidence'),
-    restricted_path('advanced-admin/learners/<int:profile_id>/monthly-reports/', advanced_admin.learner_monthly_reports, name='advanced-admin-learner-monthly-reports'),
     restricted_path('advanced-admin/learners/<int:profile_id>/legacy-assignments/', advanced_admin.learner_legacy_assignments, name='advanced-admin-learner-legacy-assignments'),
     restricted_path('advanced-admin/learners/<int:profile_id>/audit-assignments/', advanced_admin.learner_audit_assignments, name='advanced-admin-learner-audit-assignments'),
     restricted_path('advanced-admin/learners/<int:profile_id>/audit-assignments/check/<int:record_id>/mark/', advanced_admin.learner_audit_assignment_source_mark, name='advanced-admin-learner-audit-assignment-source-mark'),

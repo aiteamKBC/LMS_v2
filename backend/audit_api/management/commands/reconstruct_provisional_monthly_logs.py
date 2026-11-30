@@ -19,7 +19,7 @@ from audit_api.management.commands.reconcile_monthly_logs import LEARNERS
 from old_otjh import repository as repo
 
 
-TABLE = 'structured_manual_activities.monthly_log_provisional_rows'
+TABLE = '"Learner".monthly_log_provisional_rows'
 END_MONTH = repo.CUTOFF
 ACTOR = 'monthly-log-provisional-reconstruction-2026-08'
 FORMULA_RULE = 'formula_reconstruction_v3:timestamps;reading_quiz_29m_snap_5m;media_duration_or_29m_preview;all_missing_actual;deterministic_ksb_preview'
@@ -89,14 +89,27 @@ class Command(BaseCommand):
         return [row[0] for row in cursor.fetchall() if row[0]]
 
     def _learner(self, cursor, aptem_id):
+        cursor.execute('''SELECT id, aptem_id FROM "Learner".learners
+                           WHERE aptem_id=%s''', [aptem_id])
+        owners = cursor.fetchall()
+        if len(owners) != 1:
+            raise CommandError(
+                f'Aptem ID {aptem_id} must resolve to exactly one canonical learner; found {len(owners)}.'
+            )
+        canonical_learner_id, canonical_aptem_id = owners[0]
         cursor.execute('''SELECT learner_id, learner_name, learner_email, programme_name, coach_email,
                                  coach_name, planned_hours_monthly
-                            FROM "Last_audit".learners WHERE aptem_id=%s LIMIT 1''', [aptem_id])
-        row = cursor.fetchone()
-        if not row:
+                             FROM "Last_audit".learners WHERE aptem_id=%s''', [aptem_id])
+        rows = cursor.fetchall()
+        if not rows:
             return None
+        if len(rows) != 1:
+            raise CommandError(
+                f'Aptem ID {aptem_id} has ambiguous historical reconstruction identity; found {len(rows)}.'
+            )
         keys = ('lms_id', 'name', 'email', 'programme', 'coach_email', 'coach_name', 'planned_hours_monthly')
-        return dict(zip(keys, row), aptem_id=aptem_id)
+        return dict(zip(keys, rows[0]), aptem_id=canonical_aptem_id,
+                    canonical_learner_id=canonical_learner_id)
 
     def _plan(self, cursor, aptem_ids, run_id):
         plan = {'run_id': run_id, 'students': [], 'rows': []}
@@ -105,7 +118,8 @@ class Command(BaseCommand):
             if not learner:
                 continue
             months = self._months(cursor, aptem_id, learner['lms_id'])
-            student = {'aptem_id': aptem_id, 'learner': LEARNERS[aptem_id], 'months': len(months),
+            student = {'aptem_id': aptem_id, 'learner_id': learner['canonical_learner_id'],
+                       'learner': LEARNERS[aptem_id], 'months': len(months),
                        'rows': 0, 'fields': 0, 'actual_fields': 0, 'planned_fields': 0, 'ksb_fields': 0}
             for month in months:
                 rows = repo.month_rows(learner, month)
@@ -133,7 +147,8 @@ class Command(BaseCommand):
                     # The persisted layer is provisional, never the older
                     # presentation-only demo mode used by the preview route.
                     payload.pop('demo_only', None)
-                    action = {'aptem_id': aptem_id, 'month': month, 'source_ref': source_ref,
+                    action = {'learner_id': learner['canonical_learner_id'],
+                              'aptem_id': aptem_id, 'month': month, 'source_ref': source_ref,
                               'payload': payload, 'fields': sorted(fields), 'formula_rule': FORMULA_RULE}
                     plan['rows'].append(action)
                     student['rows'] += 1
@@ -148,6 +163,7 @@ class Command(BaseCommand):
         cursor.execute(f'''CREATE TABLE IF NOT EXISTS {TABLE} (
             id bigserial PRIMARY KEY,
             run_id uuid NOT NULL,
+            learner_id bigint NOT NULL,
             aptem_id bigint NOT NULL,
             month text NOT NULL,
             source_ref text NOT NULL,
@@ -158,23 +174,54 @@ class Command(BaseCommand):
             created_by text NOT NULL,
             created_at timestamptz NOT NULL DEFAULT now(),
             updated_at timestamptz NOT NULL DEFAULT now(),
-            UNIQUE (aptem_id, month, source_ref)
+            CONSTRAINT monthly_log_provisional_rows_learner_fk
+                FOREIGN KEY (learner_id) REFERENCES "Learner".learners(id) ON DELETE RESTRICT,
+            CONSTRAINT monthly_log_provisional_rows_identity_fk
+                FOREIGN KEY (learner_id, aptem_id)
+                REFERENCES "Learner".learners(id, aptem_id) ON DELETE RESTRICT,
+            CONSTRAINT monthly_log_provisional_rows_learner_scope_uniq
+                UNIQUE (learner_id, month, source_ref),
+            CONSTRAINT monthly_log_provisional_rows_aptem_id_month_source_ref_key
+                UNIQUE (aptem_id, month, source_ref)
         )''')
-        cursor.execute(f'CREATE INDEX IF NOT EXISTS monthly_log_provisional_lookup ON {TABLE}(aptem_id, month, status)')
+        cursor.execute(
+            f'CREATE INDEX IF NOT EXISTS monthly_log_provisional_rows_learner_month_status_idx '
+            f'ON {TABLE}(learner_id, month, status)'
+        )
+        cursor.execute(
+            f'CREATE INDEX IF NOT EXISTS monthly_log_provisional_rows_aptem_id_month_status_idx '
+            f'ON {TABLE}(aptem_id, month, status)'
+        )
 
     def _apply(self, cursor, plan, run_id):
         for item in plan['rows']:
             fields = json.dumps(item['fields'], ensure_ascii=False)
             payload = json.dumps(item['payload'], default=str, ensure_ascii=False)
+            cursor.execute('''SELECT id, aptem_id FROM "Learner".learners
+                               WHERE id=%s FOR SHARE''', [item['learner_id']])
+            owner = cursor.fetchone()
+            if owner != (item['learner_id'], item['aptem_id']):
+                raise CommandError('Canonical learner ownership changed or does not match Aptem provenance.')
+            cursor.execute(
+                '''SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))''',
+                [f'monthly-log-provisional:{item["learner_id"]}:{item["month"]}:{item["source_ref"]}'],
+            )
             cursor.execute(f'''INSERT INTO {TABLE}
-                (run_id, aptem_id, month, source_ref, payload, provisional_fields, formula_rule, status, created_by)
-                VALUES (%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s,'provisional',%s)
-                ON CONFLICT (aptem_id, month, source_ref) DO UPDATE SET
+                (run_id, learner_id, aptem_id, month, source_ref, payload,
+                 provisional_fields, formula_rule, status, created_by)
+                VALUES (%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s,'provisional',%s)
+                ON CONFLICT (learner_id, month, source_ref) DO UPDATE SET
                     run_id=EXCLUDED.run_id, payload=EXCLUDED.payload,
-                    provisional_fields={TABLE}.provisional_fields || EXCLUDED.provisional_fields,
+                    provisional_fields=(SELECT coalesce(jsonb_agg(field ORDER BY field), '[]'::jsonb)
+                        FROM (SELECT DISTINCT jsonb_array_elements_text(
+                            {TABLE}.provisional_fields || EXCLUDED.provisional_fields) AS field) merged_fields),
                     formula_rule=EXCLUDED.formula_rule, status='provisional',
-                    updated_at=now()''',
-                [run_id, item['aptem_id'], item['month'], item['source_ref'], payload, fields, item['formula_rule'], ACTOR])
+                    updated_at=now()
+                WHERE {TABLE}.aptem_id=EXCLUDED.aptem_id''',
+                [run_id, item['learner_id'], item['aptem_id'], item['month'], item['source_ref'],
+                 payload, fields, item['formula_rule'], ACTOR])
+            if cursor.rowcount != 1:
+                raise CommandError('Existing provisional row has conflicting canonical ownership.')
 
     def _run(self, aptem_ids, *, apply):
         run_id = str(uuid.uuid4())

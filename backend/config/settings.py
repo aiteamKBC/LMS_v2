@@ -11,14 +11,13 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
 import os
-
 import sys
 from pathlib import Path
-from urllib.parse import parse_qsl, urlparse, unquote
+from urllib.parse import parse_qsl, unquote, urlparse
 
 from django.core.exceptions import ImproperlyConfigured
-from config.postgres_pooling import neon_transaction_pooler
 
+from config.postgres_pooling import neon_transaction_pooler
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -174,6 +173,11 @@ def database_from_url(database_url):
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get("DJANGO_DEBUG", "true").lower() == "true"
 USE_SQLITE_FOR_TESTS = os.environ.get("DJANGO_USE_SQLITE", "false").lower() == "true"
+USE_DISPOSABLE_POSTGRES_TEST = (
+    "test" in sys.argv
+    and os.environ.get("USE_DISPOSABLE_POSTGRES_TEST", "").strip().lower()
+    in {"1", "true", "yes", "on"}
+)
 
 # Opt-in, test-only "security test branch" mode (A17). Defined here — before the
 # MIGRATION_MODULES and DATABASES blocks that both consult it — and fully wired
@@ -703,6 +707,24 @@ elif "test" in sys.argv and not USE_SECURITY_TEST_BRANCH:
         'chat': None,
         'curriculum_api': None,
     }
+    if USE_DISPOSABLE_POSTGRES_TEST:
+        # curriculum_api is intentionally unmigrated above because its current
+        # migration graph requires externally provisioned curriculum tables.
+        # learner_api depends on that graph and is externally provisioned by
+        # EnrolmentTestRunner as well, so a fresh disposable cluster must keep
+        # both apps out of Django's migration graph.
+        MIGRATION_MODULES.update({
+            'learner_api': None,
+            # These graphs depend on learner_api. syncdb creates their current
+            # managed models in the disposable database instead.
+            'coach_api': None,
+            'quiz_api': None,
+            # 0003 expects the externally provisioned reward-evidence schema,
+            # which a fresh application test database intentionally lacks.
+            # Every engagement model is unmanaged, so syncdb has nothing to
+            # create when this historical migration graph is skipped.
+            'engagement_api': None,
+        })
 if USE_SQLITE_FOR_TESTS:
     # Password strength is not under test in these suites. A fast hasher keeps
     # tests that create many authenticated chat users from spending most of
@@ -777,6 +799,25 @@ elif USE_SQLITE_FOR_TESTS:
     # which case `default` is a local sqlite file and login.test_runner's
     # Neon-branch provisioning never runs.
     DATABASES['enrolment'] = dict(DATABASES['default'])
+    DATABASES['enrolment']['TEST'] = {'MIRROR': 'default'}
+
+if USE_DISPOSABLE_POSTGRES_TEST:
+    for _alias in ('default', 'enrolment'):
+        _config = DATABASES.get(_alias) or {}
+        if (_config.get('HOST') or '').lower() not in {'127.0.0.1', 'localhost'}:
+            raise ImproperlyConfigured(
+                'USE_DISPOSABLE_POSTGRES_TEST requires default and enrolment '
+                'to use a loopback PostgreSQL host.'
+            )
+    if DATABASES['default'].get('NAME') != DATABASES['enrolment'].get('NAME'):
+        raise ImproperlyConfigured(
+            'USE_DISPOSABLE_POSTGRES_TEST requires default and enrolment to '
+            'start from the same disposable database.'
+        )
+    # Production intentionally exposes the same physical PostgreSQL database
+    # through both aliases. Mirror that topology in this explicitly loopback-
+    # guarded mode so cross-schema relations and transactions are realistic;
+    # Django still creates and destroys only default's test_-prefixed database.
     DATABASES['enrolment']['TEST'] = {'MIRROR': 'default'}
 
 # Payloads cached from one database must never be served for another: give the
@@ -962,7 +1003,7 @@ DATABASE_ROUTERS = ['learner_api.routers.EnrolmentRouter']
 # than the ones it recognises — "unsupported startup parameter in options" —
 # so setting it there breaks every connection outright. `SET` after connecting
 # is a plain query, which the pooler allows through.
-from django.db.backends.signals import connection_created  # noqa: E402
+from django.db.backends.signals import connection_created
 
 
 def _apply_statement_timeout(sender, connection, **kwargs):

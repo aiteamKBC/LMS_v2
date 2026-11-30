@@ -11,7 +11,7 @@ import unittest
 from psycopg.types.json import Jsonb
 
 from learner_api.activity_hours_repair import build_plan
-from scripts.repair_missing_activity_hours import apply_plan
+from scripts.repair_missing_activity_hours import READ_SQL, apply_plan
 
 
 class MemoryLedger:
@@ -41,6 +41,11 @@ class MemoryLedger:
 
 
 class ActivityHoursRepairWriteTests(unittest.TestCase):
+    def test_repair_read_uses_both_deduplicated_audit_protection_sources(self):
+        self.assertIn('"Learner".monthly_audit_signoffs', READ_SQL)
+        self.assertIn('"Audit".monthly_audit_signoffs', READ_SQL)
+        self.assertIn('UNION', READ_SQL)
+
     def setUp(self):
         self.rows = [{'id': ident, 'learner_id': 100 + ident, 'identity_valid': True, 'accepted': True,
                       'kind': 'component', 'component_ref': 'assignment:1', 'component_type': 'assignment',

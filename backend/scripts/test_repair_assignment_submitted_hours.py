@@ -8,7 +8,7 @@ import unittest
 
 from psycopg.types.json import Jsonb
 
-from scripts.repair_assignment_submitted_hours import HISTORY, apply_plan, build_plan, plan_row, serial
+from scripts.repair_assignment_submitted_hours import HISTORY, READ_SQL, apply_plan, build_plan, plan_row, serial
 
 COMPONENT = 'synthetic-assignment'
 COHORT = 'Synthetic October cohort'
@@ -71,6 +71,11 @@ class MemoryConnection:
 
 
 class SubmittedHoursRepairTests(unittest.TestCase):
+    def test_repair_read_uses_both_deduplicated_audit_protection_sources(self):
+        self.assertIn('"Learner".monthly_audit_signoffs', READ_SQL)
+        self.assertIn('"Audit".monthly_audit_signoffs', READ_SQL)
+        self.assertIn('UNION', READ_SQL)
+
     def test_postgres_typed_readback_matches_the_original_json_snapshot(self):
         self.assertEqual(serial({'hours': Decimal('1.50'),
                                  'at': datetime(2026, 9, 20, 12, 0, 0, 120000, tzinfo=timezone.utc)}),

@@ -62,7 +62,7 @@ describe('Free Course in Module Builder', () => {
     expect(within(editor).queryByRole('combobox', { name: 'Assigned groups programme' })).not.toBeInTheDocument();
     fireEvent.change(within(editor).getByLabelText('Component content'), { target: { value: '<p>Updated reading</p>' } });
     fireEvent.change(within(editor).getByLabelText('Description'), { target: { value: '' } });
-    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await userEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
     await waitFor(() => expect(api.updateFreeCourseAuthoring).toHaveBeenCalledWith('FREE-1', expect.objectContaining({
       expectedRevision: 'fcv1:first', deletedWeekIds: [], deletedComponentIds: [],
       course: expect.objectContaining({ courseName: 'Independent course', coverImageUrl: '/cover.png', courseType: 'free' }),
@@ -80,7 +80,7 @@ describe('Free Course in Module Builder', () => {
     const unload = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(unload);
     expect(unload.defaultPrevented).toBe(true);
-    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await userEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Save unavailable');
     expect(screen.getByLabelText('Course name')).toHaveValue('Changed name');
     await userEvent.click(screen.getByRole('button', { name: 'Back to free courses' }));
@@ -106,7 +106,7 @@ describe('Free Course in Module Builder', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Video/i }));
     const editor = await screen.findByRole('region', { name: 'Component editor' });
     fireEvent.change(within(editor).getByLabelText('Video URL'), { target: { value: 'https://www.youtube.com/watch?v=example' } });
-    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await userEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
     expect(await screen.findByText('Free course saved')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     const input = vi.mocked(api.updateFreeCourseAuthoring).mock.calls[0][1] as ReturnType<typeof freeCourseSaveInput>;
@@ -125,7 +125,7 @@ describe('Free Course in Module Builder', () => {
     vi.mocked(api.fetchFreeCourseAuthoringCourse).mockRejectedValueOnce(new Error('Free Course not found.'));
     open();
     expect(await screen.findByRole('alert')).toHaveTextContent('Free Course not found.');
-    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Save free course|Free course saved)$/ })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByLabelText('Course name')).toHaveValue('Independent course');
     expect(api.updateFreeCourseAuthoring).not.toHaveBeenCalled();
@@ -160,11 +160,11 @@ describe('Free Course in Module Builder', () => {
     fireEvent.change(picker, { target: { files: [new File(['video'], 'lesson.mp4', { type: 'video/mp4' })] } });
     expect(screen.getByText(/lesson.mp4.*Selected/)).toBeInTheDocument();
     expect(vi.mocked(coachFetch).mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
-    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await userEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
     expect(await screen.findByText('Free course saved')).toBeInTheDocument();
     expect(screen.queryByText(/lesson.mp4.*Selected/)).not.toBeInTheDocument();
     expect(screen.getByLabelText('MP4 file URL')).toHaveValue('/curriculum_api/curriculum/uploads/videos/free_course/FREE-1/C-VIDEO/file.mp4');
-    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await userEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
     await waitFor(() => expect(api.updateFreeCourseAuthoring).toHaveBeenLastCalledWith('FREE-1', expect.objectContaining({ expectedRevision: 'fcv1:file', importVideoComponentIds: ['C-VIDEO'] })));
   });
 
@@ -180,12 +180,12 @@ describe('Free Course in Module Builder', () => {
     fireEvent.change(await screen.findByLabelText('Upload MP4 to LMS and Bunny'), { target: { files: [new File(['video'], 'retry.mp4')] } });
     const unload = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(unload);
     expect(unload.defaultPrevented).toBe(true);
-    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await userEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
     await waitFor(() => expect(screen.getAllByRole('alert').some(item => item.textContent?.includes('MP4 upload did not finish'))).toBe(true));
     expect(screen.getByText(/retry.mp4.*Selected/)).toBeInTheDocument();
     expect(screen.queryByText('Free course saved')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Video URL')).toHaveValue('https://example.test/original.mp4');
-    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await userEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
     await waitFor(() => expect(api.updateFreeCourseAuthoring).toHaveBeenLastCalledWith('FREE-1', expect.objectContaining({ expectedRevision: 'fcv1:structure' })));
   });
 
@@ -196,11 +196,11 @@ describe('Free Course in Module Builder', () => {
     expect(screen.queryByRole('button', { name: /^Live Teams Session|^Live session/i })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /Reading material/i }));
     await screen.findByRole('region', { name: 'Component editor' });
-    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await userEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
     await waitFor(() => expect(api.updateFreeCourseAuthoring).toHaveBeenCalled());
     const input = vi.mocked(api.updateFreeCourseAuthoring).mock.calls[0][1] as ReturnType<typeof freeCourseSaveInput>;
     expect(input.weeks[0].components[0].id).toBe('C-1');
-    expect(input.weeks[0].components[1]).toMatchObject({ id: undefined, clientId: expect.any(String), expectedOtjh: 0, type: 'reading' });
+    expect(input.weeks[0].components[1]).toMatchObject({ id: undefined, clientId: expect.any(String), expectedOtjh: expect.any(Number), type: 'reading' });
   });
 
   it('uses the canonical quiz editor and never reads the programme quiz catalogue', async () => {

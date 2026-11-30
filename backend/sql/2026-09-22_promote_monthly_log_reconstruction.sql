@@ -17,7 +17,8 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '10min';
 
-LOCK TABLE structured_manual_activities.manual_learner_activities
+LOCK TABLE "Learner".monthly_log_provisional_rows,
+           structured_manual_activities.manual_learner_activities
   IN SHARE ROW EXCLUSIVE MODE;
 
 CREATE TEMP TABLE _monthly_log_promotion_meta ON COMMIT DROP AS
@@ -29,6 +30,7 @@ SELECT gen_random_uuid() AS run_id,
 -- normal manual rows and imported LMS rows already present in the journal.
 CREATE TEMP TABLE _monthly_log_promotion ON COMMIT DROP AS
 SELECT p.id AS provisional_id,
+       p.learner_id,
        p.aptem_id,
        p.month,
        p.source_ref,
@@ -36,7 +38,10 @@ SELECT p.id AS provisional_id,
        p.provisional_fields,
        p.formula_rule,
        COALESCE(by_ref.id, by_payload_id.id) AS canonical_id
-FROM structured_manual_activities.monthly_log_provisional_rows p
+FROM "Learner".monthly_log_provisional_rows p
+JOIN "Learner".learners owner
+  ON owner.id = p.learner_id
+ AND owner.aptem_id = p.aptem_id
 LEFT JOIN structured_manual_activities.manual_learner_activities by_ref
   ON by_ref.aptem_id = p.aptem_id
  AND by_ref.month = p.month
@@ -50,7 +55,7 @@ LEFT JOIN structured_manual_activities.manual_learner_activities by_payload_id
        ELSE NULL
      END
 WHERE p.status = 'provisional'
-  AND p.aptem_id = ANY (ARRAY[
+  AND owner.aptem_id = ANY (ARRAY[
     4605,4778,4737,4937,4765,4579,4275,
     4336,4124,4445,4626,4841,4002
   ]::bigint[])
@@ -176,6 +181,7 @@ WITH inserted AS (
       WHERE earlier.provisional_id < p.provisional_id
         AND earlier.canonical_id IS NULL
         AND earlier.source_ref LIKE 'la:%'
+        AND earlier.learner_id = p.learner_id
         AND earlier.aptem_id = p.aptem_id
         AND structured_manual_activities.lms_material_activity_ids(
               earlier.source_ref,
@@ -330,10 +336,12 @@ WHERE c.source_ref LIKE 'la:%'
 
 -- Do not delete the source layer. Mark only rows that now have a canonical
 -- target; unresolved row:<id> entries remain visible for a later review.
-UPDATE structured_manual_activities.monthly_log_provisional_rows p
+UPDATE "Learner".monthly_log_provisional_rows p
 SET status = 'promoted', updated_at = now()
 FROM _monthly_log_promotion_changes c
-WHERE p.id = c.provisional_id;
+WHERE p.id = c.provisional_id
+  AND p.learner_id = c.learner_id
+  AND p.aptem_id = c.aptem_id;
 
 -- POST-FLIGHT: review these counts and the unresolved list before COMMIT.
 SELECT
@@ -344,7 +352,7 @@ SELECT
   count(*) FILTER (WHERE provisional_fields @> '["ksb"]'::jsonb) AS ksb_candidates
 FROM _monthly_log_promotion_changes;
 
-SELECT provisional_id, aptem_id, month, source_ref
+SELECT provisional_id, learner_id, aptem_id, month, source_ref
 FROM _monthly_log_promotion
 WHERE canonical_id IS NULL
 ORDER BY aptem_id, month, provisional_id;

@@ -881,35 +881,6 @@ def learner_evidence(request, profile_id):
 
 @require_GET
 @require_access(ACCESS_ADVANCED_ADMIN)
-def learner_monthly_reports(request, profile_id):
-    profile = _profile_in_scope(profile_id)
-    if profile is None:
-        return JsonResponse({'error': 'Learner not found.'}, status=404)
-    if profile.enrolment_id is None:
-        return JsonResponse({'items': []})
-    from learner_api.monthly_reports import _json_column
-    try:
-        with connections['enrolment'].cursor() as cursor:
-            cursor.execute('''select id, month_key, month_label, status,
-                learned_summary, attachments, submitted_at, signed_name
-                from "Learner".learner_monthly_reports
-                where learner_kind=%s and learner_id=%s
-                order by month_key desc''', ['commercial', str(profile.enrolment_id)])
-            rows = cursor.fetchall()
-    except DatabaseError:
-        return JsonResponse({'error': 'Monthly reports are unavailable.'}, status=503)
-    return JsonResponse({'items': [
-        {'id': str(row[0]), 'month': row[1], 'monthLabel': row[2],
-         'status': row[3], 'learnedSummary': row[4],
-         'attachments': _json_column(row[5], []),
-         'submittedAt': row[6].isoformat() if row[6] else None,
-         'signedName': row[7]}
-        for row in rows
-    ]})
-
-
-@require_GET
-@require_access(ACCESS_ADVANCED_ADMIN)
 def learner_legacy_assignments(request, profile_id):
     """Classified Aptem assessments remain in their original Azure source."""
     profile = _profile_in_scope(profile_id)

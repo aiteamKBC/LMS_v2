@@ -52,8 +52,8 @@ function renderCatalogue(embedded = false) {
 }
 async function edit() {
   renderCatalogue();
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-  await screen.findByRole('button', { name: 'Save changes' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit components' }));
+  await screen.findByRole('button', { name: /^(Save free course|Free course saved)$/ });
 }
 
 describe('Programme conversion dates', () => {
@@ -74,7 +74,7 @@ describe('Programme conversion dates', () => {
   });
   async function open(embedded = false) {
     renderCatalogue(embedded);
-    fireEvent.click(await screen.findByRole('button', { name: 'Convert to programme' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Move to module' }));
     await screen.findByRole('option', { name: 'Programme one' });
     fireEvent.change(screen.getByLabelText('Programme'), { target: { value: 'P1' } });
     await screen.findByRole('option', { name: 'Cohort one' });
@@ -91,11 +91,11 @@ describe('Programme conversion dates', () => {
     await open(embedded);
     expect(screen.getByRole('combobox', { name: 'Start date' })).toHaveValue('');
     expect(screen.getByRole('combobox', { name: 'End date' })).toHaveValue('');
-    expect(screen.getByRole('button', { name: 'Add module' })).toBeDisabled();
+    expect(screen.getAllByRole('button', { name: 'Move to module' }).at(-1)!).toBeDisabled();
     date('Start date', '01/10/2026');
-    expect(screen.getByRole('button', { name: 'Add module' })).toBeDisabled();
+    expect(screen.getAllByRole('button', { name: 'Move to module' }).at(-1)!).toBeDisabled();
     date('End date', '15/12/2026');
-    fireEvent.click(screen.getByRole('button', { name: 'Add module' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Move to module' }).at(-1)!);
     await waitFor(() => expect(api.injectFreeCourseIntoGroup).toHaveBeenCalledExactlyOnceWith('FREE-COURSES', {
       courseId: 'FREE-1', mode: 'clone', groupId: 'G1', startDate: '2026-10-01', endDate: '2026-12-15',
     }));
@@ -109,7 +109,7 @@ describe('Programme conversion dates', () => {
     date('Start date', '01/10/2026'); date('End date', '15/10/2026');
     date('Start date', '01/11/2026');
     expect(screen.getByText('End date must be on or after the start date.')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Add module' })).toBeDisabled();
+    expect(screen.getAllByRole('button', { name: 'Move to module' }).at(-1)!).toBeDisabled();
     expect(api.injectFreeCourseIntoGroup).not.toHaveBeenCalled();
   });
 
@@ -120,17 +120,17 @@ describe('Programme conversion dates', () => {
     fireEvent.change(screen.getByLabelText('Group'), { target: { value: 'G2' } });
     expect(screen.getByRole('combobox', { name: 'Start date' })).toHaveValue('01/10/2026');
     expect(screen.getByText(/cannot start more than one month before/)).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Add module' })).toBeDisabled();
+    expect(screen.getAllByRole('button', { name: 'Move to module' }).at(-1)!).toBeDisabled();
     date('Start date', '01/12/2026');
-    expect(screen.getByRole('button', { name: 'Add module' })).toBeEnabled();
+    expect(screen.getAllByRole('button', { name: 'Move to module' }).at(-1)!).toBeEnabled();
   });
 
   it('uses the practical end as the date-picker limit', async () => {
     await open(); date('Start date', '01/10/2026'); date('End date', '01/06/2027');
     expect(screen.getByText('Cannot be after 31/05/2027')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Add module' })).toBeDisabled();
+    expect(screen.getAllByRole('button', { name: 'Move to module' }).at(-1)!).toBeDisabled();
     date('End date', '31/05/2027');
-    expect(screen.getByRole('button', { name: 'Add module' })).toBeEnabled();
+    expect(screen.getAllByRole('button', { name: 'Move to module' }).at(-1)!).toBeEnabled();
   });
 
   it('preserves chosen dates after a failed save and resets them when reopening', async () => {
@@ -141,13 +141,13 @@ describe('Programme conversion dates', () => {
       return true;
     });
     await open(); date('Start date', '01/10/2026'); date('End date', '15/12/2026');
-    fireEvent.click(screen.getByRole('button', { name: 'Add module' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Move to module' }).at(-1)!);
     await waitFor(() => expect(api.injectFreeCourseIntoGroup).toHaveBeenCalledOnce());
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Add module' })).toBeEnabled());
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Move to module' }).at(-1)!).toBeEnabled());
     expect(screen.getByRole('combobox', { name: 'Start date' })).toHaveValue('01/10/2026');
     expect(screen.getByRole('combobox', { name: 'End date' })).toHaveValue('15/12/2026');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Convert to programme' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move to module' }));
     expect(screen.getByRole('combobox', { name: 'Start date' })).toHaveValue('');
     expect(screen.getByRole('combobox', { name: 'End date' })).toHaveValue('');
   });
@@ -156,19 +156,19 @@ describe('Programme conversion dates', () => {
 describe('Free Course library loading', () => {
   it.each([false, true])('opens Module Builder from the catalogue (embedded=%s) and returns to its search', async embedded => {
     renderCatalogue(embedded);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-    await screen.findByRole('button', { name: 'Save changes' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit components' }));
+    await screen.findByRole('button', { name: /^(Save free course|Free course saved)$/ });
     const address = screen.getByTestId('address').textContent || '';
     expect(address).toContain('/curriculum/module-builder?freeCourse=FREE-1');
     expect(api.fetchFreeCourseAuthoringCourse).toHaveBeenCalledWith('FREE-1', expect.anything());
     expect(api.updateFreeCourseAuthoring).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Back to free courses' }));
     expect(screen.getByTestId('address')).toHaveTextContent(embedded ? '/curriculum/module-builder?catalogue=free&q=Paid' : '/curriculum/free-courses');
-    expect(await screen.findByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Edit components' })).toBeInTheDocument();
   });
   it('loads the catalogue and every course in one request', async () => {
     render(<MemoryRouter><FreeCoursesPage /></MemoryRouter>);
-    expect(await screen.findByRole('button', { name: 'Edit' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Edit components' })).toBeTruthy();
     expect(api.fetchFreeCourseAuthoringCatalogueWithDocuments).toHaveBeenCalledTimes(1);
     expect(api.fetchFreeCourseAuthoringCourse).not.toHaveBeenCalled();
   });
@@ -176,7 +176,7 @@ describe('Free Course library loading', () => {
   it('falls back to per-course reads when the backend returns no documents', async () => {
     vi.mocked(api.fetchFreeCourseAuthoringCatalogueWithDocuments).mockResolvedValueOnce({ revision: 'catalogue-1', courses: [document.course] } as unknown as Awaited<ReturnType<typeof api.fetchFreeCourseAuthoringCatalogueWithDocuments>>);
     render(<MemoryRouter><FreeCoursesPage /></MemoryRouter>);
-    expect(await screen.findByRole('button', { name: 'Edit' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Edit components' })).toBeTruthy();
     expect(api.fetchFreeCourseAuthoringCourse).toHaveBeenCalledWith('FREE-1', expect.anything());
   });
 });
@@ -188,7 +188,7 @@ describe('Revision-aware Free Course pricing', () => {
     vi.mocked(fetchWeekTemplateDetail).mockResolvedValueOnce(template);
     vi.mocked(api.createFreeCourseAuthoring).mockResolvedValueOnce(document);
     render(<MemoryRouter><FreeCoursesPage /></MemoryRouter>);
-    await screen.findByRole('button', { name: 'Edit' });
+    await screen.findByRole('button', { name: 'Edit components' });
     fireEvent.click(screen.getByRole('button', { name: 'Add free course' }));
     fireEvent.change(screen.getByPlaceholderText('Name this free course'), { target: { value: 'New course' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add week' }));
@@ -208,7 +208,7 @@ describe('Revision-aware Free Course pricing', () => {
     expect(screen.getByLabelText('Available for sale')).toBeChecked();
     expect(screen.getByPlaceholderText('e.g. 49.99')).toHaveValue('49.99');
     fireEvent.change(screen.getByPlaceholderText('e.g. 49.99'), { target: { value: '59.95' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
     await waitFor(() => expect(api.updateFreeCourseAuthoring).toHaveBeenCalledWith('FREE-1', expect.objectContaining({
       expectedRevision: 'revision-1', deletedWeekIds: [], deletedComponentIds: [],
       course: expect.objectContaining({ isForSale: true, price: '59.95', currency: 'GBP' }),
@@ -220,14 +220,14 @@ describe('Revision-aware Free Course pricing', () => {
   it('clears price explicitly when sale is disabled', async () => {
     await edit();
     fireEvent.click(screen.getByLabelText('Available for sale'));
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
     await waitFor(() => expect(api.updateFreeCourseAuthoring).toHaveBeenCalledWith('FREE-1', expect.objectContaining({ course: expect.objectContaining({ isForSale: false, price: null, currency: 'GBP' }) })));
   });
 
   it.each(['0', '-1', '1.234', '100000000', 'abc'])('blocks invalid sale price %s', async price => {
     await edit();
     fireEvent.change(screen.getByPlaceholderText('e.g. 49.99'), { target: { value: price } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
     expect(api.updateFreeCourseAuthoring).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent('Enter a GBP price');
   });
@@ -235,7 +235,7 @@ describe('Revision-aware Free Course pricing', () => {
   it('keeps the draft and surfaces revision conflicts', async () => {
     await edit();
     vi.mocked(api.updateFreeCourseAuthoring).mockRejectedValueOnce(new api.CurriculumApiError('Changed', 409, '/authoring/'));
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent('This Free Course changed');
     expect(screen.getByPlaceholderText('Name this free course')).toHaveValue('Paid course');
   });

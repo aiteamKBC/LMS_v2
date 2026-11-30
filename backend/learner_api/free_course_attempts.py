@@ -8,26 +8,19 @@ from django.db import connections, transaction
 from .free_course_progress import save_completion
 from django.utils import timezone
 
-from .free_course_hours import MAPPINGS_SQL
-
 HISTORY_SQL = '''SELECT a.id,a.score_percent,a.passed,a.completed,a.submitted_at
  FROM "Learner".subject_activity_attempts a
  WHERE a.learner_id=%s AND (a.submitted_at IS NOT NULL OR (
    a.free_component_ref IS NOT NULL AND a.kind='quiz' AND a.completed IS TRUE
    AND a.definition->>'source_system'='old_lms'
-   AND a.definition->'historical_import'='true'::jsonb)) AND
- (a.free_component_ref=%s OR (a.free_component_ref IS NULL AND EXISTS (
-   SELECT 1 FROM (''' + MAPPINGS_SQL + ''') m
-   JOIN "Learner".learner_activity_sources s
-     ON s.canonical_progress_id=m.old_progress_id AND s.learner_id=m.learner_id
-   WHERE m.learner_id=a.learner_id AND m.free_component_id=%s
-     AND s.source_catalog_activity_id=a.source_activity_fk)))
+   AND a.definition->'historical_import'='true'::jsonb))
+ AND a.free_component_ref=%s
  ORDER BY a.submitted_at DESC NULLS LAST,a.id DESC LIMIT 50'''
 
 
 def history(learner_id, component_id):
     with connections['enrolment'].cursor() as cursor:
-        cursor.execute(HISTORY_SQL, [learner_id, component_id, component_id])
+        cursor.execute(HISTORY_SQL, [learner_id, component_id])
         return [dict(attemptId=str(row[0]), grade=float(row[1]) if row[1] is not None else None,
                      passed=row[2], completed=row[3], submittedAt=row[4]) for row in cursor.fetchall()]
 
@@ -54,6 +47,20 @@ def active_learner_write(learner_id):
         yield cursor
 
 
+def require_active_component(cursor, learner_id, course_id, component_id):
+    """Recheck assignment and active catalogue ownership inside the write."""
+    cursor.execute('''SELECT a.id FROM curriculum.free_programme_components a
+      JOIN curriculum.free_course_weeks w ON w.id=a.free_module_id
+      JOIN curriculum.free_courses course ON course.id=w.course_id
+      WHERE a.id=%s AND w.course_id=%s AND a.deleted_at IS NULL
+      AND w.deleted_at IS NULL AND w.status='active' AND course.status='active'
+      AND EXISTS (
+        SELECT 1 FROM "Learner".learner_free_courses e WHERE e.learner_id=%s AND e.free_course_ref=w.course_id)''',
+      [component_id, course_id, learner_id])
+    if cursor.fetchone() is None:
+        raise LookupError('Activity is no longer available.')
+
+
 def save(learner_id, course_id, component_id, attempt_id, quiz, answers, result):
     """Serialize enrollment/archive checks, attempt persistence and completion.
 
@@ -61,14 +68,7 @@ def save(learner_id, course_id, component_id, attempt_id, quiz, answers, result)
     into current progress or adds an hours entry. Legacy identity fields stay NULL.
     """
     with active_learner_write(learner_id) as cursor:
-        cursor.execute('''SELECT a.id FROM curriculum.free_programme_components a
-          JOIN curriculum.free_course_weeks w ON w.id=a.free_module_id
-          WHERE a.id=%s AND w.course_id=%s AND a.deleted_at IS NULL
-          AND w.deleted_at IS NULL AND w.status='active' AND EXISTS (
-            SELECT 1 FROM "Learner".learner_free_courses e WHERE e.learner_id=%s AND e.free_course_ref=w.course_id)''',
-          [component_id, course_id, learner_id])
-        if cursor.fetchone() is None:
-            raise LookupError('Activity is no longer available.')
+        require_active_component(cursor, learner_id, course_id, component_id)
         cursor.execute('''SELECT learner_id,free_component_ref,answers,definition,submitted_at
           FROM "Learner".subject_activity_attempts WHERE id=%s FOR UPDATE''', [attempt_id])
         saved = cursor.fetchone()

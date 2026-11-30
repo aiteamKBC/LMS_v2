@@ -1,5 +1,6 @@
 """Read-only module collection, component library and bulk-resolution HTTP adapters."""
 from curriculum_api.catalogue.application.delivery_schedules import ModuleSessionPlanValidationError
+from curriculum_api.catalogue.application.module_group_labels import refresh_module_groups
 
 
 def module_structure_response(module_catalogue_id, *, load_structure, JsonResponse, json_error, logger):
@@ -32,6 +33,7 @@ def curriculum_modules(
     normalise,
     programme_deleted_row,
     request_bypasses_curriculum_cache,
+    read_module_groups,
 ):
     visibility = curriculum_visibility(request)
     bypass_cache = request_bypasses_curriculum_cache(request)
@@ -68,6 +70,10 @@ def curriculum_modules(
                 f'modules:{visibility}:enriched',
                 lambda: enrich_modules_with_authoring(payload['modules'], include_programme_deleted=visibility == 'all'),
             )
+    # A database placement correction need not bump the application cache epoch.
+    # Keep expensive content cached, but resolve the current FK and label before
+    # filtering or returning a card (including on a cache hit).
+    modules = refresh_module_groups(modules, read_module_groups=read_module_groups)
     if visibility != 'all':
         modules = [
             module for module in modules

@@ -31,6 +31,7 @@ from curriculum_api.catalogue.infrastructure.hierarchy_composition import author
 from curriculum_api.catalogue.infrastructure.hierarchy_composition import programme_list_needs_module_enrichment
 from curriculum_api.catalogue.infrastructure.lifecycle_runtime import is_archived_module_summary
 from curriculum_api.catalogue.infrastructure.placement_runtime import compact_module_list_rows
+from curriculum_api.catalogue.infrastructure.module_group_reads import read_module_groups
 from curriculum_api.catalogue.infrastructure.programme_builder_runtime import build_programmes
 from curriculum_api.catalogue.infrastructure.runtime_config import logger
 from curriculum_api.catalogue.infrastructure.structure_runtime import authoring_modules_as_training_rows
@@ -216,6 +217,7 @@ def curriculum_modules(request):
         normalise=normalise,
         programme_deleted_row=programme_deleted_row,
         request_bypasses_curriculum_cache=request_bypasses_curriculum_cache,
+        read_module_groups=read_module_groups,
     )
 
 

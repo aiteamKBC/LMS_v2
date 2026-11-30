@@ -18,6 +18,7 @@ class ActivityStatusTests(SimpleTestCase):
         self.db = sqlite3.connect(':memory:')
         self.db.row_factory = sqlite3.Row
         self.db.executescript('''
+            ATTACH DATABASE ':memory:' AS Audit;
             CREATE TABLE Created_users (id integer primary key);
             CREATE TABLE learners (id integer primary key);
             INSERT INTO Created_users VALUES (91);
@@ -42,6 +43,7 @@ class ActivityStatusTests(SimpleTestCase):
             CREATE TABLE learner_monthly_signatures (learner_id integer,report_month text,review_confirmed boolean);
             CREATE TABLE manual_month_finalization_events (id integer,learner_id integer,report_month text,event_type text);
             CREATE TABLE monthly_audit_signoffs (learner_id text,report_month text,review_confirmed boolean);
+            CREATE TABLE Audit.monthly_audit_signoffs (learner_id text,report_month text,review_confirmed boolean);
         ''')
         migration = importlib.import_module('curriculum_api.migrations.0070_learner_activity_display_overrides')
         wrapper = SimpleNamespace(vendor='sqlite', cursor=lambda: self.db)
@@ -718,7 +720,7 @@ class ActivityStatusTests(SimpleTestCase):
         payload = self.attendance_payload()
         self.db.execute("INSERT INTO learner_monthly_targets VALUES (1,'2026-10','locked')"); self.db.commit()
         with self.assertRaises(ServiceError) as error: self.save(payload)
-        self.assertEqual(error.exception.code, 'month_signed')
+        self.assertEqual(error.exception.code, 'month_locked')
         self.assertEqual(self.query('SELECT * FROM learner_progress_entries'), [])
         self.assertEqual(self.query('SELECT * FROM learner_activity_display_overrides'), [])
 

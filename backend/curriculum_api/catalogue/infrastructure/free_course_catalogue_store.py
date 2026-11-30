@@ -56,7 +56,7 @@ BATCH_ROWS = 200
 # is_for_sale / price / currency: a free course's sale metadata lives on its
 # own row (free_course_pricing); the catalogue save keeps or sets it per course.
 COURSE_COLUMNS = ('id', 'course_name', 'description', 'cover_image_url', 'display_order',
-                  'week_count', 'component_count', 'total_otjh', 'is_for_sale', 'price', 'currency')
+                  'week_count', 'component_count', 'is_for_sale', 'price', 'currency')
 WEEK_COLUMNS = ('id', 'course_id', 'week_number', 'title', 'summary', 'learning_outcomes', 'status',
                 'holiday_note_enabled', 'display_order', 'component_count', 'total_otjh')
 COMPONENT_COLUMNS = ('id', 'free_module_id', 'programme_id', 'type', 'title', 'description', 'expected_otjh',

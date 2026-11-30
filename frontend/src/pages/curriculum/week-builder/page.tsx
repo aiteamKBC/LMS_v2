@@ -1549,6 +1549,8 @@ const pointCollisionDetection: CollisionDetection = args => {
 
 export interface WeekComponentRailProps {
   allowedTypes?: readonly ModuleComponentType[];
+  /** Each new value opens the component picker at the end of the week (an "Add component" button outside the rail). */
+  addRequest?: number;
   /** Optional presentation of the same editable rows, without slicing mutation state. */
   renderComponentList?: (items: { component: ModuleComponent; members: ModuleComponent[]; node: ReactNode }[], searchTerm: string, actions: { addComponent: (pointId: string) => void }) => ReactNode;
   pointStructure?: { points: WebPoint[]; onChange: (points: WebPoint[]) => void };
@@ -1602,8 +1604,13 @@ export interface WeekComponentRailProps {
   recordingLinks?: RecordingLinkContext;
 }
 
-export function WeekComponentRail({ renderComponentList, componentSectionKey, pointStructure, weekId, displayWeek, components, selectedId, focusedId = '', onSelectId, onChange, pointsByType, variant = 'standalone', weekSessionDate, holidayDates, dateDriftByComponentId, onReuseComponents, otherWeeks, onCopyComponentToWeek, onMoveComponentToWeek, recordingLinks, selfStudyOnly = false, allowedTypes }: WeekComponentRailProps) {
+export function WeekComponentRail({ renderComponentList, componentSectionKey, pointStructure, weekId, displayWeek, components, selectedId, focusedId = '', onSelectId, onChange, pointsByType, variant = 'standalone', weekSessionDate, holidayDates, dateDriftByComponentId, onReuseComponents, otherWeeks, onCopyComponentToWeek, onMoveComponentToWeek, recordingLinks, selfStudyOnly = false, allowedTypes, addRequest = 0 }: WeekComponentRailProps) {
   const [pickerIndex, setPickerIndex] = useState<number | null>(null);
+  useEffect(() => {
+    if (addRequest > 0) { setPickerPointId(null); setPickerIndex(components.length); }
+    // Only a new request opens the picker.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addRequest]);
   const [pickerPointId, setPickerPointId] = useState<string | null>(null);
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [componentSearch, setComponentSearch] = useState('');
@@ -4258,7 +4265,8 @@ function IconButton({ label, icon, tone = 'default', onClick }: { label: string;
 
 function Field({ label, children, className = '', editField }: { label: string; children: ReactNode; className?: string; editField?: string }) {
   const canonicalFreeCourse = useContext(CanonicalFreeCourseContext);
-  if (canonicalFreeCourse && (editField === 'expectedOtjh' || editField === 'reflectionQuestion')) return null;
+  // Free course components keep their own Expected OTJH (curriculum.free_programme_components.expected_otjh).
+  if (canonicalFreeCourse && editField === 'reflectionQuestion') return null;
   return (
     <label className={`block ${className}`}>
       <span className="block text-[11px] font-semibold text-foreground-500 mb-1">{label}</span>
@@ -4338,7 +4346,5 @@ function Toggle({ editField, ...props }: Parameters<typeof ToggleControl>[0] & {
 }
 
 function DurationFields({ editField, ...props }: Parameters<typeof DurationFieldsControl>[0] & { editField?: string }) {
-  const canonicalFreeCourse = useContext(CanonicalFreeCourseContext);
-  if (canonicalFreeCourse && editField === 'expectedOtjh') return null;
   return <CollaborativeField field={editField}><DurationFieldsControl {...props} /></CollaborativeField>;
 }

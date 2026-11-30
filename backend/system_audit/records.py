@@ -1077,12 +1077,13 @@ def register_enrolment_wizard_records():
 
 
 def register_learner_records():
-    """What a learner submits: monthly reports and evidence files.
+    """What a learner submits, plus presentation metadata for retained history.
 
-    Raw tables, written by raw SQL that records itself -- see
-    ``learner_api.monthly_reports`` and ``learner_api.evidence``. Nothing is
-    connected to a signal here; this is only the declaration of what those
-    writes may keep.
+    Evidence files are written by raw SQL that records itself. Nothing is
+    connected to a signal here. The monthly-report registration is retained
+    only so revisions already stored in the Audit Trail keep their label,
+    workspace and readable fields after the obsolete source table and writer
+    are retired.
 
     These belong to the ``learner`` workspace rather than to ``admin``, because
     the person who performs the action is the learner. The Coach workspace
@@ -1095,9 +1096,6 @@ def register_learner_records():
       write of what Microsoft Graph reported. ``versioning`` states the rule
       this follows: attendance polled from Graph is machine traffic, and
       recording it would bury the edits people actually made.
-    * The reusable-signature write in ``monthly_reports`` -- it touches only the
-      saved-signature columns on the learner record, and those are not
-      collected, so the revision it produced would be empty by construction.
     * ``"Learner".reviews`` in ``calendar`` -- a mirror kept in step with a
       booking that is already recorded on ``coach_meeting``. Recording it too
       would report one booking as two events.
@@ -1128,11 +1126,11 @@ def register_learner_records():
     )
 
     register(
-        'learner_monthly_reports',
+        None,
         workspace='learner',
         entity_type='monthly_report',
         label='Monthly report',
-        href='/learner/monthly-reports',
+        href='/learner/monthly-logs',
         key='id',
         # Whose month. The label alone repeats across every learner that month.
         title=('learner_name', 'month_label'),
@@ -1142,6 +1140,7 @@ def register_learner_records():
         parent='learner_id',
         status='status',
         using='enrolment',
+        history_only=True,
         json_columns={'summary_metrics', 'selected_ksbs'},
         columns=(
             'id', 'learner_kind', 'learner_id', 'learner_name', 'programme_name',

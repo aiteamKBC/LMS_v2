@@ -15,6 +15,9 @@ from urllib.parse import urlsplit
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 from learner_api.activity_hours_repair import build_plan, summary  # noqa: E402
+from learner_api.finalization_locks import audit_protected_months_sql  # noqa: E402
+
+AUDIT_PROTECTED_MONTHS_SQL = audit_protected_months_sql()
 
 READ_SQL = '''
 SELECT p.id,p.learner_id,p.kind,p.component_ref,p.component_type,p.quiz_ref,p.passed,
@@ -49,8 +52,8 @@ SELECT p.id,p.learner_id,p.kind,p.component_ref,p.component_type,p.quiz_ref,p.pa
           WHERE learner_id=l.id AND month_status IN ('partially_signed','locked')
       UNION SELECT report_month FROM "Learner".learner_monthly_signatures
           WHERE learner_id=l.id AND review_confirmed IS TRUE
-      UNION SELECT report_month FROM "Learner".monthly_audit_signoffs
-          WHERE learner_id=l.aptem_id::text AND review_confirmed IS TRUE
+      UNION SELECT report_month FROM (__AUDIT_PROTECTED_MONTHS__) audit_signoffs
+          WHERE learner_id=l.aptem_id::text
       UNION SELECT report_month FROM (
           SELECT DISTINCT ON (report_month) report_month,event_type
           FROM "Learner".manual_month_finalization_events WHERE learner_id=l.id
@@ -74,7 +77,7 @@ WHERE p.deleted_at IS NULL AND p.accepted IS TRUE AND (
      AND (p.submitted_at IS NULL OR to_char(p.submitted_at AT TIME ZONE 'Europe/London','YYYY-MM')<'2026-10'))
     OR (p.actual_seconds IS NULL AND p.source_system='new_lms'))
 ORDER BY p.id
-'''
+'''.replace('__AUDIT_PROTECTED_MONTHS__', AUDIT_PROTECTED_MONTHS_SQL)
 
 
 def database_url():

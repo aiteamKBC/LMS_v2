@@ -20,9 +20,11 @@ from urllib.parse import urlsplit
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 from learner_api.activity_hours_repair import approved_seconds, instant  # noqa: E402
+from learner_api.finalization_locks import audit_protected_months_sql  # noqa: E402
 from scripts.repair_missing_activity_hours import database_url  # noqa: E402
 
 HISTORY = 'assignment_input_hours_repairs'
+AUDIT_PROTECTED_MONTHS_SQL = audit_protected_months_sql()
 READ_SQL = '''
 SELECT to_jsonb(s) AS submission,l.id AS profile_id,l.full_name AS learner_name,
     l.cohort AS profile_cohort,c.cohort_name AS catalogue_cohort,u."Cohort" AS enrolment_cohort,
@@ -45,8 +47,8 @@ SELECT to_jsonb(s) AS submission,l.id AS profile_id,l.full_name AS learner_name,
           WHERE learner_id=l.id AND month_status IN ('partially_signed','locked')
       UNION SELECT report_month FROM "Learner".learner_monthly_signatures
           WHERE learner_id=l.id AND review_confirmed IS TRUE
-      UNION SELECT report_month FROM "Learner".monthly_audit_signoffs
-          WHERE learner_id=l.aptem_id::text AND review_confirmed IS TRUE
+      UNION SELECT report_month FROM (__AUDIT_PROTECTED_MONTHS__) audit_signoffs
+          WHERE learner_id=l.aptem_id::text
       UNION SELECT report_month FROM (
           SELECT DISTINCT ON (report_month) report_month,event_type
           FROM "Learner".manual_month_finalization_events WHERE learner_id=l.id
@@ -56,7 +58,7 @@ LEFT JOIN "Learner".learners l ON l.enrolment_id::text=s.learner_id AND l.learne
 LEFT JOIN enrolment."Created_users" u ON u.id=l.enrolment_id
 LEFT JOIN curriculum.cohorts c ON c.cohort_id=l.cohort_id
 WHERE s.activity_type='assignment' AND s.activity_id=%s ORDER BY s.id
-'''
+'''.replace('__AUDIT_PROTECTED_MONTHS__', AUDIT_PROTECTED_MONTHS_SQL)
 
 
 def serial(value):

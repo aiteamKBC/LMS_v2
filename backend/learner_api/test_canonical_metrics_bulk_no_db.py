@@ -1,6 +1,6 @@
+from datetime import UTC, datetime
 from unittest import TestCase
 from unittest.mock import patch
-from datetime import datetime, timezone
 
 from learner_api import canonical_learning, current_learning
 
@@ -68,7 +68,7 @@ class CanonicalMetricsBulkTests(TestCase):
             {"2026-09": 10},
         )
         self.assertEqual(result[10], expected)
-        self.assertEqual(count, 12)
+        self.assertEqual(count, 10)
 
     def test_list_source_payload_does_not_break_caseload_metrics(self):
         result, _ = self.run_bulk([10], ["synthetic-evidence-a", "synthetic-evidence-b"])
@@ -77,10 +77,16 @@ class CanonicalMetricsBulkTests(TestCase):
     def test_query_count_is_constant_for_a_representative_caseload(self):
         one, one_count = self.run_bulk([10])
         many, many_count = self.run_bulk(list(range(10, 35)))
-        self.assertEqual(one_count, 12)
-        self.assertEqual(many_count, 12)
+        self.assertEqual(one_count, 10)
+        self.assertEqual(many_count, 10)
         self.assertEqual(len(one), 1)
         self.assertEqual(len(many), 25)
+        combined_attendance = [sql for sql, _ in self.executed_queries
+                               if "'protected' AS row_kind" in sql]
+        self.assertEqual(len(combined_attendance), 1)
+        self.assertIn('live_session_learner_attendance', combined_attendance[0])
+        self.assertIn('learner_monthly_signatures', combined_attendance[0])
+        self.assertIn('manual_month_finalization_events', combined_attendance[0])
 
     def test_bulk_ksbs_scope_owned_progress_before_the_official_relation(self):
         self.run_bulk([10, 11])
@@ -97,7 +103,7 @@ class CanonicalMetricsBulkTests(TestCase):
         result, count = self.run_bulk([10, 11], learner_workspace=True)
         self.assertEqual(result[10]['otjh']['planned'], 576)
         self.assertEqual(result[11]['aptem_planned_total'], 576)
-        self.assertEqual(count, 12)
+        self.assertEqual(count, 10)
 
     def test_workspace_plan_validation_matches_the_single_learner_reader(self):
         for value in (None, 'invalid', -1, float('inf'), float('nan'), 0, '576.12345'):
@@ -139,7 +145,7 @@ class CanonicalMetricsBulkTests(TestCase):
         with patch.object(canonical_learning, 'current_records_bulk', side_effect=project):
             current, _ = self.run_bulk([10], learner_workspace=True)
             frozen, _ = self.run_bulk([10], learner_workspace=True,
-                                      as_of=datetime(2026, 11, 4, 12, tzinfo=timezone.utc))
+                                      as_of=datetime(2026, 11, 4, 12, tzinfo=UTC))
         self.assertEqual(current[10]['otjh']['actual'], 3)
         self.assertEqual(frozen[10]['otjh']['actual'], 1)
         self.assertEqual(current[10]['ksb']['completed'], 2)
@@ -147,6 +153,21 @@ class CanonicalMetricsBulkTests(TestCase):
 
 
 class CanonicalKsbPointTests(TestCase):
+    def test_free_course_rows_are_isolated_from_all_main_metrics(self):
+        records = [
+            {'id': 1, 'accepted': True, 'completed': True, 'actual_seconds': 3600,
+             'ksbs': ['K1']},
+            {'id': 2, 'accepted': True, 'completed': True, 'actual_seconds': 7200,
+             'free_course_ref': 'FREE-1', 'free_component_ref': 'FC-1', 'ksbs': ['K2']},
+        ]
+        payload = canonical_learning.metrics_from_records(
+            records, {'2026-11': 10}, include_ksb_points=True,
+        )
+        self.assertEqual(payload['otjh']['actual'], 1)
+        self.assertEqual((payload['programme']['completed'], payload['programme']['total']), (1, 1))
+        self.assertEqual((payload['ksb']['completed'], payload['ksb']['total']), (1, 1))
+        self.assertEqual({point['activityId'] for point in payload['ksb']['points']}, {'1'})
+
     def test_points_expand_the_exact_pairs_counted_by_the_headline(self):
         records = [
             {'id': 1, 'accepted': True, 'actual_seconds': 0, 'component_title': 'First activity',
@@ -169,7 +190,7 @@ class CanonicalKsbPointTests(TestCase):
 
     def test_bulk_point_rows_are_scoped_to_the_verified_learner(self):
         result, count = CanonicalMetricsBulkTests().run_bulk([10, 11], learner_workspace=True, include_ksb_points=True)
-        self.assertEqual(count, 12)
+        self.assertEqual(count, 10)
         self.assertEqual(result[10]['ksb']['points'][0]['activityId'], '1')
         self.assertEqual(result[11]['ksb']['points'][0]['activityId'], '2')
         for payload in result.values():

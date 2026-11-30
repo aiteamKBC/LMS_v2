@@ -322,20 +322,6 @@ export async function advancedAdminLegacyMark(id: number, evidenceId: number, de
 export const advancedAdminEvidence = (id: number, signal?: AbortSignal) =>
   get<{ items: AdvancedAdminEvidence[] }>(`learners/${id}/evidence/`, signal);
 
-export interface AdvancedAdminMonthlyReport {
-  id: string;
-  month: string;
-  monthLabel: string;
-  status: string;
-  learnedSummary: string;
-  attachments: { id?: string; filename?: string; name?: string }[];
-  submittedAt: string | null;
-  signedName: string | null;
-}
-
-export const advancedAdminMonthlyReports = (id: number, signal?: AbortSignal) =>
-  get<{ items: AdvancedAdminMonthlyReport[] }>(`learners/${id}/monthly-reports/`, signal);
-
 export const advancedAdminEvidenceDownload = (id: number, fileId: string) =>
   get<{ url: string }>(`learners/${id}/evidence/${fileId}/download/`);
 
