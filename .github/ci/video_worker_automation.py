@@ -241,7 +241,15 @@ def candidate_context(gh,pr_number,incident,repository):
     if state['validations']>=3:
         state['phase']='review_required';gh.save(incident,state);outputs(active='false');return
     git(repository,'fetch','origin','main',pr['head']['ref'])
+    controls=git(repository,'rev-parse','HEAD')
     base=git(repository,'rev-parse','origin/main')
+    if controls!=base:
+        # Reusable workflow definitions also come from github.sha. Merely
+        # updating a .control checkout would leave those definitions stale.
+        state.update(validations=state['validations']+1,phase='checking',run=int(os.environ['GITHUB_RUN_ID']))
+        gh.save(incident,state)
+        gh.dispatch('video-worker-candidate.yml',{'pr':str(pr_number),'incident':str(incident)})
+        outputs(active='false');return
     head=pr['head']['sha']
     includes=subprocess.run(['git','merge-base','--is-ancestor',base,head],cwd=repository,capture_output=True).returncode==0
     if not includes:

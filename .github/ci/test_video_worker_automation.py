@@ -161,6 +161,23 @@ class ControlTests(unittest.TestCase):
                 self.assertEqual(bool(pushes),failure=='none')
                 if failure=='none':gh.dispatch.assert_called_once_with('deploy-aws.yml',{'ref':''})
 
+    def test_candidate_redispatches_before_testing_when_its_trusted_controls_are_stale(self):
+        from unittest.mock import Mock
+        current=state();current['pr']=100;gh=Mock()
+        gh.request.return_value={'state':'open','base':{'ref':'main'},
+            'head':{'sha':'c'*40,'ref':'codex/video-worker/'+current['key']+'-123',
+                'repo':{'full_name':'aiteamKBC/LMS_v2'}}}
+        def git(repository,*args,**kwargs):
+            return 'a'*40 if args==('rev-parse','HEAD') else 'b'*40
+        with patch.object(automation,'state_for',return_value=({},current)), \
+                patch.object(automation,'git',side_effect=git),patch.object(automation,'outputs') as outputs, \
+                patch.object(automation.subprocess,'run') as commands,patch.dict(os.environ,GITHUB_RUN_ID='123'):
+            automation.candidate_context(gh,100,1,'.')
+        gh.dispatch.assert_called_once_with('video-worker-candidate.yml',{'pr':'100','incident':'1'})
+        outputs.assert_called_once_with(active='false')
+        commands.assert_not_called()
+        self.assertEqual(current['validations'],1)
+
     def test_paid_model_budget_counts_cancelled_and_retry_jobs_and_stops_at_limit(self):
         from unittest.mock import Mock
         gh=Mock()
