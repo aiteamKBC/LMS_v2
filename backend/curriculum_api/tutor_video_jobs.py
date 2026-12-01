@@ -226,6 +226,23 @@ def configuration():
     return dict(row.scope) if row is not None else None
 
 
+def defer_to_worker(asset):
+    """A web poll must not claim a protected recording's durable retry lease.
+
+    Only the configured dispatcher can transfer/publish these imports. Reading
+    them from an API runtime with different credentials must leave the saved
+    status, provider cooldown and publication receipt unchanged.
+    """
+    if asset.target_kind != 'live_session' or os.environ.get('TUTOR_VIDEO_DISPATCH_ENABLED', '').lower() == 'true':
+        return False
+    if asset.scope.get('tutor_video_version') == VERSION:
+        return True
+    try:
+        return applies(asset, configuration())
+    except ValueError:
+        return True  # A malformed activation cannot opt into another uploader.
+
+
 @lru_cache(maxsize=4)
 def _ecs(region):
     import boto3

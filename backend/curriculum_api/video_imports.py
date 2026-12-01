@@ -212,6 +212,9 @@ def process(import_id, file_obj=None, *, session_lease_id=None):
         return process_collection(container)
     with transaction.atomic():
         asset = CurriculumVideoImport.objects.select_for_update().get(pk=import_id)
+        from .tutor_video_jobs import defer_to_worker
+        if defer_to_worker(asset):
+            return asset
         recording = asset.target_kind in recording_retry.KINDS
         already_ready = asset.status == 'ready'
         if asset.status == 'superseded' or (already_ready and not recording):
@@ -233,6 +236,7 @@ def process(import_id, file_obj=None, *, session_lease_id=None):
         asset.status, asset.error = ('ready' if already_ready else 'uploading'), ''
         asset.save(update_fields=['lease_until', 'status', 'error', 'updated_at'])
     failure_for_retry = None
+    failure_stage = 'transfer'
     try:
         if already_ready:
             return asset
@@ -313,10 +317,12 @@ def process(import_id, file_obj=None, *, session_lease_id=None):
                     from coach_api.recordings_bunny import publish
                     publish(asset)
             except Exception as failure:
+                if failure_for_retry is None:
+                    failure_stage = 'publication'
                 failure_for_retry = failure_for_retry or failure
                 logger.warning('Recording import %s publication needs retry (%s).', asset.pk, type(failure).__name__)
                 asset.status, asset.error = 'failed', 'The recording could not be linked to its session yet. It will be retried automatically.'
-            recording_retry.schedule(asset, failure=failure_for_retry)
+            recording_retry.schedule(asset, failure=failure_for_retry, stage=failure_stage)
         asset.lease_until = None
         fields = ['status', 'error', 'lease_until', 'updated_at'] + (['scope'] if recording else [])
         asset.save(update_fields=fields)

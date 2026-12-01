@@ -16,6 +16,14 @@ upload a recording, or call the publisher to claim that the automatic flow works
 - Missing library credentials in a non-dispatch runtime leave a tutor import
   pending for its configured worker. Missing credentials in the owning worker
   remain an error. Coaches and other upload types retain their existing paths.
+- API/background polls defer protected tutor imports before taking their lease
+  or changing retry/publication state. Only the dispatcher resumes these imports.
+  An uploaded child receipt is reused by the normal transfer and publisher;
+  retrying publication does not create another CPU task or upload another video.
+- Failed imports retain controlled failure type, stage, runtime, hashed instance
+  identity and application code locations. Exception messages, frame locals,
+  URLs, secrets and transcript content are not diagnostic fields. A successful
+  publication clears the active failure diagnostic.
 - Validation failures retain only allowlisted numeric measurements. Provider
   bodies, signed URLs, names and transcript text are not incident diagnostics.
 

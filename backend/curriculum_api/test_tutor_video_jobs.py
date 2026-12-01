@@ -68,6 +68,41 @@ class TutorVideoJobsTests(TestCase):
                 self.transfer()
         self.aws.run_task.assert_not_called()
 
+    def test_web_poll_does_not_claim_or_rewrite_a_protected_parent(self):
+        from .video_imports import process
+        self.asset.status, self.asset.error = 'failed', 'Previous configuration failure'
+        self.asset.scope = {**self.asset.scope, 'recording_retry': {'failures': 7,
+            'next_at': (timezone.now()-timedelta(seconds=1)).isoformat()}}
+        self.asset.save()
+        before = CurriculumVideoImport.objects.values().get(pk=self.asset.pk)
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='false'), \
+                patch('curriculum_api.session_bunny.transfer_recording') as transfer, \
+                patch('curriculum_api.session_bunny.publish_outcome') as publish:
+            process(self.asset.pk)
+        self.assertEqual(CurriculumVideoImport.objects.values().get(pk=self.asset.pk), before)
+        transfer.assert_not_called(); publish.assert_not_called()
+        self.collection_mock.assert_not_called()
+        self.client.video.assert_not_called()
+
+    def test_sticky_paused_import_is_still_owned_by_the_worker(self):
+        self.asset.scope = {'tutor_video_version': VERSION}
+        self.asset.save()
+        self.control.delete()
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='false'):
+            self.assertTrue(jobs.defer_to_worker(self.asset))
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertFalse(jobs.defer_to_worker(self.asset))
+
+    def test_coach_and_historical_imports_keep_their_existing_owners(self):
+        self.asset.target_kind = 'coach_recording'
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='false'), \
+                patch.object(jobs, 'configuration', side_effect=AssertionError('No tutor lookup')):
+            self.assertFalse(jobs.defer_to_worker(self.asset))
+        self.asset.target_kind = 'live_session'
+        self.asset.created_at = timezone.now()-timedelta(days=1)
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='false'):
+            self.assertFalse(jobs.defer_to_worker(self.asset))
+
     def test_dispatch_reuses_token_after_an_ambiguous_response(self):
         self.aws.run_task.side_effect = [TimeoutError(), {'tasks': [{'taskArn': 'arn:example:task'}]}]
         with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'):
@@ -516,6 +551,28 @@ class TutorVideoJobsTests(TestCase):
             self.assertTrue(self.transfer())
         self.assertEqual((self.asset.status, self.asset.video_id), ('ready', VIDEO))
         verify.assert_called_once_with(self.asset, self.client)
+        self.client.upload.assert_not_called()
+
+    def test_scheduled_owner_publishes_uploaded_receipt_without_a_second_cpu_task(self):
+        from .video_imports import process
+        self.uploaded()
+        self.asset.status = 'failed'
+        self.asset.scope = {**self.asset.scope, 'recording_retry': {'failures': 9,
+            'next_at': (timezone.now()-timedelta(seconds=1)).isoformat()}}
+        self.asset.save()
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'), \
+                patch('curriculum_api.session_bunny.transfer_recording',
+                      side_effect=lambda asset, **kw: jobs.transfer_if_required(asset, {}, asset.source_url)), \
+                patch('curriculum_api.live_recording_migration.verify_live_playback') as verify, \
+                patch('curriculum_api.session_bunny.publish_outcome') as publish:
+            result = process(self.asset.pk)
+        self.assertEqual((result.status, result.video_id), ('ready', VIDEO))
+        self.assertNotIn('recording_retry', result.scope)
+        self.assertIsNone(result.lease_until)
+        verify.assert_called_once()
+        publish.assert_called_once_with(result)
+        self.aws.run_task.assert_not_called()
+        self.client.create.assert_not_called()
         self.client.upload.assert_not_called()
 
     def test_raw_ready_video_without_matching_output_tags_is_not_published(self):

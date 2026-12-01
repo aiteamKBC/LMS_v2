@@ -9,6 +9,7 @@ from django.utils.dateparse import parse_datetime
 from coach_api.graph_transport import GraphRequestError
 from .models import CurriculumVideoImport
 from . import recording_retry as retry, video_imports
+from .bunny_stream import MissingBunnyCredential
 
 
 class RecordingRetryBackoffTests(TestCase):
@@ -29,6 +30,28 @@ class RecordingRetryBackoffTests(TestCase):
         self.assertGreaterEqual(parse_datetime(asset.scope['recording_retry']['next_at']),now+timedelta(seconds=900))
         self.assertNotIn('Private response',str(asset.scope))
         self.assertNotIn('Private response',asset.error)
+        detail = asset.scope['recording_failure']
+        self.assertEqual((detail['stage'], detail['http_status']), ('transfer', 429))
+        self.assertEqual(detail['provider_delay_seconds'], 900)
+
+    def test_failure_provenance_omits_private_messages_and_clears_after_success(self):
+        asset=CurriculumVideoImport(id=uuid.uuid4(),status='failed',scope={'source_identity':'retained'})
+        try:
+            raise MissingBunnyCredential('https://private.example/?secret=NEVER_LOG_THIS')
+        except MissingBunnyCredential as failure:
+            with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true',
+                            ECS_CONTAINER_METADATA_URI_V4='http://local-metadata/PRIVATE'):
+                retry.schedule(asset, failure=failure, stage='publication')
+        detail=asset.scope['recording_failure']
+        self.assertEqual((detail['kind'],detail['stage'],detail['runtime'],detail['dispatcher']),
+                         ('missing_bunny_credential','publication','ecs',True))
+        self.assertEqual(len(detail['instance']),12)
+        self.assertTrue(detail['locations'])
+        self.assertNotIn('NEVER_LOG_THIS',str(detail))
+        self.assertNotIn('PRIVATE',str(detail))
+        asset.status='ready';retry.schedule(asset)
+        self.assertNotIn('recording_failure',asset.scope)
+        self.assertEqual(asset.scope['source_identity'],'retained')
 
     def test_encoding_poll_interval_stays_short_and_ready_clears_retry_metadata(self):
         asset=CurriculumVideoImport(id=uuid.uuid4(),status='processing',scope={})
