@@ -165,7 +165,7 @@ def assets_for(values, kind):
         if uri:
             found.append(
                 {
-                    "id": hashlib.sha256(field.encode()).hexdigest()[:24],
+                    "id": hashlib.sha256((field + "\0" + uri).encode()).hexdigest()[:24],
                     "field": field,
                     "kind": kind,
                     "uri": uri,

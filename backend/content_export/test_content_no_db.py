@@ -86,6 +86,15 @@ class ContentExportTests(unittest.TestCase):
         self.assertEqual(len(received), 3)
         self.assertEqual(page["record_count"], 3)
 
+    def test_media_identity_is_bound_to_the_resource_not_just_the_field(self):
+        original = assets_for({"videoUrl": "https://www.youtube.com/watch?v=original"}, "video")
+        updated = assets_for({"videoUrl": "https://www.youtube.com/watch?v=replacement"}, "video")
+        self.assertNotEqual(original[0]["id"], updated[0]["id"])
+        with patch("content_export.content.component_assets", return_value=updated):
+            with self.assertRaises(ExportError) as error:
+                media_grant(CONFIG, "m1", "c1", original[0]["id"])
+        self.assertEqual(error.exception.status, 404)
+
     def test_edit_between_pages_never_yields_a_mixed_snapshot(self):
         with patch("content_export.content.load_content", return_value=bundle()):
             page = content_page(CONFIG, "m1", 1)
