@@ -6,6 +6,7 @@ from . import inclusion_sso
 from . import support_sso
 from . import coach_directory
 from . import lms_introduction
+from . import monthly_learner_unsubscribe
 
 from . import admin_certificates, admin_evidence, advanced_admin, announcements, advanced_admin_assignment_uploads, access_requests, microsoft_sso, platform_admin, saved_signature, views
 from old_otjh.entry import entry_status
@@ -71,6 +72,7 @@ urlpatterns = [
     path("inclusion/authorize/", inclusion_sso.authorize, name="inclusion-authorize"),
     path('public/coaches/<slug:slug>/', coach_directory.public_coach, name='public-coach-booking'),
     path('public/lms-introduction/', lms_introduction.public_request, name='public-lms-introduction'),
+    path('public/monthly-learner-resources/unsubscribe/', monthly_learner_unsubscribe.confirm, name='public-monthly-learner-unsubscribe'),
     path('admin/coach-directory/', coach_directory.directory, name='admin-coach-directory'),
     path('admin/coach-directory/<int:pk>/', coach_directory.directory, name='admin-coach-directory-item'),
     path("safeguarding/authorize/", safeguarding_sso.authorize, name="safeguarding-authorize"),
