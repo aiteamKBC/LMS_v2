@@ -1,12 +1,58 @@
 from contextlib import contextmanager
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-from .selectors import inventory
+import psycopg
+from django.test import override_settings
+from psycopg.pq import Format
+from psycopg.types.string import TextLoader
+
+from .selectors import inventory, source_connection
 from .test_inventory_no_db import CONFIG
 
 
 class BootstrapDeletionTests(TestCase):
+    def test_standalone_json_loader_isolated_from_django_global_text_loaders(self):
+        original_json = psycopg.adapters.get_loader(114, Format.TEXT)
+        original_jsonb = psycopg.adapters.get_loader(3802, Format.TEXT)
+        try:
+            psycopg.adapters.register_loader("json", TextLoader)
+            psycopg.adapters.register_loader("jsonb", TextLoader)
+            with (
+                override_settings(
+                    DATABASES={
+                        "default": {
+                            "ENGINE": "django.db.backends.postgresql",
+                            "HOST": "source.test",
+                            "NAME": "test",
+                            "USER": "test",
+                            "PASSWORD": "synthetic",
+                        }
+                    }
+                ),
+                patch(
+                    "content_export.selectors.psycopg.connect", return_value=MagicMock()
+                ) as connect,
+                source_connection(),
+            ):
+                pass
+            context = connect.call_args.kwargs["context"]
+            for oid in (114, 3802):
+                loader = context.get_loader(oid, Format.TEXT)(oid)
+                self.assertEqual(
+                    loader.load(b'{"linkedQuizId":"4"}'), {"linkedQuizId": "4"}
+                )
+                global_loader = psycopg.adapters.get_loader(oid, Format.TEXT)(oid)
+                self.assertEqual(
+                    global_loader.load(b'{"linkedQuizId":"4"}'), '{"linkedQuizId":"4"}'
+                )
+            self.assertIn(
+                "default_transaction_read_only=on", connect.call_args.kwargs["options"]
+            )
+        finally:
+            psycopg.adapters.register_loader("json", original_json)
+            psycopg.adapters.register_loader("jsonb", original_jsonb)
+
     def source(self, modules):
         @contextmanager
         def connection():

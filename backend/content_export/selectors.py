@@ -5,7 +5,9 @@ from contextlib import contextmanager
 
 import psycopg
 from django.conf import settings
+from psycopg.adapt import AdaptersMap
 from psycopg.rows import dict_row
+from psycopg.types.json import JsonbLoader, JsonLoader
 
 from .contract import ExportError, revision
 
@@ -22,6 +24,11 @@ def source_connection():
         if db["HOST"].endswith(".neon.tech")
         else db["HOST"]
     )
+    # learner_api.ready() installs global text loaders for Django JSONField.
+    # This standalone SQL adapter needs parsed objects, in its own context only.
+    context = AdaptersMap(psycopg.adapters)
+    context.register_loader("json", JsonLoader)
+    context.register_loader("jsonb", JsonbLoader)
     with psycopg.connect(
         host=host,
         port=db.get("PORT") or 5432,
@@ -31,6 +38,7 @@ def source_connection():
         sslmode=db.get("OPTIONS", {}).get("sslmode", "require"),
         connect_timeout=10,
         row_factory=dict_row,
+        context=context,
         options="-c default_transaction_read_only=on -c statement_timeout=10000",
     ) as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")

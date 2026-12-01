@@ -94,9 +94,11 @@ class ContentExportTests(unittest.TestCase):
             {"videoUrl": "https://www.youtube.com/watch?v=replacement"}, "video"
         )
         self.assertNotEqual(original[0]["id"], updated[0]["id"])
-        with patch("content_export.content.component_assets", return_value=updated):
-            with self.assertRaises(ExportError) as error:
-                media_grant(CONFIG, "m1", "c1", original[0]["id"])
+        with (
+            patch("content_export.content.component_assets", return_value=updated),
+            self.assertRaises(ExportError) as error,
+        ):
+            media_grant(CONFIG, "m1", "c1", original[0]["id"])
         self.assertEqual(error.exception.status, 404)
 
     def test_duplicate_resource_aliases_are_not_rendered_repeatedly(self):
