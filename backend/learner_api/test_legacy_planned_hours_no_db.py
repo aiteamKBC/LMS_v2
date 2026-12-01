@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase
 
-from .legacy_planned_hours import planned_hours
+from .legacy_planned_hours import planned_hours, project_modules
 from . import dashboard_training as training, my_learning
 from .employer_performance import module_learning_metrics
 
@@ -25,15 +25,32 @@ class LegacyPlannedHoursTests(SimpleTestCase):
                 (date(2027, 1, 1), 10 * multiplier),
             ):
                 with self.subTest(programme=programme, start=start):
-                    module = {'total_otjh': 10, 'start_date': '2025-01-01'}
+                    module = {'total_otjh': 160.4, 'weeks_number': 10, 'start_date': '2025-01-01'}
                     owner = {'start_date': start, 'programme': programme}
                     self.assertEqual(planned_hours('legacy:8', module, owner), expected)
-                    self.assertEqual(module['total_otjh'], 10)
-                    self.assertEqual(planned_hours('current:M1', module, owner), 10)
+                    self.assertEqual(module['total_otjh'], 160.4)
+                    self.assertEqual(planned_hours('current:M1', module, owner), 160.4)
 
-    def test_before_cutoff_applies_to_any_programme_and_decimal_hours(self):
+    def test_before_cutoff_multiplies_weeks_instead_of_authored_hours(self):
         owner = {'start_date': '2026-01-31', 'programme': 'Leadership'}
-        self.assertEqual(planned_hours('legacy:8', {'total_otjh': 1.25}, owner), 7.5)
+        module = {'total_otjh': 160.4, 'weeks_number': 20}
+        self.assertEqual(planned_hours('legacy:8', module, owner), 120)
+        self.assertEqual(module, {'total_otjh': 160.4, 'weeks_number': 20})
+
+    def test_weekly_target_does_not_depend_on_authored_component_hours(self):
+        owner = {'start_date': '2026-02-01', 'programme': 'PCP'}
+        for hours in (None, 0, 1.25, 160.4):
+            with self.subTest(hours=hours):
+                self.assertEqual(planned_hours('legacy:8', {'total_otjh': hours, 'weeks_number': 20}, owner), 180)
+
+    def test_missing_or_invalid_weeks_cannot_be_replaced_with_hours_or_sessions(self):
+        owner = {'start_date': '2026-01-31', 'programme': 'Marketing'}
+        for weeks in (None, -1, 1.5, float('inf'), float('nan'), 'invalid', True):
+            with self.subTest(weeks=weeks):
+                self.assertIsNone(planned_hours('legacy:8', {
+                    'total_otjh': 160.4, 'weeks_number': weeks, 'sessions_number': 40,
+                }, owner))
+        self.assertEqual(planned_hours('legacy:8', {'weeks_number': 0}, owner), 0)
 
     def test_unknown_metadata_does_not_invent_a_coefficient_or_hours(self):
         for owner in ({}, {'start_date': 'invalid', 'programme': 'Marketing'},
@@ -41,7 +58,7 @@ class LegacyPlannedHoursTests(SimpleTestCase):
             with self.subTest(owner=owner):
                 self.assertEqual(planned_hours('legacy:8', {'total_otjh': 10}, owner), 10)
         owner = {'start_date': '2026-02-01', 'programme': 'MARKETING'}
-        self.assertEqual(planned_hours('legacy:8', {'total_otjh': 0}, owner), 0)
+        self.assertEqual(planned_hours('legacy:8', {'total_otjh': 160.4, 'weeks_number': 0}, owner), 0)
         self.assertIsNone(planned_hours('legacy:8', {}, owner))
 
     def test_catalogue_overview_and_employer_share_target_without_multiplying_actual_hours(self):
@@ -52,7 +69,7 @@ class LegacyPlannedHoursTests(SimpleTestCase):
             ):
                 with self.subTest(kind=kind, start=start, programme=programme):
                     owner = {'start_date': start, 'programme': programme}
-                    modules = {'M1': {'id': 'M1', 'total_otjh': 10}}
+                    modules = {'M1': {'id': 'M1', 'total_otjh': 160.4, 'weeks_number': 10}}
                     subject = {'id': 'legacy:8', 'title': 'Imported', 'moduleId': 'M1', 'activities': []}
                     displayed = training.display_modules([subject], modules, {}, {}, owner=owner)
                     self.assertEqual(displayed[0]['detail']['total_otjh'], target)
@@ -69,13 +86,13 @@ class LegacyPlannedHoursTests(SimpleTestCase):
                             self.assertEqual(catalogue['modules'][0]['plannedHours'], target)
                             result = module_learning_metrics(source, kind, owner, displayed)
                             self.assertEqual(result['legacy:8']['hoursProgress'], {'actual': 12, 'planned': target})
-                    self.assertEqual(modules['M1']['total_otjh'], 10)
+                    self.assertEqual(modules['M1']['total_otjh'], 160.4)
                     self.assertEqual(card['actualHours'], 12)
                     self.assertNotIn('plannedHours', card)
 
     def test_selected_training_detail_uses_raw_metadata_once(self):
         owner = {'start_date': '2026-02-01', 'programme': 'PCP'}
-        module = {'id': 'M1', 'total_otjh': 10}
+        module = {'id': 'M1', 'total_otjh': 160.4, 'weeks_number': 10}
         subject = {'id': 'legacy:8', 'title': 'Imported', 'moduleId': 'M1', 'activities': []}
         selected = training.display_modules([subject], {'M1': module}, {}, {}, owner=owner)[0]
         with patch.object(training, 'connections', {'enrolment': MagicMock()}), \
@@ -85,5 +102,138 @@ class LegacyPlannedHoursTests(SimpleTestCase):
             result = training.selected_detail(SimpleNamespace(email=''), owner, None, [], selected,
                 {'M1': module}, {}, facts=([subject], {}), metadata=module)
         self.assertEqual(result['detail']['total_otjh'], 90)
-        self.assertEqual(module['total_otjh'], 10)
+        self.assertEqual(module['total_otjh'], 160.4)
         self.assertIsNone(result['actual'])
+
+    def test_catalogue_reads_authored_week_count_separately_from_hours_and_sessions(self):
+        cursor = MagicMock()
+        module = {'id': 'M1', 'title': 'Imported module', 'total_otjh': 160.4,
+                  'weeks_number': 20, 'sessions_number': 40}
+        with patch('learner_api.training_plan_dashboard.rows', side_effect=[[module], []]):
+            modules = my_learning.catalogue_module_rows(cursor, ['M1'], identity_metadata={})
+        self.assertIn('m.weeks_number', cursor.execute.call_args_list[0].args[0])
+        self.assertEqual(modules['M1']['weeks_number'], 20)
+        self.assertEqual(planned_hours('legacy:8', modules['M1'], {
+            'start_date': '2025-05-01', 'programme': 'PCP',
+        }), 120)
+
+    def test_imported_current_module_and_legacy_subject_have_the_same_target(self):
+        owner = {'start_date': '2025-05-01', 'programme': 'PCP'}
+        module = {'id': 'M1', 'total_otjh': 160.4, 'weeks_number': 20, 'source_type': 'mba-legacy'}
+        self.assertEqual(planned_hours('current:M1', module, owner), 120)
+        self.assertEqual(planned_hours('legacy:8', module, owner), 120)
+        self.assertEqual(planned_hours('current:M1', {**module, 'source_type': ''}, owner), 160.4)
+        subjects = [{'id': 'current:M1', 'title': 'Imported', 'moduleId': 'M1', 'activities': []}]
+        self.assertEqual(training.display_modules(subjects, {'M1': module}, {}, {}, owner=owner)[0]['detail']['total_otjh'], 120)
+
+    def test_shared_module_projections_are_isolated_between_learners_and_repeat_reads(self):
+        modules = [{'id': 'M1', 'total_otjh': 160.4, 'weeks_number': 20, 'source_type': 'mba-legacy'},
+                   {'id': 'M2', 'total_otjh': 30, 'weeks_number': 5}]
+        before = deepcopy(modules)
+        for start, programme, target in [('2025-05-01', 'PCP', 120),
+                                         ('2026-02-01', 'PCP', 180),
+                                         ('2026-02-01', 'Marketing', 160)]:
+            owner = {'start_date': start, 'programme': programme}
+            result = project_modules(modules, owner)
+            self.assertEqual([row['total_otjh'] for row in result], [target, 30])
+            self.assertEqual(project_modules(result, owner), result)
+        self.assertEqual(modules, before)
+        linked = project_modules([{'id': 'M3', 'total_otjh': 160.4, 'weeks_number': 20}],
+                                 {'start_date': '2025-05-01'}, {'legacy:8': {'id': 'M3'}})
+        self.assertEqual(linked[0]['total_otjh'], 120)
+
+    def test_current_import_catalogue_and_employer_use_one_target_in_all_metadata(self):
+        module = {'id': 'M1', 'total_otjh': 160.4, 'weeks_number': 20, 'source_type': 'mba-legacy'}
+        card = {'id': 'current:M1', 'moduleId': 'M1', 'actualHours': 101.52,
+                'planModule': {'total_otjh': 160.4}}
+        metadata = {'modules': {'M1': module}, 'current_subjects': [], 'record_ids': []}
+        context = ([], [], [], {'components': []}, [], [], set(), set(), {}, metadata, [])
+        for weeks, target in [(20, 120), (None, None)]:
+            with self.subTest(weeks=weeks), \
+                 patch.object(my_learning, 'load_context', return_value=context), \
+                 patch.object(my_learning, 'assemble_cards', side_effect=lambda *a, **kw: ([deepcopy(card)], {})), \
+                 patch('learner_api.my_learning_ksbs.read_card_ksb_mappings', return_value={}):
+                module['weeks_number'] = weeks
+                owner = {'start_date': '2025-05-01', 'programme': 'PCP'}
+                projected = my_learning.read_catalogue(SimpleNamespace(), 'apprenticeship', owner, card_metrics_only=True)['modules'][0]
+                self.assertEqual(projected['plannedHours'], target)
+                self.assertEqual(projected['planModule']['total_otjh'], target)
+                result = module_learning_metrics(SimpleNamespace(), 'apprenticeship', owner,
+                    [{'id': 'current:M1', 'detail': {'total_otjh': 160.4}}])
+                self.assertEqual(result['current:M1']['hoursProgress'], {'actual': 101.52, 'planned': target})
+        self.assertEqual(card['planModule']['total_otjh'], 160.4)
+
+    def test_learning_plan_editor_and_new_document_rows_use_the_same_weekly_target(self):
+        from . import learning_plan, apprenticeship_agreement, training_plan_document
+        learner = SimpleNamespace(pk=17, programme='PCP', start_date='01/05/2025')
+        row = {'module_catalogue_id': 'M1', 'title': 'Imported', 'total_otjh': 160.4,
+               'weeks_number': 20, 'source_type': 'mba-legacy'}
+        with patch.object(learning_plan, '_rows', return_value=[row]), \
+             patch.object(learning_plan, 'placement_ids', return_value={'programme_id': 'PCP'}):
+            self.assertEqual(learning_plan.learner_programme_modules(learner)[0]['hours'], 120)
+            for document in (apprenticeship_agreement, training_plan_document):
+                with patch.object(document, '_saved_modules', return_value=[{'moduleId': 'M1'}]):
+                    self.assertEqual(document._plan_modules(learner)[0]['hours'], 120)
+        self.assertEqual(row['total_otjh'], 160.4)
+        unknown = learning_plan._module_payload({**row, 'weeks_number': None}, learning_plan._hours_owner(learner))
+        self.assertIsNone(unknown['hours'])
+        self.assertIsNone(learning_plan._totals([unknown])['totalHours'])
+
+    def test_programme_fallback_sums_weekly_targets_without_touching_native_or_free_course_rules(self):
+        from . import training_plan_dashboard as schedule
+        owner = {'start_date': '2025-05-01', 'programme': 'PCP'}
+        modules = [{'total_otjh': 160.4, 'weeks_number': 20, 'source_type': 'mba-legacy'},
+                   {'total_otjh': 30, 'source_type': ''}, {'total_otjh': 10, 'source_type': 'free_course'}]
+        cursor = MagicMock()
+        cursor.__enter__.return_value = cursor
+        connection = SimpleNamespace(vendor='sqlite', cursor=lambda: cursor)
+        with patch.object(schedule, 'connections', {'enrolment': connection}), \
+             patch.object(schedule, 'rows', return_value=modules):
+            for kind, expected in [('commercial', 160), ('apprenticeship', 150)]:
+                source = SimpleNamespace(learner_type=kind)
+                self.assertEqual(schedule.plan_planned_hours(source, owner, ids=['M1', 'M2', 'M3']), expected)
+            modules[0]['weeks_number'] = None
+            self.assertIsNone(schedule.plan_planned_hours(source, owner, ids=['M1']))
+
+    def test_schedule_readers_return_the_weekly_target_for_all_dashboard_sections(self):
+        from . import training_plan_dashboard as schedule
+        source = SimpleNamespace(pk=17, email='learner@example.test', _case_file_profile=object(),
+            _canonical_profile={'id': 17, 'start_date': '2025-05-01', 'programme': 'PCP'})
+        module = {'id': 'M1', 'title': 'Imported', 'total_otjh': 160.4,
+                  'weeks_number': 20, 'sessions_number': 40, 'source_type': 'mba-legacy'}
+        connection = MagicMock()
+        for section in ('learning', 'my-learning', 'weekly', 'overview'):
+            with self.subTest(section=section), \
+                 patch.object(schedule, 'connections', {'enrolment': connection}), \
+                 patch.object(schedule, 'plan_module_ids', return_value=(['M1'], {})), \
+                 patch.object(schedule, 'rows', side_effect=[[deepcopy(module)], []]), \
+                 patch.object(schedule, 'attach_curriculum_slots'), \
+                 patch.object(schedule, 'plan_sessions', return_value=[]), \
+                 patch.object(schedule, '_canonical_module_progress', return_value={}), \
+                 patch.object(schedule, 'current_coach', return_value={'coach_name': 'Coach', 'coach_email': ''}), \
+                 patch.object(schedule, 'coach_phone', return_value=None), \
+                 patch.object(schedule, 'plan_reviews', return_value=[]), \
+                 patch('learner_api.weekly_hours.module_activity_hours', return_value={}):
+                data = schedule.read_dashboard(source, section=section, records=[], targets={})
+                self.assertEqual(data['modules'][0]['total_otjh'], 120)
+        self.assertEqual(module['total_otjh'], 160.4)
+
+    def test_coach_module_picker_and_progress_chart_receive_the_legacy_target(self):
+        from coach_api import overview_modules
+        module = {'id': 'M1', 'title': 'Imported', 'start_date': None, 'end_date': None,
+                  'total_otjh': 160.4, 'weeks_number': 20, 'sessions_number': 40}
+        owner = {'id': 17, 'start_date': '2025-05-01', 'programme': 'PCP'}
+        context = SimpleNamespace(source=SimpleNamespace(aptem_id='123'))
+        with patch.object(overview_modules, 'overview_owner', return_value=owner), \
+             patch.object(overview_modules, 'query', return_value=[{
+                 'source_course_ref': '8', 'curriculum_module_ref': 'M1', 'source_course_title': 'Imported',
+             }]), \
+             patch.object(overview_modules, 'connections', {'enrolment': MagicMock()}), \
+             patch('learner_api.student_activity_access.student_activity_available', return_value=True), \
+             patch('learner_api.training_plan_dashboard.plan_module_ids', return_value=(['M1'], {})), \
+             patch('learner_api.training_plan_dashboard.rows', return_value=[deepcopy(module)]):
+            catalogue = overview_modules.read_overview_catalogue(context)
+        self.assertEqual(catalogue['allowed'], {'legacy:8'})
+        index = overview_modules.project_overview_index([], catalogue)
+        self.assertEqual(index['modules'][0]['total_otjh'], 120)
+        self.assertEqual(module['total_otjh'], 160.4)
