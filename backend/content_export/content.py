@@ -139,11 +139,29 @@ def canonical_url(value):
         return ""
     # Signed credentials are never persisted in snapshots. Retain only stable
     # public video identities, not arbitrary provider query strings.
-    query = (
-        urlencode([(k, v) for k, v in parse_qsl(parts.query) if k in {"v", "list"}])
+    keys = (
+        {"v", "list"}
         if parts.hostname in {"www.youtube.com", "youtube.com", "youtu.be"}
-        else ""
+        else {"id"}
+        if parts.hostname == "drive.google.com"
+        else {"h"}
+        if parts.hostname in {"vimeo.com", "player.vimeo.com"}
+        else set()
     )
+    query = urlencode([(k, v) for k, v in parse_qsl(parts.query) if k in keys])
+    if parts.hostname == "w.soundcloud.com":
+        target = next((v for k, v in parse_qsl(parts.query) if k == "url"), "")
+        nested = urlsplit(target)
+        if (
+            nested.scheme == "https"
+            and nested.hostname
+            in {"api.soundcloud.com", "soundcloud.com", "www.soundcloud.com"}
+            and not nested.username
+            and not nested.password
+        ):
+            query = urlencode(
+                {"url": urlunsplit((nested.scheme, nested.netloc, nested.path, "", ""))}
+            )
     return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
 
 
@@ -436,6 +454,11 @@ def media_grant(config, module_id, component_id, asset_id):
     asset = next((a for a in assets if a["id"] == asset_id), None)
     if not asset:
         raise ExportError("asset_not_found", 404)
+    return sign_asset(config, asset)
+
+
+def sign_asset(config, asset):
+    """Sign a resource only after a caller verifies its source relationship."""
     uri = asset["uri"]
     parts = urlsplit(uri)
     host = parts.hostname or ""
@@ -477,19 +500,37 @@ def media_grant(config, module_id, component_id, asset_id):
             },
             AZURE_MATERIALS_SAS_TTL_MINUTES=5,
         )
-        uri = read_url(
-            {
-                "material_blob_account": account,
-                "material_blob_container": path[0],
-                "material_blob_name": path[1],
-            },
-            signing_settings,
-        )
+        try:
+            uri = read_url(
+                {
+                    "material_blob_account": account,
+                    "material_blob_container": path[0],
+                    "material_blob_name": path[1],
+                },
+                signing_settings,
+            )
+        except ValueError:
+            raise ExportError("asset_unavailable", 503) from None
     elif host in {
         "kentbusinesscollege.org",
         "www.kentbusinesscollege.org",
     } and parts.path.startswith("/wp-content/uploads/"):
         # Public college resources are already approved curriculum assets.
+        pass
+    elif (
+        asset["kind"] == "image"
+        and host in {"lms.kentbusinesscollege.org", "lms.kentbusinesscollege.net"}
+        and parts.path.startswith("/static/")
+    ):
+        pass
+    elif (
+        asset["kind"] == "external_link"
+        and parts.scheme == "https"
+        and not parts.username
+        and not parts.password
+    ):
+        # A source-authored web reference is opened by the learner, never fetched
+        # or signed by this service. It confers no source account/session access.
         pass
     elif host not in {
         "youtube.com",
@@ -497,6 +538,9 @@ def media_grant(config, module_id, component_id, asset_id):
         "youtu.be",
         "vimeo.com",
         "player.vimeo.com",
+        "drive.google.com",
+        "open.spotify.com",
+        "w.soundcloud.com",
     }:
         # Unknown/private providers require an explicit signer; never downgrade
         # them to public, stale signed links or an arbitrary URL fetch.
