@@ -112,6 +112,9 @@ def inventory(config):
             )
         }
     items = []
+    from .content import native_engine
+
+    engine = native_engine()
     for module in modules:
         key = module["module_catalogue_id"]
         week = weeks.get(key, {})
@@ -134,6 +137,7 @@ def inventory(config):
                 component.get("fingerprint"),
                 quizzes.get(key),
                 schedules.get(key),
+                engine,
             ]
         )
         items.append(
@@ -145,4 +149,16 @@ def inventory(config):
                 "payload": None if deleted else payload,
             }
         )
-    return items
+    present = {item["external_id"] for item in items}
+    items.extend(
+        {
+            "external_id": key,
+            "entity_type": "module",
+            "op": "delete",
+            "revision": "missing",
+            "payload": None,
+        }
+        for key in config.modules
+        if key not in present
+    )
+    return sorted(items, key=lambda item: item["external_id"])
