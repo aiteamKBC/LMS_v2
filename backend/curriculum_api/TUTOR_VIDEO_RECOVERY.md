@@ -24,6 +24,13 @@ upload a recording, or call the publisher to claim that the automatic flow works
   identity and application code locations. Exception messages, frame locals,
   URLs, secrets and transcript content are not diagnostic fields. A successful
   publication clears the active failure diagnostic.
+- Shared upload batches exclude dispatcher-owned tutor rows before applying
+  their limit, so those rows cannot starve material/course uploads.
+- After output is uploaded, an old exact local missing-credential error can be
+  woken once by the configured worker if its keys now exist and the complete
+  job/media receipt still matches. Failure counts, GUID and the old deadline are
+  retained for audit. Provider cooldowns, active leases, privacy holds and wrong
+  destinations cannot use this wake; the normal publisher verifies everything.
 - Validation failures retain only allowlisted numeric measurements. Provider
   bodies, signed URLs, names and transcript text are not incident diagnostics.
 

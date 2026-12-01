@@ -15,7 +15,7 @@ from django.db import transaction
 from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils import timezone
 
-from .bunny_stream import BunnyStream, MissingBunnyCredential, VideoImportError, VideoUploadConflict
+from .bunny_stream import BunnyStream, MissingBunnyCredential, VideoImportError, VideoUploadConflict, library_secret
 from .models import CurriculumVideoImport
 from .tutor_video_policy import VERSION, applies, binding, instant
 
@@ -219,6 +219,70 @@ def resume_repaired_jobs(limit=20, *, series_ids=()):
     return recovered
 
 
+def resume_uploaded_publications(limit=20, *, series_ids=()):
+    """Wake one old local-configuration failure after uploaded output exists.
+
+    No provider call, encoding, upload or publication occurs here. An explicitly
+    recorded provider cooldown, active lease, privacy hold or mismatched receipt
+    cannot use this recovery. All normal transfer/publication checks still run.
+    """
+    if os.environ.get('TUTOR_VIDEO_DISPATCH_ENABLED', '').lower() != 'true':
+        return 0
+    config = configuration() or {}
+    if config.get('enabled') is not True:
+        return 0
+    parents = CurriculumVideoImport.objects.filter(target_kind='live_session', status='failed',
+        error='Bunny Stream is not configured. Contact an administrator.',
+        scope__tutor_video_version=VERSION, scope__publication_configuration_recovery__isnull=True).filter(
+        Q(lease_until__isnull=True) | Q(lease_until__lte=timezone.now()))
+    if series_ids:
+        parents = parents.filter(target_id__in=series_ids)
+    rows = CurriculumVideoImport.objects.filter(target_kind=JOB_KIND, status=JOURNAL_STATUS,
+        scope__state='uploaded', target_id__in=[str(pk) for pk in parents.values_list('pk', flat=True)])
+    resumed = 0
+    for row in rows.order_by('-updated_at', 'id')[:max(1, min(limit, 100))]:
+        with transaction.atomic():
+            control = CurriculumVideoImport.objects.select_for_update().get(pk=POLICY_ID, target_kind=POLICY_KIND)
+            if control.scope != config:
+                continue
+            job = CurriculumVideoImport.objects.select_for_update().get(pk=row.pk)
+            parent = parents.select_for_update().filter(pk=job.target_id).first()
+            if parent is None or job.scope.get('state') != 'uploaded':
+                continue
+            if parent.scope.get('publication_configuration_recovery'):
+                continue  # One bounded wake, never an error/backoff reset loop.
+            detail = parent.scope.get('recording_failure') or {}
+            if detail.get('http_status') or detail.get('provider_delay_seconds'):
+                continue
+            expected = binding(parent)
+            receipt = job.scope.get('receipt') or {}
+            if (parent.source_url != parent.source_at_start or not parent.source_url
+                    or parent.scope.get('tutor_video_binding') != expected
+                    or job.scope.get('binding') != expected or job.scope.get('version') != VERSION
+                    or receipt.get('binding') != expected or receipt.get('version') != VERSION
+                    or receipt.get('library_id') != parent.library_id
+                    or receipt.get('collection_id') != parent.collection_id
+                    or not receipt.get('video_id') or parent.video_id not in ('', receipt['video_id'])
+                    or not re_full_sha(receipt.get('output_sha256')) or receipt.get('decode_verified') is not True):
+                continue
+            media_id = uuid.uuid5(uuid.NAMESPACE_URL, 'tutor-video-media:' + expected)
+            if not CurriculumVideoImport.objects.filter(pk=media_id, target_kind=MEDIA_KIND,
+                    target_id=str(parent.pk), library_id=parent.library_id, collection_id=parent.collection_id,
+                    video_id=receipt['video_id'], scope__tutor_video_binding=expected).exists():
+                continue
+            if not library_secret(parent.library_id, 'API_KEY') or not library_secret(parent.library_id, 'TOKEN_KEY'):
+                continue
+            retry = dict(parent.scope.get('recording_retry') or {})
+            previous_next_at = retry.get('next_at')
+            retry['next_at'] = timezone.now().isoformat(timespec='microseconds')
+            parent.scope = {**parent.scope, 'recording_retry': retry,
+                'publication_configuration_recovery': {'at': retry['next_at'], 'job_id': str(job.pk),
+                    'output_sha256': receipt['output_sha256'], 'previous_next_at': previous_next_at}}
+            parent.save(update_fields=['scope', 'updated_at'])
+            resumed += 1
+    return resumed
+
+
 def configuration():
     row = CurriculumVideoImport.objects.filter(pk=POLICY_ID, target_kind=POLICY_KIND).first()
     if row is not None and not isinstance(row.scope, dict):
@@ -241,6 +305,25 @@ def defer_to_worker(asset):
         return applies(asset, configuration())
     except ValueError:
         return True  # A malformed activation cannot opt into another uploader.
+
+
+def exclude_deferred_imports(rows):
+    """Keep dispatcher-owned rows from filling the material uploader's batch."""
+    if os.environ.get('TUTOR_VIDEO_DISPATCH_ENABLED', '').lower() == 'true':
+        return rows
+    protected = Q(scope__tutor_video_version=VERSION)
+    try:
+        config = configuration()
+    except VideoImportError:
+        config = {'enabled': True}  # Malformed policy: defer all live imports.
+    if config and (config.get('enabled') is True or config.get('activated_at')):
+        cutoff = instant(config.get('activated_at'))
+        if cutoff is None:
+            deferred = rows.filter(target_kind='live_session')
+            return rows.exclude(pk__in=deferred.values('pk'))
+        protected |= Q(created_at__gte=cutoff)
+    deferred = rows.filter(target_kind='live_session').filter(protected)
+    return rows.exclude(pk__in=deferred.values('pk'))
 
 
 @lru_cache(maxsize=4)

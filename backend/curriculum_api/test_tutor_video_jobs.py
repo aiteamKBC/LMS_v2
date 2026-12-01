@@ -93,6 +93,29 @@ class TutorVideoJobsTests(TestCase):
         with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'):
             self.assertFalse(jobs.defer_to_worker(self.asset))
 
+    def test_deferred_live_imports_cannot_starve_curriculum_uploads(self):
+        from . import video_imports
+        for _ in range(20):
+            CurriculumVideoImport.objects.create(target_kind='live_session', target_id='other-series',
+                component_id=uuid.uuid4().hex, fingerprint=uuid.uuid4().hex, status='processing',
+                source_url=self.asset.source_url, source_at_start=self.asset.source_at_start)
+        material = CurriculumVideoImport.objects.create(target_kind='module', target_id='module',
+            component_id='material',fingerprint=uuid.uuid4().hex,status='queued')
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='false'), \
+                patch('curriculum_api.video_changes.capture_pending'), \
+                patch.object(video_imports, 'process') as process:
+            self.assertEqual(video_imports.run_pending(limit=20), 1)
+        process.assert_called_once_with(material.pk)
+
+    def test_malformed_activation_defers_live_rows_without_hiding_other_uploads(self):
+        self.control.scope = {'enabled': True, 'activated_at': 'invalid'}
+        self.control.save()
+        material = CurriculumVideoImport.objects.create(target_kind='module', target_id='module',
+            component_id='material',fingerprint=uuid.uuid4().hex,status='queued')
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='false'):
+            rows = jobs.exclude_deferred_imports(CurriculumVideoImport.objects.filter(pk__in=[self.asset.pk, material.pk]))
+            self.assertEqual(list(rows.values_list('pk', flat=True)), [material.pk])
+
     def test_coach_and_historical_imports_keep_their_existing_owners(self):
         self.asset.target_kind = 'coach_recording'
         with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='false'), \
@@ -574,6 +597,75 @@ class TutorVideoJobsTests(TestCase):
         self.aws.run_task.assert_not_called()
         self.client.create.assert_not_called()
         self.client.upload.assert_not_called()
+
+    def failed_publication(self):
+        job = self.uploaded()
+        self.asset.status = 'failed'
+        self.asset.error = 'Bunny Stream is not configured. Contact an administrator.'
+        self.asset.scope = {**self.asset.scope, 'recording_retry': {'failures': 9,
+            'next_at': (timezone.now()+timedelta(hours=1)).isoformat()}}
+        self.asset.save()
+        return job
+
+    def test_uploaded_configuration_failure_is_woken_once_without_processing_or_losing_history(self):
+        job = self.failed_publication()
+        job_before = CurriculumVideoImport.objects.values().get(pk=job.pk)
+        self.client.reset_mock()
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'), \
+                patch.object(jobs, 'library_secret', return_value='synthetic-secret'):
+            self.assertEqual(jobs.resume_uploaded_publications(), 1)
+            self.assertEqual(jobs.resume_uploaded_publications(), 0)
+        self.asset.refresh_from_db()
+        self.assertEqual((self.asset.status,self.asset.video_id,self.asset.scope['recording_retry']['failures']),
+                         ('failed',VIDEO,9))
+        self.assertLessEqual(jobs.instant(self.asset.scope['recording_retry']['next_at']), timezone.now())
+        self.assertEqual(CurriculumVideoImport.objects.values().get(pk=job.pk), job_before)
+        self.aws.run_task.assert_not_called()
+        self.client.assert_not_called()
+        self.assertEqual(self.client.mock_calls, [])
+
+    def test_publication_recovery_respects_active_lease_missing_keys_and_provider_cooldown(self):
+        self.failed_publication()
+        for blocked in ('lease', 'credentials', 'provider'):
+            with self.subTest(blocked=blocked):
+                self.asset.lease_until = timezone.now()+timedelta(minutes=1) if blocked == 'lease' else None
+                if blocked == 'provider':
+                    self.asset.scope = {**self.asset.scope,'recording_failure': {'http_status':429,
+                        'provider_delay_seconds':7200}}
+                self.asset.save()
+                before = CurriculumVideoImport.objects.values().get(pk=self.asset.pk)
+                with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'), \
+                        patch.object(jobs,'library_secret',return_value='' if blocked=='credentials' else 'synthetic'):
+                    self.assertEqual(jobs.resume_uploaded_publications(),0)
+                self.assertEqual(CurriculumVideoImport.objects.values().get(pk=self.asset.pk),before)
+
+    def test_publication_recovery_never_wakes_privacy_or_destination_failures(self):
+        job = self.failed_publication()
+        for blocked in ('receipt','binding','privacy'):
+            with self.subTest(blocked=blocked):
+                original = dict(job.scope)
+                if blocked == 'privacy':
+                    job.scope = {**original,'state':'review_required','reason':'shared_content_not_confirmed'}
+                elif blocked == 'binding':
+                    job.scope = {**original,'binding':'b'*64}
+                else:
+                    job.scope = {**original,'receipt':{**original['receipt'],'collection_id':'wrong'}}
+                job.save()
+                with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'), \
+                        patch.object(jobs,'library_secret',return_value='synthetic'):
+                    self.assertEqual(jobs.resume_uploaded_publications(),0)
+                self.asset.refresh_from_db()
+                self.assertNotIn('publication_configuration_recovery',self.asset.scope)
+                job.scope=original
+                job.save()
+
+    def test_web_or_paused_policy_cannot_wake_an_uploaded_publication(self):
+        self.failed_publication()
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='false'):
+            self.assertEqual(jobs.resume_uploaded_publications(),0)
+        self.control.scope={**self.config,'enabled':False};self.control.save()
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertEqual(jobs.resume_uploaded_publications(),0)
 
     def test_raw_ready_video_without_matching_output_tags_is_not_published(self):
         self.uploaded()

@@ -331,12 +331,14 @@ def process(import_id, file_obj=None, *, session_lease_id=None):
 
 def run_pending(limit=20):
     from .video_changes import capture_pending
+    from .tutor_video_jobs import exclude_deferred_imports
 
     capture_pending(limit)
     now = timezone.now()
     pending = CurriculumVideoImport.objects.filter(status__in=['queued', 'processing', 'uploading']).filter(
         Q(lease_until__isnull=True) | Q(lease_until__lte=now),
     ).exclude(target_kind__in=['coach_recording', 'coach_collection']).order_by('updated_at')
+    pending = exclude_deferred_imports(pending)
     ids = list(pending.values_list('id', flat=True)[:limit])
     for import_id in ids:
         process(import_id)
