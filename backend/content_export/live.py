@@ -600,6 +600,8 @@ def export(request, operation, module_id=None, component_id=None):
             "outline",
             "activity",
             "media",
+            "delivery",
+            "recording",
         }:
             raise ExportError("not_found", 404)
         if operation == "capabilities":

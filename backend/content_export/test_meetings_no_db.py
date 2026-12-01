@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from .contract import ExportError
 from .meetings import artifact_state, delivery, join_reference, media, meeting_url
-from .test_inventory_no_db import CONFIG
+from .test_inventory_no_db import CONFIG, TOKEN
 
 
 def fixture():
@@ -69,6 +69,44 @@ def connection():
 
 
 class MeetingReadingTests(unittest.TestCase):
+    def test_delivery_and_recording_routes_pass_through_the_authenticated_http_entry(
+        self,
+    ):
+        import json
+
+        from django.test import RequestFactory
+        from django.urls import resolve
+
+        factory = RequestFactory()
+        routes = (
+            (
+                "/modules/m1/delivery",
+                {},
+                "delivery",
+                {"payload": {"module": {"id": "m1"}, "occurrences": []}},
+            ),
+            (
+                "/modules/m1/recording",
+                {"occurrence_id": "o1", "artifact_id": "a1"},
+                "media",
+                {"payload": {"url": "https://media.test/authorised"}},
+            ),
+        )
+        for path, params, target, expected in routes:
+            match = resolve(path, urlconf="content_export.live_urls")
+            request = factory.get(path, params, HTTP_AUTHORIZATION="Bearer " + TOKEN)
+            with (
+                patch("content_export.live.ExportConfig.from_env", return_value=CONFIG),
+                patch("content_export.live.cache.add", return_value=True),
+                patch(
+                    "content_export.meetings." + target, return_value=expected
+                ) as operation,
+            ):
+                response = match.func(request, **match.kwargs)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(json.loads(response.content), expected)
+            operation.assert_called_once()
+
     def test_teams_context_survives_but_foreign_or_credential_urls_are_rejected(self):
         self.assertEqual(
             meeting_url("https://teams.microsoft.com/l/meeting?context=required#drop"),
