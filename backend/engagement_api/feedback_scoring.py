@@ -4,7 +4,7 @@ from math import isfinite
 
 
 IMPORTANCE_WEIGHTS = {'critical': 4, 'high': 3, 'medium': 2, 'low': 1}
-OPTION_TYPES = {'yes_no', 'single_choice', 'dropdown', 'likert', 'multiple_choice'}
+OPTION_TYPES = {'yes_no', 'yes_no_link', 'single_choice', 'dropdown', 'likert', 'multiple_choice'}
 SCORABLE_TYPES = {'rating', 'number', *OPTION_TYPES}
 POSITIVE_SCORE_MIN = 75
 NEUTRAL_SCORE_MIN = 50
@@ -47,7 +47,7 @@ def validate_analytics_settings(kind, config, *, require_complete=False):
     scores = settings['optionScores']
     if not isinstance(scores, dict):
         raise ValueError('Answer scores must be an object.')
-    options = ['yes', 'no'] if kind == 'yes_no' else config.get('options', [])
+    options = ['yes', 'no'] if kind in {'yes_no', 'yes_no_link'} else config.get('options', [])
     if not isinstance(options, list):
         raise ValueError('Answer options must be a list.')
     if any(key not in options or type(value) not in (int, float)
@@ -106,7 +106,7 @@ def answer_score(kind, config, value):
             if any(type(item) not in (int, float) or not isfinite(item) or not 0 <= item <= 100 for item in scores):
                 return None
             return sum(scores) / len(scores)
-        key = ('yes' if value else 'no') if kind == 'yes_no' and type(value) is bool else value
+        key = ('yes' if value else 'no') if kind in {'yes_no', 'yes_no_link'} and type(value) is bool else value
         score = settings['optionScores'].get(key) if isinstance(key, str) else None
         return score if type(score) in (int, float) and isfinite(score) and 0 <= score <= 100 else None
     return None
@@ -161,6 +161,12 @@ def question_metrics(question, opportunities, *, denominator_known=True, answers
         for value in values:
             if type(value) is bool:
                 distribution['Yes' if value else 'No'] += 1
+    elif kind == 'yes_no_link':
+        for value in values:
+            if value is True or value == 'yes':
+                distribution['Yes'] += 1
+            elif value is False or value == 'no':
+                distribution['No'] += 1
     elif kind in {'single_choice', 'dropdown', 'likert', 'multiple_choice'}:
         for value in values:
             for option in dict.fromkeys(value if isinstance(value, list) else [value]):
