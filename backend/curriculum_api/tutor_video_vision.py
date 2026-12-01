@@ -17,8 +17,15 @@ LABELS = [(1594, 398, 326, 38), (1594, 562, 162, 38), (1756, 562, 164, 38),
 
 
 class PrivacyReview(Exception):
-    def __init__(self, code):
+    def __init__(self, code, *, diagnostics=None, encoder_completed=False):
+        import math
         self.review_code = code
+        self.encoder_completed = encoder_completed is True
+        allowed = {'expected_width', 'expected_height', 'expected_frames', 'source_fps',
+                   'measured_width', 'measured_height', 'measured_frames', 'measured_fps',
+                   'verified_frames', 'screen_frames', 'speaker_frames', 'gallery_frames'}
+        self.diagnostics = {key: value for key, value in (diagnostics or {}).items()
+                            if key in allowed and type(value) in (int, float) and math.isfinite(value)}
         super().__init__('Tutor video requires privacy review.')
 
 
@@ -51,9 +58,9 @@ def validate_shared_content_receipt(receipt, *, allow_faces=False):
         raise PrivacyReview('prepared_shared_content_policy_changed')
 
 
-def shared_layout(frame, layout):
+def _shared_layout_at(frame, rect):
     import cv2
-    x, y, w, h = layout['screen']
+    x, y, w, h = rect
     if frame.shape[0] < y + h or frame.shape[1] < x + w + 2:
         return False
     top = frame[:max(1, y-2), :w]
@@ -61,7 +68,7 @@ def shared_layout(frame, layout):
     # Teams has a light separator, not a black gutter. The verified layout's
     # black gap below the large camera is a stronger boundary check.
     gap = frame[round(frame.shape[0]*0.30):round(frame.shape[0]*0.36), x+w:]
-    panel = crop(frame, layout['screen'])
+    panel = crop(frame, rect)
     def dark_fraction(region, upper):
         if not region.size:
             return 0.0
@@ -72,6 +79,24 @@ def shared_layout(frame, layout):
     # allocating NumPy max/reduction arrays per 1080p frame dominated CPU cost.
     return (dark_fraction(top, 39) >= 0.97 and dark_fraction(bottom, 39) >= 0.95
             and dark_fraction(gap, 44) >= 0.95 and dark_fraction(panel, 35) <= 0.50)
+
+
+def shared_rect(frame, layout):
+    """Recognise two observed Teams share positions, keeping the same strip cut.
+
+    Some recordings place the 896px share 20px lower. Both variants require
+    the original black top/bottom bounds and right-camera gap; an unknown
+    gallery is never accepted by merely expanding the content rectangle.
+    """
+    x, y, w, h = layout['screen']
+    for rect in ((x, y, w, h), (x, y + round(20 * frame.shape[0] / 1080), w, h)):
+        if _shared_layout_at(frame, rect):
+            return rect
+    return None
+
+
+def shared_layout(frame, layout):
+    return shared_rect(frame, layout) is not None
 
 
 class CameraTracker:
@@ -200,7 +225,7 @@ class CameraTracker:
         return None
 
     def shared_contains_face(self, frame):
-        patch = crop(frame, self.layout['screen'])
+        patch = crop(frame, shared_rect(frame, self.layout) or self.layout['screen'])
         self.detector.setInputSize((patch.shape[1], patch.shape[0]))
         _, faces = self.detector.detect(patch)
         return faces is not None and len(faces) > 0
@@ -224,11 +249,12 @@ class CameraTracker:
 
     def compose(self, frame, speaker_id, speaker_name, second, *, camera_enabled):
         cv, np = self.cv, self.np
-        valid = shared_layout(frame, self.layout)
+        screen = shared_rect(frame, self.layout)
+        valid = screen is not None
         if valid:
             self.stats['screen_frames'] += 1
             if not camera_enabled:
-                x, y, w, h = self.layout['screen']
+                x, y, w, h = screen
                 return cv.resize(frame[y:y+h, x:x+w], (self.width, self.height), interpolation=cv.INTER_CUBIC)
         # Copy a neutral template instead of broadcasting its colour over every
         # pixel again. Each output owns its pixels: a prior camera or slate must
@@ -257,7 +283,7 @@ class CameraTracker:
             cv.putText(canvas, 'Session audio', (self.width // 3, self.height // 2),
                        cv.FONT_HERSHEY_SIMPLEX, self.width / 1200, (230, 230, 230), 2, cv.LINE_AA)
             return canvas
-        x, y, w, h = self.layout['screen']
+        x, y, w, h = screen
         canvas[y:y+h, x:x+w] = frame[y:y+h, x:x+w]
         slot = self.locate(frame, speaker_id, speaker_name, second)
         if slot is not None:

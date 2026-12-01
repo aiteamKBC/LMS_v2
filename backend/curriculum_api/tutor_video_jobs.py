@@ -15,7 +15,7 @@ from django.db import transaction
 from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils import timezone
 
-from .bunny_stream import BunnyStream, VideoImportError, VideoUploadConflict
+from .bunny_stream import BunnyStream, MissingBunnyCredential, VideoImportError, VideoUploadConflict
 from .models import CurriculumVideoImport
 from .tutor_video_policy import VERSION, applies, binding, instant
 
@@ -29,6 +29,42 @@ TERMINAL = ('uploaded', 'review_required')
 REVISION_RECOVERABLE = frozenset({'processing_retries_exhausted',
     'processor_memory_limit_or_forced_stop', 'processor_disk_space_exhausted',
     'processor_progress_or_time_limit', 'provider_access_requires_review'})
+POST_ENCODE_REVIEWS = frozenset({'prepared_video_frame_metadata_changed', 'shared_content_not_confirmed'})
+
+
+def approved_review_recovery(job, config):
+    """Only the operator-approved fixed release can retry these held reviews.
+
+    The new encoder must pass every normal privacy and full-file check again.
+    An unrelated deployment, secret rotation or policy pause is not approval.
+    """
+    approval = config.get('review_recovery') or {}
+    return (job.scope.get('state') == 'review_required'
+            and job.scope.get('reason') in POST_ENCODE_REVIEWS
+            and job.scope['reason'] in approval.get('reasons', [])
+            and approval.get('from_task_definition') == job.scope.get('task_definition')
+            and approval.get('to_task_definition') == config.get('task_definition')
+            and approval['from_task_definition'] != approval['to_task_definition'])
+
+
+def completed_encoder_review(job, config):
+    """A runner-owned post-encode result proves its encoder has already closed.
+
+    This is separate from ECS container-stop evidence. Older processors lacked
+    an explicit flag, so accepting their terminal contract requires an explicit
+    approval for that exact source/target revision. Missing active tasks alone
+    never qualify, and a still-running ECS task is always allowed to finish.
+    """
+    scope = job.scope
+    heartbeat, started = instant(scope.get('heartbeat')), instant(scope.get('started_at'))
+    return (approved_review_recovery(job, config)
+            and bool(scope.get('runner_token')) and heartbeat is not None and started is not None
+            and heartbeat >= started and re_full_sha(scope.get('binding'))
+            and scope.get('version') == VERSION
+            and scope.get('region') == config.get('region') and scope.get('cluster') == config.get('cluster')
+            and (job.lease_until is None or job.lease_until <= timezone.now())
+            and (scope.get('encoder_completed') is True
+                 or (config.get('review_recovery') or {}).get('allow_legacy_encoder_completion') is True))
 
 
 def stopped_review(task):
@@ -43,6 +79,7 @@ def stopped_review(task):
 def _task_state(job):
     """Retain a witnessed stop after ECS's short stopped-task history expires."""
     scope = job.scope
+    job._ecs_task_missing = False
     identity = {key: scope.get(key) for key in ('task_arn', 'task_definition', 'region', 'cluster')}
     proof = scope.get('stopped_task')
     if (isinstance(proof, dict) and all(proof.get(key) == value for key, value in identity.items())
@@ -52,6 +89,10 @@ def _task_state(job):
         return {'lastStatus': 'STOPPED', 'containers': [{'exitCode': code} for code in proof['exit_codes']]}
     response = _ecs(scope['region']).describe_tasks(cluster=scope['cluster'], tasks=[scope['task_arn']])
     tasks = response.get('tasks', [])
+    failures = response.get('failures') or []
+    job._ecs_task_missing = (not tasks and len(failures) == 1
+                            and failures[0].get('arn') == scope['task_arn']
+                            and failures[0].get('reason') == 'MISSING')
     if (response.get('failures') or len(tasks) != 1
             or tasks[0].get('taskArn', scope['task_arn']) != scope['task_arn']
             or tasks[0].get('taskDefinitionArn', scope['task_definition']) != scope['task_definition']):
@@ -78,7 +119,7 @@ def reconcile_jobs(limit=20, *, series_ids=()):
     # Capture stops promptly for held operational failures too. This uses the
     # existing loop and journal, without another service or permanent polling of
     # old missing task records. Never infer a stop from MISSING/expired leases.
-    terminal = (Q(scope__state='failed') | Q(scope__state='review_required', scope__reason__in=REVISION_RECOVERABLE))
+    terminal = Q(scope__state__in=['failed', 'review_required', 'uploaded'])
     terminal &= Q(updated_at__gte=timezone.now()-timedelta(hours=1), scope__stopped_task__isnull=True)
     terminal &= Q(scope__task_arn__isnull=False) & ~Q(scope__task_arn='')
     rows = CurriculumVideoImport.objects.filter(target_kind=JOB_KIND, status=JOURNAL_STATUS).filter(active | terminal)
@@ -94,7 +135,7 @@ def reconcile_jobs(limit=20, *, series_ids=()):
         with transaction.atomic():
             job = CurriculumVideoImport.objects.select_for_update().get(pk=row.pk)
             state = job.scope.get('state')
-            if state not in ('launching', 'running', 'failed', 'review_required'):
+            if state not in ('launching', 'running', 'failed', 'review_required', 'uploaded'):
                 continue
             if job.lease_until and job.lease_until > timezone.now():
                 continue
@@ -110,7 +151,7 @@ def reconcile_jobs(limit=20, *, series_ids=()):
             task = _task_state(job)
             if not task or task.get('lastStatus') != 'STOPPED':
                 continue
-            if state in ('failed', 'review_required'):
+            if state in ('failed', 'review_required', 'uploaded'):
                 checked += 1
                 continue  # Keep its reason, retry deadline and privacy boundary.
             review = stopped_review(task)
@@ -122,6 +163,60 @@ def reconcile_jobs(limit=20, *, series_ids=()):
             job.save(update_fields=['scope', 'lease_until', 'updated_at'])
             checked += 1
     return checked
+
+
+def resume_repaired_jobs(limit=20, *, series_ids=()):
+    """Wake repaired imports on the scheduled worker, retaining retry history.
+
+    This does not process or publish a recording; run_pending owns those steps.
+    The ordinary source/placement checks and job admission still apply.
+    """
+    if os.environ.get('TUTOR_VIDEO_DISPATCH_ENABLED', '').lower() != 'true':
+        return 0
+    config = configuration() or {}
+    if config.get('enabled') is not True:
+        return 0
+    eligible = Q(scope__state='failed') | Q(scope__state='review_required', scope__reason__in=REVISION_RECOVERABLE)
+    approval = config.get('review_recovery') or {}
+    if approval.get('to_task_definition') == config.get('task_definition'):
+        eligible |= Q(scope__state='review_required', scope__task_definition=approval.get('from_task_definition'),
+                      scope__reason__in=POST_ENCODE_REVIEWS.intersection(approval.get('reasons', [])))
+    parents = CurriculumVideoImport.objects.filter(target_kind='live_session',
+        status__in=['queued','processing','uploading','failed'])
+    if series_ids:
+        parents = parents.filter(target_id__in=series_ids)
+    changed = ~Q(scope__task_definition=config.get('task_definition', ''))
+    secrets_version = os.environ.get('APP_SECRETS_VERSION', '')
+    if secrets_version:
+        changed |= (Q(scope__secrets_version__isnull=False) & ~Q(scope__secrets_version='')
+                    & ~Q(scope__secrets_version=secrets_version))
+    rows = CurriculumVideoImport.objects.filter(target_kind=JOB_KIND, status=JOURNAL_STATUS,
+        target_id__in=[str(pk) for pk in parents.values_list('pk', flat=True)]).filter(eligible, changed).filter(
+        Q(scope__recovery_check_after__isnull=True) | Q(scope__recovery_check_after__lte=timezone.now().isoformat()))
+    recovered = 0
+    for row in rows.order_by('-updated_at', 'id')[:max(1, min(limit, 100))]:
+        with transaction.atomic():
+            control = CurriculumVideoImport.objects.select_for_update().get(pk=POLICY_ID, target_kind=POLICY_KIND)
+            if control.scope != config:
+                continue  # A concurrently changed policy gets a fresh pass.
+            job = CurriculumVideoImport.objects.select_for_update().get(pk=row.pk)
+            parent = CurriculumVideoImport.objects.select_for_update().filter(
+                pk=job.target_id, target_kind='live_session', status__in=['queued','processing','uploading','failed']).first()
+            if parent is None or (parent.lease_until and parent.lease_until > timezone.now()):
+                continue
+            if binding(parent) != job.scope.get('binding') or not _adopt_processor_revision(job, config):
+                # Rotate past unconfirmed old tasks instead of letting the
+                # first page starve other repaired recordings on every pass.
+                job.scope = {**job.scope, 'recovery_check_after':
+                             (timezone.now()+timedelta(minutes=5)).isoformat()}
+                job.save(update_fields=['scope','updated_at'])
+                continue
+            retry = dict(parent.scope.get('recording_retry') or {})
+            retry['next_at'] = timezone.now().isoformat(timespec='microseconds')
+            parent.scope = {**parent.scope, 'recording_retry': retry}
+            parent.save(update_fields=['scope', 'updated_at'])
+            recovered += 1
+    return recovered
 
 
 def configuration():
@@ -180,10 +275,11 @@ def media_for(asset):
 
 
 def _adopt_processor_revision(job, config):
-    """A fixed release can recover operational failures, never privacy reviews.
+    """Recover operational failures and explicitly approved post-encode reviews.
 
     Called under both admission/job locks. Require proof that the previous ECS
-    process stopped; a changed deployment cannot create a second live encoder.
+    process stopped, or its runner already closed the encoder after an approved
+    validation result; a changed deployment cannot create a second live encoder.
     Keep at most two revision recoveries, with the usual three tries per revision.
     """
     scope = job.scope
@@ -191,24 +287,33 @@ def _adopt_processor_revision(job, config):
     changed = (scope.get('task_definition') != config['task_definition']
                or bool(scope.get('secrets_version')) and bool(secrets_version) and scope['secrets_version'] != secrets_version)
     state = scope.get('state')
-    eligible = state in ('waiting', 'failed') or (state == 'review_required' and scope.get('reason') in REVISION_RECOVERABLE)
+    eligible = (state in ('waiting', 'failed') or
+                (state == 'review_required' and scope.get('reason') in REVISION_RECOVERABLE)
+                or approved_review_recovery(job, config))
     if not changed or not eligible:
         return False
     history = list(scope.get('revision_recoveries') or [])
     if len(history) >= 2:
         return False
     arn = scope.get('task_arn')
+    completion_proof = False
     if arn:
         task = _task_state(job)
-        if not task or task.get('lastStatus') != 'STOPPED':
+        completion_proof = (task is None and getattr(job, '_ecs_task_missing', False)
+                            and completed_encoder_review(job, config))
+        if not completion_proof and (not task or task.get('lastStatus') != 'STOPPED'):
             return False
     elif state != 'waiting' and scope.get('reason') != 'dispatch_rejected':
         return False
     history.append({'task_definition': scope.get('task_definition'), 'attempts': scope.get('attempt', 0),
                     'secrets_version': scope.get('secrets_version', ''),
-                    'reason': scope.get('reason', ''), 'recovered_at': timezone.now().isoformat()})
+                    'reason': scope.get('reason', ''), 'recovered_at': timezone.now().isoformat(),
+                    'task_arn': arn or '', 'diagnostics': scope.get('diagnostics', {}),
+                    'stopped_task': job.scope.get('stopped_task'),
+                    'heartbeat': scope.get('heartbeat'),
+                    'completion_evidence': 'closed_encoder_review' if completion_proof else 'ecs_stopped_or_never_started'})
     job.scope = {**scope, 'state': 'waiting', 'attempt': 0, 'task_arn': '', 'runner_token': '',
-                 'client_token': '', 'reason': '', 'revision_recoveries': history,
+                 'client_token': '', 'reason': '', 'encoder_completed': False, 'diagnostics': {}, 'revision_recoveries': history,
                  'task_definition': config['task_definition'], 'region': config['region'],
                  'cluster': config['cluster'], 'network': config['network'], 'secrets_version': secrets_version}
     job.lease_until = None
@@ -328,7 +433,16 @@ def transfer_if_required(asset, artifact, source):
         raise VideoImportError('The tutor video source changed before preparation.')
     if not config or config.get('enabled') is not True:
         raise VideoImportError('Tutor video preparation is paused; no original was uploaded.')
-    client = BunnyStream(asset.library_id)
+    try:
+        client = BunnyStream(asset.library_id)
+    except MissingBunnyCredential:
+        if os.environ.get('TUTOR_VIDEO_DISPATCH_ENABLED', '').lower() == 'true':
+            raise  # The owning worker must report its own missing configuration.
+        # A web/legacy runtime without this library's secret cannot declare a
+        # central processor failure or take over publication. Leave the saved
+        # import pending for the configured scheduler; never fall back to raw.
+        asset.status = 'processing'
+        return True
     from .bunny_module_collections import recording_collection
     recording_collection(asset, client)
     expected = binding(asset)
@@ -463,5 +577,7 @@ def run_job(job_id):
         delay = max(5 * 60 * min(job.scope.get('attempt', 1), 3), provider_delay(failure))
         update_job(job.pk, token, 'review_required' if reason else 'failed',
                    reason=reason or type(failure).__name__,
+                   diagnostics=getattr(failure, 'diagnostics', {}) if reason else {},
+                   encoder_completed=getattr(failure, 'encoder_completed', False) is True,
                    retry_after=(timezone.now() + timedelta(seconds=delay)).isoformat())
         raise VideoImportError('Tutor video preparation did not complete. No original was uploaded.') from None
