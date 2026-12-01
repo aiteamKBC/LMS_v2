@@ -1,11 +1,14 @@
 """Pixel boundary tests, independent of downloaded models and real faces."""
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
 
-from .tutor_video_vision import CameraTracker, PrivacyReview, crop, geometry, shared_layout
+from .tutor_video_vision import (
+    CameraTracker, PrivacyReview, crop, geometry, shared_layout,
+    shared_content_faces_allowed, validate_shared_content_receipt,
+)
 
 
 class TutorVideoVisionTests(unittest.TestCase):
@@ -44,6 +47,30 @@ class TutorVideoVisionTests(unittest.TestCase):
         self.assertTrue(np.all(output == 220))
         tracker.locate.assert_not_called()
 
+    def test_lowered_teams_share_keeps_its_bottom_and_excludes_participants(self):
+        tracker = self.tracker()
+        frame = np.zeros((540, 960, 3), dtype=np.uint8)
+        x, y, w, h = tracker.layout['screen']
+        y += 10
+        frame[y:y+h, x:x+w] = 220
+        for rect in tracker.layout['cameras']:
+            cx, cy, cw, ch = rect
+            frame[cy:cy+ch, cx:cx+cw] = (10,120,240)
+        # Distinct bottom content would be lost by the previous crop.
+        frame[y+h-4:y+h, :w] = (80,90,100)
+        self.assertTrue(shared_layout(frame, tracker.layout))
+        output = tracker.compose(frame, None, '', 0, camera_enabled=False)
+        expected = cv2.resize(frame[y:y+h,:w],(960,540),interpolation=cv2.INTER_CUBIC)
+        self.assertTrue(np.array_equal(output, expected))
+        self.assertFalse(np.any(np.all(output == (10,120,240),axis=2)))
+
+    def test_unrecognised_share_shift_still_hides_every_source_pixel(self):
+        tracker = self.tracker()
+        frame = np.full((540,960,3),(10,120,240),np.uint8)
+        self.assertFalse(shared_layout(frame,tracker.layout))
+        output = tracker.compose(frame,None,'',0,camera_enabled=False)
+        self.assertFalse(np.any(np.all(output == (10,120,240),axis=2)))
+
     def test_missing_camera_match_retains_screen_and_neutral_panel(self):
         tracker, frame = self.tracker(), self.frame()
         output = tracker.compose(frame, 'tutor', 'Example Tutor', 0, camera_enabled=True)
@@ -67,6 +94,75 @@ class TutorVideoVisionTests(unittest.TestCase):
     def test_unapproved_size_requires_review(self):
         with self.assertRaises(PrivacyReview):
             geometry(1280, 1024)
+
+    def test_shared_slide_portrait_is_held_by_default(self):
+        tracker = self.tracker()
+        tracker.shared_contains_face = Mock(return_value=True)
+        with self.assertRaises(PrivacyReview) as failure:
+            tracker.review_shared_content(self.frame())
+        self.assertEqual(failure.exception.review_code, 'face_inside_shared_content')
+
+    def test_explicit_slide_portrait_policy_keeps_content_but_excludes_participant_pixels(self):
+        tracker, frame = self.tracker(), self.frame()
+        frame[200:240, 100:140] = (60, 70, 80)  # Synthetic slide illustration.
+        tracker.shared_contains_face = Mock(return_value=True)
+        self.assertFalse(tracker.review_shared_content(frame, allow_faces=True))
+        tracker.shared_contains_face.assert_not_called()
+        output = tracker.compose(frame, None, '', 0, camera_enabled=False)
+        expected = cv2.resize(crop(frame, tracker.layout['screen']), (960, 540), interpolation=cv2.INTER_CUBIC)
+        self.assertTrue(np.array_equal(output, expected))
+        self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
+        tracker.locate.assert_not_called()
+
+    def test_strict_slide_without_a_face_still_runs_its_requested_scan(self):
+        tracker = self.tracker()
+        tracker.shared_contains_face = Mock(return_value=False)
+        self.assertFalse(tracker.review_shared_content(self.frame()))
+        tracker.shared_contains_face.assert_called_once()
+
+    def test_allowing_shared_content_keeps_the_independent_camera_identity_check(self):
+        tracker, frame = self.tracker(), self.frame()
+        tracker.shared_contains_face = Mock(side_effect=AssertionError('Unneeded slide scan'))
+        self.assertFalse(tracker.review_shared_content(frame, allow_faces=True))
+        output = tracker.compose(frame, 'tutor', 'Example Tutor', 0, camera_enabled=True)
+        tracker.locate.assert_called_once_with(frame, 'tutor', 'Example Tutor', 0)
+        self.assertEqual(tracker.stats['camera_hidden_frames'], 1)
+        self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
+
+    def test_allowing_slide_portraits_does_not_admit_unknown_gallery_pixels(self):
+        tracker = self.tracker()
+        tracker.shared_contains_face = Mock(return_value=True)
+        gallery = np.full((540, 960, 3), (10, 120, 240), np.uint8)
+        self.assertFalse(tracker.review_shared_content(gallery, allow_faces=True))
+        tracker.shared_contains_face.assert_not_called()
+        output = tracker.compose(gallery, None, '', 0, camera_enabled=False)
+        self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
+        self.assertEqual(tracker.stats['unshared_frames'], 1)
+
+    def test_shared_content_policy_requires_an_explicit_true_setting(self):
+        for value in ('', 'false', '1', 'yes'):
+            with self.subTest(value=value), patch.dict('os.environ', {'TUTOR_VIDEO_ALLOW_SHARED_CONTENT_FACES': value}):
+                self.assertFalse(shared_content_faces_allowed())
+        with patch.dict('os.environ', {'TUTOR_VIDEO_ALLOW_SHARED_CONTENT_FACES': 'true'}):
+            self.assertTrue(shared_content_faces_allowed())
+
+    def test_stricter_retry_cannot_reuse_a_portrait_permitting_cached_output(self):
+        receipt = {'shared_content_face_policy': 'allow'}
+        with self.assertRaises(PrivacyReview) as failure:
+            validate_shared_content_receipt(receipt)
+        self.assertEqual(failure.exception.review_code, 'prepared_shared_content_policy_changed')
+        validate_shared_content_receipt(receipt, allow_faces=True)
+
+    def test_strict_and_legacy_prepared_outputs_remain_usable_for_either_policy(self):
+        for receipt in ({}, {'shared_content_face_policy': 'review'}):
+            for allowed in (False, True):
+                with self.subTest(receipt=receipt, allowed=allowed):
+                    validate_shared_content_receipt(receipt, allow_faces=allowed)
+
+    def test_unknown_cached_content_policy_is_held(self):
+        for allowed in (False, True):
+            with self.subTest(allowed=allowed), self.assertRaises(PrivacyReview):
+                validate_shared_content_receipt({'shared_content_face_policy': 'unknown'}, allow_faces=allowed)
 
     def test_next_frame_cannot_retain_a_previous_camera_or_change_returned_pixels(self):
         tracker,frame=self.tracker(),self.frame()

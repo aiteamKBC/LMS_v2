@@ -26,6 +26,7 @@ export interface ReviewsHomeProps {
   canAct: boolean;
   titleOf: (session: LearnerCalendarEvent) => string;
   onSchedule: (session: LearnerCalendarEvent) => void;
+  canSchedule?: (session: LearnerCalendarEvent) => boolean;
   onAttend: (id: string) => void;
   onReport: (session: MeetingAttendance) => void;
   basePath?: string;
@@ -109,7 +110,7 @@ export default function ReviewsHome(props: ReviewsHomeProps) {
   }
   function action(state: ReviewPresentation, secondary = false) {
     const className = secondary ? styles.secondaryButton : styles.primaryButton;
-    if (state.action === 'schedule') return <><button type="button" className={className} disabled={!props.canAct || props.busy} onClick={() => props.onSchedule(state.session)}><CalendarDays size={19} aria-hidden="true"/>Book a time</button>{reviewLink(state, <><FileText size={19} aria-hidden="true"/>View review</>, styles.secondaryButton)}</>;
+    if (state.action === 'schedule' || (employer && props.canSchedule?.(state.session))) return <><button type="button" className={className} disabled={!props.canAct || props.busy} onClick={() => props.onSchedule(state.session)}><CalendarDays size={19} aria-hidden="true"/>Book a time</button>{reviewLink(state, <><FileText size={19} aria-hidden="true"/>View review</>, styles.secondaryButton)}</>;
     return <>
       {state.action === 'join' && state.joinUrl
         ? <a className={className} href={state.joinUrl} target="_blank" rel="noopener noreferrer"><Video size={19} aria-hidden="true"/>Join meeting</a>

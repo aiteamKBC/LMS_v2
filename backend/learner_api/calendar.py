@@ -1613,9 +1613,17 @@ def _catchup_time_error(owner_email, scheduled_date, scheduled_time, duration_mi
     return _error("Your coach is not available at that time. Choose one of the available times.", 409)
 
 
-def _coach_session_time_error(owner_email, scheduled_date, scheduled_time, duration_minutes, *, record=None):
+def _coach_session_time_error(owner_email, scheduled_date, scheduled_time, duration_minutes, *, record=None, session_type=""):
     """Require verified Outlook working time and LMS availability for direct bookings."""
+    from coach_api.booking_hours import validate_coach_session_start
     from .coach_availability import AvailabilityUnavailable, coach_session_slot_is_free
+    try:
+        validate_coach_session_start(
+            getattr(record, 'event_type', None) or session_type,
+            scheduled_date, scheduled_time, duration_minutes, existing=record,
+        )
+    except ValueError as exc:
+        return _error(str(exc), 400)
     try:
         if coach_session_slot_is_free(owner_email, scheduled_date, scheduled_time,
                                       duration_minutes, record=record):
@@ -1766,7 +1774,13 @@ def onboarding_review_idempotency_parts(kind, pk, session_type, cancelled_count)
 # session is administration, not a claim about the learner's own work.
 @learner_self_or_staff(kwarg="pk")
 def learner_calendar_book(request, kind, pk):
+    return book_calendar_session(request, kind, pk)
+
+
+def book_calendar_session(request, kind, pk, *, payload=None):
     """Book a session with the learner's assigned coach.
+
+    The caller must authorize the learner and permitted meeting type first.
 
         POST /learner_api/calendar/<kind>/<pk>/book/
         {"sessionType": "catch-up" | "student-support",
@@ -1813,10 +1827,11 @@ def learner_calendar_book(request, kind, pk):
     if learner is None:
         return _error("Learner not found.", 404)
 
-    try:
-        payload = json.loads(request.body or b"{}")
-    except json.JSONDecodeError:
-        return _error("Invalid JSON body.", 400)
+    if payload is None:
+        try:
+            payload = json.loads(request.body or b"{}")
+        except json.JSONDecodeError:
+            return _error("Invalid JSON body.", 400)
 
     session_type = _s(payload.get("sessionType"))
     is_onboarding_review = session_type in ONBOARDING_REVIEW_TYPES
@@ -2417,7 +2432,8 @@ def learner_calendar_book(request, kind, pk):
             )
 
         if session_type in DIRECT_COACH_BOOKING_TYPES:
-            busy_error = _coach_session_time_error(owner_email, scheduled_date, scheduled_time, duration_minutes)
+            busy_error = _coach_session_time_error(owner_email, scheduled_date, scheduled_time, duration_minutes,
+                                                  session_type=session_type)
             if busy_error:
                 return busy_error
 

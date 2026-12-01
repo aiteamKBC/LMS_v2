@@ -220,8 +220,12 @@ def record_ticket(*, account, ticket: dict) -> None:
         ) from exc
 
 
-def close_open_quality_ticket(*, ticket_id: str) -> str:
-    """Close only this existing Quality ticket; never create a missing copy."""
+def close_open_quality_ticket(*, ticket_id: str, include_pending=False) -> str:
+    """Close this existing Quality ticket, without creating a missing copy.
+
+    Email follow-ups retain their Open-only rule. An explicit support-desk
+    closure also permits Pending, matching the portal's supported active states.
+    """
     if 'assistant_conversations' not in connections.databases:
         raise AssistantConversationSyncError('The Ticketing system connection is not configured.')
     try:
@@ -235,10 +239,10 @@ def close_open_quality_ticket(*, ticket_id: str) -> str:
             if len(rows) != 1 or rows[0][2] != 'Quality Team':
                 raise AssistantConversationSyncError('The linked Quality ticket could not be identified.')
             portal_id, status, _ = rows[0]
-            if status == 'Open':
+            if status in ({'Open', 'Pending'} if include_pending else {'Open'}):
                 cursor.execute(
                     f"UPDATE {PORTAL_TICKETS} SET status='Closed', closed_at=NOW(), updated_at=NOW() "
-                    "WHERE id=%s AND status='Open'", [portal_id],
+                    "WHERE id=%s AND status=%s", [portal_id, status],
                 )
                 return 'Closed'
             return str(status)
@@ -265,9 +269,10 @@ def record_general_quality_ticket(*, ticket):
             cursor.execute("SELECT nextval('public.tickets_id_seq')")
             pk = cursor.fetchone()[0]
             public_id = f'KBC-{pk:06d}'
+            quality_source = 'quality_review' if ticket.get('qualityStorage') == 'quality_review' else 'feedback'
             metadata = json.dumps({'source': 'lms', 'lms_ticket_id': ticket_id, 'ticket_public_id': public_id,
                 'requester_role': 'anonymous' if ticket.get('anonymous') else 'guest',
-                'requester_source': 'feedback', 'assigned_team': 'Quality Team'})
+                'requester_source': quality_source, 'assigned_team': 'Quality Team'})
             cursor.execute(f'''INSERT INTO {PORTAL_TICKETS}
                 (id,public_id,learner_id,category,inquiry,status,assigned_team,priority,metadata,
                  technical_subcategory,subject,submitted_for_learner_id,can_show_conversation,can_receive_chat)

@@ -20,6 +20,22 @@
 .assignmentEditor [role='alert'] { color: #b91c1c; }
 .assignmentActions { display: flex; flex-wrap: wrap; gap: 6px; }
 .assignmentActions .button { padding: 6px 8px; font-size: 11px; }
+.statusTrigger { display: inline-flex; align-items: center; gap: 6px; border: 1px solid oklch(var(--primary-200)); border-radius: 999px; padding: 4px 9px; background: oklch(var(--primary-50)); color: oklch(var(--primary-800)); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.statusTrigger[data-status='open'] { border-color: #bfdbfe; background: #eff6ff; color: #1d4ed8; }
+.statusTrigger[data-status='pending'] { border-color: #fde68a; background: #fffbeb; color: #92400e; }
+.statusTrigger[data-status='closed'] { border-color: oklch(var(--background-300)); background: oklch(var(--background-100)); color: oklch(var(--foreground-600)); }
+.statusTrigger:disabled { cursor: default; opacity: .7; }
+.statusDot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.statusPopover { z-index: 60; width: 280px; max-width: calc(100vw - 16px); overflow-y: auto; overscroll-behavior: contain; border: 1px solid oklch(var(--primary-100)); border-radius: 14px; padding: 14px; background: oklch(var(--background-50)); color: oklch(var(--foreground-900)); box-shadow: 0 10px 30px rgb(35 15 65 / 14%); font-size: 12px; }
+.statusHeading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.statusHeading > button { display: inline-flex; padding: 4px; border-radius: 6px; color: oklch(var(--foreground-500)); }
+.statusChoices { display: flex; gap: 6px; }
+.statusChoices > button { flex: 1; border: 1px solid oklch(var(--primary-100)); border-radius: 10px; padding: 9px 8px; background: oklch(var(--background-100)); color: oklch(var(--foreground-700)); font-size: 12px; font-weight: 600; }
+.statusChoices > button[aria-pressed='true'] { border-color: oklch(var(--primary-600)); background: oklch(var(--primary-600)); color: #fff; }
+.statusPopover button:disabled { opacity: .55; cursor: default; }
+.statusPopover p { margin-block: 10px; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.statusPopover [role='alert'] { color: #b91c1c; }
+.statusPopover :is(button,[tabindex]):focus-visible, .statusTrigger:focus-visible { outline: 2px solid oklch(var(--primary-400)); outline-offset: 3px; }
 .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
 .tab { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 1px solid oklch(var(--primary-200)); border-radius: 12px; padding: 14px; text-align: left; font-size: 12px; font-weight: 600; }
 .tab[aria-pressed='true'] { border-color: oklch(var(--primary-500)); background: oklch(var(--primary-50)); color: oklch(var(--primary-800)); }

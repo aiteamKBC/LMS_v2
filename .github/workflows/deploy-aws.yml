@@ -47,8 +47,10 @@ on:
 
 # No run-level queue: every push runs its checks straight away. Only the
 # deploy job takes turns (see its concurrency): a deploy in progress is never
-# interrupted, and if several pushes wait, only the newest deploys - it
-# already contains everything merged before it. (A FIFO queue of whole runs
+# interrupted. A guard inside the deploy lock refreshes main and blocks an
+# automatic candidate that is no longer its latest commit. Explicit manual
+# refs retain the reviewed rollback path.
+# (A FIFO queue of whole runs
 # made merges wait hours behind each other.)
 
 permissions:
@@ -414,6 +416,13 @@ jobs:
           # Use current reviewed tooling even when rolling back an older app.
           ref: ${{ github.sha }}
           sparse-checkout: .github/ci
+          fetch-depth: 0
+
+      - name: Reject outdated automatic deployments before any live mutation
+        env:
+          DEPLOY_EVENT: ${{ github.event_name }}
+          MANUAL_REF: ${{ inputs.ref }}
+        run: python3 .github/ci/deployment_freshness.py --commit "$COMMIT" --event "$DEPLOY_EVENT" --manual-ref "$MANUAL_REF"
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -446,6 +455,7 @@ jobs:
         with:
           name: calendar-release-receipt
           path: |
+            .deploy-state/freshness.json
             .deploy-state/candidate.json
             .deploy-state/schema-proof.json
           include-hidden-files: true

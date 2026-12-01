@@ -136,8 +136,9 @@ def read_holiday_calendar(source, modules):
         logger.warning('Could not read the employer learner holiday calendar.', exc_info=True)
         return {'available': False, 'holidays': []}
     holidays = {}
+    from curriculum_api.calendar_policy import england_holiday_rows
     for items in grouped.values():
-        for item in items:
+        for item in england_holiday_rows(items):
             holiday = {key: str(item.get(key) or '') for key in ('id', 'label', 'startDate', 'endDate')}
             key = tuple(holiday.values())
             holidays[key] = holiday

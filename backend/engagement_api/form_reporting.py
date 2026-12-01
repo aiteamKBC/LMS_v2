@@ -44,13 +44,16 @@ def form_report_counts(forms, *, versioned_types, employer_type):
         event__feedback_campaigns__form_id__in=event_ids, event__feedback_campaigns__status='open', revoked_at__isnull=True,
     ).order_by().values('event__feedback_campaigns__form_id').annotate(total=Count('id', distinct=True))
                    .values_list('event__feedback_campaigns__form_id', 'total')) if event_ids else {})
+    attendee_ids = {form.id for form in forms if form.form_type == 'attendee_feedback'}
+    attendees = (counts(FeedbackEventRecipient, revoked_at__isnull=True) if attendee_ids else {})
     result = {}
     for form in forms:
         members = families[form.template_key] if form.form_type in versioned_types else {form.id}
         manual = [item for identifier in members for item in assignments[identifier]]
         manual_count = all_learners if any(kind == 'all_learners' for kind, _ in manual) else len({target for kind, target in manual if kind == 'learner'})
         review_counts = employer_reviews if form.form_type == employer_type else reviews
-        assigned = (events.get(form.id, 0) if form.form_type == 'post_event' else
+        assigned = (attendees.get(form.id, 0) if form.form_type == 'attendee_feedback' else
+                    events.get(form.id, 0) if form.form_type == 'post_event' else
                     manual_count + sum(recipients.get(identifier, 0) + review_counts.get(identifier, 0) for identifier in members))
         result[form.id] = {
             'assigned': assigned,

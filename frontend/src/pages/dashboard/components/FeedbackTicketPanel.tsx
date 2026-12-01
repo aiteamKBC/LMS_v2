@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { feedbackApi, type FeedbackQualityTicket, type FeedbackQualityTicketAction } from '@/api/feedback';
+import { feedbackApi, type FeedbackQualityTicket, type FeedbackQualityTicketAction, type FeedbackQualityTicketStatus } from '@/api/feedback';
+import { qualityReviewTicketDetail, updateQualityReviewTicket } from '@/api/coachingQualityReviews';
 
 const field = 'w-full rounded-lg border border-background-300 bg-background-50 px-3 py-2 text-sm text-foreground-900';
 const button = 'rounded-lg border border-primary-200 px-3 py-2 text-xs font-semibold text-primary-700 disabled:opacity-50';
 
-export default function FeedbackTicketPanel({ responseId, onSaved, onDirtyChange, onBusyChange }: {
-  responseId: number;
+export default function FeedbackTicketPanel({ responseId, reviewId, onSaved, onDirtyChange, onBusyChange }: {
+  responseId?: number;
+  reviewId?: string;
   onSaved: (ticket: FeedbackQualityTicket) => void;
   onDirtyChange: (dirty: boolean) => void;
   onBusyChange: (busy: boolean) => void;
@@ -22,12 +24,13 @@ export default function FeedbackTicketPanel({ responseId, onSaved, onDirtyChange
   const alive = useRef(true);
   const inFlight = useRef(false);
   const operation = useRef<{ key: string; id: string } | null>(null);
+  const allowedStatuses: FeedbackQualityTicketStatus[] = reviewId ? ['Open', 'Closed'] : ['Open', 'Pending', 'Closed'];
 
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
     let active = true;
     setLoading(true); setError('');
-    void feedbackApi.qualityTicketDetail(responseId).then(result => {
+    void (reviewId ? qualityReviewTicketDetail(reviewId) : feedbackApi.qualityTicketDetail(responseId!)).then(result => {
       if (!active) return;
       setTicket(result.ticket); setAssignees(result.assignees);
       setAssignee(result.ticket?.assignedAccountId == null ? '' : String(result.ticket.assignedAccountId));
@@ -35,7 +38,7 @@ export default function FeedbackTicketPanel({ responseId, onSaved, onDirtyChange
     }).catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'Ticket could not be loaded.'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [responseId, retry]);
+  }, [responseId, reviewId, retry]);
 
   const dirty = Boolean(note.trim() || (ticket && (status !== ticket.status
     || assignee !== (ticket.assignedAccountId == null ? '' : String(ticket.assignedAccountId)))));
@@ -54,9 +57,11 @@ export default function FeedbackTicketPanel({ responseId, onSaved, onDirtyChange
     if (operation.current?.key !== key) operation.current = { key, id: crypto.randomUUID() };
     inFlight.current = true; setSaving(true); onBusyChange(true); setError('');
     try {
-      const result = await feedbackApi.updateQualityTicket(responseId, {
+      const result = await (reviewId ? updateQualityReviewTicket(reviewId, {
         ...action, requestId: operation.current.id, expectedVersion: ticket.version,
-      });
+      }) : feedbackApi.updateQualityTicket(responseId!, {
+        ...action, requestId: operation.current.id, expectedVersion: ticket.version,
+      }));
       if (!alive.current) return;
       setTicket(result.ticket);
       if (action.action === 'note') setNote('');
@@ -83,17 +88,17 @@ export default function FeedbackTicketPanel({ responseId, onSaved, onDirtyChange
     {loading ? <p role="status" className="text-xs text-foreground-600">Loading ticket…</p> : ticket ? <>
       {ticket.syncPending && <div role="alert" className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
         {ticket.automationPending
-          ? ticket.automationError || 'Your feedback is saved. Automatic Quality ticket creation/synchronization is pending.'
+          ? ticket.automationError || `${reviewId ? 'Your audit' : 'Your feedback'} is saved. Automatic Quality ticket creation/synchronization is pending.`
           : 'The Ticketing system accepted a status change. Its LMS update still needs confirmation.'}
         <button type="button" className={`${button} ml-2`} disabled={saving} onClick={() => void save({ action: 'sync' })}>Retry synchronization</button>
       </div>}
       <fieldset disabled={saving || ticket.syncPending} className="grid gap-4 disabled:opacity-60 sm:grid-cols-2">
         <div className="space-y-2"><label htmlFor="feedback-ticket-status" className="text-xs font-semibold text-foreground-700">Ticket status</label>
           <select id="feedback-ticket-status" className={field} value={status} onChange={event => setStatus(event.target.value)}>
-            {!['Open', 'Closed'].includes(ticket.status) && <option value={ticket.status}>{ticket.status}</option>}
-            <option value="Open">Open</option><option value="Closed">Closed</option>
+            {!allowedStatuses.some(value => value === ticket.status) && <option value={ticket.status}>{ticket.status}</option>}
+            {allowedStatuses.map(value => <option key={value} value={value}>{value}</option>)}
           </select>
-          <button type="button" className={button} disabled={status === ticket.status} onClick={() => void save({ action: 'status', status: status as 'Open' | 'Closed' })}>Save status</button>
+          <button type="button" className={button} disabled={status === ticket.status} onClick={() => void save({ action: 'status', status: status as FeedbackQualityTicketStatus })}>Save status</button>
         </div>
         <div className="space-y-2"><label htmlFor="feedback-ticket-assignee" className="text-xs font-semibold text-foreground-700">Assigned staff member</label>
           <select id="feedback-ticket-assignee" className={field} value={assignee} onChange={event => setAssignee(event.target.value)}>
@@ -117,6 +122,6 @@ export default function FeedbackTicketPanel({ responseId, onSaved, onDirtyChange
         <textarea id="feedback-ticket-note" value={note} maxLength={4000} rows={3} className={field} placeholder="Add an internal follow-up note…" disabled={saving || ticket.syncPending} onChange={event => setNote(event.target.value)} />
         <button type="button" className={`${button} mt-2`} disabled={saving || ticket.syncPending || !note.trim()} onClick={() => void save({ action: 'note', body: note.trim() })}>{saving ? 'Saving…' : 'Add internal note'}</button>
       </div>
-    </> : !error && <p className="text-xs text-foreground-600">No Quality ticket is linked to this response.</p>}
+    </> : !error && <p className="text-xs text-foreground-600">No Quality ticket is linked to this {reviewId ? 'audit' : 'response'}.</p>}
   </section>;
 }

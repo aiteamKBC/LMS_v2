@@ -1,5 +1,5 @@
 import { SCORE_CLASSIFICATION_TEXT } from '@/features/feedback/scoreClassification';
-import { qualityDefinition, qualityForms, qualityReviews, type QualityFormCard, type QualitySummary, type QualityTemplateState } from '@/api/coachingQualityReviews';
+import { qualityDefinition, overviewQualityForms, overviewQualityReviews, type QualityFormCard, type QualitySummary, type QualityTemplateState } from '@/api/coachingQualityReviews';
 import { feedbackApi, type FeedbackForm, type FeedbackResponse, type FeedbackScoreClass } from '@/api/feedback';
 import { addDays, TIME_ZONE_LABEL, todayIso } from '@/pages/curriculum/recordings/utils';
 import type { ConcernTheme, FeedbackClassification, FormDefinition, QualityAction, QualityRecord, RagCounts, RagStatus } from '@/types/qms';
@@ -182,6 +182,15 @@ async function loadFeedbackData(start: string, end: string) {
   }
 }
 
+/** Calendar day of a meeting in the app time zone (not the UTC date of the timestamp). */
+export function meetingDay(startsAt: string, timeZone = TIME_ZONE_LABEL) {
+  const moment = new Date(startsAt);
+  if (Number.isNaN(moment.getTime())) return startsAt.slice(0, 10);
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(moment).map(part => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
 function formRecords(card: QualityFormCard, rows: QualitySummary[], state: QualityTemplateState | null): QualityRecord[] {
   return rows.map(row => ({
     id: row.id,
@@ -190,6 +199,7 @@ function formRecords(card: QualityFormCard, rows: QualitySummary[], state: Quali
     category: 'Quality Audit',
     subjectType: 'Coach',
     subjectName: row.coachName || 'Coach not recorded',
+    learnerName: row.learnerName || null,
     coachName: row.coachName || null,
     tutorName: null,
     department: 'Not available',
@@ -197,7 +207,7 @@ function formRecords(card: QualityFormCard, rows: QualitySummary[], state: Quali
     respondentType: 'Coach',
     respondentName: row.coachName || 'Coach not recorded',
     auditor: row.reviewerName || 'Reviewer not recorded',
-    assessedOn: row.startsAt.slice(0, 10),
+    assessedOn: meetingDay(row.startsAt),
     rag: 'unrated' as RagStatus,
     policyVersion: null,
     critical: false,
@@ -252,7 +262,7 @@ async function reviewsWindow(start: string, end: string, signal: AbortSignal) {
   const rows: QualitySummary[] = [];
   let offset = 0;
   while (offset <= PAGE_SIZE_LIMIT) {
-    const page = await qualityReviews(filters, offset, signal);
+    const page = await overviewQualityReviews(filters, offset, signal);
     rows.push(...page.reviews);
     if (page.nextOffset === null || page.nextOffset === undefined) return rows;
     offset = page.nextOffset;
@@ -278,7 +288,7 @@ export async function loadLiveQmsData(signal: AbortSignal): Promise<LiveQmsData>
   const end = todayIso(TIME_ZONE_LABEL);
   const start = addDays(end, -365);
   const [catalog, rows, feedback] = await Promise.all([
-    qualityForms(signal, false, true),
+    overviewQualityForms(signal),
     allReviews(start, end, signal),
     loadFeedbackData(start, end),
   ]);

@@ -92,6 +92,7 @@ export default function SupportTicketQueue() {
           <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)} className="text-[11px] border border-background-200 rounded-lg px-2.5 py-1.5 bg-background-50 text-foreground-600 cursor-pointer">
             <option value="all">All Status</option>
             <option value="open">Open</option>
+            <option value="pending">Pending</option>
             <option value="in-progress">In Progress</option>
             <option value="closed">Closed</option>
             <option value="resolved">Resolved</option>
@@ -188,6 +189,7 @@ export default function SupportTicketQueue() {
                   <button disabled={saving} onClick={() => save({ action: 'assign' })}>Assign to me</button>
                   <select aria-label="Ticket status" disabled={saving} value={selectedTicket.status}
                     onChange={e => save({ action: 'status', status: e.target.value, expectedStatus: selectedTicket.status })}>
+                    {selectedTicket.status === 'pending' && <option value="pending" disabled>pending</option>}
                     {['open', 'in-progress', 'resolved', 'closed'].map(status => <option key={status} value={status}>{status}</option>)}
                   </select>
                 </div>

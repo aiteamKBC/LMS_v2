@@ -660,7 +660,7 @@ button.statCard:hover { border-color: var(--tone); box-shadow: 0 7px 22px #45208
 
 .employerActionsGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: 20px; min-width: 0; }
 .employerActionsGrid > .panel { display: flex; flex-direction: column; min-width: 0; }
-.employerActionsGrid .meetingList { max-height: 420px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; align-content: start; }
+.employerActionsGrid .meetingList { grid-auto-rows: max-content; max-height: 420px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; align-content: start; }
 .employerActionsGrid .meetingItem { flex-wrap: wrap; gap: 12px; }
 .employerActionsGrid .meetingActions { margin-inline-start: auto; }
 .signatureStatus { display: inline-flex; align-items: center; gap: 6px; width: fit-content; color: var(--employer-gold-ink); font-size: 12px; font-weight: 650; }

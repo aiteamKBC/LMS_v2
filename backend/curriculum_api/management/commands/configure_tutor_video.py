@@ -22,12 +22,18 @@ class Command(BaseCommand):
         parser.add_argument('--subnet', action='append', default=[])
         parser.add_argument('--security-group', action='append', default=[])
         parser.add_argument('--max-running', type=int, default=1)
+        parser.add_argument('--recover-review-reason', action='append', default=[],
+            choices=['prepared_video_frame_metadata_changed', 'shared_content_not_confirmed'],
+            help='Approve rechecking a held post-encode result only on this fixed processor revision.')
+        parser.add_argument('--allow-legacy-encoder-completion', action='store_true',
+            help='Accept reviewed older post-encode terminal results when ECS history has expired.')
 
     def handle(self, *args, **options):
         import json
         from curriculum_api.models import CurriculumVideoImport
         from curriculum_api.tutor_video_jobs import POLICY_ID, POLICY_KIND, JOURNAL_STATUS, MAX_RUNNING, configuration
         config = configuration() or {}
+        previous_task = config.get('task_definition')
         if options['show']:
             self.stdout.write(json.dumps(config, sort_keys=True))
             return
@@ -57,6 +63,17 @@ class Command(BaseCommand):
                 max_running=options['max_running'], network={'awsvpcConfiguration': {
                     'subnets': options['subnet'], 'securityGroups': options['security_group'],
                     'assignPublicIp': 'DISABLED'}})
+            if task != previous_task:
+                config.pop('review_recovery', None)
+        reasons = options.get('recover_review_reason') or []
+        if reasons:
+            if not options['enable'] or not previous_task or previous_task == config.get('task_definition'):
+                raise CommandError('Review recovery requires enabling a different, verified fixed processor revision.')
+            config['review_recovery'] = {'from_task_definition': previous_task,
+                'to_task_definition': config['task_definition'], 'reasons': sorted(set(reasons)),
+                'allow_legacy_encoder_completion': options.get('allow_legacy_encoder_completion') is True}
+        elif options.get('allow_legacy_encoder_completion'):
+            raise CommandError('Legacy completion needs an explicit post-encode reason and fixed revision.')
         if options['enable']:
             if not all(config.get(k) for k in ('region', 'cluster', 'task_definition', 'network')):
                 raise CommandError('Prepare and smoke-test the versioned processor task before activation.')
