@@ -138,7 +138,7 @@ def inventory(config):
                 quizzes.get(key),
                 schedules.get(key),
                 engine,
-                "asset-identity-v2",
+                "asset-identity-v3",
             ]
         )
         items.append(

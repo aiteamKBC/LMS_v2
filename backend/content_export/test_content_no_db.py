@@ -87,13 +87,50 @@ class ContentExportTests(unittest.TestCase):
         self.assertEqual(page["record_count"], 3)
 
     def test_media_identity_is_bound_to_the_resource_not_just_the_field(self):
-        original = assets_for({"videoUrl": "https://www.youtube.com/watch?v=original"}, "video")
-        updated = assets_for({"videoUrl": "https://www.youtube.com/watch?v=replacement"}, "video")
+        original = assets_for(
+            {"videoUrl": "https://www.youtube.com/watch?v=original"}, "video"
+        )
+        updated = assets_for(
+            {"videoUrl": "https://www.youtube.com/watch?v=replacement"}, "video"
+        )
         self.assertNotEqual(original[0]["id"], updated[0]["id"])
         with patch("content_export.content.component_assets", return_value=updated):
             with self.assertRaises(ExportError) as error:
                 media_grant(CONFIG, "m1", "c1", original[0]["id"])
         self.assertEqual(error.exception.status, 404)
+
+    def test_duplicate_resource_aliases_are_not_rendered_repeatedly(self):
+        assets = assets_for(
+            {
+                "videoUrl": "https://youtu.be/lesson",
+                "source_url": "https://youtu.be/lesson",
+                "uploadedFileUrl": "/curriculum_api/curriculum/uploads/slides.pdf",
+            },
+            "video",
+        )
+        self.assertEqual(len(assets), 2)
+        self.assertEqual([asset["kind"] for asset in assets], ["video", "reading"])
+
+    def test_only_public_college_uploads_are_allowed_without_a_signer(self):
+        for path, allowed in [
+            ("/wp-content/uploads/lesson.pdf", True),
+            ("/private/lesson.pdf", False),
+        ]:
+            assets = [
+                {
+                    "id": "a1",
+                    "kind": "reading",
+                    "uri": "https://kentbusinesscollege.org" + path,
+                }
+            ]
+            with patch("content_export.content.component_assets", return_value=assets):
+                if allowed:
+                    self.assertEqual(
+                        media_grant(CONFIG, "m1", "c1", "a1")["kind"], "reading"
+                    )
+                else:
+                    with self.assertRaises(ExportError):
+                        media_grant(CONFIG, "m1", "c1", "a1")
 
     def test_edit_between_pages_never_yields_a_mixed_snapshot(self):
         with patch("content_export.content.load_content", return_value=bundle()):
