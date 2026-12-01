@@ -118,6 +118,13 @@ read-only exact-head review, with no unresolved native review findings or
 requested changes. Any branch protection/ruleset blocks this fast-forward path;
 the automation never bypasses it. Main advancing makes the ordinary non-force
 push fail or causes revalidation. Main CI/CD is explicitly dispatched afterward.
+Automatic merges are separately disabled by default: the operator must enable
+`VIDEO_WORKER_AUTO_MERGE_ENABLED=true` to authorize this narrowly defined class
+of unattended worker repairs. That scoped opt-in was explicitly requested for
+this worker automation; it does not grant interactive agents general permission
+to publish changes or override AGENTS.md for unrelated work. Leaving it absent
+or false keeps every proposal at a human-reviewed PR. Disable it independently
+of monitoring whenever automatic merging is no longer authorized.
 Other source fixes require human review. CPU releases additionally require the
 reviewed immutable Terraform processor release; the bot has no apply privilege.
 

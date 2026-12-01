@@ -260,7 +260,7 @@ def candidate_context(gh,pr_number,incident,repository):
 def candidate_finish(gh,pr_number,incident,repository):
     head=os.environ['CANDIDATE_HEAD'];base=os.environ['CANDIDATE_BASE']
     results=json.loads(os.environ['CANDIDATE_RESULTS'])
-    automatic=os.environ.get('AUTO_ELIGIBLE')=='true'
+    automatic=os.environ.get('AUTO_ELIGIBLE')=='true' and os.environ.get('AUTO_MERGE_AUTHORIZED')=='true'
     passed=all(results.get(key)=='success' for key in ('recordings','backend','attachments','teams','policy'))
     if automatic:
         passed=passed and results.get('review')=='success'

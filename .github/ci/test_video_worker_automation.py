@@ -125,7 +125,7 @@ class ControlTests(unittest.TestCase):
         from unittest.mock import Mock
         head='a'*40;base='b'*40
         passing={key:'success' for key in ('recordings','backend','attachments','teams','policy','review')}
-        for failure in ('none','ci','independent','thread','requested','protected','check_pending','new_head'):
+        for failure in ('none','ci','independent','thread','requested','protected','check_pending','new_head','unauthorized'):
             with self.subTest(failure=failure):
                 gh=Mock();current=state();current['pr']=100
                 results={**passing,'teams':'failure'} if failure=='ci' else passing
@@ -144,6 +144,7 @@ class ControlTests(unittest.TestCase):
                 with patch.object(automation,'state_for',return_value=({},current)), \
                         patch.object(automation,'git',return_value=base) as git, \
                         patch.dict(os.environ,CANDIDATE_HEAD=head,CANDIDATE_BASE=base,AUTO_ELIGIBLE='true',
+                            AUTO_MERGE_AUTHORIZED='false' if failure=='unauthorized' else 'true',
                             CANDIDATE_RESULTS=json.dumps(results),REVIEW_RESULT=json.dumps(review)):
                     automation.candidate_finish(gh,100,1,'.')
                 pushes=[call for call in git.call_args_list if call.args[1:2]==('push',)]
