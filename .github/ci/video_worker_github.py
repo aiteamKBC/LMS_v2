@@ -158,7 +158,7 @@ def model_budget(gh,incident=0):
                     if title.startswith('Video worker repair #') else None
             except (ValueError,TypeError,OverflowError):named_incident=None
             for job in gh.pages('/actions/runs/'+str(run['id'])+'/jobs?filter=all','jobs'):
-                if job.get('name') not in ('Codex repair','Independent numeric review') \
+                if job.get('name') not in ('Codex repair','Agent repair','Independent numeric review') \
                         or not str(job.get('started_at','')).startswith(month+'-') \
                         or job.get('conclusion')=='skipped':continue
                 used+=1
