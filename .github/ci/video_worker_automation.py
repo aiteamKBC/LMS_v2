@@ -137,10 +137,12 @@ def collect(gh):
                 # The candidate workflow owns the exact-head checks and merge.
                 dispatched=dispatch_once(gh,'video-worker-candidate.yml',issue,state,
                     {'pr':str(state['pr']),'incident':str(issue['number'])})
-        elif group['can_propose'] and state['phase'] in ('detected','proposing','awaiting_diagnostics') and not dispatched:
-            state['phase']='proposing'
-            dispatched=dispatch_once(gh,'video-worker-repair.yml',issue,state,
-                {'incident':str(issue['number']),'mode':'repair'})
+        elif group['can_propose'] and state['phase'] in ('detected','proposing','awaiting_diagnostics','ai_unavailable') and not dispatched:
+            if os.environ.get('VIDEO_WORKER_CODEX_ENABLED')!='true':state['phase']='ai_unavailable'
+            else:
+                state['phase']='proposing'
+                dispatched=dispatch_once(gh,'video-worker-repair.yml',issue,state,
+                    {'incident':str(issue['number']),'mode':'repair'})
         elif not group['can_propose'] and state['phase']=='detected':
             state['phase']='awaiting_diagnostics' if group['reason']=='code_failure' and group['error_type'] in CODE_ERRORS else 'needs_human'
         gh.save(issue['number'],state)
@@ -162,6 +164,8 @@ def prepare(gh,number,mode,repository):
         outputs(active='true',packet=json.dumps(packet,separators=(',',':')),source_ref=base)
         return
     _,state=state_for(gh,number)
+    if os.environ.get('VIDEO_WORKER_CODEX_ENABLED')!='true':
+        state['phase']='ai_unavailable';gh.save(number,state);outputs(active='false');return
     state['run']=int(os.environ['GITHUB_RUN_ID']);gh.save(number,state)
     snapshot=fresh_snapshot()
     group=group_incidents(snapshot).get(state['key'])
@@ -277,7 +281,8 @@ def candidate_context(gh,pr_number,incident,repository):
 def candidate_finish(gh,pr_number,incident,repository):
     head=os.environ['CANDIDATE_HEAD'];base=os.environ['CANDIDATE_BASE']
     results=json.loads(os.environ['CANDIDATE_RESULTS'])
-    automatic=os.environ.get('AUTO_ELIGIBLE')=='true' and os.environ.get('AUTO_MERGE_AUTHORIZED')=='true'
+    automatic=(os.environ.get('AUTO_ELIGIBLE')=='true' and os.environ.get('AUTO_MERGE_AUTHORIZED')=='true'
+        and os.environ.get('VIDEO_WORKER_CODEX_ENABLED')=='true')
     passed=all(results.get(key)=='success' for key in ('recordings','backend','attachments','teams','policy'))
     if automatic:
         passed=passed and results.get('review')=='success'

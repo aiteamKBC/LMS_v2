@@ -140,6 +140,16 @@ The API key is an encrypted GitHub secret `VIDEO_WORKER_CODEX_API_KEY`, never a
 workflow variable or checked-in file. The configurable model is
 `VIDEO_WORKER_CODEX_MODEL`; use a model available to the configured API project.
 
+`VIDEO_WORKER_CODEX_ENABLED` is separately disabled by default. Enable it only
+after the explicit synthetic connection test succeeds with an account eligible
+for Codex usage. When absent/false, monitoring and incident tracking continue,
+but proposals and paid independent reviews do not run, and automatic merging
+cannot proceed. Code incidents wait in `ai_unavailable` and may resume after
+access is verified. The manually requested `mode=smoke` connection test remains
+available while this switch is off. Model access/billing eligibility is distinct
+from an ordinary Responses API call succeeding; never bypass an account restriction
+or change organization billing benefits as part of a code repair.
+
 Follow GitHub Issues with label `video-worker-incident` and the Video worker
 Actions. PR merge does not close an incident. Every affected recording must
 affirmatively show verified publication/playback, correct component placement,

@@ -39,6 +39,10 @@ class FakeGitHub:
 
 
 class ControlTests(unittest.TestCase):
+    def setUp(self):
+        enabled=patch.dict(os.environ,VIDEO_WORKER_CODEX_ENABLED='true')
+        enabled.start();self.addCleanup(enabled.stop)
+
     def collect(self,gh,value):
         with patch.object(automation,'fresh_snapshot',return_value=value):automation.collect(gh)
 
@@ -49,6 +53,25 @@ class ControlTests(unittest.TestCase):
         gh.runs=[{'display_title':'Video worker repair #1','status':'in_progress'}]
         self.collect(gh,value)
         self.assertEqual(len(gh.dispatched),1)
+
+    def test_unavailable_model_access_keeps_incidents_visible_without_paid_dispatch(self):
+        gh=FakeGitHub();value=snapshot()
+        with patch.dict(os.environ,VIDEO_WORKER_CODEX_ENABLED='false'):
+            self.collect(gh,value)
+            self.assertEqual(gh.states[1]['phase'],'ai_unavailable');self.assertEqual(gh.dispatched,[])
+            with patch.object(automation,'fresh_snapshot') as remote,patch.object(automation,'outputs') as outputs:
+                automation.prepare(gh,1,'repair','.')
+            remote.assert_not_called();outputs.assert_called_once_with(active='false')
+        self.collect(gh,value)
+        self.assertEqual(len(gh.dispatched),1)
+
+    def test_explicit_synthetic_connection_test_is_allowed_while_automatic_calls_are_disabled(self):
+        gh=FakeGitHub()
+        with patch.dict(os.environ,VIDEO_WORKER_CODEX_ENABLED='false'), \
+                patch.object(automation,'git',return_value='a'*40),patch.object(automation,'outputs') as outputs:
+            automation.prepare(gh,0,'smoke','.')
+        self.assertEqual(outputs.call_args.kwargs['active'],'true')
+        self.assertTrue(json.loads(outputs.call_args.kwargs['packet'])['smoke'])
 
     def test_cancelled_proposals_have_bounded_redispatch_instead_of_staying_stuck(self):
         gh=FakeGitHub([state()]);value=snapshot()
@@ -135,7 +158,7 @@ class ControlTests(unittest.TestCase):
         from unittest.mock import Mock
         head='a'*40;base='b'*40
         passing={key:'success' for key in ('recordings','backend','attachments','teams','policy','review')}
-        for failure in ('none','ci','independent','thread','requested','protected','check_pending','new_head','unauthorized'):
+        for failure in ('none','ci','independent','thread','requested','protected','check_pending','new_head','unauthorized','ai_disabled'):
             with self.subTest(failure=failure):
                 gh=Mock();current=state();current['pr']=100
                 results={**passing,'teams':'failure'} if failure=='ci' else passing
@@ -155,6 +178,7 @@ class ControlTests(unittest.TestCase):
                         patch.object(automation,'git',return_value=base) as git, \
                         patch.dict(os.environ,CANDIDATE_HEAD=head,CANDIDATE_BASE=base,AUTO_ELIGIBLE='true',
                             AUTO_MERGE_AUTHORIZED='false' if failure=='unauthorized' else 'true',
+                            VIDEO_WORKER_CODEX_ENABLED='false' if failure=='ai_disabled' else 'true',
                             CANDIDATE_RESULTS=json.dumps(results),REVIEW_RESULT=json.dumps(review)):
                     automation.candidate_finish(gh,100,1,'.')
                 pushes=[call for call in git.call_args_list if call.args[1:2]==('push',)]

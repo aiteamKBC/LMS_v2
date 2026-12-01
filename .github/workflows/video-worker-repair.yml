@@ -49,6 +49,7 @@ jobs:
       - id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
+          VIDEO_WORKER_CODEX_ENABLED: ${{ vars.VIDEO_WORKER_CODEX_ENABLED }}
           INCIDENT: ${{ inputs.incident }}
           MODE: ${{ inputs.mode }}
         run: python .github/ci/video_worker_automation.py prepare --incident "$INCIDENT" --mode "$MODE"
