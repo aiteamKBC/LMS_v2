@@ -153,6 +153,24 @@ class TutorAdmissionPostgresTests(TransactionTestCase):
         self.assertIn('recovery_check_after',newer.scope)
         aws.run_task.assert_not_called()
 
+    def test_secret_only_repair_is_selected_by_the_postgres_json_query(self):
+        asset=self.asset()
+        job=tutor_jobs._job(asset,self.config)
+        job.scope.update(state='review_required',reason='provider_access_requires_review',
+                         task_arn='stopped-task',secrets_version='old-version')
+        job.save()
+        aws=Mock()
+        aws.describe_tasks.return_value={'tasks':[{'taskArn':'stopped-task','lastStatus':'STOPPED'}]}
+        with patch.object(tutor_jobs,'_ecs',return_value=aws),patch.dict(os.environ,
+                TUTOR_VIDEO_DISPATCH_ENABLED='true',APP_SECRETS_VERSION='fixed-version'):
+            self.assertEqual(tutor_jobs.resume_repaired_jobs(),1)
+        job.refresh_from_db();asset.refresh_from_db()
+        self.assertEqual(job.scope['secrets_version'],'fixed-version')
+        self.assertEqual(job.scope['task_definition'],self.config['task_definition'])
+        self.assertTrue(retry.due(asset))
+        self.assertNotEqual(asset.status,'ready')
+        aws.run_task.assert_not_called()
+
     def test_eight_simultaneous_recordings_admit_six_global_slots_and_keep_two_waiting(self):
         self.config['max_running']=6
         assets=[self.asset() for _ in range(8)]

@@ -280,7 +280,7 @@ class TutorVideoJobsTests(TestCase):
             with self.subTest(legacy=legacy):
                 job = self.approve_post_encode(legacy=legacy)
                 self.aws.describe_tasks.return_value = {'tasks':[], 'failures':[
-                    {'arn':'old-task','reason':'MISSING'}]}
+                    {'arn':'old-task','reason':'MISSING','detail':'Expired stopped-task history'}]}
                 self.assertTrue(jobs._adopt_processor_revision(job,self.control.scope))
                 self.assertEqual(job.scope['revision_recoveries'][0]['completion_evidence'],'closed_encoder_review')
                 job.delete()
@@ -321,6 +321,26 @@ class TutorVideoJobsTests(TestCase):
         self.assertEqual(self.asset.status,'failed')
         self.aws.run_task.assert_not_called()
         self.client.upload.assert_not_called()
+
+    def test_secret_only_repair_wakes_parent_without_bypassing_provider_cooldown(self):
+        self.transfer()
+        job=CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+        self.revision(job,reason='provider_access_requires_review')
+        self.control.scope=self.config;self.control.save()
+        deadline=(timezone.now()+timedelta(hours=1)).isoformat()
+        job.scope.update(secrets_version='old-version',retry_after=deadline);job.save()
+        self.asset.status='failed'
+        self.asset.scope['recording_retry']={'failures':7,'next_at':deadline};self.asset.save()
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true',APP_SECRETS_VERSION='fixed-version'):
+            self.assertEqual(jobs.resume_repaired_jobs(),1)
+        job.refresh_from_db();self.asset.refresh_from_db()
+        self.assertEqual(job.scope['secrets_version'],'fixed-version')
+        self.assertEqual(job.scope['retry_after'],deadline)
+        self.assertEqual(job.scope['task_definition'],self.config['task_definition'])
+        self.assertEqual(self.asset.scope['recording_retry']['failures'],7)
+        from .recording_retry import due
+        self.assertTrue(due(self.asset))
+        self.aws.run_task.assert_not_called()
 
     def test_recovery_preserves_other_parent_lease_and_changed_destination(self):
         job=self.approve_post_encode()

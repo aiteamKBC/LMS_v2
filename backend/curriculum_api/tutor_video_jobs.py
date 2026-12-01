@@ -89,8 +89,10 @@ def _task_state(job):
         return {'lastStatus': 'STOPPED', 'containers': [{'exitCode': code} for code in proof['exit_codes']]}
     response = _ecs(scope['region']).describe_tasks(cluster=scope['cluster'], tasks=[scope['task_arn']])
     tasks = response.get('tasks', [])
-    job._ecs_task_missing = (not tasks and response.get('failures') == [
-        {'arn': scope['task_arn'], 'reason': 'MISSING'}])
+    failures = response.get('failures') or []
+    job._ecs_task_missing = (not tasks and len(failures) == 1
+                            and failures[0].get('arn') == scope['task_arn']
+                            and failures[0].get('reason') == 'MISSING')
     if (response.get('failures') or len(tasks) != 1
             or tasks[0].get('taskArn', scope['task_arn']) != scope['task_arn']
             or tasks[0].get('taskDefinitionArn', scope['task_definition']) != scope['task_definition']):
@@ -183,9 +185,13 @@ def resume_repaired_jobs(limit=20, *, series_ids=()):
         status__in=['queued','processing','uploading','failed'])
     if series_ids:
         parents = parents.filter(target_id__in=series_ids)
+    changed = ~Q(scope__task_definition=config.get('task_definition', ''))
+    secrets_version = os.environ.get('APP_SECRETS_VERSION', '')
+    if secrets_version:
+        changed |= (Q(scope__secrets_version__isnull=False) & ~Q(scope__secrets_version='')
+                    & ~Q(scope__secrets_version=secrets_version))
     rows = CurriculumVideoImport.objects.filter(target_kind=JOB_KIND, status=JOURNAL_STATUS,
-        target_id__in=[str(pk) for pk in parents.values_list('pk', flat=True)]).filter(eligible).exclude(
-        scope__task_definition=config.get('task_definition', '')).filter(
+        target_id__in=[str(pk) for pk in parents.values_list('pk', flat=True)]).filter(eligible, changed).filter(
         Q(scope__recovery_check_after__isnull=True) | Q(scope__recovery_check_after__lte=timezone.now().isoformat()))
     recovered = 0
     for row in rows.order_by('-updated_at', 'id')[:max(1, min(limit, 100))]:
