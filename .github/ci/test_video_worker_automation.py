@@ -104,7 +104,7 @@ class ControlTests(unittest.TestCase):
         gh=Mock();current=state();pr={'merge_commit_sha':'a'*40}
         gh.request.side_effect=[{'commit':{'sha':'b'*40}},{'status':'ahead'},{'workflow_runs':[]}]
         automation.ensure_merged_deployment(gh,current,pr)
-        gh.dispatch.assert_called_once_with('deploy-aws.yml',{'ref':'b'*40})
+        gh.dispatch.assert_called_once_with('deploy-aws.yml',{'ref':''})
         gh.reset_mock();current=state()
         gh.request.side_effect=[{'commit':{'sha':'b'*40}},{'status':'ahead'},
             {'workflow_runs':[{'status':'completed','conclusion':'failure'}]}]
@@ -138,7 +138,7 @@ class ControlTests(unittest.TestCase):
                     automation.candidate_finish(gh,100,1,'.')
                 pushes=[call for call in git.call_args_list if call.args[1:2]==('push',)]
                 self.assertEqual(bool(pushes),failure=='none')
-                if failure=='none':gh.dispatch.assert_called_once_with('deploy-aws.yml',{'ref':head})
+                if failure=='none':gh.dispatch.assert_called_once_with('deploy-aws.yml',{'ref':''})
 
     def test_paid_model_budget_counts_cancelled_and_retry_jobs_and_stops_at_limit(self):
         from unittest.mock import Mock

@@ -79,7 +79,9 @@ def ensure_merged_deployment(gh,state,pr):
     if state.get('deploy_attempts',0)>=2:
         state['phase']='needs_human';return
     state['deploy_attempts']=state.get('deploy_attempts',0)+1
-    gh.dispatch('deploy-aws.yml',{'ref':latest})
+    # An explicit SHA is the deployment workflow's intentional rollback path.
+    # Automated repairs always retain its latest-main freshness guard.
+    gh.dispatch('deploy-aws.yml',{'ref':''})
 
 
 def collect(gh):
@@ -304,7 +306,7 @@ def candidate_finish(gh,pr_number,incident,repository):
     # No force option, rule bypass or unreviewed base merge is permitted.
     git(repository,'push','origin',head+':refs/heads/main')
     state['phase']='awaiting_worker';gh.save(incident,state)
-    gh.dispatch('deploy-aws.yml',{'ref':head})
+    gh.dispatch('deploy-aws.yml',{'ref':''})
 
 
 def verify_candidate(repository):
