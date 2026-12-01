@@ -8,7 +8,7 @@ The column stores a coach-set RAG value for the caseload UI. Allowed values are
 restricted at the database level to green / amber / red (case-insensitive),
 while null remains allowed for learners that have not been tagged yet.
 """
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import connections, transaction
 
 CONN = "enrolment"
@@ -45,6 +45,10 @@ class Command(BaseCommand):
         return cur.fetchone() is not None
 
     def handle(self, *args, **options):
+        raise CommandError(
+            "Retired: Learner.Active_users and Learner.Unactive_users were removed; "
+            "coach ownership and reporting use Learner.learners."
+        )
         dry_run = options["dry_run"]
         conn = connections[CONN]
 

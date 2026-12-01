@@ -36,6 +36,7 @@ from .apprenticeship_agreement import (
     _group_dates,
 )
 from .learner_progression import advance_learner
+from .learning_plan import CanonicalTrainingPlanIdentityError
 from .mappers import _s
 from .models import EnrolmentUser, WrittenAgreement
 from .training_plan_document import _module_breakdown, _plan_modules
@@ -264,6 +265,8 @@ def written_agreement(request, pk):
 
         derived = derive_content(learner)
         document = _active_document(_learner_kind(learner), learner.pk)
+    except CanonicalTrainingPlanIdentityError as exc:
+        return _error(str(exc), 409)
     except DatabaseError as exc:
         logger.exception("written_agreement: build failed")
         return _error(f"Database error: {exc}", 502)
@@ -320,6 +323,8 @@ def issue_written_agreement(request, pk):
                 costs=derived["costs"],
                 contacts=derived["contacts"],
             )
+    except CanonicalTrainingPlanIdentityError as exc:
+        return _error(str(exc), 409)
     except DatabaseError as exc:
         logger.exception("issue_written_agreement: failed")
         return _error(f"Database error: {exc}", 502)

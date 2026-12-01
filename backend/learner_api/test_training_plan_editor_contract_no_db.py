@@ -32,13 +32,12 @@ class TrainingPlanEditorRequestContractTests(SimpleTestCase):
                     parse_training_plan_editor_request(payload)
                 self.assertEqual(caught.exception.code, "expected_plan_version_required")
 
-    def test_empty_plan_is_rejected_without_reconciliation(self):
-        with self.assertRaises(TrainingPlanValidationError) as caught:
-            parse_training_plan_editor_request({
-                "modules": [],
-                "expectedPlanVersion": "sha256:empty",
-            })
-        self.assertEqual(caught.exception.code, "empty_training_plan_not_allowed")
+    def test_explicit_empty_plan_is_preserved(self):
+        request = parse_training_plan_editor_request({
+            "modules": [],
+            "expectedPlanVersion": "sha256:empty",
+        })
+        self.assertEqual(request.module_ids, ())
 
     def test_duplicate_assignments_are_rejected_instead_of_collapsed(self):
         with self.assertRaises(TrainingPlanValidationError) as caught:

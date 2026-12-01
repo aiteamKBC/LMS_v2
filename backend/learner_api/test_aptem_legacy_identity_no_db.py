@@ -22,7 +22,12 @@ class AptemIdentitySqlTests(SimpleTestCase):
         self.assertIn('l.completed_hours', CURRENT_APTEM_IDENTITY_CTE)
 
     def test_historical_rows_cannot_override_current_identity(self):
-        self.assertIn('"Learner".aptem_historical_identities', APTEM_IDENTITY_CTES)
+        self.assertNotIn('"Learner".aptem_historical_identities', APTEM_IDENTITY_CTES)
+        self.assertIn('FROM "LMS".non_active_users non_active', APTEM_IDENTITY_CTES)
+        self.assertIn(
+            'FULL OUTER JOIN kbc_quality_reporting.aptem_reporting_legacy_attributes reporting',
+            APTEM_IDENTITY_CTES,
+        )
         self.assertIn('"LMS".non_active_users', APTEM_IDENTITY_CTES)
         self.assertIn('NOT EXISTS', APTEM_IDENTITY_CTES)
 

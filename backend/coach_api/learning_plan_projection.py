@@ -385,6 +385,8 @@ def read_timeline(context):
     else:
         install_canonical_training_plan_module_ids(context.source, owner)
         assigned_ids = _effective_plan_ids(context.source, {})
+    # Historical source-course modules remain timeline context, not current
+    # Training Plan ownership (``assigned_ids`` alone owns current content).
     ids = list(dict.fromkeys([*assigned_ids, *canonical_learning.curriculum_module_ids_for(owner)]))
     with connections['enrolment'].cursor() as cur:
         cur.execute(f'''SELECT m.module_catalogue_id AS id,m.title,m.start_date,m.end_date,

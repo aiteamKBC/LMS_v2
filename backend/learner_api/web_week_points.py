@@ -34,25 +34,24 @@ def project_points(rows, configurations):
 
 
 def learner_plan(kind, learner_id):
-    from coach_api.weekly_learning import assignment_projection
-
     from . import canonical_learning
     from .learner_detail import SOURCE_MODELS
     from .learning_plan import (
-        _effective_plan_ids,
         install_canonical_training_plan_module_ids,
     )
     model = SOURCE_MODELS.get(kind)
     if model is None:
         raise ValueError('Invalid learner kind.')
-    source = assignment_projection(model.all_learners.only(
+    source = model.all_learners.only(
         'id', 'aptem_id', 'learner_type',
-    )).get(pk=learner_id)
-    source.training_plan = source._weekly_training_plan
-    source.learning_plan = source._weekly_learning_plan
+    ).get(pk=learner_id)
     owner = canonical_learning.require_profile(learner_id)
-    install_canonical_training_plan_module_ids(source, owner)
-    module_ids = list(dict.fromkeys(_effective_plan_ids(source, {})))
+    canonical_plan = install_canonical_training_plan_module_ids(source, owner)
+    module_ids = [
+        str(entry['moduleId'])
+        for entry in canonical_plan
+        if entry.get('moduleId')
+    ]
     if not module_ids:
         return {'weeks': {}}
     with connections['enrolment'].cursor() as cursor:

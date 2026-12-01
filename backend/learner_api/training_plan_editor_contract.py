@@ -2,8 +2,7 @@
 
 The normalized module/week/component assignments are the complete plan state.
 There is no saved/unsaved metadata row, inheritance mode or assignment marker:
-zero assigned modules means no Training Plan, and PATCH never accepts an empty
-selection.
+zero assigned modules means an explicit empty Training Plan.
 """
 
 from __future__ import annotations
@@ -65,11 +64,6 @@ def parse_training_plan_editor_request(payload: Any) -> TrainingPlanEditorReques
         )
 
     module_ids = tuple(_module_id(value, index=index) for index, value in enumerate(modules))
-    if not module_ids:
-        raise TrainingPlanValidationError(
-            "empty_training_plan_not_allowed",
-            "A Training Plan must contain at least one module.",
-        )
     duplicates = sorted({module_id for module_id in module_ids if module_ids.count(module_id) > 1})
     if duplicates:
         raise TrainingPlanValidationError(

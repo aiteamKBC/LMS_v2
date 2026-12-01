@@ -1,10 +1,9 @@
 """The learner's learning plan — the modules they will actually be taught.
 
-The currently wired ``learning_plan`` view retains the legacy workflow while
-the rollout gate is closed. ``canonical_learning_plan`` is the locally tested
-candidate: its displayed/saved plan comes only from the normalized learner-plan
-tables. A group module set is an editor suggestion, never an implicit canonical
-assignment.
+The wired ``canonical_learning_plan`` view displays and saves only the
+normalized learner-plan tables. A group module set is an editor suggestion,
+never an implicit canonical assignment. Legacy JSON is emitted only as a
+compatibility projection after a successful canonical mutation.
 
 Cross-programme modules used to be refused here, because a module from another
 programme maps to different KSBs and sits under different funding. That is still
@@ -20,11 +19,10 @@ start_date/end_date), set where the module is scheduled in the curriculum tree.
 Read-only here, and re-derived on every read like the hours — the plan decides
 which modules are taught, not when. Empty for a module with no window yet.
 
-Once the canonical candidate is wired, the normalized
+The normalized
 ``Learner.learner_training_plan_*`` hierarchy is the sole editor authority and
 the enrolment-side JSON is only a derived compatibility projection. The URL is
-deliberately not switched in this file; activation remains subject to the
-isolated PostgreSQL, frontend and compatibility-consumer gate.
+kept stable for existing clients.
 
     GET   /learner_api/learning-plan/<pk>/            -> {plan, preset, available, programmes, totals}
     PATCH /learner_api/learning-plan/<pk>/            -> save {modules:[...]}
@@ -41,7 +39,7 @@ from datetime import date, datetime
 
 from django.db import DatabaseError, connection, connections, transaction
 from django.http import JsonResponse
-from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
+from django.views.decorators.csrf import ensure_csrf_cookie
 
 from curriculum_api.programme_name_sql import programme_name_sql
 from curriculum_api.canonical_read_sql import module_expected_otjh_sql
@@ -61,9 +59,9 @@ from .constants import DELIVERY_PROGRAMME_STATUS
 from .free_course_selectors import assignment_version, assigned_course_ids, canonical_learner
 from .learner_progression import advance_learner
 from .mappers import ValidationError, _s, get_training_plan, stored_training_plan, training_plan_field
-from .models import EnrolmentUser, LearnerProfile
+from .models import EnrolmentUser, LearnerProfile, LearnerTrainingPlanModule
 from .placement_links import placement_ids, placement_payload
-from .planned_learning import learner_type
+from .planned_learning import learner_type, planned_modules
 from .projection_performance import projection_call, projection_operation
 from .training_plan_editor_contract import (
     parse_training_plan_editor_request,
@@ -235,6 +233,92 @@ def install_canonical_training_plan_modules(source, profile):
     plan = list(modules.values())
     source._canonical_training_plan = plan
     return plan
+
+
+def install_canonical_training_plan_modules_bulk(source_profiles):
+    """Attach compact normalized plan trees for many exact source/profile pairs.
+
+    Caseload and roster readers must not trade the retired enrolment JSON read
+    for one normalized query per learner.  Validate every identity before the
+    single relational read, then attach an explicit empty list for profiles
+    with no assignments.
+    """
+    pairs = []
+    profile_ids = []
+    using = TRAINING_PLAN_DATABASE
+    for source, profile in source_profiles:
+        if source is None or profile is None:
+            continue
+        source_id = getattr(source, "pk", None) or getattr(source, "id", None)
+        profile_id = profile.get("id") if isinstance(profile, dict) else profile.pk
+        enrolment_id = (
+            profile.get("enrolment_id")
+            if isinstance(profile, dict)
+            else profile.enrolment_id
+        )
+        if source_id is None or profile_id is None or enrolment_id != source_id:
+            raise ValueError("The learner profile does not own this enrolment source.")
+        using = getattr(getattr(profile, "_state", None), "db", None) or using
+        pairs.append((source, profile_id))
+        profile_ids.append(profile_id)
+
+    if not pairs:
+        return {}
+    with connections[using].cursor() as cursor:
+        cursor.execute('''
+            SELECT plan_module.learner_id,
+                   plan_module.id,plan_module.curriculum_module_id,module.title,
+                   plan_week.id,plan_week.curriculum_week_id,week.title,
+                   plan_component.id,plan_component.curriculum_component_id
+            FROM "Learner".learner_training_plan_modules plan_module
+            LEFT JOIN curriculum.modules module
+              ON module.module_catalogue_id=plan_module.curriculum_module_id
+            LEFT JOIN "Learner".learner_training_plan_weeks plan_week
+              ON plan_week.plan_module_id=plan_module.id
+            LEFT JOIN curriculum.weeks week
+              ON week.id=plan_week.curriculum_week_id
+            LEFT JOIN "Learner".learner_training_plan_components plan_component
+              ON plan_component.plan_week_id=plan_week.id
+            WHERE plan_module.learner_id=ANY(%s)
+            ORDER BY plan_module.learner_id,
+                     plan_module.position,plan_module.id,
+                     plan_week.position,plan_week.id,
+                     plan_component.position,plan_component.id
+        ''', [profile_ids])
+        rows = cursor.fetchall()
+
+    plans = {profile_id: {} for profile_id in profile_ids}
+    weeks = {}
+    for (profile_id, module_pk, module_id, module_title, week_pk, week_id,
+         week_title, _component_pk, component_id) in rows:
+        if not module_id:
+            continue
+        module = plans[profile_id].setdefault(module_pk, {
+            "moduleId": _s(module_id),
+            "moduleTitle": _s(module_title),
+            "weeks": [],
+        })
+        if week_pk is None or not week_id:
+            continue
+        week_key = (profile_id, week_pk)
+        week = weeks.get(week_key)
+        if week is None:
+            week = {
+                "weekId": _s(week_id),
+                "weekTitle": _s(week_title),
+                "components": [],
+            }
+            weeks[week_key] = week
+            module["weeks"].append(week)
+        if component_id:
+            week["components"].append({"componentId": _s(component_id)})
+
+    installed = {}
+    for source, profile_id in pairs:
+        plan = list(plans[profile_id].values())
+        source._canonical_training_plan = plan
+        installed[profile_id] = plan
+    return installed
 
 
 def install_canonical_training_plan_progress(source, profile):
@@ -561,6 +645,39 @@ def _modules_by_id(module_ids, *, using="default"):
     return {m["moduleId"]: m for m in (_module_payload(r) for r in rows) if m["moduleId"]}
 
 
+class CanonicalTrainingPlanIdentityError(RuntimeError):
+    """The enrolment row cannot be mapped to exactly one canonical learner."""
+
+
+def canonical_planned_modules(learner):
+    """Return current document modules from normalized learner ownership only.
+
+    The order is the saved normalized position.  An explicit empty plan stays
+    empty, and an absent/ambiguous identity is an error rather than permission
+    to refill ownership from enrolment JSON or a group preset.
+    """
+    learner_id = getattr(learner, "pk", None) or getattr(learner, "id", None)
+    profile_ids = list(
+        LearnerProfile.objects.using(TRAINING_PLAN_DATABASE)
+        .filter(enrolment_id=learner_id)
+        .values_list("id", flat=True)[:2]
+    )
+    if len(profile_ids) != 1:
+        raise CanonicalTrainingPlanIdentityError(
+            "The learner does not have one canonical Training Plan identity."
+        )
+    profile = {"id": profile_ids[0], "enrolment_id": learner_id}
+    plan = install_canonical_training_plan_module_ids(learner, profile)
+    module_ids = [
+        _s(entry.get("moduleId"))
+        for entry in plan
+        if isinstance(entry, dict) and _s(entry.get("moduleId"))
+    ]
+    catalogue = _modules_by_id(module_ids, using=TRAINING_PLAN_DATABASE)
+    modules = [catalogue[module_id] for module_id in module_ids if module_id in catalogue]
+    return planned_modules(modules, learner_type(learner, profile))
+
+
 def _aptem_subject_modules(learner):
     """Live curriculum modules for the subjects an imported learner is enrolled
     in via Aptem, keyed by module id.
@@ -819,65 +936,39 @@ def _plan_titles(plan):
 
 
 def sync_learning_plan_mirror(source, *, strict=False):
-    """Write the learner's assigned plan to normalized learner relations.
+    """Project canonical ownership to legacy compatibility fields.
 
-    The existing staff editor still posts through the enrolment-side JSON
-    compatibility field. This copies the accepted selection into the canonical
-    learner assignment relations used by delivery readers:
-
-    * ``Learner.learner_training_plan_*`` -- the normalized learner-facing
-      assignment used by coach, marking and reporting surfaces.
-    * ``Created_users`` Modules/Weeks/Components -- the legacy title columns,
-      kept in step so they cannot describe a plan the learner no longer has.
-
-    The learner's own My Learning page reads the normalized result directly;
-    it does not re-read this compatibility payload.
-
-    An unassigned plan writes an empty mirror rather than being skipped: a
-    learner whose plan was cleared must not keep a stale copy of it.
-
-    Returns the number of modules mirrored, or 0 if the mirror could not be
-    written. Never raises, for the same reason ``advance_learner`` does not: the
-    plan itself is already saved by the time this runs, and a failed mirror must
-    not turn a successful staff edit into an error. A lagging mirror is
-    recoverable -- ``manage.py sync_learning_plans`` rebuilds it from the plan.
+    The historical name is retained for operational callers, but the direction
+    is intentionally one-way: normalized rows are read and compatibility JSON
+    plus title summaries are derived from them. Legacy JSON is never accepted
+    as input and can therefore never overwrite canonical ownership.
     """
-    from .active_users import ensure_active_learner_profile, replace_training_plan
-    from .mappers import get_training_plan
-    from .models import LearnerProfile
 
     if source is None or not getattr(source, "pk", None):
         return 0
 
     try:
-        plan = get_training_plan(source) or []
-        modules_csv, weeks_csv, components_csv = _plan_titles(plan)
-
-        # Matched on enrolment_id, never on a LearnerProfile pk held from before
-        # a sync_active_user call: that reference goes stale, and updating by it
-        # silently missed 367 rows when the coach assignment did the same thing.
-        profile = (LearnerProfile.objects.only("id", "enrolment_id")
-                   .filter(enrolment_id=source.pk).first())
-        if profile is None and _s(getattr(source, "programme_status", "")).casefold() == "active":
-            # Imported Active rows never pass through the activation hook.
-            # This is a plan write, so provision the missing owner explicitly.
-            ensure_active_learner_profile(source)
-        elif profile is not None:
-            replace_training_plan(profile, plan)
-        EnrolmentUser.all_learners.filter(pk=source.pk).update(
-            modules=modules_csv,
-            weeks=weeks_csv,
-            components=components_csv,
+        profile = _canonical_profile_for(source)
+        if profile is None:
+            raise TrainingPlanConflict(
+                "canonical_learner_profile_required",
+                "The learner has no canonical owner to project.",
+                details={"enrolmentId": source.pk},
+            )
+        snapshot = training_plan_snapshot(
+            profile.id, using=TRAINING_PLAN_DATABASE
         )
-    except (DatabaseError, ValidationError):
+        projection = _compatibility_projection(snapshot.plan)
+        _write_compatibility_projection(source, projection)
+    except (DatabaseError, TrainingPlanWriteError):
         if strict:
             raise
         logger.exception(
-            "sync_learning_plan_mirror: could not mirror the plan for learner %s",
+            "sync_learning_plan_mirror: could not project canonical plan for learner %s",
             getattr(source, "pk", None),
         )
         return 0
-    return len(plan)
+    return len(snapshot.plan)
 
 
 def _canonical_profile_for(learner):
@@ -1053,7 +1144,7 @@ def _write_compatibility_projection(learner, projection):
         )
 
 
-def _invalidate_training_plan_caches(learner):
+def _invalidate_training_plan_caches(learner, *, reason="training-plan-editor"):
     """Invalidate plan-dependent caches only after the transaction commits."""
     try:
         from .subject_cache import bump_learners
@@ -1062,12 +1153,63 @@ def _invalidate_training_plan_caches(learner):
         bump_learners([learner.pk], using=TRAINING_PLAN_DATABASE)
         enqueue_learner_home_refresh(
             learner_type(learner), learner.pk,
-            reason="training-plan-editor", using=TRAINING_PLAN_DATABASE,
+            reason=reason, using=TRAINING_PLAN_DATABASE,
         )
     except Exception:
         logger.exception(
             "learning_plan: cache invalidation failed for learner %s", learner.pk
         )
+
+
+def _requested_canonical_plan(current_plan, module_ids):
+    """Keep retained canonical branches verbatim and hydrate only new modules."""
+    current_by_id = {row["moduleId"]: row for row in current_plan}
+    missing = [module_id for module_id in module_ids if module_id not in current_by_id]
+    additions = {
+        row["moduleId"]: row for row in _canonical_tree_for_modules(missing)
+    } if missing else {}
+    return [current_by_id.get(module_id) or additions[module_id] for module_id in module_ids]
+
+
+def reconcile_canonical_module_selection(
+    learner,
+    module_ids,
+    *,
+    authorization,
+    expected_version=None,
+    reorder=False,
+    reason="training-plan-mutation",
+):
+    """Atomically mutate normalized ownership then derive compatibility JSON."""
+    profile = _canonical_profile_for(learner)
+    if profile is None:
+        raise TrainingPlanConflict(
+            "canonical_learner_profile_required",
+            "The learner does not yet have a canonical profile to own the Training Plan.",
+            details={"enrolmentId": learner.pk},
+        )
+    with transaction.atomic(using=TRAINING_PLAN_DATABASE):
+        snapshot = training_plan_snapshot(profile.id, using=TRAINING_PLAN_DATABASE)
+        requested_plan = _requested_canonical_plan(snapshot.plan, tuple(module_ids))
+        result = reconcile_training_plan(
+            profile.id,
+            requested_plan,
+            authorization=authorization,
+            expected_version=(
+                expected_version
+                if expected_version is not None
+                else snapshot.plan_version
+            ),
+            reorder=reorder,
+            using=TRAINING_PLAN_DATABASE,
+        )
+        projection = _compatibility_projection(result.plan)
+        _write_compatibility_projection(learner, projection)
+        transaction.on_commit(
+            lambda: _invalidate_training_plan_caches(learner, reason=reason),
+            using=TRAINING_PLAN_DATABASE,
+        )
+    return profile, result, projection
 
 
 def _legacy_serialize(learner):
@@ -1250,7 +1392,6 @@ def _serialize(learner, *, canonical_plan, plan_version):
 
 
 @ensure_csrf_cookie
-@csrf_exempt
 # Saving the plan rewrites the learner's modules and can advance their
 # programme; only the learner themselves or staff may write it. Reads stay open.
 @learner_self_or_staff(kwarg="pk")
@@ -1265,133 +1406,18 @@ def learning_plan(request, pk):
         return _error(f"Database error: {exc}", 502)
 
     if request.method == "GET":
-        try:
-            return JsonResponse(_legacy_serialize(learner))
-        except DatabaseError:
-            logger.exception("learning_plan: read failed")
-            return _error("Could not read the learning plan.", 503)
+        # Keep direct imports of the old view on the same canonical read path as
+        # the URL.  The legacy serializer remains only for compatibility tests.
+        return canonical_learning_plan(request, pk)
 
-    if request.method not in ("PATCH", "PUT"):
-        return _error("Method not allowed.", 405)
-
-    # ---- save ----
-    try:
-        payload = json.loads(request.body or b"{}")
-    except ValueError:
-        return _error("Request body must be valid JSON.", 400)
-    if not isinstance(payload, dict):
-        return _error("Request body must be a JSON object.", 400)
-
-    modules = payload.get("modules")
-    if not isinstance(modules, list):
-        return _error("modules must be a list.", 400)
-
-    # Older clients include their current Free Course snapshot with every
-    # module save. It is accepted only when it exactly matches the canonical
-    # ordered assignments; this endpoint is not an assignment writer.
-    has_free_courses = "freeCourses" in payload
-    if has_free_courses:
-        assignment_error = _validate_free_course_assignment_snapshot(
-            learner,
-            payload.get("freeCourses"),
-        )
-        if assignment_error is not None:
-            return assignment_error
-
-    programme = _s(learner.programme)
-    try:
-        catalogue = {m["moduleId"]: m for m in _all_modules()}
-    except DatabaseError as exc:
-        logger.exception("learning_plan: catalogue lookup failed")
-        return _error(f"Database error: {exc}", 502)
-
-    # A module already on this learner's plan that the catalogue no longer
-    # offers. `_serialize` serves those rows as orphans so the plan still says
-    # what was agreed; refusing to save them would mean the server rejecting its
-    # own response -- one retired module anywhere on the plan and the modal
-    # could not be saved at all, with nothing to do about it but remove a row
-    # recording real teaching.
-    retained = {
-        _s(m.get("moduleId")): m
-        for m in _plan_entries(learner)
-        if _s(m.get("moduleId"))
-    }
-
-    # Rebuild each entry from the catalogue rather than trusting the client's
-    # titles/hours/dates/programme, and reject anything that is not a live
-    # module and was not already on the plan. A module from another programme is
-    # allowed — it is recorded with its own programme, so the plan says plainly
-    # where each module came from.
-    resolved, seen = [], set()
-    for entry in modules:
-        module_id = _s(entry.get("moduleId") if isinstance(entry, dict) else entry)
-        if not module_id:
-            return _error("Every module needs a moduleId.", 400)
-        if module_id in seen:
-            continue
-        if module_id not in catalogue and module_id not in retained:
-            return _error(f"Module '{module_id}' is not in the module catalogue.", 400)
-        seen.add(module_id)
-        resolved.append(dict(catalogue.get(module_id) or retained[module_id]))
-
-    # Is this save agreeing to the learner's group, or overriding it?
-    #
-    # `_serialize` re-offers any group module missing from the stored plan as an
-    # inherited row, because a module added to the group after the plan was
-    # agreed is one the learner is now taught. The stored plan alone cannot tell
-    # that case apart from "staff took this module off this learner" -- so a
-    # removal saved, and then came straight back on the next read wearing a "New
-    # from group" badge, with nothing the officer could do to make it stick.
-    #
-    # The omission itself is the record. A save that drops a module the group
-    # teaches is a decision about this learner, and freezes the set the way a
-    # curriculum assignment does; a save that keeps every one of them is an
-    # agreement to the group, and lets later additions flow in again. That makes
-    # "Reset to group default" the way back: it puts the preset on screen, and
-    # saving it clears the freeze.
-    try:
-        programme_catalogue = {m["moduleId"] for m in learner_programme_modules(learner)}
-    except DatabaseError as exc:
-        logger.exception("learning_plan: programme catalogue lookup failed")
-        return _error(f"Database error: {exc}", 502)
-    # Only the preset modules `_serialize` could actually inherit count: an id
-    # left in groups.module_ids for a module that no longer exists would
-    # otherwise pin every plan to explicit forever.
-    inheritable = [
-        i for i in learner_group_module_ids(learner)
-        if i in programme_catalogue
-    ]
-    overrides_group = any(i not in seen for i in inheritable)
-    if overrides_group:
-        resolved = [dict(entry, assignmentMode='explicit') for entry in resolved]
-
-    field = training_plan_field(learner)
-    setattr(learner, field, resolved)
-    update_fields = [field]
-    try:
-        learner.save(update_fields=update_fields)
-    except DatabaseError as exc:
-        logger.exception("learning_plan: save failed")
-        return _error(f"Database error: {exc}", 502)
-
-    # Mirror outwards to the tables that report on the plan: "Learner".learners
-    # for every coach and marking surface, and the legacy Modules/Weeks/
-    # Components title columns. Never raises -- the plan is already saved above,
-    # and refusing here would lose the staff member's edit over a stale mirror.
-    sync_learning_plan_mirror(learner)
-
-    # For a commercial learner the plan is the last thing progression waits for:
-    # with a start date already passed, agreeing the plan is what makes them
-    # Active. Nothing else on this path would notice, so a learner who was ready
-    # the moment their plan was saved sat in Delivery until some unrelated edit
-    # happened to run the check. Never raises — see advance_learner.
-    advance_learner(learner)
-
-    return JsonResponse(_legacy_serialize(learner))
-
+    if request.method in ("PATCH", "PUT"):
+        # The public route already points at the canonical view. Keep direct
+        # imports of this historical adapter safe as well: no caller can use it
+        # to write JSON first or reconstruct normalized ownership from JSON.
+        return canonical_learning_plan(request, pk)
+    return _error("Method not allowed.", 405)
 
 @ensure_csrf_cookie
-@csrf_exempt
 @learner_self_or_staff(kwarg="pk")
 def canonical_learning_plan(request, pk):
     """Read or reconcile the canonical learner Training Plan."""
@@ -1451,27 +1477,20 @@ def canonical_learning_plan(request, pk):
             )
         authorization = _editor_authorization(request, profile, learner.pk)
 
-        with transaction.atomic(using=TRAINING_PLAN_DATABASE):
-            requested_plan = _canonical_tree_for_modules(editor_request.module_ids)
-            result = reconcile_training_plan(
-                profile.id,
-                requested_plan,
-                authorization=authorization,
-                expected_version=editor_request.expected_plan_version,
-                reorder=True,
-                using=TRAINING_PLAN_DATABASE,
-            )
-            projection = _compatibility_projection(result.plan)
-            _write_compatibility_projection(learner, projection)
-            response_payload = _serialize(
-                learner,
-                canonical_plan=result.plan,
-                plan_version=result.plan_version,
-            )
-            transaction.on_commit(
-                lambda: _invalidate_training_plan_caches(learner),
-                using=TRAINING_PLAN_DATABASE,
-            )
+        _profile, result, _projection = reconcile_canonical_module_selection(
+            learner,
+            editor_request.module_ids,
+            authorization=authorization,
+            expected_version=editor_request.expected_plan_version,
+            reorder=True,
+            reason="training-plan-editor",
+        )
+        advance_learner(learner)
+        response_payload = _serialize(
+            learner,
+            canonical_plan=result.plan,
+            plan_version=result.plan_version,
+        )
         return JsonResponse(response_payload)
     except TrainingPlanWriteError as exc:
         return JsonResponse(
@@ -1509,9 +1528,8 @@ def _plan_field(learner):
     """Which column holds this learner's plan.
 
     Apprenticeships use "Learning_plan"; commercial learners use
-    "Training_plan". The same rule as
-    ``active_users.hydrate_source_training_plan``, so a plan written here lands
-    in the column the delivery-side sync reads back.
+    "Training_plan". This is retained for compatibility readers only; active
+    assignment mutations use the normalized Training Plan writer.
     """
     return training_plan_field(learner)
 
@@ -1528,35 +1546,48 @@ def _plan_entries(learner):
 
 
 def effective_training_plan(learner, preset_cache=None):
-    """Read-only plan snapshot including modules newly inherited from a group.
+    """Current normalized membership, failing closed on missing identity.
 
-    The stored plan remains the agreement record and is never changed here.
-    Learner-facing reads still need the effective assignment shown by the
-    enrolment modal, so append minimal id-bearing entries for newly inherited
-    modules. Module Builder remains authoritative for their live titles, weeks
-    and components.
+    ``preset_cache`` remains in the signature for API compatibility only. An
+    empty normalized plan is authoritative and is never filled from presets,
+    enrolment JSON or CSV snapshots.
     """
     if hasattr(learner, "_canonical_training_plan"):
         return list(learner._canonical_training_plan or [])
-
-    saved = stored_training_plan(learner)
-    plan = list(saved if saved is not None else (get_training_plan(learner) or []))
-    effective_ids = _effective_plan_ids(
-        learner, preset_cache if preset_cache is not None else {}, saved_plan=saved,
+    enrolment_id = getattr(learner, "pk", None) or getattr(learner, "id", None)
+    profiles = list(
+        LearnerProfile._base_manager.using(TRAINING_PLAN_DATABASE)
+        .filter(enrolment_id=enrolment_id)
+        .values("id", "enrolment_id")[:2]
     )
-    represented = {
-        _s(entry.get('moduleId')) for entry in plan
-        if isinstance(entry, dict) and _s(entry.get('moduleId'))
+    if len(profiles) != 1:
+        learner._canonical_training_plan = []
+        return []
+    return list(install_canonical_training_plan_module_ids(learner, profiles[0]))
+
+
+def _canonical_picker_plans(learners):
+    profiles = dict(
+        LearnerProfile._base_manager.using(TRAINING_PLAN_DATABASE)
+        .filter(enrolment_id__in=[learner.pk for learner in learners])
+        .values_list("enrolment_id", "id")
+    )
+    by_profile = {}
+    for profile_id, module_id in (
+        LearnerTrainingPlanModule._base_manager.using(TRAINING_PLAN_DATABASE)
+        .filter(learner_id__in=profiles.values())
+        .order_by("learner_id", "position", "id")
+        .values_list("learner_id", "curriculum_module_id")
+    ):
+        by_profile.setdefault(profile_id, []).append(module_id)
+    return {
+        enrolment_id: by_profile.get(profile_id, [])
+        for enrolment_id, profile_id in profiles.items()
     }
-    return plan + [
-        {'moduleId': module_id}
-        for module_id in effective_ids if module_id not in represented
-    ]
 
 
-def _learner_picker_row(learner, module_id, preset_cache):
-    saved = _plan_entries(learner)
-    plan_ids = _effective_plan_ids(learner, preset_cache)
+def _learner_picker_row(learner, module_id, canonical_plans):
+    plan_ids = canonical_plans.get(learner.pk, [])
     assigned = module_id in plan_ids
     return {
         "id": str(learner.id),
@@ -1568,10 +1599,9 @@ def _learner_picker_row(learner, module_id, preset_cache):
         "group": _s(learner.group),
         "programmeStatus": _s(learner.programme_status),
         "assigned": assigned,
-        # True when the tick comes from the group preset rather than a saved
-        # plan: nobody has agreed this learner's plan yet, so the module is
-        # inherited rather than chosen. Named so the picker can say which it is.
-        "fromPreset": assigned and not saved,
+        # Retained for response compatibility. Canonical ownership never
+        # infers an assignment from the learner's placement preset.
+        "fromPreset": False,
         "moduleCount": len(plan_ids),
     }
 
@@ -1590,8 +1620,8 @@ def _module_facts(module):
     }
 
 
-def _module_learners_payload(module, learners, preset_cache):
-    rows = [_learner_picker_row(learner, module["moduleId"], preset_cache) for learner in learners]
+def _module_learners_payload(module, learners, canonical_plans):
+    rows = [_learner_picker_row(learner, module["moduleId"], canonical_plans) for learner in learners]
     return {
         "module": _module_facts(module),
         "learners": rows,
@@ -1615,7 +1645,7 @@ def _picker_learners():
     return list(EnrolmentUser.all_learners.order_by("username", "id"))
 
 
-@csrf_exempt
+@ensure_csrf_cookie
 # The whole learner directory with names and email addresses, and a write that
 # changes what other people are taught. Staff/admin only, reads included.
 @staff_only()
@@ -1637,96 +1667,101 @@ def module_learners(request, module_id):
 
     if request.method == "GET":
         try:
-            return JsonResponse(_module_learners_payload(module, _picker_learners(), {}))
+            learners = _picker_learners()
+            return JsonResponse(_module_learners_payload(
+                module, learners, _canonical_picker_plans(learners)
+            ))
         except DatabaseError as exc:
             logger.exception("module_learners: read failed")
             return _error(f"Database error: {exc}", 502)
 
+    if request.method in ("PATCH", "PUT"):
+        # Preserve the historical import name without preserving its retired
+        # JSON-to-normalized mutation behavior.
+        return canonical_module_learners(request, module_id)
+    return _error("Method not allowed.", 405)
+
+@ensure_csrf_cookie
+@staff_only()
+def canonical_module_learners(request, module_id):
+    """Read or replace one module's canonical learner assignment set."""
+    module_id = _s(module_id)
+    if not module_id:
+        return _error("A module id is required.", 400)
+    try:
+        module = {row["moduleId"]: row for row in _all_modules()}.get(module_id)
+        if module is None:
+            return _error(f"Module {module_id} is not in the module catalogue.", 404)
+        learners = _picker_learners()
+        canonical_plans = _canonical_picker_plans(learners)
+    except DatabaseError:
+        logger.exception("module_learners: canonical read failed")
+        return _error("Could not read module assignments.", 503)
+
+    if request.method == "GET":
+        return JsonResponse(_module_learners_payload(module, learners, canonical_plans))
     if request.method not in ("PATCH", "PUT"):
         return _error("Method not allowed.", 405)
-
-    # ---- save ----
     try:
         payload = json.loads(request.body or b"{}")
     except ValueError:
         return _error("Request body must be valid JSON.", 400)
-    if not isinstance(payload, dict):
-        return _error("Request body must be a JSON object.", 400)
-
-    learner_ids = payload.get("learnerIds")
+    learner_ids = payload.get("learnerIds") if isinstance(payload, dict) else None
     if not isinstance(learner_ids, list):
         return _error("learnerIds must be a list.", 400)
     assigned_ids = {_s(value) for value in learner_ids if _s(value)}
-
-    try:
-        learners = _picker_learners()
-    except DatabaseError as exc:
-        logger.exception("module_learners: read failed")
-        return _error(f"Database error: {exc}", 502)
-
     known_ids = {str(learner.id) for learner in learners}
     unknown = sorted(assigned_ids - known_ids)
     if unknown:
         return _error(f"Learner {unknown[0]} is not in the learner directory.", 400)
 
-    preset_cache = {}
-    changed = 0
+    changed = attempted = 0
+    failed = []
+    failure_message = ""
     for learner in learners:
-        should_have = str(learner.id) in assigned_ids
-        saved = _plan_entries(learner)
-        plan_ids = _effective_plan_ids(learner, preset_cache)
-        # A learner whose effective plan already says the right thing is left
-        # alone — including one inheriting the module from their group preset.
-        # So opening this picker and saving it unchanged writes nothing, and
-        # never converts a preset into an agreed plan behind staff's back.
-        if should_have == (module_id in plan_ids):
+        desired = list(canonical_plans.get(learner.pk, []))
+        should_have = str(learner.pk) in assigned_ids
+        if should_have == (module_id in desired):
             continue
-        if should_have:
-            plan_ids = [*plan_ids, module_id]
-        else:
-            plan_ids = [value for value in plan_ids if value != module_id]
-
-        # Rebuilt from the catalogue, exactly as the learner's own plan save
-        # does it, so titles/hours/dates are current rather than whatever was
-        # stored last. A module retired since the plan was agreed has no
-        # catalogue row left, and keeps its saved snapshot instead of vanishing.
-        saved_by_id = {_s(entry.get("moduleId")): entry for entry in saved}
-        resolved, seen = [], set()
-        for plan_id in plan_ids:
-            if not plan_id or plan_id in seen:
-                continue
-            seen.add(plan_id)
-            resolved.append(dict(
-                catalogue.get(plan_id)
-                or _orphan_module(saved_by_id.get(plan_id) or {"moduleId": plan_id}),
-                **({'assignmentMode': 'explicit'} if any(entry.get('assignmentMode') == 'explicit' for entry in saved) else {}),
-            ))
-
-        field = _plan_field(learner)
-        setattr(learner, field, resolved)
+        attempted += 1
+        desired = (
+            [*desired, module_id]
+            if should_have
+            else [value for value in desired if value != module_id]
+        )
         try:
-            learner.save(update_fields=[field])
-        except DatabaseError as exc:
-            logger.exception("module_learners: save failed for learner %s", learner.id)
-            return _error(f"Database error: {exc}", 502)
-        # Same mirror as the learner's own plan save: assigning a module from
-        # this side changes the same record, so the reporting tables have to
-        # follow it here too or they would only track edits made from one of
-        # the two directions.
-        sync_learning_plan_mirror(learner)
-        # Agreeing a plan is the last gate before Active for a commercial
-        # learner, the same as on the learner's own plan save. Never raises.
-        advance_learner(learner)
-        changed += 1
+            _profile, result, _projection = reconcile_canonical_module_selection(
+                learner,
+                desired,
+                authorization=TrainingPlanAuthorization.for_staff(),
+                reason="module-learner-assignment",
+            )
+            changed += int(result.changed)
+            advance_learner(learner)
+        except (TrainingPlanWriteError, DatabaseError):
+            logger.exception(
+                "module_learners: canonical save failed for learner %s", learner.pk
+            )
+            failed.append(str(learner.pk))
+            failure_message = failure_message or "Unable to save one or more learner assignments."
 
+    if attempted and len(failed) == attempted:
+        return JsonResponse(
+            {"error": failure_message, "failedIds": failed}, status=503
+        )
     try:
+        read_back = _picker_learners()
         return JsonResponse({
-            **_module_learners_payload(module, _picker_learners(), {}),
+            **_module_learners_payload(
+                module, read_back, _canonical_picker_plans(read_back)
+            ),
             "changedCount": changed,
+            "failedIds": failed,
+            "failureMessage": failure_message,
         })
-    except DatabaseError as exc:
-        logger.exception("module_learners: read-back failed")
-        return _error(f"Database error: {exc}", 502)
+    except DatabaseError:
+        logger.exception("module_learners: canonical read-back failed")
+        return _error("Assignments were saved but could not be read back.", 503)
 
 
 # ---------------------------------------------------------------------------

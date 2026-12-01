@@ -11,6 +11,12 @@ import type { LearningPlanModule } from './learningPlan';
 
 const BASE = '/learner_api/module-shift';
 
+function cookie(name: string): string {
+  const prefix = `${encodeURIComponent(name)}=`;
+  const value = document.cookie.split(';').map(part => part.trim()).find(part => part.startsWith(prefix));
+  return value ? decodeURIComponent(value.slice(prefix.length)) : '';
+}
+
 export interface ModuleShiftOptions {
   /** The source module's programme, across all of its cohorts. */
   programme: { id: string; name: string };
@@ -138,10 +144,17 @@ export async function shiftModule(
   /** Left behind because the component joined already had a review of its own. */
   reviewsKept?: number;
 }> {
+  const csrf = cookie('csrftoken');
+  if (!csrf) throw new Error('Request verification is unavailable. Reload the Training Plan and try again.');
   return parse(
     await fetch(`${BASE}/${learnerId}/`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': csrf,
+        'X-Requested-With': 'XMLHttpRequest',
+      },
       body: JSON.stringify({ fromModuleId, toModuleId, progressMappings }),
     }),
   );

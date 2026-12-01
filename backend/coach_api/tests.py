@@ -1287,7 +1287,10 @@ class SourceProfileIdentityTests(SimpleTestCase):
 
     @patch("coach_api.views.load_contracts_bulk")
     @patch("coach_api.views.fetch_source_schedule_rows")
-    def test_source_attachment_adds_the_verified_contract_projection(self, fetch_sources, load_contracts):
+    @patch("learner_api.learning_plan.install_canonical_training_plan_modules_bulk")
+    def test_source_attachment_adds_the_verified_contract_projection(
+        self, install_plans, fetch_sources, load_contracts,
+    ):
         source = SimpleNamespace(id=19, aptem_id="4321", learner_type="apprenticeship")
         profile = SimpleNamespace(id=2, enrolment_id=19, programme="Apprenticeship")
         fetch_sources.return_value = ({}, {2: source})
@@ -1302,6 +1305,7 @@ class SourceProfileIdentityTests(SimpleTestCase):
         self.assertIs(profile._caseload_source, source)
         self.assertEqual(profile._caseload_contract["training_plan_planned_hours"], 576)
         load_contracts.assert_called_once_with([4321])
+        install_plans.assert_called_once_with([(source, profile)])
 
 
 class CoachKsbEvidenceTests(SimpleTestCase):

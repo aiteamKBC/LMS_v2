@@ -10,7 +10,7 @@ Run it once:
     python manage.py apply_weekly_quizzes_column          # apply
     python manage.py apply_weekly_quizzes_column --dry-run  # show plan only
 """
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import connections, transaction
 
 CONN = "enrolment"
@@ -35,6 +35,10 @@ class Command(BaseCommand):
         return cur.fetchall()
 
     def handle(self, *args, **options):
+        raise CommandError(
+            "Retired: quiz attempts use Learner.learner_progress_entries; "
+            "Learner.Active_users no longer exists."
+        )
         dry_run = options["dry_run"]
         conn = connections[CONN]
 

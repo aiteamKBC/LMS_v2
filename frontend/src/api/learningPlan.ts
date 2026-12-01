@@ -224,16 +224,15 @@ export async function saveLearningPlan(
     expectedPlanVersion,
   };
   const csrf = cookie('csrftoken');
+  if (!csrf) throw new Error('Request verification is unavailable. Reload the Learning Plan and try again.');
   const result = await parse(
     await fetch(`${BASE}/${learnerId}/`, {
       method: 'PATCH',
       credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
-        ...(csrf ? {
-          'X-CSRFToken': csrf,
-          'X-Requested-With': 'XMLHttpRequest',
-        } : {}),
+        'X-CSRFToken': csrf,
+        'X-Requested-With': 'XMLHttpRequest',
       },
       body: JSON.stringify(body),
     }),
@@ -339,6 +338,8 @@ export interface ModuleLearnersResponse {
   totals: { learnerCount: number; assignedCount: number };
   /** Only on a save: how many learners' plans actually changed. */
   changedCount?: number;
+  failedIds?: string[];
+  failureMessage?: string;
 }
 
 export async function fetchModuleLearners(moduleId: string): Promise<ModuleLearnersResponse> {
@@ -354,10 +355,17 @@ export async function saveModuleLearners(
   moduleId: string,
   learnerIds: Array<string | number>,
 ): Promise<ModuleLearnersResponse> {
+  const csrf = cookie('csrftoken');
+  if (!csrf) throw new Error('Request verification is unavailable. Reload the learner list and try again.');
   const result = await parse(
     await fetch(`${MODULE_BASE}/${encodeURIComponent(moduleId)}/`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': csrf,
+        'X-Requested-With': 'XMLHttpRequest',
+      },
       body: JSON.stringify({ learnerIds: learnerIds.map(String) }),
     }),
   );

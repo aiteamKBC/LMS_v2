@@ -56,12 +56,14 @@ def read_native_progress(source, profile, *, as_of=None, compact_content=False):
     # Reuse its authored component and retained-quiz projections directly.
     from .learner_detail import (_resolve_from_master, _append_week_quizzes,
                                  _apply_programme_assignment_template)
-    from .learning_plan import effective_training_plan
+    from .learning_plan import effective_training_plan, install_canonical_training_plan_progress
     from .mappers import flatten_training_plan, get_training_plan
     from .retained_quiz_progress import retain_quiz_progress
     from .student_activity import _effective_current_subjects, _builder_subject_metadata
     from django.db import connections
 
+    if not hasattr(source, '_canonical_training_plan'):
+        install_canonical_training_plan_progress(source, profile)
     assigned = effective_training_plan(source)
     modules, weeks, components = flatten_training_plan(get_training_plan(source))
     canonical_plan = hasattr(source, '_canonical_training_plan')

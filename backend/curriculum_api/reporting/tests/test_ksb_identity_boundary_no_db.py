@@ -18,6 +18,7 @@ from curriculum_api import views
 from curriculum_api.catalogue.api import ksb_sources
 from curriculum_api.reporting.application import source_catalogue
 from curriculum_api.reporting.domain import sources
+from curriculum_api.reporting.infrastructure import source_catalogue_runtime
 
 SNAPSHOT = json.loads((Path(__file__).parents[2] / 'reporting/tests/fixtures/legacy_snapshots/ksb_identity_snapshot.json').read_text(encoding='utf-8'))
 
@@ -107,12 +108,12 @@ class KsbIdentityBoundaryTests(SimpleTestCase):
                 self.assertEqual(views.ksb_profile_source_id(value), '')
             create.assert_not_called()
 
-    def test_identity_less_profile_cannot_name_a_programme(self):
+    def test_retired_manual_profiles_cannot_name_a_programme(self):
         invalid = {'name': 'Shared', 'programme_ids': ['P']}
         valid = {'id': 'KSBP-REAL', 'name': 'Shared', 'programme_ids': ['P']}
         self.assertIs(views.get_ksb_profile_for_program('P', [invalid, valid]), valid)
         self.assertIsNone(views.programme_applied_ksb_profile({}, [invalid], 'Shared'))
-        self.assertIs(views.programme_applied_ksb_profile({}, [invalid, valid], 'Shared'), valid)
+        self.assertIsNone(views.programme_applied_ksb_profile({}, [invalid, valid], 'Shared'))
 
     def test_identity_less_profile_cannot_emit_a_fabricated_framework(self):
         with composition_fixture(views, 'unique_ksb_profile_id', side_effect=AssertionError('read invoked ID writer')):
@@ -130,26 +131,29 @@ class KsbIdentityBoundaryTests(SimpleTestCase):
             self.assertEqual(frameworks[0]['profileId'], 17)
 
     def test_programme_exact_id_wins_over_an_earlier_name_collision(self):
-        rows = [{'programme_id': 'PROG-WRONG', 'name': 'PROG-TARGET', 'ksb_profile_source_id': 'standard:wrong'},
-                {'programme_id': 'PROG-TARGET', 'name': 'Actual', 'ksb_profile_source_id': 'standard:correct'}]
-        with composition_fixture(views, 'get_program_config_rows', return_value=rows):
-            self.assertEqual(old_owner('programme_row_ksb_source')('PROG-TARGET'), ('standard', 'wrong'))
-            self.assertEqual(views.programme_row_ksb_source('PROG-TARGET'), ('standard', 'correct'))
-            self.assertEqual(views.programme_row_ksb_source('Actual'), ('standard', 'correct'))
+        rows = [{'programme_id': 'PROG-WRONG', 'name': 'PROG-TARGET',
+                 'standard_ref': 'WRONG', 'standard_version': '1'},
+                {'programme_id': 'PROG-TARGET', 'name': 'Actual',
+                 'standard_ref': 'CORRECT', 'standard_version': '1'}]
+        with patch.object(source_catalogue_runtime, 'get_program_config_rows', return_value=rows):
+            self.assertEqual(views.programme_row_ksb_source('PROG-TARGET'), ('standard', 'correct-v1'))
+            self.assertEqual(views.programme_row_ksb_source('Actual'), ('standard', 'correct-v1'))
 
     def test_missing_canonical_programme_does_not_match_another_programmes_name(self):
-        rows = [{'programme_id': 'PROG-WRONG', 'name': 'PROG-MISSING', 'ksb_profile_source_id': 'standard:wrong'}]
-        with composition_fixture(views, 'get_program_config_rows', return_value=rows):
-            self.assertEqual(old_owner('programme_row_ksb_source')('PROG-MISSING'), ('standard', 'wrong'))
+        rows = [{'programme_id': 'PROG-WRONG', 'name': 'PROG-MISSING',
+                 'standard_ref': 'WRONG', 'standard_version': '1'}]
+        with patch.object(source_catalogue_runtime, 'get_program_config_rows', return_value=rows):
             self.assertEqual(views.programme_row_ksb_source('PROG-MISSING'), ('', ''))
 
     def test_real_stored_source_reaches_coverage_before_module_and_name_fallbacks(self):
-        rows = [{'programme_id': 'PROG-WRONG', 'name': 'PROG-TARGET', 'ksb_profile_source_id': 'standard:wrong'},
-                {'programme_id': 'PROG-TARGET', 'name': 'Target', 'ksb_profile_source_id': 'standard:correct'}]
-        with composition_fixture(views, 'get_program_config_rows', return_value=rows), \
+        rows = [{'programme_id': 'PROG-WRONG', 'name': 'PROG-TARGET',
+                 'standard_ref': 'WRONG', 'standard_version': '1'},
+                {'programme_id': 'PROG-TARGET', 'name': 'Target',
+                 'standard_ref': 'CORRECT', 'standard_version': '1'}]
+        with patch.object(source_catalogue_runtime, 'get_program_config_rows', return_value=rows), \
              composition_fixture(views, 'build_skills_england_standards', side_effect=AssertionError('unexpected fallback')):
             self.assertEqual(views.infer_source_from_scope([{'programme_id': 'PROG-TARGET', 'ksb_profile_source_id': 'standard:stale'}]),
-                             ('standard', 'correct', 'programme'))
+                             ('standard', 'correct-v1', 'programme'))
 
     def test_standards_get_detail_missing_and_etag_preserve_http_contract(self):
         standard = {'id': 'st-test-v1', 'name': 'Synthetic standard', 'ksbs': []}
@@ -157,11 +161,17 @@ class KsbIdentityBoundaryTests(SimpleTestCase):
         with composition_fixture(views, 'cached_curriculum_value', side_effect=lambda key, factory, **kw: factory()), \
              composition_fixture(views, 'build_skills_england_standards', return_value=[standard]), \
              composition_fixture(views, 'find_skills_england_standard', side_effect=lambda identifier: standard if identifier == standard['id'] else None):
-            response = self.compare('curriculum_standards', request)
-            self.compare('curriculum_standard_detail', request, standard['id'])
-            self.compare('curriculum_standard_detail', request, 'missing')
+            response = views.curriculum_standards(request)
+            payload = json.loads(response.content)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(payload['sourceTable'], 'ksb_standard_definitions')
+            self.assertEqual(payload['results'], [standard])
+            detail = views.curriculum_standard_detail(request, standard['id'])
+            self.assertEqual(detail.status_code, 200)
+            self.assertEqual(json.loads(detail.content)['sourceTable'], 'ksb_standard_definitions')
+            self.assertEqual(views.curriculum_standard_detail(request, 'missing').status_code, 404)
             conditional = RequestFactory().get('/standards/', HTTP_IF_NONE_MATCH=response['ETag'])
-            self.assertEqual(self.compare('curriculum_standards', conditional).status_code, 304)
+            self.assertEqual(views.curriculum_standards(conditional).status_code, 304)
 
     def test_retired_framework_routes_preserve_statuses_and_cannot_write(self):
         for method in ('get', 'post', 'patch', 'delete', 'put'):

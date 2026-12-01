@@ -29,7 +29,13 @@ class AttendanceGroupBulkTests(SimpleTestCase):
                   group.CoachManualAttendance, group.CoachAttendanceSourceAdjustment]
         with ExitStack() as stack:
             kbc = stack.enter_context(patch.object(group, 'fetch_kbc_attendance_rows_bulk', return_value=evidence))
-            teams = stack.enter_context(patch.object(group, 'fetch_verified_teams_attendance_rows', return_value=[]))
+            register = stack.enter_context(patch.object(
+                group, 'register_rows', return_value={str(profile.id): [] for profile in profiles}
+            ))
+            modes = stack.enter_context(patch.object(
+                group, 'saved_delivery_modes',
+                return_value={profile._caseload_source.id: 'live' for profile in profiles},
+            ))
             stack.enter_context(patch.object(group, 'connections', {'enrolment': MagicMock()}))
             group.connections['enrolment'].cursor.return_value.__enter__.return_value = cursor
             stack.enter_context(patch.object(group.canonical, 'dict_rows', side_effect=[[], []]))
@@ -42,7 +48,8 @@ class AttendanceGroupBulkTests(SimpleTestCase):
             # No per-learner database calls are allowed by SimpleTestCase. Bulk
             # transports must each be invoked once regardless of group size.
             kbc.assert_called_once()
-            teams.assert_called_once()
+            register.assert_called_once_with(profiles)
+            modes.assert_called_once_with([profile._caseload_source.id for profile in profiles])
             self.assertEqual(cursor.execute.call_count, 2)
             for manager in managers:
                 manager.filter.assert_called_once()
@@ -67,7 +74,7 @@ class AttendanceGroupBulkTests(SimpleTestCase):
         with patch.object(group.canonical, 'lecture_register', return_value=evidence), \
                 patch.object(group.CoachManualAttendance, 'objects') as manual, \
                 patch.object(group.CoachAbsenceReport, 'objects') as reports:
-            manual.filter.return_value = []
+            manual.filter.return_value.only.return_value = []
             reports.filter.return_value.order_by.return_value = []
             full = group.canonical.attendance_read_contract(SimpleNamespace(id=901), learner_profile_id=1)
         self.assertEqual(bulk['1']['summary'], full['summary'])
@@ -118,7 +125,7 @@ class AttendanceGroupBulkTests(SimpleTestCase):
             stack.enter_context(patch.object(group.canonical, '_completed_catchup_occurrences', return_value={'catchup'}))
             stack.enter_context(patch('learner_api.attendance_confirmation.read_confirmations', return_value=confirmations))
             manager = stack.enter_context(patch.object(group.CoachAttendanceSourceAdjustment, 'objects'))
-            manager.filter.return_value = [corrected, deleted]
+            manager.filter.return_value.only.return_value = [corrected, deleted]
             regular = group.canonical.lecture_register(source, learner_profile_id=1)
             # These must never be called again with preloaded evidence.
             for name in ('combined_attendance_rows', 'read_native_occurrences',

@@ -115,14 +115,7 @@ class CaseFileContext:
                 if not self.profile_only and self.request.path.rstrip('/').split('/')[-1] == 'overview':
                     fields = {'id', 'aptem_id', 'learner_type', 'email', 'username', *SOURCE_WINDOW_FIELDS}
                 query = EnrolmentUser.all_learners.filter(pk=self.profile.enrolment_id).only(*sorted(fields))
-                weekly = not self.profile_only and (narrow_learning or self.request.path.rstrip('/').split('/')[-1] in {'weekly-learning', 'monthly-focus'})
-                if weekly:
-                    from .weekly_learning import assignment_projection
-                    query = assignment_projection(query)
                 self._source = query.first()
-                if weekly and self._source is not None:
-                    self._source.training_plan = self._source._weekly_training_plan
-                    self._source.learning_plan = self._source._weekly_learning_plan
                 if self._source is not None:
                     self._source._case_file_profile = self.profile
                     self.profile.coach_rag = None

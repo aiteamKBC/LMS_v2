@@ -63,6 +63,8 @@ def read_month_lectures(context, owner, assigned, month):
         install_canonical_training_plan_module_ids,
     )
     install_canonical_training_plan_module_ids(context.source, owner)
+    # Retain lectures from historical source-course lineage without treating
+    # those modules as current Training Plan assignments.
     ids = list(dict.fromkeys([*_effective_plan_ids(context.source, {}),
                              *canonical_learning.curriculum_module_ids_for(owner)]))
     start, end = month_bounds(month)

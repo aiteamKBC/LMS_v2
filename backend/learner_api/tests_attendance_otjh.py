@@ -39,7 +39,9 @@ class AttendanceOtjhTests(SimpleTestCase):
 
     def test_presence_counts_once_in_ledger_chart_month_and_module_without_a_progress_save(self):
         self.lecture()
-        self.db.execute("INSERT INTO curriculum.components VALUES ('C1','{\"teamsOccurrenceId\":\"O1\"}','M1','live_session')")
+        self.db.execute("""INSERT INTO curriculum.components
+            (id,settings_json,module_catalogue_id,type)
+            VALUES ('C1','{\"teamsOccurrenceId\":\"O1\"}','M1','live_session')""")
         before = list(self.db.iterdump())
         facts = self.facts()
         records = policy.projection([], facts)

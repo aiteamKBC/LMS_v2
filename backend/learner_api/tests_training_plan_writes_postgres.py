@@ -37,7 +37,6 @@ from learner_api.training_plan_writes import (
     TrainingPlanAuthorization,
     TrainingPlanAuthorizationError,
     TrainingPlanDependencyConflict,
-    TrainingPlanReparentingConflict,
     TrainingPlanValidationError,
     TrainingPlanVersionConflict,
     empty_training_plan_version,
@@ -519,12 +518,11 @@ class CanonicalTrainingPlanWriterPostgresTests(TestCase):
         )
 
         empty_response, empty_invalidate = patch_plan([], reordered.plan_version)
-        self.assertEqual(empty_response.status_code, 400)
-        empty_invalidate.assert_not_called()
-        self.assertEqual(
-            training_plan_snapshot(self.editor_learner.pk, using=DB).plan_version,
-            reordered.plan_version,
-        )
+        self.assertEqual(empty_response.status_code, 200)
+        empty_invalidate.assert_called_once()
+        emptied = training_plan_snapshot(self.editor_learner.pk, using=DB)
+        self.assertEqual(emptied.plan, ())
+        self.assertEqual(emptied.plan_version, empty_training_plan_version())
 
         denied_response, denied_invalidate = patch_plan(
             [self.module_id], reordered.plan_version,
@@ -627,7 +625,7 @@ class CanonicalTrainingPlanHistoryProtectionPostgresTests(TestCase):
                     .exists()
                 )
 
-    def test_existing_historical_reparenting_blocks_implicit_rebuild(self):
+    def test_existing_historical_placement_is_preserved_by_an_exact_save(self):
         with connections[DB].cursor() as cursor:
             cursor.execute(
                 '''
@@ -658,19 +656,16 @@ class CanonicalTrainingPlanHistoryProtectionPostgresTests(TestCase):
             for component in week["components"]
         }
 
-        with self.assertRaises(TrainingPlanReparentingConflict) as caught:
-            reconcile_training_plan(
-                learner_id,
-                _payload_for(learner_id),
-                authorization=TrainingPlanAuthorization.for_staff(),
-                expected_version=before.plan_version,
-                reorder=True,
-                using=DB,
-            )
+        result = reconcile_training_plan(
+            learner_id,
+            _payload_for(learner_id),
+            authorization=TrainingPlanAuthorization.for_staff(),
+            expected_version=before.plan_version,
+            reorder=True,
+            using=DB,
+        )
 
-        self.assertEqual(caught.exception.code, "historical_component_reparenting")
-        self.assertTrue(caught.exception.details["implicitMutationBlocked"])
-        self.assertGreater(caught.exception.details["planComponentCount"], 0)
+        self.assertFalse(result.changed)
         after = training_plan_snapshot(learner_id, using=DB)
         after_component_ids = {
             component["id"]
