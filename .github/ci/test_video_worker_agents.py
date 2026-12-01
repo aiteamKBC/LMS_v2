@@ -55,9 +55,10 @@ class FakeClient:
         return {'id': 'sess_test', 'status': 'requires_action' if actions else 'idle',
                 'required_actions': actions,
                 'spend_control': {'limit': None if self.options.get('no_budget') else agents.SESSION_CENTS,
-                                  'consumed': 1},
+                                  'consumed': self.options.get('final_spend', 1) if not initial else 1},
                 'usage': {'input_tokens': 100, 'output_tokens': 10,
-                          'total_tokens': self.options.get('total_tokens', 110)}}
+                          'total_tokens': self.options.get('total_tokens', 110) if initial else
+                              self.options.get('final_total_tokens', self.options.get('total_tokens', 110))}}
 
 
 class SourceTests(unittest.TestCase):
@@ -182,7 +183,7 @@ class SourceTests(unittest.TestCase):
         return agents.request_body(self.source, 'Synthetic instructions', {}, model, '123')
 
     def run_fake(self, **options):
-        fake = FakeClient(self.head, **options)
+        fake = FakeClient(self.head, **{'read_tool': True, **options})
         journal = self.repo / 'journal.json'
         ticks = iter(range(1000))
         result = agents.run_session(fake, self.body(), self.source, journal,
@@ -198,6 +199,11 @@ class SourceTests(unittest.TestCase):
         returned = [d for m, p, d in client.calls if m == 'POST' and p.endswith('/events')]
         self.assertTrue(any(v['events'][0].get('call_id') == 'call_test' for v in returned))
 
+    def test_smoke_cannot_pass_without_an_actual_source_tool_call(self):
+        self.run_fake(read_tool=True)
+        with self.assertRaises(agents.AgentsFailure):
+            self.run_fake(read_tool=False)
+
     def test_idle_failed_and_cancelled_turns_cannot_be_reported_as_success(self):
         for status in ('in_progress', 'failed', 'cancelled'):
             with self.subTest(status=status), patch.object(agents, 'SESSION_SECONDS', 3), \
@@ -210,6 +216,18 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(result['patch'], '')
         with self.assertRaises(agents.AgentsFailure):
             self.run_fake(total_tokens=agents.MAX_SESSION_TOKENS + 1)
+
+    def test_final_usage_accounting_is_checked_before_accepting_a_completed_result(self):
+        with self.assertRaises(agents.AgentsFailure):
+            self.run_fake(final_total_tokens=agents.MAX_SESSION_TOKENS + 1)
+        proof = json.loads((self.repo / 'journal.json').read_text())
+        self.assertFalse(proof['success'])
+        self.assertTrue(proof['session_deleted'])
+
+    def test_late_recorded_spend_is_enforced_even_if_session_status_is_idle(self):
+        with self.assertRaises(agents.AgentsFailure):
+            self.run_fake(final_spend=agents.SESSION_CENTS)
+        self.assertTrue(json.loads((self.repo / 'journal.json').read_text())['session_deleted'])
 
     def test_unavailable_budget_unknown_actions_and_truncated_output_stop_execution(self):
         for options in ({'no_budget': True}, {'bad_tool': True}, {'truncated': True}):

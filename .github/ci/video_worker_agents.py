@@ -241,8 +241,22 @@ def cleanup_session(client, identifier, sleep=time.sleep):
     return False
 
 
+def verify_session_budget(session):
+    spend = session.get('spend_control') or {}
+    if spend.get('limit') != SESSION_CENTS:
+        raise AgentsFailure('Session budget support is unavailable; execution stopped.')
+    if isinstance(spend.get('consumed'), int) and spend['consumed'] >= SESSION_CENTS:
+        raise AgentsFailure('Recorded session spend reached its budget.')
+    usage = session.get('usage') or {}
+    if isinstance(usage.get('total_tokens'), int) and usage['total_tokens'] > MAX_SESSION_TOKENS:
+        raise AgentsFailure('Session token budget exhausted.')
+    if session.get('status') in ('failed', 'budget_reached'):
+        raise AgentsFailure('The agent session failed or reached its budget.')
+
+
 def run_session(client, body, source, journal, clock=time.monotonic, sleep=time.sleep):
     identifier = None
+    initial_reads = source.calls
     proof = {'integration': INTEGRATION, 'started_at': datetime.now(timezone.utc).isoformat(),
              'model': body['agent']['model'], 'environment': 'none', 'session_deleted': False,
              'requested_budget_cents': SESSION_CENTS, 'success': False}
@@ -262,13 +276,7 @@ def run_session(client, body, source, journal, clock=time.monotonic, sleep=time.
         deadline = clock() + SESSION_SECONDS
         completed = None
         while clock() < deadline:
-            if (session.get('spend_control') or {}).get('limit') != SESSION_CENTS:
-                raise AgentsFailure('Session budget support is unavailable; execution stopped.')
-            usage = session.get('usage') or {}
-            if isinstance(usage.get('total_tokens'), int) and usage['total_tokens'] > MAX_SESSION_TOKENS:
-                raise AgentsFailure('Session token budget exhausted.')
-            if session.get('status') in ('failed', 'budget_reached'):
-                raise AgentsFailure('The agent session failed or reached its budget.')
+            verify_session_budget(session)
             actions = session.get('required_actions', [])
             if session.get('status') == 'requires_action':
                 if not isinstance(actions, list) or not 1 <= len(actions) <= 8:
@@ -314,7 +322,10 @@ def run_session(client, body, source, journal, clock=time.monotonic, sleep=time.
                 raise AgentsFailure('A source-only agent cannot claim executed checks.')
             if source.mode == 'smoke' and result['patch']:
                 raise AgentsFailure('A synthetic smoke test cannot propose a patch.')
+            if source.mode == 'smoke' and source.calls <= initial_reads:
+                raise AgentsFailure('The synthetic test did not exercise its source-reader function.')
         session = client.request('GET', path)
+        verify_session_budget(session)
         usage = session.get('usage') or {}
         proof.update(success=True, root_turn_completed=True, source_reads=source.calls,
             source_bytes=source.bytes, usage={k: usage.get(k) for k in ('input_tokens', 'output_tokens', 'total_tokens')},
