@@ -97,6 +97,11 @@ or byte limit is explicitly reported as incomplete coverage, never success.
 
 `Video worker monitor` on GitHub main polls approximately every 15 minutes
 (GitHub scheduling can be delayed). Its OIDC role can read only that one object.
+The UTC minute offsets are 9, 24, 39 and 54. Verify a successful run whose event
+is `schedule`; an explicit dispatch does not prove recurring operation. If an
+active workflow stops scheduling, inspect GitHub's actor/default-branch guidance
+and renew its cron through a reviewed commit by an active writer. Do not create
+another AWS scheduler or export a GitHub credential as an unreviewed workaround.
 It groups the same defect across recordings into one labelled GitHub Issue.
 Provider/configuration failures and privacy/identity/layout holds do not call a
 paid model. Evidenced programming faults from the current owning worker may
