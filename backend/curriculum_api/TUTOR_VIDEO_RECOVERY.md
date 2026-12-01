@@ -86,6 +86,9 @@ The existing session worker can publish a gzip JSON heartbeat into the existing
 private app bucket at `_system/video-worker/status-v1.json`, at most once per
 five minutes. `configure_video_health --enable` changes only a reserved control
 row; reporting defaults to disabled. Report failures never block media work.
+Failed discovery/archive retries and stale discovery leases are also counted
+before an import exists. These raise operator attention without a model call;
+restored discovery is reported separately from confirmed media delivery.
 The report contains opaque import hashes, controlled failure categories/code
 locations, deployed source hashes and delivery flags. It contains no names,
 emails, raw exception bodies, transcript text, source URLs, credentials or media.

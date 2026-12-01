@@ -12,7 +12,7 @@ NOW=datetime(2026,12,1,12,tzinfo=timezone.utc)
 
 
 def snapshot():
-    return {'schema':1,'at':NOW.isoformat(),'truncated':False,
+    return {'schema':1,'at':NOW.isoformat(),'truncated':False,'discovery':{'failed':0,'stale':0},
         'source_hashes':{name:'a'*64 for name in incidents.SOURCE_FILES},'rows':[{
             'id':'a'*24,'kind':'tutor','status':'failed','reason':'code_failure','error_type':'KeyError',
             'http_status':0,'stage':'publication','locations':['curriculum_api.session_bunny:publish_outcome:300'],

@@ -93,6 +93,15 @@ class ControlTests(unittest.TestCase):
         gh=FakeGitHub([state()]);value['rows'][0][field]=True
         self.collect(gh,value);self.assertEqual(gh.closed,[1])
 
+    def test_discovery_stalls_before_import_creation_raise_attention_without_paid_ai(self):
+        gh=FakeGitHub();value=snapshot();value['rows']=[];value['discovery']['failed']=1
+        self.collect(gh,value)
+        self.assertEqual(gh.states[1]['key'],automation.DISCOVERY_KEY)
+        self.assertEqual(gh.states[1]['phase'],'discovery_attention');self.assertEqual(gh.dispatched,[])
+        value['discovery']['failed']=0
+        self.collect(gh,value)
+        self.assertEqual(gh.closed,[1]);self.assertEqual(gh.states[1]['phase'],'monitor_restored')
+
     def test_already_fixed_on_an_open_pr_runs_candidate_checks_not_awaiting_worker(self):
         current=state();current['pr']=100;gh=FakeGitHub([current])
         result={'outcome':'already_fixed','summary':'Synthetic','reason':'Already in candidate',

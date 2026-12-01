@@ -15,6 +15,7 @@ from video_worker_policy import validate_result,patch_paths,numeric_retry_change
 
 MONITOR_KEY=hashlib.sha256(b'video-worker-monitor-reader').hexdigest()[:24]
 COVERAGE_KEY=hashlib.sha256(b'video-worker-monitor-coverage').hexdigest()[:24]
+DISCOVERY_KEY=hashlib.sha256(b'video-worker-discovery-backlog').hexdigest()[:24]
 
 
 def outputs(**values):
@@ -90,16 +91,23 @@ def collect(gh):
     gh.ensure_label()
     existing={state['key']:(issue,state) for issue,state in gh.incidents()}
     if MONITOR_KEY in existing:
-        issue,state=existing[MONITOR_KEY];state['phase']='resolved';gh.save(issue['number'],state,close=True)
+        issue,state=existing[MONITOR_KEY];state['phase']='monitor_restored';gh.save(issue['number'],state,close=True)
+    if any(snapshot['discovery'].values()):
+        state={'key':DISCOVERY_KEY,'ids':[],'phase':'discovery_attention','pr':None,'run':None,
+            'stage':'unknown','validations':0,'month':datetime.now(timezone.utc).strftime('%Y-%m')}
+        if DISCOVERY_KEY in existing:gh.save(existing[DISCOVERY_KEY][0]['number'],state)
+        else:gh.create_incident(state)
+    elif DISCOVERY_KEY in existing:
+        issue,state=existing[DISCOVERY_KEY];state['phase']='monitor_restored';gh.save(issue['number'],state,close=True)
     if snapshot['truncated']:
         state={'key':COVERAGE_KEY,'ids':[],'phase':'monitor_unavailable','pr':None,'run':None,
             'stage':'unknown','validations':0,'month':datetime.now(timezone.utc).strftime('%Y-%m')}
         if COVERAGE_KEY in existing:gh.save(existing[COVERAGE_KEY][0]['number'],state)
         else:gh.create_incident(state)
     elif COVERAGE_KEY in existing:
-        issue,state=existing[COVERAGE_KEY];state['phase']='resolved';gh.save(issue['number'],state,close=True)
+        issue,state=existing[COVERAGE_KEY];state['phase']='monitor_restored';gh.save(issue['number'],state,close=True)
     for key,(issue,state) in existing.items():
-        if key in (MONITOR_KEY,COVERAGE_KEY):continue
+        if key in (MONITOR_KEY,COVERAGE_KEY,DISCOVERY_KEY):continue
         group=groups.get(key)
         identifiers=list(dict.fromkeys([*state['ids'],*(group['ids'] if group else [])]))
         state['overflow']=state.get('overflow',False) or len(identifiers)>300

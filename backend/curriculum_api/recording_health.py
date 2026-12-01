@@ -197,6 +197,22 @@ def _coach_projections(rows):
             for identifier,publication,playback,captions in cursor.fetchall()}
 
 
+def _discovery_health():
+    """Count archive/discovery stalls even before a video import exists."""
+    with connections['default'].cursor() as cursor:
+        cursor.execute('''SELECT
+          count(*) FILTER (WHERE j.state='failed' AND j.attempts>=3
+            AND (j.last_error ILIKE ANY(ARRAY['%%recording%%','%%transcript%%','%%graph_sync%%',
+                 '%%archive%%','%%component_links%%','%%Teams sync could not complete%%']))),
+          count(*) FILTER (WHERE (j.state='running' AND j.next_attempt_at<now()-interval '2 hours')
+            OR (j.state='queued' AND j.next_attempt_at<now()-interval '6 hours'))
+          FROM curriculum.session_result_jobs j
+          LEFT JOIN curriculum.live_sessions s ON s.id=j.live_session_id
+          WHERE coalesce(s.status,'') NOT IN ('deleted','cancelled','superseded','failed')''')
+        failed,stale=cursor.fetchone()
+    return {'failed':min(int(failed),1_000_000),'stale':min(int(stale),1_000_000)}
+
+
 def snapshot(now=None):
     now=now or timezone.now()
     pending=Q(status__in=['queued','processing','uploading','failed'])
@@ -213,7 +229,8 @@ def snapshot(now=None):
     for projection in projections.values():projection['worker_source_hashes']=hashes
     public=[public_row(row,projections.get(str(row['pk']),{}),now) for row in values
             if projections.get(str(row['pk']),{}).get('eligible') is not False]
-    return {'schema':1,'at':now.isoformat(),'truncated':truncated,'source_hashes':hashes,'rows':public}
+    return {'schema':1,'at':now.isoformat(),'truncated':truncated,'source_hashes':hashes,
+        'discovery':_discovery_health(),'rows':public}
 
 
 def _publish_if_due():

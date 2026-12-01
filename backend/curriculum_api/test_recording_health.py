@@ -105,6 +105,7 @@ class RecordingHealthTests(TestCase):
         CurriculumVideoImport.objects.create(target_kind='coach_recording',target_id='',fingerprint=uuid.uuid4().hex,
             status='queued',scope={})
         with patch.object(health,'MAX_ROWS',1),patch.object(health,'_live_projections',return_value={}), \
+                patch.object(health,'_discovery_health',return_value={'failed':0,'stale':0}), \
                 patch.object(health,'_coach_projections',return_value={}):
             result=health.snapshot(self.now)
         self.assertTrue(result['truncated'])

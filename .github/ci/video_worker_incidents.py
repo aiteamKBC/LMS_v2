@@ -37,10 +37,14 @@ class InvalidSnapshot(ValueError):
 
 
 def validate_snapshot(value,now=None):
-    if not isinstance(value,dict) or set(value)!={'schema','at','truncated','source_hashes','rows'}:
+    if not isinstance(value,dict) or set(value)!={'schema','at','truncated','source_hashes','discovery','rows'}:
         raise InvalidSnapshot('Unexpected worker snapshot schema.')
     if type(value['schema']) is not int or value['schema']!=1 or type(value['truncated']) is not bool:
         raise InvalidSnapshot('Unsupported worker snapshot version.')
+    discovery=value['discovery']
+    if not isinstance(discovery,dict) or set(discovery)!={'failed','stale'} or any(
+            type(number) is not int or not 0<=number<=1_000_000 for number in discovery.values()):
+        raise InvalidSnapshot('Invalid discovery health counters.')
     try:
         stamp=datetime.fromisoformat(value['at'])
         if stamp.tzinfo is None:raise ValueError()
