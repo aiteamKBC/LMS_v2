@@ -31,6 +31,8 @@ upload a recording, or call the publisher to claim that the automatic flow works
   job/media receipt still matches. Failure counts, GUID and the old deadline are
   retained for audit. Provider cooldowns, active leases, privacy holds and wrong
   destinations cannot use this wake; the normal publisher verifies everything.
+  Rejected candidates rotate behind unchecked jobs and wait five minutes before
+  another eligibility check, so a damaged receipt cannot monopolize the batch.
 - Validation failures retain only allowlisted numeric measurements. Provider
   bodies, signed URLs, names and transcript text are not incident diagnostics.
 

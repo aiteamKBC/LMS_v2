@@ -219,6 +219,31 @@ def resume_repaired_jobs(limit=20, *, series_ids=()):
     return recovered
 
 
+def _uploaded_publication_receipt(parent, job):
+    detail = parent.scope.get('recording_failure') or {}
+    if detail.get('http_status') or detail.get('provider_delay_seconds'):
+        return None
+    expected = binding(parent)
+    receipt = job.scope.get('receipt') or {}
+    if (parent.source_url != parent.source_at_start or not parent.source_url
+            or parent.scope.get('tutor_video_binding') != expected
+            or job.scope.get('binding') != expected or job.scope.get('version') != VERSION
+            or receipt.get('binding') != expected or receipt.get('version') != VERSION
+            or receipt.get('library_id') != parent.library_id
+            or receipt.get('collection_id') != parent.collection_id
+            or not receipt.get('video_id') or parent.video_id not in ('', receipt['video_id'])
+            or not re_full_sha(receipt.get('output_sha256')) or receipt.get('decode_verified') is not True):
+        return None
+    media_id = uuid.uuid5(uuid.NAMESPACE_URL, 'tutor-video-media:' + expected)
+    if not CurriculumVideoImport.objects.filter(pk=media_id, target_kind=MEDIA_KIND,
+            target_id=str(parent.pk), library_id=parent.library_id, collection_id=parent.collection_id,
+            video_id=receipt['video_id'], scope__tutor_video_binding=expected).exists():
+        return None
+    if not library_secret(parent.library_id, 'API_KEY') or not library_secret(parent.library_id, 'TOKEN_KEY'):
+        return None
+    return receipt
+
+
 def resume_uploaded_publications(limit=20, *, series_ids=()):
     """Wake one old local-configuration failure after uploaded output exists.
 
@@ -238,39 +263,31 @@ def resume_uploaded_publications(limit=20, *, series_ids=()):
     if series_ids:
         parents = parents.filter(target_id__in=series_ids)
     rows = CurriculumVideoImport.objects.filter(target_kind=JOB_KIND, status=JOURNAL_STATUS,
-        scope__state='uploaded', target_id__in=[str(pk) for pk in parents.values_list('pk', flat=True)])
+        scope__state='uploaded', target_id__in=[str(pk) for pk in parents.values_list('pk', flat=True)]).filter(
+        Q(scope__publication_recovery_check_after__isnull=True)
+        | Q(scope__publication_recovery_check_after__lte=timezone.now().isoformat()))
     resumed = 0
-    for row in rows.order_by('-updated_at', 'id')[:max(1, min(limit, 100))]:
+    for row in rows.order_by('updated_at', 'id')[:max(1, min(limit, 100))]:
         with transaction.atomic():
             control = CurriculumVideoImport.objects.select_for_update().get(pk=POLICY_ID, target_kind=POLICY_KIND)
             if control.scope != config:
-                continue
+                break
             job = CurriculumVideoImport.objects.select_for_update().get(pk=row.pk)
+            check_after = instant(job.scope.get('publication_recovery_check_after'))
+            if check_after and check_after > timezone.now():
+                continue
             parent = parents.select_for_update().filter(pk=job.target_id).first()
             if parent is None or job.scope.get('state') != 'uploaded':
                 continue
             if parent.scope.get('publication_configuration_recovery'):
                 continue  # One bounded wake, never an error/backoff reset loop.
-            detail = parent.scope.get('recording_failure') or {}
-            if detail.get('http_status') or detail.get('provider_delay_seconds'):
-                continue
-            expected = binding(parent)
-            receipt = job.scope.get('receipt') or {}
-            if (parent.source_url != parent.source_at_start or not parent.source_url
-                    or parent.scope.get('tutor_video_binding') != expected
-                    or job.scope.get('binding') != expected or job.scope.get('version') != VERSION
-                    or receipt.get('binding') != expected or receipt.get('version') != VERSION
-                    or receipt.get('library_id') != parent.library_id
-                    or receipt.get('collection_id') != parent.collection_id
-                    or not receipt.get('video_id') or parent.video_id not in ('', receipt['video_id'])
-                    or not re_full_sha(receipt.get('output_sha256')) or receipt.get('decode_verified') is not True):
-                continue
-            media_id = uuid.uuid5(uuid.NAMESPACE_URL, 'tutor-video-media:' + expected)
-            if not CurriculumVideoImport.objects.filter(pk=media_id, target_kind=MEDIA_KIND,
-                    target_id=str(parent.pk), library_id=parent.library_id, collection_id=parent.collection_id,
-                    video_id=receipt['video_id'], scope__tutor_video_binding=expected).exists():
-                continue
-            if not library_secret(parent.library_id, 'API_KEY') or not library_secret(parent.library_id, 'TOKEN_KEY'):
+            receipt = _uploaded_publication_receipt(parent, job)
+            if receipt is None:
+                # Oldest unchecked first; rejected rows move behind the rest.
+                # A short cooldown also prevents repeated work on a small queue.
+                job.scope = {**job.scope, 'publication_recovery_check_after':
+                             (timezone.now()+timedelta(minutes=5)).isoformat()}
+                job.save(update_fields=['scope', 'updated_at'])
                 continue
             retry = dict(parent.scope.get('recording_retry') or {})
             previous_next_at = retry.get('next_at')

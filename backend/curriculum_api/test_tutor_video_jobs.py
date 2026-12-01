@@ -625,9 +625,12 @@ class TutorVideoJobsTests(TestCase):
         self.assertEqual(self.client.mock_calls, [])
 
     def test_publication_recovery_respects_active_lease_missing_keys_and_provider_cooldown(self):
-        self.failed_publication()
+        job = self.failed_publication()
         for blocked in ('lease', 'credentials', 'provider'):
             with self.subTest(blocked=blocked):
+                job.refresh_from_db()
+                job.scope.pop('publication_recovery_check_after', None)
+                job.save(update_fields=['scope'])
                 self.asset.lease_until = timezone.now()+timedelta(minutes=1) if blocked == 'lease' else None
                 if blocked == 'provider':
                     self.asset.scope = {**self.asset.scope,'recording_failure': {'http_status':429,
@@ -666,6 +669,28 @@ class TutorVideoJobsTests(TestCase):
         self.control.scope={**self.config,'enabled':False};self.control.save()
         with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'):
             self.assertEqual(jobs.resume_uploaded_publications(),0)
+
+    def test_rejected_publication_cannot_starve_a_valid_parent_beyond_the_batch_limit(self):
+        self.failed_publication()
+        blocked = CurriculumVideoImport.objects.create(target_kind='live_session',target_id='other',
+            component_id='other',fingerprint=uuid.uuid4().hex,status='failed',error=self.asset.error,
+            source_url=self.asset.source_url,source_at_start=self.asset.source_url,
+            scope={'tutor_video_version':VERSION,'recording_retry':{'failures':9,
+                'next_at':(timezone.now()+timedelta(hours=1)).isoformat()}})
+        blocked_job = CurriculumVideoImport.objects.create(target_kind=jobs.JOB_KIND,target_id=str(blocked.pk),
+            fingerprint=uuid.uuid4().hex,status=jobs.JOURNAL_STATUS,scope={'state':'uploaded','version':VERSION,
+                'binding':'a'*64})
+        CurriculumVideoImport.objects.filter(pk=blocked_job.pk).update(updated_at=timezone.now()-timedelta(days=1))
+        original_retry = blocked.scope['recording_retry']
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'), \
+                patch.object(jobs,'library_secret',return_value='synthetic'):
+            self.assertEqual(jobs.resume_uploaded_publications(limit=1),0)
+            self.assertEqual(jobs.resume_uploaded_publications(limit=1),1)
+        blocked.refresh_from_db();blocked_job.refresh_from_db();self.asset.refresh_from_db()
+        self.assertEqual(blocked.scope['recording_retry'],original_retry)
+        self.assertGreater(jobs.instant(blocked_job.scope['publication_recovery_check_after']),timezone.now())
+        self.assertIn('publication_configuration_recovery',self.asset.scope)
+        self.aws.run_task.assert_not_called()
 
     def test_raw_ready_video_without_matching_output_tags_is_not_published(self):
         self.uploaded()
