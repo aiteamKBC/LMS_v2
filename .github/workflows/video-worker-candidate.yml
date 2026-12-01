@@ -1,0 +1,174 @@
+name: Video worker candidate
+run-name: 'Video worker candidate #${{ inputs.incident }}'
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Worker proposal PR number
+        required: true
+      incident:
+        description: Bound incident issue number
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: video-worker-candidate-${{ inputs.incident }}
+  cancel-in-progress: false
+jobs:
+  context:
+    if: github.ref == 'refs/heads/main' && vars.VIDEO_WORKER_MONITOR_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+    outputs:
+      active: ${{ steps.context.outputs.active }}
+      base: ${{ steps.context.outputs.base }}
+      head: ${{ steps.context.outputs.head }}
+      automatic: ${{ steps.context.outputs.automatic }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - id: context
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          INCIDENT: ${{ inputs.incident }}
+        run: python .github/ci/video_worker_automation.py context --pr "$PR" --incident "$INCIDENT"
+  recordings:
+    needs: context
+    if: needs.context.outputs.active == 'true'
+    uses: ./.github/workflows/recording-checks.yml
+    with:
+      ref: ${{ needs.context.outputs.head }}
+  backend:
+    needs: context
+    if: needs.context.outputs.active == 'true'
+    uses: ./.github/workflows/restored-backend-checks.yml
+    with:
+      ref: ${{ needs.context.outputs.head }}
+  attachments:
+    needs: context
+    if: needs.context.outputs.active == 'true'
+    uses: ./.github/workflows/session-attachment-checks.yml
+    with:
+      ref: ${{ needs.context.outputs.head }}
+  teams:
+    needs: context
+    if: needs.context.outputs.active == 'true'
+    uses: ./.github/workflows/teams-checks.yml
+    with:
+      base: ${{ needs.context.outputs.base }}
+      ref: ${{ needs.context.outputs.head }}
+  policy:
+    needs: context
+    if: needs.context.outputs.active == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .control
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.context.outputs.head }}
+          fetch-depth: 0
+          path: .candidate
+          persist-credentials: false
+      - name: Verify patch scope and trusted original retry regressions
+        env:
+          CANDIDATE_BASE: ${{ needs.context.outputs.base }}
+          CANDIDATE_HEAD: ${{ needs.context.outputs.head }}
+          AUTO_ELIGIBLE: ${{ needs.context.outputs.automatic }}
+        run: python .control/.github/ci/video_worker_automation.py verify --repository .candidate
+  review:
+    name: Independent numeric review
+    needs: [context, recordings, backend, attachments, teams, policy]
+    if: needs.context.outputs.automatic == 'true' && vars.VIDEO_WORKER_AUTO_MERGE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    concurrency:
+      group: video-worker-paid-model
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      result: ${{ steps.review.outputs.final-message }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .control
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.context.outputs.head }}
+          fetch-depth: 0
+          path: .candidate
+          persist-credentials: false
+      - name: Write immutable review binding
+        env:
+          CANDIDATE_BASE: ${{ needs.context.outputs.base }}
+          CANDIDATE_HEAD: ${{ needs.context.outputs.head }}
+        run: |
+          python -c 'import os,json,pathlib; pathlib.Path(".candidate/review.json").write_text(json.dumps({"base_commit":os.environ["CANDIDATE_BASE"],"head_commit":os.environ["CANDIDATE_HEAD"]}),encoding="utf-8")'
+      - id: budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python .control/.github/ci/video_worker_automation.py budget
+      - id: review
+        if: steps.budget.outputs.allowed == 'true'
+        uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec # v1
+        with:
+          openai-api-key: ${{ secrets.VIDEO_WORKER_CODEX_API_KEY }}
+          codex-version: '0.172.0'
+          model: ${{ vars.VIDEO_WORKER_CODEX_MODEL || 'gpt-5.3-codex' }}
+          effort: medium
+          safety-strategy: drop-sudo
+          sandbox: read-only
+          allow-bots: 'true'
+          working-directory: .candidate
+          prompt-file: .control/.github/codex/video-worker-review.md
+          output-schema-file: .control/.github/codex/video-worker-review.schema.json
+  finish:
+    needs: [context, recordings, backend, attachments, teams, policy, review]
+    if: always() && needs.context.outputs.active == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      checks: write
+      pull-requests: read
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .control
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.context.outputs.head }}
+          fetch-depth: 0
+          path: .candidate
+      - name: Gate the exact reviewed head and preserve normal deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          INCIDENT: ${{ inputs.incident }}
+          CANDIDATE_BASE: ${{ needs.context.outputs.base }}
+          CANDIDATE_HEAD: ${{ needs.context.outputs.head }}
+          AUTO_ELIGIBLE: ${{ needs.context.outputs.automatic }}
+          CANDIDATE_RESULTS: '{"recordings":"${{ needs.recordings.result }}","backend":"${{ needs.backend.result }}","attachments":"${{ needs.attachments.result }}","teams":"${{ needs.teams.result }}","policy":"${{ needs.policy.result }}","review":"${{ needs.review.result }}"}'
+          AUTO_MERGE_AUTHORIZED: ${{ vars.VIDEO_WORKER_AUTO_MERGE_ENABLED }}
+          REVIEW_RESULT: ${{ needs.review.outputs.result }}
+        run: python .control/.github/ci/video_worker_automation.py finish --repository .candidate --pr "$PR" --incident "$INCIDENT"

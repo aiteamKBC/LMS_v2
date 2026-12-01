@@ -1,0 +1,56 @@
+name: Video worker monitor
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: video-worker-monitor
+  cancel-in-progress: false
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main' && vars.VIDEO_WORKER_MONITOR_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: .github/ci/video_worker_requirements.txt
+      - run: python -m pip install -r .github/ci/video_worker_requirements.txt
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.VIDEO_WORKER_READER_ROLE_ARN }}
+          role-session-name: video-worker-monitor
+          role-duration-seconds: 900
+          aws-region: eu-west-2
+      - name: Read and reconcile sanitized health
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python .github/ci/video_worker_automation.py collect
+  reader-failure:
+    needs: collect
+    if: always() && needs.collect.result == 'failure' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python .github/ci/video_worker_automation.py reader-error

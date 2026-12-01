@@ -793,6 +793,22 @@ class TutorVideoJobsTests(TestCase):
         self.assertEqual((job.scope['state'], job.scope['reason']),
                          ('review_required', 'unsupported_recording_dimensions'))
 
+    def test_programming_failure_holds_once_without_reencoding_or_saving_private_exception_text(self):
+        from .recording_health import source_hashes
+        self.transfer()
+        job=CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND,target_id=str(self.asset.pk))
+        job.scope['state']='launching';job.save()
+        with patch('curriculum_api.tutor_video_pipeline.prepare_and_upload',side_effect=KeyError('PRIVATE_VALUE')):
+            with self.assertRaises(VideoImportError):jobs.run_job(job.pk)
+        job.refresh_from_db()
+        self.assertEqual((job.scope['state'],job.scope['reason']),('review_required','processor_code_requires_review'))
+        self.assertEqual((job.scope['failure']['type'],job.scope['failure']['stage']),('KeyError','processing'))
+        self.assertEqual(job.scope['failure_source_hashes'],source_hashes())
+        self.assertNotIn('PRIVATE_VALUE',str(job.scope))
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertEqual(jobs.dispatch(self.asset,self.config).scope['state'],'review_required')
+        self.aws.run_task.assert_not_called()
+
     def test_unknown_running_task_is_never_replaced_after_lease_expiry(self):
         job = jobs._job(self.asset, self.config)
         job.scope.update(state='running', attempt=1)

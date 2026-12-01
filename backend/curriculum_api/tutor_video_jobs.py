@@ -28,7 +28,7 @@ MAX_RUNNING = 6
 TERMINAL = ('uploaded', 'review_required')
 REVISION_RECOVERABLE = frozenset({'processing_retries_exhausted',
     'processor_memory_limit_or_forced_stop', 'processor_disk_space_exhausted',
-    'processor_progress_or_time_limit', 'provider_access_requires_review'})
+    'processor_progress_or_time_limit', 'provider_access_requires_review', 'processor_code_requires_review'})
 POST_ENCODE_REVIEWS = frozenset({'prepared_video_frame_metadata_changed', 'shared_content_not_confirmed'})
 
 
@@ -687,6 +687,10 @@ def run_job(job_id):
         status = getattr(failure, 'status_code', None)
         if not reason and status in (401, 403):
             reason = 'provider_access_requires_review'
+        if not reason and isinstance(failure, MissingBunnyCredential):
+            reason = 'provider_access_requires_review'
+        if not reason and isinstance(failure, (TypeError, KeyError, AttributeError)):
+            reason = 'processor_code_requires_review'
         if not reason and status in (400, 404, 410, 413):
             reason = 'provider_request_requires_review'
         if not reason and isinstance(failure, VideoUploadConflict):
@@ -694,10 +698,13 @@ def run_job(job_id):
         if not reason and isinstance(failure, OSError) and failure.errno == errno.ENOSPC:
             reason = 'processor_disk_space_exhausted'
         from .recording_backoff import provider_delay
+        from .recording_retry import failure_details
+        from .recording_health import source_hashes
         delay = max(5 * 60 * min(job.scope.get('attempt', 1), 3), provider_delay(failure))
         update_job(job.pk, token, 'review_required' if reason else 'failed',
                    reason=reason or type(failure).__name__,
                    diagnostics=getattr(failure, 'diagnostics', {}) if reason else {},
                    encoder_completed=getattr(failure, 'encoder_completed', False) is True,
+                   failure=failure_details(failure, 'processing'), failure_source_hashes=source_hashes(),
                    retry_after=(timezone.now() + timedelta(seconds=delay)).isoformat())
         raise VideoImportError('Tutor video preparation did not complete. No original was uploaded.') from None
