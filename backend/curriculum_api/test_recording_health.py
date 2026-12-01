@@ -1,0 +1,171 @@
+"""Synthetic diagnostics only; S3 and publication projections are test doubles."""
+from datetime import timedelta
+import json
+import gzip
+from unittest.mock import patch
+import uuid
+
+from django.test import TestCase
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+
+from . import recording_health as health
+from .models import CurriculumVideoImport
+
+
+class RecordingHealthTests(TestCase):
+    def setUp(self):
+        self.now=timezone.now()
+        self.asset=CurriculumVideoImport.objects.create(target_kind='live_session',target_id='private-series',
+            component_id='private-artifact',fingerprint=uuid.uuid4().hex,title='Private learner name',
+            source_url='https://private.example/?token=PRIVATE',status='failed',error='PRIVATE provider body',
+            scope={'recording_failure':{'type':'KeyError','stage':'publication','raw':'PRIVATE',
+                'locations':['curriculum_api.session_bunny:publish_outcome:300','https://PRIVATE']},
+                'recording_retry':{'failures':4,'next_at':(self.now+timedelta(minutes=5)).isoformat()},
+                'transcript':'PRIVATE','owner_email':'PRIVATE@example.test'})
+
+    def control(self):
+        return CurriculumVideoImport.objects.create(pk=health.CONTROL_ID,target_kind=health.CONTROL_KIND,
+            fingerprint=uuid.uuid4().hex,status='reserved',scope={'enabled':True})
+
+    def row(self):
+        return CurriculumVideoImport.objects.values('pk','target_kind','status','created_at','updated_at',
+            'error','scope__recording_failure','scope__recording_retry').get(pk=self.asset.pk)
+
+    def test_public_projection_cannot_export_names_urls_raw_errors_or_scope(self):
+        result=health.public_row(self.row(),{},self.now)
+        encoded=json.dumps(result)
+        for private in ('PRIVATE','private-series','private-artifact',str(self.asset.pk),'Private learner name','@'):
+            self.assertNotIn(private,encoded)
+        self.assertEqual((result['reason'],result['stage'],result['failures']),('code_failure','publication',4))
+        self.assertEqual(result['locations'],['curriculum_api.session_bunny:publish_outcome:300'])
+        self.assertEqual(result['retry_in_seconds'],300)
+
+    def test_ready_requires_publication_protected_playback_and_processed_receipt(self):
+        row=self.row();row['status']='ready'
+        for missing in ('publication','playback','processed'):
+            projection={'publication':True,'playback':True,'processed':True,missing:False}
+            self.assertFalse(health.public_row(row,projection,self.now)['published'])
+        self.assertTrue(health.public_row(row,{'publication':True,'playback':True,'processed':True},self.now)['published'])
+
+    def test_processor_code_incident_requires_exact_deployed_source_hashes(self):
+        projection={'job_state':'review_required','job_reason':'processor_code_requires_review',
+            'processor_failure':{'type':'KeyError','stage':'processing','runtime':'ecs',
+                'locations':['curriculum_api.tutor_video_pipeline:prepare_and_upload:400']},
+            'processor_source_hashes':{'file':'a'*64},'worker_source_hashes':{'file':'b'*64}}
+        self.assertEqual(health.public_row(self.row(),projection,self.now)['reason'],'privacy_review')
+        projection['worker_source_hashes']=projection['processor_source_hashes']
+        row=health.public_row(self.row(),projection,self.now)
+        self.assertEqual((row['reason'],row['error_type'],row['stage']),('code_failure','KeyError','processing'))
+        self.assertTrue(row['current_worker_failure'])
+
+    def test_privacy_holds_and_provider_throttles_do_not_become_code_incidents(self):
+        self.assertEqual(health.public_row(self.row(),{'job_state':'review_required',
+            'job_reason':'shared_content_not_confirmed'},self.now)['reason'],'privacy_review')
+        row=self.row();row['scope__recording_failure']={'type':'GraphRequestError','http_status':429}
+        self.assertEqual(health.public_row(row,{},self.now)['reason'],'provider')
+        row['error']='Bunny Stream is not configured. Contact an administrator.'
+        self.assertEqual(health.public_row(row,{},self.now)['reason'],'configuration')
+
+    def test_only_enabled_dispatcher_publishes_and_throttles_survive_restarts(self):
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertFalse(health.publish_if_due())
+        self.control()
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='false'):
+            self.assertFalse(health.publish_if_due())
+        before=CurriculumVideoImport.objects.values().get(pk=self.asset.pk)
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'), \
+                patch.object(health,'snapshot',return_value={'schema':1,'rows':[]}), \
+                patch('config.blob_storage.s3_enabled',return_value=True), \
+                patch('config.blob_storage.s3_bucket',return_value='test-private'), \
+                patch('config.blob_storage.s3_client') as client:
+            self.assertTrue(health.publish_if_due())
+            self.assertFalse(health.publish_if_due())
+        request=client.return_value.put_object.call_args.kwargs
+        self.assertEqual((request['Key'],request['ServerSideEncryption']),(health.KEY,'AES256'))
+        self.assertEqual(client.return_value.put_object.call_count,1)
+        self.assertEqual(CurriculumVideoImport.objects.values().get(pk=self.asset.pk),before)
+
+    def test_reporting_failure_is_visible_and_cannot_fail_or_requeue_a_video(self):
+        self.control()
+        before=CurriculumVideoImport.objects.values().get(pk=self.asset.pk)
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'), \
+                patch.object(health,'snapshot',side_effect=RuntimeError('PRIVATE')), \
+                patch('config.blob_storage.s3_enabled',return_value=True), \
+                patch('config.blob_storage.s3_bucket',return_value='test-private'), \
+                self.assertLogs(health.logger,level='WARNING') as captured:
+            self.assertFalse(health.publish_if_due())
+        self.assertIn('RuntimeError',''.join(captured.output));self.assertNotIn('PRIVATE',''.join(captured.output))
+        self.assertEqual(CurriculumVideoImport.objects.values().get(pk=self.asset.pk),before)
+
+    def test_snapshot_truncation_is_explicit_and_test_jobs_are_excluded(self):
+        CurriculumVideoImport.objects.create(target_kind='tutor_smoke',target_id='',fingerprint=uuid.uuid4().hex,
+            status='failed',scope={'private':'PRIVATE'})
+        CurriculumVideoImport.objects.create(target_kind='coach_recording',target_id='',fingerprint=uuid.uuid4().hex,
+            status='queued',scope={})
+        with patch.object(health,'MAX_ROWS',1),patch.object(health,'_live_projections',return_value={}), \
+                patch.object(health,'_coach_projections',return_value={}):
+            result=health.snapshot(self.now)
+        self.assertTrue(result['truncated'])
+        self.assertEqual(len(result['rows']),1)
+        self.assertTrue(result['source_hashes'])
+        self.assertNotIn('PRIVATE',json.dumps(result))
+
+    def test_disabling_during_an_inflight_put_cannot_be_overwritten_by_success_metadata(self):
+        self.control()
+        def disable(**kwargs):
+            CurriculumVideoImport.objects.filter(pk=health.CONTROL_ID).update(scope={'enabled':False})
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'), \
+                patch.object(health,'snapshot',return_value={'schema':1,'rows':[]}), \
+                patch('config.blob_storage.s3_enabled',return_value=True), \
+                patch('config.blob_storage.s3_bucket',return_value='test-private'), \
+                patch('config.blob_storage.s3_client') as client:
+            client.return_value.put_object.side_effect=disable
+            self.assertTrue(health.publish_if_due())
+        self.assertIs(CurriculumVideoImport.objects.get(pk=health.CONTROL_ID).scope['enabled'],False)
+
+    def test_large_report_is_explicitly_truncated_instead_of_disabling_all_monitoring(self):
+        self.control()
+        payload={'schema':1,'at':self.now.isoformat(),'truncated':False,
+            'rows':[{'id':'a'*24},{'id':'b'*24},{'id':'c'*24}]}
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'),patch.object(health,'MAX_JSON_BYTES',150), \
+                patch.object(health,'snapshot',return_value=payload), \
+                patch('config.blob_storage.s3_enabled',return_value=True), \
+                patch('config.blob_storage.s3_bucket',return_value='test-private'), \
+                patch('config.blob_storage.s3_client') as client:
+            self.assertTrue(health.publish_if_due())
+        body=client.return_value.put_object.call_args.kwargs['Body']
+        decoded=gzip.decompress(body)
+        self.assertLessEqual(len(decoded),150)
+        self.assertTrue(json.loads(decoded)['truncated'])
+
+
+class RecordingHealthSQLTests(TestCase):
+    def test_coach_projection_is_one_bounded_query_and_requires_the_exact_destination(self):
+        if connection.vendor!='postgresql':
+            self.skipTest('PostgreSQL JSONB projection is checked by the isolated PostgreSQL gate.')
+        from coach_api.models import CoachingRecordingJob
+        table='video_health_coach_projection_test'
+        identifier=str(uuid.uuid4())
+        rows=[{'pk':identifier,'target_kind':'coach_recording','video_id':'video-one',
+            'library_id':'test-library','collection_id':'test-collection','scope__evidence_job':'test-job',
+            'scope__graph_artifact_id':'test-artifact','scope__playback_verified_video_id':'video-one',
+            'scope__captions_state':'ready'}]
+        artifact={'graph_artifact_id':'test-artifact','lmsBunnyRecording':{'state':'ready',
+            'importId':identifier,'videoId':'video-one','libraryId':'test-library','collectionId':'test-collection'}}
+        with connection.cursor() as cursor:
+            cursor.execute('CREATE TEMP TABLE '+table+' (key text PRIMARY KEY,result jsonb) ON COMMIT DROP')
+            cursor.execute('INSERT INTO '+table+' VALUES (%s,%s::jsonb)',
+                ['test-job',json.dumps({'artifacts':[artifact]})])
+        with patch.object(CoachingRecordingJob._meta,'db_table',table), \
+                patch.object(health.router,'db_for_read',return_value='default'):
+            with CaptureQueriesContext(connection) as queries:
+                result=health._coach_projections(rows)
+            self.assertEqual(len(queries),1)
+            self.assertTrue(all(result[identifier].values()))
+            rows[0]['collection_id']='different-collection'
+            self.assertFalse(health._coach_projections(rows)[identifier]['publication'])
+            with connection.cursor() as cursor:
+                cursor.execute('UPDATE '+table+' SET result=%s::jsonb',[json.dumps({'artifacts':'not-an-array'})])
+            self.assertFalse(health._coach_projections(rows)[identifier]['publication'])

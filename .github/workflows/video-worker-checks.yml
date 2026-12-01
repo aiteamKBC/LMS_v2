@@ -1,0 +1,25 @@
+name: Video worker automation checks
+on:
+  pull_request:
+    paths:
+      - '.github/ci/video_worker*'
+      - '.github/ci/test_video_worker*'
+      - '.github/codex/video-worker*'
+      - '.github/workflows/video-worker*'
+      - 'backend/curriculum_api/recording_health.py'
+permissions:
+  contents: read
+jobs:
+  controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Synthetic incident, policy and control-plane regressions
+        working-directory: .github/ci
+        run: python -B -m unittest discover -p 'test_video_worker*.py'

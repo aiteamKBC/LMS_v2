@@ -79,3 +79,59 @@ matching library/collection/source tags, protected playback, LMS artifact and
 component placement, transcript archive and caption result. Check these through
 read-only queries. A manually published recording or successful test suite alone
 does not demonstrate unattended delivery.
+
+## Sanitized incident automation
+
+The existing session worker can publish a gzip JSON heartbeat into the existing
+private app bucket at `_system/video-worker/status-v1.json`, at most once per
+five minutes. `configure_video_health --enable` changes only a reserved control
+row; reporting defaults to disabled. Report failures never block media work.
+The report contains opaque import hashes, controlled failure categories/code
+locations, deployed source hashes and delivery flags. It contains no names,
+emails, raw exception bodies, transcript text, source URLs, credentials or media.
+One bounded database projection covers up to 1,000 tutor/coach imports. Any row
+or byte limit is explicitly reported as incomplete coverage, never success.
+
+`Video worker monitor` on GitHub main polls approximately every 15 minutes
+(GitHub scheduling can be delayed). Its OIDC role can read only that one object.
+It groups the same defect across recordings into one labelled GitHub Issue.
+Provider/configuration failures and privacy/identity/layout holds do not call a
+paid model. Evidenced programming faults from the current owning worker may
+request a Codex repair; unknown or foreign-runtime diagnostics need an operator.
+Known CPU TypeError/KeyError/AttributeError faults are held after their first
+attempt, with safe diagnostics, rather than repeatedly paying for the same
+encoder failure. A reviewed new processor revision can resume them through the
+existing bounded recovery path. No privacy threshold is lowered.
+
+Codex runs without AWS, database, media or GitHub write credentials, behind the
+official action's API proxy with drop-sudo and a network-restricted sandbox.
+It returns a schema-bound source patch. A separate trusted publisher validates
+paths, file modes, size and base revision before opening a PR. Candidate CI uses
+trusted main workflows and an immutable candidate SHA. Existing tests cannot be
+weakened for automatic merging; trusted original retry tests run separately.
+
+Automatic merging is limited to 1–4 bounded numeric edits in the existing pure
+`retry_delay` implementation, with its 60/3600-second defaults unchanged and
+the provider/header functions unchanged. Full recording/coach, backend,
+attachment, applicable Teams and policy checks must pass, plus a separate
+read-only exact-head review, with no unresolved native review findings or
+requested changes. Any branch protection/ruleset blocks this fast-forward path;
+the automation never bypasses it. Main advancing makes the ordinary non-force
+push fail or causes revalidation. Main CI/CD is explicitly dispatched afterward.
+Other source fixes require human review. CPU releases additionally require the
+reviewed immutable Terraform processor release; the bot has no apply privilege.
+
+The paid-model budget allows at most ten started model jobs per UTC calendar
+month, including cancelled/retried jobs and independent reviews, and at most two
+repair attempts per incident. This is a run limit, not a guaranteed dollar cap.
+Healthy polls make no model requests. Disable `VIDEO_WORKER_MONITOR_ENABLED`
+to stop automated proposal/monitor runs; the media worker continues normally.
+The API key is an encrypted GitHub secret `VIDEO_WORKER_CODEX_API_KEY`, never a
+workflow variable or checked-in file. The configurable model is
+`VIDEO_WORKER_CODEX_MODEL`; use a model available to the configured API project.
+
+Follow GitHub Issues with label `video-worker-incident` and the Video worker
+Actions. PR merge does not close an incident. Every affected recording must
+affirmatively show verified publication/playback, correct component placement,
+transcript and captions. Missing/truncated report rows cannot close it. The
+normal scheduled worker alone resumes processing, upload and publication.

@@ -1,0 +1,139 @@
+name: Video worker repair
+run-name: 'Video worker repair #${{ inputs.incident }}'
+on:
+  workflow_dispatch:
+    inputs:
+      incident:
+        description: Sanitized incident issue number (0 for smoke)
+        required: true
+        default: '0'
+      mode:
+        type: choice
+        options: [repair, smoke]
+        default: repair
+permissions:
+  contents: read
+concurrency:
+  group: video-worker-repair-${{ inputs.incident }}
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && vars.VIDEO_WORKER_MONITOR_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    outputs:
+      active: ${{ steps.prepare.outputs.active }}
+      packet: ${{ steps.prepare.outputs.packet }}
+      source_ref: ${{ steps.prepare.outputs.source_ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r .github/ci/video_worker_requirements.txt
+      - if: inputs.mode != 'smoke'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.VIDEO_WORKER_READER_ROLE_ARN }}
+          role-session-name: video-worker-diagnostic
+          role-duration-seconds: 900
+          aws-region: eu-west-2
+      - id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INCIDENT: ${{ inputs.incident }}
+          MODE: ${{ inputs.mode }}
+        run: python .github/ci/video_worker_automation.py prepare --incident "$INCIDENT" --mode "$MODE"
+  codex:
+    name: Codex repair
+    needs: prepare
+    if: needs.prepare.outputs.active == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    concurrency:
+      group: video-worker-paid-model
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      result: ${{ steps.codex.outputs.final-message }}
+      allowed: ${{ steps.budget.outputs.allowed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .control
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_ref }}
+          fetch-depth: 0
+          path: .candidate
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: inputs.mode != 'smoke'
+        run: python -m pip install -r .control/backend/requirements.txt
+      - name: Write validated data packet
+        env:
+          PACKET: ${{ needs.prepare.outputs.packet }}
+        run: python -c 'import os,pathlib; pathlib.Path(".candidate/incident.json").write_text(os.environ["PACKET"],encoding="utf-8")'
+      - id: budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INCIDENT: ${{ inputs.incident }}
+        run: python .control/.github/ci/video_worker_automation.py budget --incident "$INCIDENT"
+      # Keep Codex last. The job has no AWS, DB, media or GitHub write credentials.
+      - id: codex
+        if: steps.budget.outputs.allowed == 'true'
+        uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec # v1
+        with:
+          openai-api-key: ${{ secrets.VIDEO_WORKER_CODEX_API_KEY }}
+          codex-version: '0.172.0'
+          model: ${{ vars.VIDEO_WORKER_CODEX_MODEL || 'gpt-5.3-codex' }}
+          effort: medium
+          safety-strategy: drop-sudo
+          sandbox: ${{ inputs.mode == 'smoke' && 'read-only' || 'workspace-write' }}
+          allow-bots: 'true'
+          working-directory: .candidate
+          prompt-file: .control/.github/codex/video-worker-${{ inputs.mode == 'smoke' && 'smoke' || 'repair' }}.md
+          output-schema-file: .control/.github/codex/video-worker-result.schema.json
+  publish:
+    needs: [prepare, codex]
+    if: always() && needs.prepare.outputs.active == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .control
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_ref }}
+          fetch-depth: 0
+          path: .candidate
+      - name: Validate proposal and publish only its allowed patch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODEL_RESULT: ${{ needs.codex.outputs.result }}
+          MODEL_ALLOWED: ${{ needs.codex.outputs.allowed }}
+          INCIDENT: ${{ inputs.incident }}
+          MODE: ${{ inputs.mode }}
+        run: python .control/.github/ci/video_worker_automation.py publish --repository .candidate --incident "$INCIDENT" --mode "$MODE"
