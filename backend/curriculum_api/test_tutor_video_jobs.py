@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from django.test import TestCase
 from django.utils import timezone
 
-from .bunny_stream import VideoImportError
+from .bunny_stream import MissingBunnyCredential, VideoImportError
 from .models import CurriculumVideoImport
 from . import tutor_video_jobs as jobs
 from .tutor_video_policy import VERSION, binding
@@ -34,7 +34,7 @@ class TutorVideoJobsTests(TestCase):
         self.bunny = patch.object(jobs, 'BunnyStream', return_value=self.client)
         self.bunny.start(); self.addCleanup(self.bunny.stop)
         self.collection = patch('curriculum_api.bunny_module_collections.recording_collection')
-        self.collection.start(); self.addCleanup(self.collection.stop)
+        self.collection_mock = self.collection.start(); self.addCleanup(self.collection.stop)
         self.aws = Mock()
         self.aws.run_task.return_value = {'tasks': [{'taskArn': 'arn:aws:ecs:eu-west-2:123456789012:task/example/one'}]}
         self.ecs = patch.object(jobs, '_ecs', return_value=self.aws)
@@ -51,6 +51,22 @@ class TutorVideoJobsTests(TestCase):
         self.assertEqual((job.status, job.scope['state']), ('reserved', 'waiting'))
         self.aws.run_task.assert_not_called()
         self.client.upload.assert_not_called()
+
+    def test_web_without_library_credentials_leaves_publication_to_the_owner(self):
+        with patch.object(jobs, 'BunnyStream', side_effect=MissingBunnyCredential('Missing library credential')), \
+             patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='false'):
+            self.assertTrue(self.transfer())
+        self.assertEqual(self.asset.status, 'processing')
+        self.assertFalse(CurriculumVideoImport.objects.filter(target_kind=jobs.JOB_KIND).exists())
+        self.aws.run_task.assert_not_called()
+        self.collection_mock.assert_not_called()
+
+    def test_owning_worker_reports_missing_library_credentials(self):
+        with patch.object(jobs, 'BunnyStream', side_effect=MissingBunnyCredential('Missing library credential')), \
+             patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            with self.assertRaises(MissingBunnyCredential):
+                self.transfer()
+        self.aws.run_task.assert_not_called()
 
     def test_dispatch_reuses_token_after_an_ambiguous_response(self):
         self.aws.run_task.side_effect = [TimeoutError(), {'tasks': [{'taskArn': 'arn:example:task'}]}]
@@ -223,6 +239,114 @@ class TutorVideoJobsTests(TestCase):
                 self.transfer()
         self.aws.run_task.assert_not_called()
         self.aws.describe_tasks.assert_not_called()
+
+    def approve_post_encode(self, reason='prepared_video_frame_metadata_changed', *, legacy=False):
+        self.transfer()
+        job = CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+        self.revision(job, reason=reason)
+        job.scope.update(runner_token=uuid.uuid4().hex,
+                         started_at=(timezone.now()-timedelta(hours=2)).isoformat(),
+                         heartbeat=(timezone.now()-timedelta(hours=1)).isoformat(),
+                         encoder_completed=not legacy)
+        job.save()
+        self.control.scope['review_recovery'] = {
+            'from_task_definition': job.scope['task_definition'],
+            'to_task_definition': self.control.scope['task_definition'],
+            'reasons': [reason], 'allow_legacy_encoder_completion': legacy}
+        self.control.save()
+        return job
+
+    def test_post_encode_review_requires_explicit_fixed_release_approval(self):
+        self.transfer()
+        job = CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+        self.revision(job, reason='prepared_video_frame_metadata_changed')
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            with self.assertRaisesRegex(VideoImportError,'privacy review'):
+                self.transfer()
+        self.aws.run_task.assert_not_called()
+
+    def test_approved_review_rechecks_on_the_fixed_revision_without_publishing(self):
+        job = self.approve_post_encode()
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.transfer()
+        job.refresh_from_db()
+        self.assertEqual(job.scope['state'],'launching')
+        self.assertEqual(job.scope['revision_recoveries'][0]['reason'],'prepared_video_frame_metadata_changed')
+        self.assertEqual(self.asset.video_id,'')
+        self.assertNotEqual(self.asset.status,'ready')
+
+    def test_closed_encoder_result_can_survive_expired_ecs_history(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                job = self.approve_post_encode(legacy=legacy)
+                self.aws.describe_tasks.return_value = {'tasks':[], 'failures':[
+                    {'arn':'old-task','reason':'MISSING'}]}
+                self.assertTrue(jobs._adopt_processor_revision(job,self.control.scope))
+                self.assertEqual(job.scope['revision_recoveries'][0]['completion_evidence'],'closed_encoder_review')
+                job.delete()
+                self.control.scope=self.config;self.control.save()
+
+    def test_missing_task_without_runner_completion_remains_held(self):
+        job = self.approve_post_encode()
+        job.scope['encoder_completed']=False;job.save()
+        self.aws.describe_tasks.return_value={'tasks':[],'failures':[{'arn':'old-task','reason':'MISSING'}]}
+        self.assertFalse(jobs._adopt_processor_revision(job,self.control.scope))
+        job.scope['encoder_completed']=True;job.scope['runner_token']='';job.save()
+        self.assertFalse(jobs._adopt_processor_revision(job,self.control.scope))
+
+    def test_completed_review_never_overlaps_a_still_running_ecs_task(self):
+        job=self.approve_post_encode(legacy=True)
+        self.aws.describe_tasks.return_value={'tasks':[{'lastStatus':'RUNNING'}]}
+        self.assertFalse(jobs._adopt_processor_revision(job,self.control.scope))
+        self.aws.run_task.assert_not_called()
+
+    def test_legacy_completion_approval_cannot_apply_to_another_revision(self):
+        job=self.approve_post_encode(legacy=True)
+        self.control.scope['review_recovery']['from_task_definition']='another-definition'
+        self.aws.describe_tasks.return_value={'tasks':[],'failures':[{'arn':'old-task','reason':'MISSING'}]}
+        self.assertFalse(jobs._adopt_processor_revision(job,self.control.scope))
+
+    def test_scheduled_recovery_wakes_parent_and_preserves_retry_history(self):
+        job=self.approve_post_encode()
+        self.asset.status='failed'
+        self.asset.scope['recording_retry']={'failures':7,'next_at':(timezone.now()+timedelta(hours=1)).isoformat()}
+        self.asset.save()
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertEqual(jobs.resume_repaired_jobs(),1)
+        self.asset.refresh_from_db();job.refresh_from_db()
+        self.assertEqual(job.scope['state'],'waiting')
+        self.assertEqual(self.asset.scope['recording_retry']['failures'],7)
+        from .recording_retry import due
+        self.assertTrue(due(self.asset))
+        self.assertEqual(self.asset.status,'failed')
+        self.aws.run_task.assert_not_called()
+        self.client.upload.assert_not_called()
+
+    def test_recovery_preserves_other_parent_lease_and_changed_destination(self):
+        job=self.approve_post_encode()
+        self.asset.lease_until=timezone.now()+timedelta(minutes=1);self.asset.save()
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertEqual(jobs.resume_repaired_jobs(),0)
+            self.asset.lease_until=None;self.asset.collection_id='changed';self.asset.save()
+            self.assertEqual(jobs.resume_repaired_jobs(),0)
+
+    def test_privacy_hold_stop_is_retained_without_authorizing_a_retry(self):
+        job=self.approve_post_encode('shared_content_not_confirmed')
+        job.scope['reason']='face_inside_shared_content';job.save()
+        with patch.dict('os.environ',TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertEqual(jobs.reconcile_jobs(),1)
+            self.assertEqual(jobs.resume_repaired_jobs(),0)
+        job.refresh_from_db()
+        self.assertEqual(job.scope['state'],'review_required')
+        self.assertEqual(job.scope['stopped_task']['task_arn'],'old-task')
+
+    def test_review_recovery_configuration_requires_a_different_enabled_revision(self):
+        from django.core.management import call_command,CommandError
+        from io import StringIO
+        with self.assertRaises(CommandError):
+            call_command('configure_tutor_video',enable=True,
+                recover_review_reason=['prepared_video_frame_metadata_changed'],stdout=StringIO())
+        self.assertEqual(jobs.configuration(),self.config)
 
     def test_a_fixed_revision_still_respects_the_saved_provider_cooldown(self):
         self.transfer()
