@@ -144,10 +144,12 @@ class ControlTests(unittest.TestCase):
         from unittest.mock import Mock
         gh=Mock()
         def pages(path,key=None):
-            if '/runs?' in path:return [{'id':1,'display_title':'Video worker repair #1'}]
+            if path.endswith('/runs'):return [{'id':1,'display_title':'Video worker repair #1','created_at':'2026-11-01T00:00:00Z'}]
             return [{'name':'Codex repair','started_at':NOW.isoformat(),'conclusion':'cancelled'} for _ in range(11)]
         gh.pages.side_effect=pages
-        budget=model_budget(gh,1)
+        with patch('video_worker_github.datetime') as clock:
+            clock.now.return_value=NOW
+            budget=model_budget(gh,1)
         self.assertFalse(budget['allowed']);self.assertGreaterEqual(budget['used'],11)
 
 

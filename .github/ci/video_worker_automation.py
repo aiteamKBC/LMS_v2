@@ -224,7 +224,7 @@ def candidate_context(gh,pr_number,incident,repository):
     if pr['state']!='open' or pr['base']['ref']!='main' or pr['head']['repo']['full_name']!=REPOSITORY:
         outputs(active='false');return
     _,state=state_for(gh,incident)
-    if state.get('pr')!=pr_number or not re.fullmatch(r'codex/video-worker/[a-f0-9]{24}-[0-9]+',pr['head']['ref']):
+    if state.get('pr')!=pr_number or not re.fullmatch('codex/video-worker/'+state['key']+r'-[0-9]+',pr['head']['ref']):
         raise ValueError('The PR is not bound to this worker incident.')
     if state['validations']>=3:
         state['phase']='review_required';gh.save(incident,state);outputs(active='false');return
