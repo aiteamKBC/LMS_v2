@@ -20,6 +20,7 @@ SESSION_SECONDS = 240
 SESSION_CENTS = 50  # Provider enforcement is best effort, never a hard dollar cap.
 MAX_TOOL_CALLS = 16
 MAX_SOURCE_BYTES = 131072
+MAX_SESSION_TOKENS = 250000  # Cumulative input includes repeated/cached tool context.
 MAX_RESULT_BYTES = 100000
 SECRET = re.compile(r'sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN .*PRIVATE KEY-----')
 SAFE_DOCS = {'AGENTS.md', 'backend/curriculum_api/TUTOR_VIDEO_RECOVERY.md'}
@@ -131,13 +132,26 @@ class SourceReader:
             raise AgentsFailure('Source file exceeds its byte limit.')
         text = git(self.repository, 'show', blob).decode('utf-8')
         lines = text.splitlines()
-        selected = '\n'.join(lines[start - 1:start - 1 + count])
+        remaining = min(16384, MAX_SOURCE_BYTES - self.bytes)
+        chosen = []
+        used = 0
+        for line in lines[start - 1:start - 1 + count]:
+            size = len(line.encode()) + bool(chosen)
+            if used + size > remaining:
+                break
+            chosen.append(line)
+            used += size
+        if not chosen and start <= len(lines):
+            raise AgentsFailure('Source slice exceeds the remaining byte budget.')
+        selected = '\n'.join(chosen)
         size = len(selected.encode())
         if size > 16384 or self.bytes + size > MAX_SOURCE_BYTES or SECRET.search(selected):
             raise AgentsFailure('Source slice exceeds its budget or contains credential-shaped material.')
         self.bytes += size
         return {'path': path, 'revision': revision, 'start_line': start,
-                'total_lines': len(lines), 'content': selected}
+                'total_lines': len(lines), 'content': selected,
+                'next_line': start + len(chosen),
+                'truncated': len(chosen) < min(count, max(0, len(lines) - start + 1))}
 
     def tool_result(self, action):
         if not isinstance(action, dict) or action.get('type') != 'function_call' \
@@ -161,7 +175,7 @@ class SourceReader:
 
 SOURCE_TOOL = {
     'type': 'function', 'name': 'read_worker_source',
-    'description': 'Read a bounded slice of an approved worker source file from an immutable Git revision. No shell or services.',
+    'description': 'Read an approved immutable worker source slice. Byte limits can return fewer lines; follow next_line when truncated. No shell or services.',
     'parameters': {'type': 'object', 'additionalProperties': False,
         'properties': {'path': {'type': 'string'}, 'revision': {'type': 'string', 'enum': ['base', 'candidate']},
             'start_line': {'type': 'integer', 'minimum': 1},
@@ -170,9 +184,11 @@ SOURCE_TOOL = {
 }
 
 
-def request_body(source, prompt, schema, model, run_id):
+def request_body(source, prompt, schema, model, run_id, run_attempt='1'):
     if model not in ('gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-astra', 'gpt-6.2-astra'):
         raise AgentsFailure('Unapproved Agents API model.')
+    if not isinstance(run_attempt, str) or not re.fullmatch(r'[1-9][0-9]{0,5}', run_attempt):
+        raise AgentsFailure('Invalid workflow attempt binding.')
     context = {'packet': source.packet, 'mode': source.mode,
                'available_source_paths': sorted(source.paths['candidate'])}
     if source.mode == 'review':
@@ -194,7 +210,8 @@ def request_body(source, prompt, schema, model, run_id):
             'environment': {'type': 'none'}, 'review': 'none', 'vault_ids': [],
             'input': json.dumps(context, separators=(',', ':')),
             'spend_control': {'limit': SESSION_CENTS},
-            'metadata': {'integration': INTEGRATION, 'repository': REPOSITORY, 'run': run_id}, 'stream': False}
+            'metadata': {'integration': INTEGRATION, 'repository': REPOSITORY,
+                         'run': run_id, 'attempt': run_attempt}, 'stream': False}
 
 
 def cleanup_session(client, identifier, sleep=time.sleep):
@@ -248,7 +265,7 @@ def run_session(client, body, source, journal, clock=time.monotonic, sleep=time.
             if (session.get('spend_control') or {}).get('limit') != SESSION_CENTS:
                 raise AgentsFailure('Session budget support is unavailable; execution stopped.')
             usage = session.get('usage') or {}
-            if isinstance(usage.get('total_tokens'), int) and usage['total_tokens'] > 60000:
+            if isinstance(usage.get('total_tokens'), int) and usage['total_tokens'] > MAX_SESSION_TOKENS:
                 raise AgentsFailure('Session token budget exhausted.')
             if session.get('status') in ('failed', 'budget_reached'):
                 raise AgentsFailure('The agent session failed or reached its budget.')
@@ -342,11 +359,28 @@ def cleanup_orphans(client, gh):
             if not re.fullmatch(r'[0-9]{1,20}', run) or not re.fullmatch(r'sess_[A-Za-z0-9_-]{1,200}', identifier):
                 continue
             owner = gh.request('GET', '/actions/runs/' + run)
-            if owner.get('head_branch') != 'main' or owner.get('path') not in (
+            workflow_path = owner.get('path')
+            if owner.get('head_branch') != 'main' or not isinstance(workflow_path, str) \
+                    or workflow_path.partition('@')[0] not in (
                     '.github/workflows/video-worker-repair.yml', '.github/workflows/video-worker-candidate.yml'):
                 continue
-            if owner.get('status') != 'completed':
-                continue
+            current_attempt = owner.get('run_attempt')
+            attempt = meta.get('attempt')
+            if attempt is None:
+                # Legacy tagged sessions can be removed once the whole run ends.
+                # An active rerun cannot establish which legacy attempt owned it.
+                if owner.get('status') != 'completed':
+                    raise AgentsFailure('An active legacy session has no workflow attempt binding.')
+            else:
+                if not isinstance(attempt, str) or not re.fullmatch(r'[1-9][0-9]{0,5}', attempt) \
+                        or type(current_attempt) is not int or not 1 <= int(attempt) <= current_attempt:
+                    raise AgentsFailure('Invalid orphan workflow attempt binding.')
+                if int(attempt) < current_attempt:
+                    previous = gh.request('GET', '/actions/runs/' + run + '/attempts/' + attempt)
+                    if previous.get('run_attempt') != int(attempt) or previous.get('status') != 'completed':
+                        raise AgentsFailure('The previous workflow attempt has not been confirmed ended.')
+                elif owner.get('status') != 'completed':
+                    continue
             if not cleanup_session(client, identifier):
                 raise AgentsFailure('An orphaned session could not be cleaned up.')
             removed += 1
@@ -380,7 +414,8 @@ def main():
     source = SourceReader(args.repository, packet, args.mode)
     prompt = (control / ('video-worker-' + args.mode + '.md')).read_text()
     schema = json.loads((control / ('video-worker-' + ('review' if args.mode == 'review' else 'result') + '.schema.json')).read_text())
-    body = request_body(source, prompt, schema, os.environ.get('VIDEO_WORKER_AGENT_MODEL', 'gpt-6.1-sol'), os.environ.get('GITHUB_RUN_ID', 'local'))
+    body = request_body(source, prompt, schema, os.environ.get('VIDEO_WORKER_AGENT_MODEL', 'gpt-6.1-sol'),
+                        os.environ.get('GITHUB_RUN_ID', 'local'), os.environ.get('GITHUB_RUN_ATTEMPT', '1'))
     def interrupted(signum, frame):
         raise AgentsFailure('Agent execution interrupted; requesting remote cleanup.')
     signal.signal(signal.SIGTERM, interrupted)

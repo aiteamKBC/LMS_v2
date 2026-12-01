@@ -162,7 +162,9 @@ and validated final output are required; an idle session alone is not success.
 Every exit requests cancellation and deletion, with a sanitized lifecycle receipt
 retained as a GitHub artifact. `VIDEO_WORKER_AGENT_PROVIDER=agents` enables an
 independent monitor job that removes only this integration's sessions owned by
-completed main repair/candidate runs, including cancelled jobs. Active or foreign
+completed main repair/candidate attempts, including cancelled jobs and attempts
+superseded by a rerun. Workflow identity accepts GitHub's ref-suffixed paths;
+earlier attempts are checked separately before a new session can start. Active or foreign
 sessions are untouched; incomplete cleanup coverage fails visibly. A cleanup
 failure disables new model dispatch without stopping health collection, and each
 model invocation also reconciles older workflow sessions before creating work.

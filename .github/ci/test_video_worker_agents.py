@@ -56,7 +56,8 @@ class FakeClient:
                 'required_actions': actions,
                 'spend_control': {'limit': None if self.options.get('no_budget') else agents.SESSION_CENTS,
                                   'consumed': 1},
-                'usage': {'input_tokens': 100, 'output_tokens': 10, 'total_tokens': 110}}
+                'usage': {'input_tokens': 100, 'output_tokens': 10,
+                          'total_tokens': self.options.get('total_tokens', 110)}}
 
 
 class SourceTests(unittest.TestCase):
@@ -123,6 +124,19 @@ class SourceTests(unittest.TestCase):
         with self.assertRaises(agents.AgentsFailure):
             self.read()
 
+    def test_long_documents_are_paged_by_bytes_without_aborting_a_valid_read(self):
+        (self.repo / 'AGENTS.md').write_text('\n'.join('line%04d ' % n + 'x' * 100 for n in range(400)))
+        self.cmd('add', 'AGENTS.md')
+        self.cmd('commit', '-qm', 'Synthetic long instructions')
+        head = self.cmd('rev-parse', 'HEAD').strip()
+        self.source = agents.SourceReader(self.repo, {'base_commit': head}, 'repair')
+        first = self.read(path='AGENTS.md', max_lines=250)
+        self.assertTrue(first['truncated'])
+        self.assertLessEqual(len(first['content'].encode()), 16384)
+        second = self.read(path='AGENTS.md', start_line=first['next_line'], max_lines=250)
+        self.assertNotEqual(first['content'].splitlines()[-1], second['content'].splitlines()[0])
+        self.assertEqual(len(first['content'].splitlines()) + 1, second['start_line'])
+
     def test_secret_shaped_source_is_rejected_before_disclosure(self):
         (self.repo / SOURCE).write_text('value = "sk-proj-' + 'x' * 40 + '"\n')
         self.cmd('add', SOURCE)
@@ -159,6 +173,7 @@ class SourceTests(unittest.TestCase):
         self.assertFalse(body['agent']['multi_agent']['enabled'])
         self.assertEqual([t['name'] for t in body['agent']['tools']], ['read_worker_source'])
         self.assertEqual(body['spend_control']['limit'], agents.SESSION_CENTS)
+        self.assertEqual(body['metadata']['attempt'], '1')
         self.assertNotIn('OPENAI_API_KEY', json.dumps(body))
         with self.assertRaises(agents.AgentsFailure):
             self.body(model='unknown-unbounded-model')
@@ -189,6 +204,12 @@ class SourceTests(unittest.TestCase):
                     self.assertRaises(agents.AgentsFailure):
                 self.run_fake(turn_status=status)
             self.assertTrue(json.loads((self.repo / 'journal.json').read_text())['session_deleted'])
+
+    def test_cumulative_tool_context_is_allowed_but_has_a_fixed_token_ceiling(self):
+        result, _, _ = self.run_fake(total_tokens=100000)
+        self.assertEqual(result['patch'], '')
+        with self.assertRaises(agents.AgentsFailure):
+            self.run_fake(total_tokens=agents.MAX_SESSION_TOKENS + 1)
 
     def test_unavailable_budget_unknown_actions_and_truncated_output_stop_execution(self):
         for options in ({'no_budget': True}, {'bad_tool': True}, {'truncated': True}):
@@ -287,8 +308,8 @@ class ClientTests(unittest.TestCase):
                 if method == 'GET':
                     return {'data': [
                         {'id': 'sess_other', 'metadata': {'integration': 'other'}},
-                        {'id': 'sess_active', 'metadata': {'integration': agents.INTEGRATION, 'repository': agents.REPOSITORY, 'run': '1'}},
-                        {'id': 'sess_done', 'metadata': {'integration': agents.INTEGRATION, 'repository': agents.REPOSITORY, 'run': '2'}},
+                        {'id': 'sess_active', 'metadata': {'integration': agents.INTEGRATION, 'repository': agents.REPOSITORY, 'run': '1', 'attempt': '1'}},
+                        {'id': 'sess_done', 'metadata': {'integration': agents.INTEGRATION, 'repository': agents.REPOSITORY, 'run': '2', 'attempt': '1'}},
                         {'id': 'sess_branch', 'metadata': {'integration': agents.INTEGRATION, 'repository': agents.REPOSITORY, 'run': '3'}},
                     ], 'has_more': False}
                 if method == 'DELETE':
@@ -297,12 +318,45 @@ class ClientTests(unittest.TestCase):
         class GH:
             def request(self, method, path):
                 run = path.rsplit('/', 1)[1]
-                return {'status': 'in_progress' if run == '1' else 'completed',
+                return {'status': 'in_progress' if run == '1' else 'completed', 'run_attempt': 1,
                         'head_branch': 'feature' if run == '3' else 'main',
-                        'path': '.github/workflows/video-worker-repair.yml'}
+                        'path': '.github/workflows/video-worker-repair.yml@main'}
         client = Client()
         self.assertEqual(agents.cleanup_orphans(client, GH()), 1)
         self.assertEqual(client.deleted, ['/agents/sessions/sess_done'])
+
+    def test_rerun_reconciles_ended_previous_attempt_without_cancelling_current_attempt(self):
+        class Client:
+            def __init__(self): self.deleted = []
+            def request(self, method, path, data=None):
+                if method == 'GET':
+                    return {'data': [{'id': 'sess_' + attempt, 'metadata': {
+                        'integration': agents.INTEGRATION, 'repository': agents.REPOSITORY,
+                        'run': '7', 'attempt': attempt}} for attempt in ('1', '2')], 'has_more': False}
+                if method == 'DELETE':
+                    self.deleted.append(path); return {'deleted': True}
+                return {}
+        class GH:
+            def request(self, method, path):
+                if '/attempts/' in path:
+                    return {'status': 'completed', 'run_attempt': 1}
+                return {'status': 'in_progress', 'run_attempt': 2, 'head_branch': 'main',
+                        'path': '.github/workflows/video-worker-repair.yml@refs/heads/main'}
+        client = Client()
+        self.assertEqual(agents.cleanup_orphans(client, GH()), 1)
+        self.assertEqual(client.deleted, ['/agents/sessions/sess_1'])
+
+    def test_active_legacy_attempt_is_not_silently_skipped_as_clean(self):
+        class Client:
+            def request(self, method, path, data=None):
+                return {'data': [{'id': 'sess_legacy', 'metadata': {
+                    'integration': agents.INTEGRATION, 'repository': agents.REPOSITORY, 'run': '7'}}], 'has_more': False}
+        class GH:
+            def request(self, method, path):
+                return {'status': 'in_progress', 'run_attempt': 2, 'head_branch': 'main',
+                        'path': '.github/workflows/video-worker-repair.yml'}
+        with self.assertRaises(agents.AgentsFailure):
+            agents.cleanup_orphans(Client(), GH())
 
     def test_incomplete_cleanup_coverage_fails_instead_of_allowing_new_inference(self):
         class Client:
