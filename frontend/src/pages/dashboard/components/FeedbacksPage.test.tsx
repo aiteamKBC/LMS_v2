@@ -86,6 +86,23 @@ describe('Feedbacks workspace', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('changes status directly from the row and refreshes ticket filters without opening View', async () => {
+    const updated = summary(1, 'Closed');
+    vi.mocked(feedbackApi.updateQualityTicket).mockImplementation(async () => {
+      vi.mocked(feedbackApi.qualityTickets).mockResolvedValue({ tickets: { ...ticketMap, '1': updated }, automationReady: true });
+      return { ticket: updated };
+    });
+    show(); await loaded();
+    fireEvent.click(screen.getByRole('button', { name: 'Change ticket status for feedback response 1' }));
+    const options = screen.getByRole('dialog', { name: 'Update ticket status for feedback response 1' });
+    fireEvent.click(await within(options).findByRole('button', { name: 'Closed' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Change ticket status for feedback response 1' })).toHaveTextContent('Closed'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Closed tickets 2$/ })).toBeInTheDocument());
+    expect(feedbackApi.updateQualityTicket).toHaveBeenCalledWith(1, expect.objectContaining({ action: 'status', status: 'Closed' }));
+    expect(feedbackApi.response).not.toHaveBeenCalled();
+    expect(feedbackApi.createQualityTicket).not.toHaveBeenCalled();
+  });
+
   it('keeps actual ticket states and filters available before automation setup', async () => {
     vi.mocked(feedbackApi.qualityTickets).mockResolvedValue({ tickets: structuredClone(ticketMap), automationReady: false });
     show(); await loaded();
