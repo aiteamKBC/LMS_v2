@@ -149,6 +149,7 @@ def canonical_url(value):
 
 def assets_for(values, kind):
     found = []
+    seen = set()
     candidates = [(field, values.get(field)) for field in ASSET_FIELDS]
     for field in ("componentFiles", "sourceFiles", "lessonMaterialLinks"):
         entries = values.get(field)
@@ -162,12 +163,29 @@ def assets_for(values, kind):
                         break
     for field, value in candidates:
         uri = canonical_url(value)
-        if uri:
+        if uri and uri not in seen:
+            seen.add(uri)
+            extension = urlsplit(uri).path.rsplit(".", 1)[-1].lower()
+            asset_kind = (
+                "reading"
+                if extension == "pdf"
+                else "powerpoint"
+                if extension in {"ppt", "pptx"}
+                else "document"
+                if extension in {"doc", "docx", "xls", "xlsx"}
+                else "podcast"
+                if extension in {"mp3", "m4a", "wav", "ogg"}
+                else "video"
+                if extension in {"mp4", "webm", "mov"}
+                else kind
+            )
             found.append(
                 {
-                    "id": hashlib.sha256(field.encode()).hexdigest()[:24],
+                    "id": hashlib.sha256((field + "\0" + uri).encode()).hexdigest()[
+                        :24
+                    ],
                     "field": field,
-                    "kind": kind,
+                    "kind": asset_kind,
                     "uri": uri,
                 }
             )
@@ -467,6 +485,12 @@ def media_grant(config, module_id, component_id, asset_id):
             },
             signing_settings,
         )
+    elif host in {
+        "kentbusinesscollege.org",
+        "www.kentbusinesscollege.org",
+    } and parts.path.startswith("/wp-content/uploads/"):
+        # Public college resources are already approved curriculum assets.
+        pass
     elif host not in {
         "youtube.com",
         "www.youtube.com",
