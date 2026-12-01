@@ -666,6 +666,44 @@ describe('Module session index', () => {
     { learnerProfileId: 8, name: 'Learner Two', email: 'two@example.invalid' },
   ] };
 
+  it.each(['', 'current@example.invalid'])('reviews an existing source identity (%s) instead of attempting a duplicate link', async email => {
+    const savedLink = { ...linkedSession.linkedIdentities[0], aliasEmail: email,
+      identityKind: email ? 'email' : 'guest_name', identityValue: email || 'example guest' };
+    const unmatched = { email, name: 'Example Guest', seconds: 7090, attendance: null,
+      status: 'review', sourceRecordIds: ['R1'] };
+    fetchMock.mockImplementation(() => ok({ sessions: [{ ...linkedSession,
+      linkedIdentities: [savedLink], unmatchedAttendance: [unmatched] }] }));
+    vi.mocked(coachFetch).mockResolvedValue({ ok: true, json: async () => ({ learnerName: 'Learner Two', recalculation: 'complete' }) } as Response);
+    render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1} moduleId="M" /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'attendance' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review unmatched participants (1)' }));
+    expect(screen.getByText('118m 10s in Teams')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Link identity' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(`Match ${email || 'Example Guest'} to learner`), { target: { value: '8' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Review existing link' }));
+    expect(coachFetch).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Correct learner')).toHaveValue('8');
+    fireEvent.click(screen.getByRole('button', { name: 'Save corrected link' }));
+    await waitFor(() => expect(coachFetch).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(vi.mocked(coachFetch).mock.calls[0][1]!.body as string)).toMatchObject({
+      action: 'change', aliasEmail: email, sourceRecordIds: ['R1'], learnerProfileId: 8,
+      expectedLearnerProfileId: 7, expectedRevision: 1,
+      identityKind: savedLink.identityKind, identityValue: savedLink.identityValue,
+    });
+  });
+
+  it('does not reuse a saved link for a different participant with the same name', async () => {
+    fetchMock.mockImplementation(() => ok({ sessions: [{ ...linkedSession, unmatchedAttendance: [{
+      email: '', name: 'Example Guest', seconds: 600, attendance: null, status: 'review', sourceRecordIds: ['R2'],
+    }] }] }));
+    render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1} moduleId="M" /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'attendance' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review unmatched participants (1)' }));
+    expect(screen.queryByRole('button', { name: 'Review existing link' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Link identity' })).toBeDisabled();
+    expect(coachFetch).not.toHaveBeenCalled();
+  });
+
   it('lets staff correct a linked identity and refreshes the register', async () => {
     fetchMock.mockImplementation(() => ok({ sessions: [linkedSession] }));
     vi.mocked(coachFetch).mockResolvedValue({ ok: true, json: async () => ({ learnerName: 'Learner Two', recalculation: 'complete' }) } as Response);

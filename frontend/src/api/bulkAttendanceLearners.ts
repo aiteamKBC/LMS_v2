@@ -6,6 +6,8 @@ export interface BulkAttendanceDirectoryLearner {
   email: string;
   programme: string;
   group: string;
+  /** Current LMS enrolment cohort, resolved by the stable Aptem identity. */
+  cohort?: string;
   endDate: string;
   kbcStatus?: string;
   /** LMS enrolment status when the learner is enrolled, otherwise kbcStatus. */
@@ -66,6 +68,25 @@ export interface BulkAttendanceDirectoryResult {
   learners: BulkAttendanceDirectoryLearner[];
   /** Set when enrolment statuses could not be read and KBC statuses are shown. */
   warnings: string[];
+}
+
+export interface BulkAttendanceCohort {
+  id: string;
+  name: string;
+  programmeId: string;
+  programme: string;
+  startDate: string;
+  endDate: string;
+  historical: boolean;
+}
+
+export async function fetchBulkAttendanceCohorts(signal?: AbortSignal): Promise<BulkAttendanceCohort[]> {
+  const response = await coachFetch('/curriculum_api/curriculum/bulk-attendance/cohorts/', { signal });
+  const payload = await response.json();
+  if (!response.ok || !Array.isArray(payload.cohorts)) {
+    throw new Error(payload.error || 'Historical cohort filters could not be loaded. Please try again.');
+  }
+  return payload.cohorts;
 }
 
 export async function fetchBulkAttendanceLearners(signal?: AbortSignal): Promise<BulkAttendanceDirectoryResult> {
