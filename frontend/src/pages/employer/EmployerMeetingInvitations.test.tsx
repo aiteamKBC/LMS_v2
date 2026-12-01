@@ -44,6 +44,53 @@ async function panel(count: number) {
 }
 
 describe('employer planned reviews and Teams invitations', () => {
+  it.each(['apprenticeship', 'commercial'] as const)('shows only the next due %s review after recorded attendance, including overdue plans', async kind => {
+    api.invitations.mockResolvedValue({ status: 'ready', meetings: [] });
+    show([
+      { ...planned, id: 'later', eventKey: 'later', title: 'Later review', targetDate: '2027-02-14' },
+      { ...planned, id: 'old', eventKey: 'old', title: 'Earlier outstanding review', targetDate: '2026-04-01' },
+      { ...planned, id: 'attended', eventKey: 'attended', title: 'Attended review', targetDate: '2026-07-01', reviewAttendance: 'attended' },
+      { ...planned, id: 'next', eventKey: 'next', title: 'Next overdue review', targetDate: '2026-10-01' },
+    ], { ...learner, kind });
+    const meetings = await panel(1);
+    expect(meetings.getAllByRole('article')).toHaveLength(1);
+    expect(meetings.getByRole('link', { name: 'Next overdue review' })).toHaveAttribute('href',
+      `/employers/8/learner/${kind}/11?tab=reviews&reviewId=next`);
+    expect(meetings.getByText('Planned date: 1 Oct 2026 · Time to be confirmed')).toBeVisible();
+    expect(meetings.queryByText(/Later review|Earlier outstanding review|Attended review/)).not.toBeInTheDocument();
+  });
+
+  it('selects the earliest future appointment ahead of overdue plans and stale bookings', async () => {
+    api.invitations.mockResolvedValue({ status: 'ready', meetings: [] });
+    const booked: LearnerCalendarEvent = { ...planned, importedReview: undefined, status: 'scheduled', scheduledTime: '10:00',
+      meetingLink: 'https://teams.example.test/next', invited: true, syncState: 'synced' };
+    show([
+      { ...planned, title: 'Overdue plan', targetDate: '2026-07-01' },
+      { ...booked, id: 'stale', eventKey: 'stale', title: 'Stale booking', scheduledDate: '2026-11-01' },
+      { ...booked, id: 'later', eventKey: 'later', title: 'Later booking', scheduledDate: '2026-12-12' },
+      { ...booked, id: 'next', eventKey: 'next', title: 'Next booking', scheduledDate: '2026-12-10' },
+    ]);
+    const meetings = await panel(1);
+    expect(meetings.getAllByRole('article')).toHaveLength(1);
+    expect(meetings.getByRole('link', { name: 'Join Alex Learner: Next booking' })).toBeVisible();
+    expect(meetings.queryByText(/Overdue plan|Stale booking|Later booking/)).not.toBeInTheDocument();
+  });
+
+  it('keeps learners with the same id and different kinds separate', async () => {
+    api.invitations.mockResolvedValue({ status: 'ready', meetings: [] });
+    render(<MemoryRouter><EmployerMeetings employerId="8" learners={[learner, { ...learner, kind: 'commercial', name: 'Morgan Learner' }]}
+      reviews={{
+        'apprenticeship:11': { status: 'ready', data: [planned, { ...planned, eventKey: 'later', targetDate: '2027-05-14' }] },
+        'commercial:11': { status: 'ready', data: [{ ...planned, eventKey: 'commercial-review' }] },
+      }} today="2026-12-01" /></MemoryRouter>);
+    const meetings = await panel(2);
+    expect(meetings.getAllByRole('article')).toHaveLength(2);
+    expect(meetings.getAllByRole('link', { name: 'View review' }).map(link => link.getAttribute('href'))).toEqual([
+      '/employers/8/learner/apprenticeship/11?tab=reviews&reviewId=imported-review%3A44',
+      '/employers/8/learner/commercial/11?tab=reviews&reviewId=commercial-review',
+    ]);
+  });
+
   it.each(['apprenticeship', 'commercial'] as const)('shows one %s review when its Teams date differs from its planned date', async kind => {
     const original = structuredClone(planned);
     api.invitations.mockResolvedValue({ status: 'ready', meetings: [{ ...invitation, learners: [{ ...invitation.learners[0], kind }] }] });
@@ -94,7 +141,9 @@ describe('employer planned reviews and Teams invitations', () => {
 
   it('keeps an ambiguous review title visible when two review records share that number', async () => {
     show([planned, { ...planned, id: 'second-review', eventKey: 'second-review' }]);
-    expect((await panel(3)).getAllByRole('article')).toHaveLength(3);
+    const meetings = await panel(2);
+    expect(meetings.getAllByRole('article')).toHaveLength(2);
+    expect(meetings.getByRole('link', { name: /^Join Teams:/ })).toBeVisible();
   });
 
   it('does not substitute an invitation by title for a reserved local booking', async () => {

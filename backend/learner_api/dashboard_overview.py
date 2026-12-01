@@ -30,7 +30,8 @@ def saved_attendance_rows(source, profile, *, now):
                 for row in rows if attendance_outcome(row, now)[1]]
 
     historical = counted(kbc_attendance_rows(source), 'kbc')
-    live = register_rows([SimpleNamespace(id=profile.pk, _caseload_source=source)])
+    live = register_rows([SimpleNamespace(id=profile.pk, _caseload_source=source)],
+                         include_shared_deliveries=True)
     timeline = delivery_timeline(source.pk)
     return (project_live_attendance(historical, timeline, now=now),
             project_live_attendance(counted(live[str(profile.pk)], 'live'), timeline, now=now))

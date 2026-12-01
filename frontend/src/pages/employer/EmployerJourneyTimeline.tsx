@@ -363,37 +363,39 @@ export function EmployerJourneyTimeline({ employerId, learners, filtered, record
             const knownHours = module.entries.filter(entry => entry.hoursPercent != null);
             const hoursAverage = knownHours.length ? knownHours.reduce((sum, entry) => sum + entry.hoursPercent!, 0) / knownHours.length : null;
             const actualHours = module.entries.map(entry => entry.facts?.hoursProgress?.actual).filter(validHours);
-            const plannedHours = module.entries.map(entry => entry.facts?.hoursProgress?.planned).filter(validHours);
             const hoursStatuses = module.entries.map(entry => journeyHoursProgress(entry.facts?.hoursProgress).status);
             const complete = hoursStatuses.every(status => status === 'Complete');
             const started = hoursStatuses.some(status => status === 'Complete' || status === 'In progress');
             const status = complete ? 'Complete' : started ? 'In progress'
               : hoursStatuses.includes('Hours unavailable') ? 'Hours unavailable' : 'Not started';
+            const hoursState = complete ? 'complete' : knownHours.length !== module.entries.length
+              ? hoursAverage == null ? 'unavailable' : 'partial' : started ? 'progress' : 'not-started';
             return <article key={module.id} className={styles.moduleSegment} data-complete={complete} style={{ '--module-hue': module.hue } as CSSProperties} aria-label={`${module.title} journey segment`}>
               <div className={styles.moduleHeader}>
               <div className={styles.moduleMeta}><span>MODULE {String(index + 1).padStart(2, '0')}</span><span><Users size={12} />{module.entries.length}</span></div>
               <h3 title={module.title}>{module.title}</h3><p className={styles.programmes} title={[...module.programmes].join(' · ')}>{[...module.programmes].join(' · ') || 'Programme not assigned'}</p>
               <p className={styles.dates}>{dateRange(module.start, module.end)}</p>
-              <div className={styles.activityCard} data-state={activityState}>
+              <div className={styles.hoursCard} data-state={hoursState}>
+                <div className={styles.hoursHeading}><span>OTJ hours</span><span className={complete ? styles.completeStatus : styles.hoursStatus}>{complete ? <Check size={14} aria-hidden="true" /> : <Circle size={13} aria-hidden="true" />}{status}</span></div>
+                <div className={styles.hoursRecorded} aria-label="Recorded OTJ hours"><strong>{hoursTotal(actualHours)}</strong>{' '}<span>hours recorded</span></div>
+                {hoursAverage != null && <>
+                  <div className={styles.progressBar} role="progressbar" aria-label={`${module.title} OTJ hours average`}
+                    aria-valuemin={0} aria-valuemax={100} aria-valuenow={hoursAverage}>
+                    <span style={{ width: `${hoursAverage}%` }} />
+                  </div>
+                  <div className={styles.hoursBreakdown}><span>{percent(hoursAverage)} done</span><span>{percent(100 - hoursAverage)} remaining</span></div>
+                </>}
+                {actualHours.length !== module.entries.length && <p className={styles.coverage}>{actualHours.length} / {module.entries.length} learners with recorded hours</p>}
+                {knownHours.length !== module.entries.length && <p className={styles.coverage}>{knownHours.length} / {module.entries.length} learners with hours data</p>}
+              </div>
+              <div className={styles.activityCard}>
                 <span className={styles.activityStatus}>{activityState === 'complete' ? <Check size={15} aria-hidden="true" /> : <Circle size={13} aria-hidden="true" />}{activityLabel}</span>
                 <div className={styles.activityValue}><strong>{percent(average)}</strong>{' '}<span>Activity average</span></div>
-                {average != null && <>
-                  <div className={styles.activityBar} role="progressbar" aria-label={`${module.title} activity average`}
-                    aria-valuemin={0} aria-valuemax={100} aria-valuenow={average}>
-                    <span style={{ width: `${average}%` }} />
-                  </div>
-                  <div className={styles.activityBreakdown}><span>{percent(average)} done</span><span>{percent(100 - average)} remaining</span></div>
-                </>}
+                {average != null && <div className={styles.progressBar} role="progressbar" aria-label={`${module.title} activity average`}
+                  aria-valuemin={0} aria-valuemax={100} aria-valuenow={average}>
+                  <span style={{ width: `${average}%` }} />
+                </div>}
                 {known.length !== module.entries.length && <p className={styles.coverage}>{known.length} / {module.entries.length} learners with activity data</p>}
-              </div>
-              <div className={styles.hoursCard}>
-                <div className={styles.hoursHeading}><span>OTJ hours</span><span className={complete ? styles.completeStatus : styles.hoursStatus}>{complete ? <Check size={14} aria-hidden="true" /> : <Circle size={13} aria-hidden="true" />}{status}</span></div>
-                <div className={styles.hoursValue} aria-label="Recorded OTJ hours"><strong>{hoursTotal(actualHours)}</strong> hours recorded</div>
-                <div className={styles.hoursValue} aria-label="Planned OTJ hours"><strong>{hoursTotal(plannedHours)}</strong> hours planned</div>
-                {actualHours.length !== module.entries.length && <p className={styles.coverage}>{actualHours.length} / {module.entries.length} learners with recorded hours</p>}
-                {plannedHours.length !== module.entries.length && <p className={styles.coverage}>{plannedHours.length} / {module.entries.length} learners with planned hours</p>}
-                <div className={styles.hoursValue}><strong>{percent(hoursAverage)}</strong> Hours average</div>
-                {knownHours.length !== module.entries.length && <p className={styles.coverage}>{knownHours.length} / {module.entries.length} learners with hours data</p>}
               </div>
               </div>
               <JourneyPinField title={module.title} pins={pins} width={width} heights={heights} laneOffset={laneOffset} layoutKey={moduleIds} curved={curved} holidays={holidays} />

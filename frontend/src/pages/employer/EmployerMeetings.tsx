@@ -11,7 +11,7 @@ import { BookingErrorBoundary } from '@/components/feature/BookingErrorBoundary'
 import { meetingBookingWarning } from '@/pages/learner/reviews/meetingBooking';
 import { presentReview } from '@/pages/learner/progress-reviews/reviewPresentation';
 import { meetingTimeRange } from '@/pages/learner/reviews/featuredSession';
-import { formatReviewDate, learnerHref, learnerReviewHref, learnerKey, progressReviews, type DashboardReviews } from './employerDashboardData';
+import { formatReviewDate, learnerHref, learnerReviewHref, learnerKey, nextReview, progressReviews, type DashboardReviews } from './employerDashboardData';
 import { matchPlannedReviewInvitations } from './employerMeetingInvitations';
 import styles from './EmployerPortalPage.module.css';
 
@@ -44,8 +44,8 @@ export function EmployerMeetings({ employerId, learners, reviews, today, returnS
       return { learner, event, presentation,
         date: presentation.booked ? event.scheduledDate : event.targetDate || event.date || event.scheduledDate };
     }));
-  const meetings = reviewMeetings.filter(({ presentation }) => !presentation.past && (presentation.booked
-      || ['not-scheduled', 'planned', 'scheduled'].includes(presentation.status)));
+  const nextReviews = new Set(learners.map(learner => nextReview(progressReviews(reviews[learnerKey(learner)]?.data || []), today)));
+  const meetings = reviewMeetings.filter(({ event }) => nextReviews.has(event));
   const normalUrl = (value: string) => {
     try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password ? url.href : ''; }
     catch { return ''; }
