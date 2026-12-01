@@ -64,9 +64,10 @@ class Command(BaseCommand):
         scope_params = [requested_ids] if requested_ids else []
         if options['scheduled']:
             try:
-                from curriculum_api.tutor_video_jobs import reconcile_jobs, resume_repaired_jobs
+                from curriculum_api.tutor_video_jobs import reconcile_jobs, resume_repaired_jobs, resume_uploaded_publications
                 reconcile_jobs(limit=options['limit'], series_ids=requested_ids)
                 resume_repaired_jobs(limit=options['limit'], series_ids=requested_ids)
+                resume_uploaded_publications(limit=options['limit'], series_ids=requested_ids)
             except Exception as processor_failure:
                 logger.warning('Tutor processor reconciliation needs retry (%s).', type(processor_failure).__name__)
             # An already discovered recording must not depend on another Graph
