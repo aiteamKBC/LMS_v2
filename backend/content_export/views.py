@@ -9,7 +9,7 @@ from django.views.decorators.cache import never_cache
 from redis.exceptions import RedisError
 
 from . import selectors
-from .content import content_page, media_grant
+from .content import content_page, media_grant, native_engine
 from .contract import (
     MAX_MODULES,
     MAX_PAGE_SIZE,
@@ -63,6 +63,7 @@ def export(request, operation, module_id=None):
                     "max_page_size": MAX_PAGE_SIZE,
                     "max_modules": MAX_MODULES,
                     "module_count": len(config.modules),
+                    "native_engine": native_engine(),
                     "snapshot_consistency": "revision_bound_abort_on_change",
                     "capabilities": {
                         "inventory": True,
