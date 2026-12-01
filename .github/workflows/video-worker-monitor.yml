@@ -38,6 +38,7 @@ jobs:
       - name: Read and reconcile sanitized health
         env:
           GH_TOKEN: ${{ github.token }}
+          VIDEO_WORKER_CODEX_ENABLED: ${{ vars.VIDEO_WORKER_CODEX_ENABLED }}
         run: python .github/ci/video_worker_automation.py collect
   reader-failure:
     needs: collect
