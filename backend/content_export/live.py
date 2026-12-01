@@ -4,8 +4,8 @@ Catalogue responses contain presentation/reference metadata only. Lesson/quiz
 definitions are read on demand; consumers need not maintain a curriculum clone.
 """
 
-import json
 import hashlib
+import json
 import os
 import re
 import time
@@ -108,16 +108,26 @@ def catalogue(config):
             ), cs AS (
                 SELECT module_catalogue_id,count(*) AS n,array_agg(DISTINCT type::text ORDER BY type::text) AS types
                 FROM curriculum.components WHERE {ACTIVE} GROUP BY module_catalogue_id
+            ), ss AS (
+                SELECT s.module_catalogue_id,count(DISTINCT s.id) AS session_count,
+                count(o.id) FILTER (WHERE o.scheduled_end>CURRENT_TIMESTAMP) AS future_occurrence_count
+                FROM curriculum.live_sessions s LEFT JOIN curriculum.live_session_occurrences o
+                ON o.live_session_id=s.id AND lower(o.status) NOT IN ('cancelled','canceled','deleted','superseded','failed')
+                WHERE lower(s.status) NOT IN ('cancelled','canceled','deleted','superseded','failed')
+                GROUP BY s.module_catalogue_id
             ) SELECT m.module_catalogue_id AS id,m.title,m.description,m.module_overview,
                 m.programme_id,coalesce(nullif(m.programme_name,''),p.name,'') AS programme_name,
                 p.level AS programme_level,m.cohort_id,m.cohort_name,m.group_id,m.group_name,
-                m.source_type,m.source_id,m.start_date,m.end_date,m.schedule_mode,m.cover_image_url,
+                m.source_type,m.source_id,m.start_date,m.end_date,m.schedule_mode,m.cover_image_url,m.teams_shared_source_module_id,
                 m.tutor_name,m.is_for_sale,m.price,m.currency,m.updated_at,
                 m.deleted_at,m.is_programme_deleted,coalesce(p.is_archived,false) AS programme_archived,
                 coalesce(ws.n,0) AS week_count,coalesce(cs.n,0) AS component_count,
-                coalesce(cs.types,ARRAY[]::text[]) AS component_types
+                coalesce(cs.types,ARRAY[]::text[]) AS component_types,
+                coalesce(ss.session_count,0) AS session_count,
+                coalesce(ss.future_occurrence_count,0) AS future_occurrence_count
             FROM curriculum.modules m LEFT JOIN curriculum.programmes p USING(programme_id)
             LEFT JOIN ws USING(module_catalogue_id) LEFT JOIN cs USING(module_catalogue_id)
+            LEFT JOIN ss ON ss.module_catalogue_id=coalesce(nullif(m.teams_shared_source_module_id,''),m.module_catalogue_id)
             {scope} ORDER BY m.module_catalogue_id LIMIT 10001
         """,
                 params,
@@ -605,6 +615,7 @@ def export(request, operation, module_id=None, component_id=None):
                     "legacy_engine": legacy_engine(),
                     "conditional_catalogue": True,
                     "legacy_courses": True,
+                    "delivery_references": True,
                     "max_page_size": 100,
                     "writes": False,
                 }
@@ -614,6 +625,8 @@ def export(request, operation, module_id=None, component_id=None):
             "outline": set(),
             "activity": set(),
             "media": {"component_id", "asset_id"},
+            "delivery": set(),
+            "recording": {"occurrence_id", "artifact_id"},
         }[operation]
         if set(request.GET) - valid or any(
             len(request.GET.getlist(k)) != 1 for k in request.GET
@@ -644,6 +657,19 @@ def export(request, operation, module_id=None, component_id=None):
             result = outline(config, module_id)
         elif operation == "activity":
             result = activity(config, module_id, component_id)
+        elif operation == "delivery":
+            from .meetings import delivery
+
+            result = delivery(config, module_id)
+        elif operation == "recording":
+            from .meetings import media
+
+            result = media(
+                config,
+                module_id,
+                request.GET.get("occurrence_id", ""),
+                request.GET.get("artifact_id", ""),
+            )
         else:
             allowed(config, module_id)
             result = live_media(

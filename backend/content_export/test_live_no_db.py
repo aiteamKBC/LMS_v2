@@ -103,9 +103,11 @@ class LiveReadingTests(unittest.TestCase):
             signer.assert_called_once_with(CONFIG, assets[0])
 
     def test_all_scope_is_an_explicit_runtime_switch(self):
-        with patch.dict("os.environ", {"EVIDRISE_EXPORT_ALL_MODULES": "0"}):
-            with self.assertRaises(ExportError):
-                allowed(CONFIG, "another-module")
+        with (
+            patch.dict("os.environ", {"EVIDRISE_EXPORT_ALL_MODULES": "0"}),
+            self.assertRaises(ExportError),
+        ):
+            allowed(CONFIG, "another-module")
         with patch.dict("os.environ", {"EVIDRISE_EXPORT_ALL_MODULES": "1"}):
             allowed(CONFIG, "another-module")
             for invalid in ("../module", "x/y", "", "x" * 129):
@@ -121,11 +123,11 @@ class LiveReadingTests(unittest.TestCase):
             self.assertEqual(len(first["items"] + second["items"] + last["items"]), 236)
             self.assertTrue(last["complete"])
             self.assertEqual(first["storage"], "source")
-        with patch(
-            "content_export.live.catalogue", return_value=rows + [{"id": "new"}]
+        with (
+            patch("content_export.live.catalogue", return_value=rows + [{"id": "new"}]),
+            self.assertRaises(ExportError) as error,
         ):
-            with self.assertRaises(ExportError) as error:
-                catalogue_page(CONFIG, cursor=first["next_cursor"])
+            catalogue_page(CONFIG, cursor=first["next_cursor"])
         self.assertEqual(error.exception.code, "snapshot_changed")
 
     def test_outline_excludes_bodies_answers_and_legacy_raw_payload(self):

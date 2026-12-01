@@ -12,4 +12,6 @@ urlpatterns = [
         {"operation": "activity"},
     ),
     path("modules/<str:module_id>/media", export, {"operation": "media"}),
+    path("modules/<str:module_id>/delivery", export, {"operation": "delivery"}),
+    path("modules/<str:module_id>/recording", export, {"operation": "recording"}),
 ]
