@@ -538,14 +538,14 @@ class TutorVideoJobsTests(TestCase):
 
     def uploaded(self):
         self.transfer()
-        job = CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+        job = CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND, target_id=str(self.asset.pk))
         self.asset.video_id = VIDEO
         self.asset.save(update_fields=['video_id'])
         media = jobs.media_for(self.asset)
         media.video_id = VIDEO
         media.save(update_fields=['video_id'])
         receipt = {'version': VERSION, 'binding': binding(self.asset), 'video_id': VIDEO,
-                   'library_id': '123', 'collection_id': 'example-collection', 'output_sha256': 'a'*64,
+                   'library_id': self.asset.library_id, 'collection_id': 'example-collection', 'output_sha256': 'a'*64,
                    'decode_verified': True}
         job.scope.update(state='uploaded', receipt=receipt)
         job.save()
@@ -690,6 +690,29 @@ class TutorVideoJobsTests(TestCase):
         self.assertEqual(blocked.scope['recording_retry'],original_retry)
         self.assertGreater(jobs.instant(blocked_job.scope['publication_recovery_check_after']),timezone.now())
         self.assertIn('publication_configuration_recovery',self.asset.scope)
+        self.aws.run_task.assert_not_called()
+
+    def test_obsolete_library_mapping_rotates_without_blocking_a_valid_publication(self):
+        self.failed_publication()
+        original = self.asset
+        blocked = CurriculumVideoImport.objects.create(target_kind='live_session',target_id='other-series',
+            component_id='other',fingerprint=uuid.uuid4().hex,library_id='999',collection_id='example-collection',
+            source_url=original.source_url,source_at_start=original.source_at_start,scope={'occurrence_id':'other'})
+        self.asset = blocked
+        blocked_job = self.failed_publication()
+        self.asset = original
+        CurriculumVideoImport.objects.filter(pk=blocked_job.pk).update(updated_at=timezone.now()-timedelta(days=1))
+        def credential(library, suffix):
+            if library == '999':
+                raise VideoImportError('The saved Bunny library is not configured.')
+            return 'synthetic'
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'), \
+                patch.object(jobs,'library_secret',side_effect=credential):
+            self.assertEqual(jobs.resume_uploaded_publications(limit=1),0)
+            self.assertEqual(jobs.resume_uploaded_publications(limit=1),1)
+        blocked_job.refresh_from_db();original.refresh_from_db()
+        self.assertIn('publication_recovery_check_after',blocked_job.scope)
+        self.assertIn('publication_configuration_recovery',original.scope)
         self.aws.run_task.assert_not_called()
 
     def test_raw_ready_video_without_matching_output_tags_is_not_published(self):

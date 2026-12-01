@@ -239,8 +239,11 @@ def _uploaded_publication_receipt(parent, job):
             target_id=str(parent.pk), library_id=parent.library_id, collection_id=parent.collection_id,
             video_id=receipt['video_id'], scope__tutor_video_binding=expected).exists():
         return None
-    if not library_secret(parent.library_id, 'API_KEY') or not library_secret(parent.library_id, 'TOKEN_KEY'):
-        return None
+    try:
+        if not library_secret(parent.library_id, 'API_KEY') or not library_secret(parent.library_id, 'TOKEN_KEY'):
+            return None
+    except VideoImportError:
+        return None  # An obsolete library mapping must rotate, never block peers.
     return receipt
 
 
