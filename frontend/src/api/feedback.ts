@@ -202,8 +202,9 @@ export interface FeedbackQualityTicketCollection {
   tickets: Record<string, FeedbackQualityTicket>;
   automationReady: boolean | null;
 }
+export type FeedbackQualityTicketStatus = 'Open' | 'Pending' | 'Closed';
 export type FeedbackQualityTicketAction =
-  | { action: 'status'; status: 'Open' | 'Closed' }
+  | { action: 'status'; status: FeedbackQualityTicketStatus }
   | { action: 'assign'; accountId: number | null }
   | { action: 'note'; body: string }
   | { action: 'sync' };

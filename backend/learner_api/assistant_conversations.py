@@ -220,8 +220,12 @@ def record_ticket(*, account, ticket: dict) -> None:
         ) from exc
 
 
-def close_open_quality_ticket(*, ticket_id: str) -> str:
-    """Close only this existing Quality ticket; never create a missing copy."""
+def close_open_quality_ticket(*, ticket_id: str, include_pending=False) -> str:
+    """Close this existing Quality ticket, without creating a missing copy.
+
+    Email follow-ups retain their Open-only rule. An explicit support-desk
+    closure also permits Pending, matching the portal's supported active states.
+    """
     if 'assistant_conversations' not in connections.databases:
         raise AssistantConversationSyncError('The Ticketing system connection is not configured.')
     try:
@@ -235,10 +239,10 @@ def close_open_quality_ticket(*, ticket_id: str) -> str:
             if len(rows) != 1 or rows[0][2] != 'Quality Team':
                 raise AssistantConversationSyncError('The linked Quality ticket could not be identified.')
             portal_id, status, _ = rows[0]
-            if status == 'Open':
+            if status in ({'Open', 'Pending'} if include_pending else {'Open'}):
                 cursor.execute(
                     f"UPDATE {PORTAL_TICKETS} SET status='Closed', closed_at=NOW(), updated_at=NOW() "
-                    "WHERE id=%s AND status='Open'", [portal_id],
+                    "WHERE id=%s AND status=%s", [portal_id, status],
                 )
                 return 'Closed'
             return str(status)

@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from django.db import DatabaseError, transaction
+from django.test import RequestFactory
 from django.utils import timezone
 
 from learner_api import assistant_conversations as portal
@@ -171,6 +172,19 @@ class DurableJobTests(unittest.TestCase):
         self.assertGreater(job.next_attempt_at, timezone.now())
         self.assertIn('retried automatically', job.error)
 
+    def test_worker_finishes_queued_positive_without_creating_a_ticket(self):
+        FeedbackQualityTicket.objects.create(response_id=12, ticket_id=quality_ticket_id(12))
+        with patch.object(automation.FeedbackResponse.objects, 'using') as query, \
+                patch.object(feedback, '_feedback_response_score', return_value=90), \
+                patch.object(feedback.support_tickets, 'create_staff_ticket') as learner_ticket, \
+                patch.object(automation, 'create_general_ticket') as general_ticket:
+            query.return_value.select_related.return_value.get.return_value = response()
+            self.assertEqual(automation.process_response(12), 'not_required')
+        learner_ticket.assert_not_called()
+        general_ticket.assert_not_called()
+        job = FeedbackQualityTicket.objects.get()
+        self.assertEqual((job.state, job.attempts, job.ticket_data, job.error), ('not_required', 1, {}, ''))
+
     def test_retry_pending_continues_after_a_job_raises(self):
         for pk in (12, 13):
             FeedbackQualityTicket.objects.create(response_id=pk, ticket_id=quality_ticket_id(pk))
@@ -317,6 +331,116 @@ class ClosureSynchronizationTests(unittest.TestCase):
             self.assertEqual(automation.reconcile_closures()['scanned'], 0)
         connections.__getitem__.assert_not_called()
         save.assert_not_called()
+
+
+class SupportClosureSynchronizationTests(unittest.TestCase):
+    def setUp(self):
+        from learner_api import support_tickets
+        self.support = support_tickets
+        self.ticket = dict(id=str(quality_ticket_id(12)), status='open', assignedTeam='Quality Team',
+                           timeline=[], replies=[{'body': 'Keep reply'}], assignedTo='Synthetic reviewer',
+                           _qualityManagement={'notes': [{'body': 'Keep private note'}]})
+        self.cursor = MagicMock()
+        self.cursor.__enter__.return_value = self.cursor
+        self.cursor.fetchone.return_value = (self.ticket, 34)
+        connection = MagicMock()
+        connection.cursor.return_value = self.cursor
+        self.connection = connection
+
+    def close(self, *, staff=True, expected='open'):
+        with patch.object(self.support, 'connections', {'enrolment': self.connection}), \
+                patch.object(self.support.transaction, 'atomic', side_effect=lambda **_: nullcontext()), \
+                patch.object(self.support.files, 'upload_session', side_effect=lambda: nullcontext()):
+            return self.support.detail(RequestFactory().post('/support/queue/'),
+                SimpleNamespace(pk=7, display_name='Synthetic support'),
+                dict(action='status', status='closed', expectedStatus=expected), self.ticket['id'], staff=staff)
+
+    def test_support_close_updates_the_existing_portal_copy_and_preserves_other_fields(self):
+        before = deepcopy(self.ticket)
+        with patch.object(FeedbackResponse.objects, 'filter') as responses, \
+                patch.object(portal, 'close_open_quality_ticket', return_value='Closed') as close:
+            responses.return_value.values_list.return_value = [12]
+            self.close()
+        responses.assert_called_once_with(learner_id='34', status='completed')
+        close.assert_called_once_with(ticket_id=self.ticket['id'], include_pending=True)
+        self.assertEqual(self.ticket['status'], 'closed')
+        for key in ('id', 'replies', 'assignedTo', '_qualityManagement'):
+            self.assertEqual(self.ticket[key], before[key])
+        self.assertEqual(len(self.ticket['timeline']), 1)
+        self.assertTrue(any(args[0].startswith('UPDATE') for args, _ in self.cursor.execute.call_args_list))
+
+    def test_missing_or_failed_remote_close_does_not_report_local_success(self):
+        for outcome in ('Pending', portal.AssistantConversationSyncError('Provider unavailable')):
+            with self.subTest(outcome=type(outcome).__name__), \
+                    patch.object(FeedbackResponse.objects, 'filter') as responses, \
+                    patch.object(portal, 'close_open_quality_ticket') as close:
+                responses.return_value.values_list.return_value = [12]
+                if isinstance(outcome, Exception):
+                    close.side_effect = outcome
+                else:
+                    close.return_value = outcome
+                with self.assertRaises(TicketError) as error:
+                    self.close()
+                self.assertEqual(error.exception.status, 503)
+                self.assertEqual(self.ticket['status'], 'open')
+                self.assertFalse(any(args[0].startswith('UPDATE') for args, _ in self.cursor.execute.call_args_list))
+
+    def test_unrelated_quality_ticket_and_other_learner_do_not_close_portal_tickets(self):
+        for owned_responses in ([], [99]):
+            with self.subTest(owned_responses=owned_responses), \
+                    patch.object(FeedbackResponse.objects, 'filter') as responses, \
+                    patch.object(portal, 'close_open_quality_ticket') as close:
+                self.ticket['status'] = 'open'
+                responses.return_value.values_list.return_value = owned_responses
+                self.close()
+                close.assert_not_called()
+                self.assertEqual(self.ticket['status'], 'closed')
+
+    def test_ordinary_support_ticket_does_not_access_feedback_or_portal(self):
+        self.ticket['assignedTeam'] = 'LMS Support'
+        with patch.object(FeedbackResponse.objects, 'filter') as responses, \
+                patch.object(portal, 'close_open_quality_ticket') as close:
+            self.close()
+        responses.assert_not_called()
+        close.assert_not_called()
+
+    def test_stale_status_or_learner_action_cannot_close_either_store(self):
+        for staff, expected in ((True, 'in-progress'), (False, 'open')):
+            with self.subTest(staff=staff), patch.object(portal, 'close_open_quality_ticket') as close, \
+                    self.assertRaises(TicketError):
+                self.close(staff=staff, expected=expected)
+            close.assert_not_called()
+            self.assertEqual(self.ticket['status'], 'open')
+
+    def test_support_endpoint_keeps_its_staff_permissions(self):
+        for role, grants in (('learner', {'support'}), ('staff', {'curriculum'})):
+            with self.subTest(role=role), \
+                    patch('learner_api.support_tickets.authenticate_request', return_value=SimpleNamespace(role=role, is_active=True)), \
+                    patch('learner_api.support_tickets._accesses_of', return_value=grants), \
+                    patch.object(portal, 'close_open_quality_ticket') as close:
+                request = RequestFactory().post('/support/queue/', data=json.dumps(dict(action='status', status='closed', expectedStatus='open')),
+                                                content_type='application/json')
+                request._dont_enforce_csrf_checks = True
+                result = self.support.staff_ticket(request, ticket_id=self.ticket['id'])
+                self.assertEqual(result.status_code, 403)
+                close.assert_not_called()
+
+    def test_pending_portal_ticket_closes_only_for_explicit_support_action(self):
+        for include_pending, expected in ((False, 'Pending'), (True, 'Closed')):
+            cursor = MagicMock()
+            cursor.__enter__.return_value = cursor
+            cursor.fetchall.return_value = [(50, 'Pending', 'Quality Team')]
+            connections = MagicMock()
+            connections.databases = {'assistant_conversations': {}}
+            connections.__getitem__.return_value.cursor.return_value = cursor
+            with self.subTest(include_pending=include_pending), patch.object(portal, 'connections', connections), \
+                    patch.object(portal.transaction, 'atomic', side_effect=lambda **_: nullcontext()):
+                status = portal.close_open_quality_ticket(ticket_id=self.ticket['id'], include_pending=include_pending)
+            self.assertEqual(status, expected)
+            writes = [args for args, _ in cursor.execute.call_args_list if args[0].startswith('UPDATE')]
+            self.assertEqual(len(writes), int(include_pending))
+            if writes:
+                self.assertEqual(writes[0][1], [50, 'Pending'])
 
 
 class ReconciliationToleranceTests(unittest.TestCase):
