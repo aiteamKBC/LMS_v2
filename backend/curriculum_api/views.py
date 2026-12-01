@@ -9324,10 +9324,10 @@ def get_program_config_rows():
 
 
 def get_holiday_rows(include_archived=False):
-    """Every holiday the curriculum knows about, in date order.
+    """Official England bank holidays, in date order.
 
     Read once per curriculum_read_scope(): a programme detail build asked for
-    the same two tables three times (cohort details, cohort holiday
+    the same calendar three times (cohort details, cohort holiday
     selection, session planning). Each caller gets its own list; outside a
     scope every call reads afresh, as before.
     """
@@ -9336,47 +9336,15 @@ def get_holiday_rows(include_archived=False):
 
 @scoped_curriculum_read
 def _scoped_holiday_rows(include_archived=False):
-    """The read behind get_holiday_rows(); see there.
-
-    Two sources, one calendar:
-
-    ``curriculum.england_holidays``
-        England's bank holidays exactly as GOV.UK publishes them -- one date per
-        row, nobody here authors them, and they are kept current by
-        ``england_holidays.run_sync`` (see that module).
-    ``curriculum.holidays``
-        This organisation's own closure periods -- the Christmas shutdown, a
-        staff training day, an exam week. These *are* authored here, on the
-        Holidays page, and unlike a bank holiday one of them can span a range of
-        dates rather than a single day.
-
-    Both are serialized by ``serialize_holiday_row`` into the same start/end
-    shape, so everything downstream -- session plans, cohort periods, calendar
-    bands -- treats them identically. Which is the point: a delivery day is
-    closed or it is not, and why it is closed does not change the arithmetic.
-
-    Archived authored holidays are left out unless asked for: archiving one is
-    how a closure period stops shifting future session dates.
-    """
+    """Official England bank holidays only; authored records remain historical."""
     rows = []
     if table_exists(ENGLAND_HOLIDAYS_TABLE):
         rows.extend(fetch_all(f'''
             select *
             from {table_name(ENGLAND_HOLIDAYS_TABLE)}
+            where division = %s
             order by holiday_date, title
-        '''))
-    authored_table = authored_holiday_table_name()
-    if authored_table:
-        authored = fetch_all(f'''
-            select *
-            from {table_name(authored_table)}
-            order by start_date, label
-        ''')
-        if not include_archived:
-            authored = [row for row in authored if not holiday_row_archived(row)]
-        rows.extend(authored)
-    # One order over both sources. The pickers and the cohort range filters read
-    # these as a single calendar, so they must not arrive in two runs of dates.
+        ''', ['england-and-wales']))
     return sorted(rows, key=holiday_row_sort_key)
 
 
@@ -11682,12 +11650,12 @@ def module_delivery_session_plan(module, session_count, start, holidays=None, we
         week_count = parse_int(module.get('weeks_number') or module.get('weeksNumber'), 0)
     weekly = module_weekly_schedule(module)
     delivery_days = ', '.join(slot['day'] for slot in weekly) or module.get('session_week_day') or module.get('week_days') or module.get('delivery_days') or ''
-    # A module-specific closure must not change other modules in its cohort.
-    own_holidays = parse_json_value(module.get('session_holidays') or module.get('sessionHolidays'), [])
+    from curriculum_api.calendar_policy import england_holiday_rows
+    holidays = england_holiday_rows(holidays)
     if module.get('calendar_policy') or module.get('calendarPolicy'):
         from curriculum_api.delivery_calendar import module_holidays
         holidays = module_holidays(module, holidays)
-    applied_holidays = [*(holidays or []), *(own_holidays if isinstance(own_holidays, list) else [])]
+    applied_holidays = holidays or []
     from curriculum_api.live_holiday_policy import with_closed_weeks
 
     def finish_plan(plan):
@@ -11898,11 +11866,8 @@ def build_sessions_from_authoring_modules(authoring_module_rows, holidays_by_coh
         # The cohort's ticked holidays. They move nothing -- a holiday is a
         # warning -- but a date that lands on one has to be able to say so.
         applied_holidays = (holidays_by_cohort or {}).get(clean_str(module.get('cohort_id'))) or []
-        own_holidays = parse_json_value(module.get('session_holidays') or module.get('sessionHolidays'), [])
-        closed_dates = holiday_date_set([
-            *applied_holidays,
-            *(own_holidays if isinstance(own_holidays, list) else []),
-        ])
+        from curriculum_api.calendar_policy import england_holiday_rows
+        closed_dates = holiday_date_set(england_holiday_rows(applied_holidays))
         title = clean_str(module.get('title')) or catalogue_id
         programme_name = clean_str(module.get('programme_name')) or 'Unassigned programme'
         programme_id = clean_str(module.get('programme_id')) or f'program-{slugify(programme_name)}'
@@ -36595,15 +36560,7 @@ def curriculum_staff_profile_detail(request, role, identifier):
 
 @require_GET
 def curriculum_holidays(request):
-    """The curriculum's holiday calendar, both halves of it.
-
-    England's bank holidays, mirrored from GOV.UK, plus this organisation's own
-    authored closure periods -- in one list, in the one label/start/end shape
-    every caller already reads. See ``get_holiday_rows``.
-
-    ``/curriculum/england-holidays/`` serves the GOV.UK half on its own, in the
-    feed's raw shape (title, notes, bunting), for the page that lists it.
-    """
+    """The official England holiday calendar, read-only and synced from GOV.UK."""
     visibility = curriculum_visibility(request)
     include_archived = visibility == 'all'
 
@@ -36616,7 +36573,7 @@ def curriculum_holidays(request):
     # Keyed on visibility again now that authored holidays are back: an archived
     # closure period is in one answer and not the other, and a single cache key
     # would serve whichever was asked for first to both.
-    holidays = cached_curriculum_value(f'holidays:{visibility}', build_holidays)
+    holidays = cached_curriculum_value(f'holidays:official-england:{visibility}', build_holidays)
     # Any read of the calendar is a chance to notice GOV.UK has moved a date.
     # Costs this request nothing: it starts a thread at most once per interval,
     # and does nothing at all in the overwhelmingly common case. Imported here
@@ -36636,54 +36593,10 @@ HOLIDAY_READ_ONLY_MESSAGE = (
 
 @csrf_exempt
 def curriculum_holiday_collection(request):
-    """Read the whole calendar; write the authored half of it.
-
-    A POST here creates one of this organisation's own closure periods -- a
-    Christmas shutdown, an exam week, a staff training day -- with its own start
-    and end date. It never touches the GOV.UK mirror: nobody here gets to invent
-    a national holiday, and ``curriculum_holiday_detail`` refuses to edit one for
-    the same reason.
-    """
+    """Read England's official calendar; custom holiday writes are disabled."""
     if request.method == 'GET':
         return curriculum_holidays(request)
-    if request.method != 'POST':
-        return json_error('Method not allowed.', status=405)
-
-    source_table = authored_holiday_table_name()
-    if not source_table:
-        return json_error(
-            'The holidays table is not provisioned. Apply '
-            'sql/2026-09-14_curriculum_authored_holidays.sql first.',
-            status=404,
-        )
-
-    payload = json_body(request)
-    if payload is None:
-        return json_error('Invalid JSON body.')
-    missing = require_fields(payload, ['label', 'startDate'])
-    if missing:
-        return json_error('Missing required fields.', fields=missing)
-
-    dates = holiday_date_payload(payload)
-    if isinstance(dates, JsonResponse):
-        return dates
-
-    row = insert_row(source_table, {
-        'label': clean_str(payload.get('label')),
-        'start_date': dates['start'],
-        # A holiday with no end date is a single day, stored as such rather than
-        # left null: every reader downstream measures a period, and "one day" is
-        # a period whose two ends are the same date.
-        'end_date': dates['end'],
-        'type': clean_str(payload.get('type')),
-        'color': clean_str(payload.get('color')) or AUTHORED_HOLIDAY_COLOR,
-        'notes': clean_str(payload.get('notes')),
-        'created_at': datetime.utcnow(),
-        'updated_at': datetime.utcnow(),
-        'is_archived': False,
-    })
-    invalidate_curriculum_cache()
-    return JsonResponse({'created': True, 'holiday': serialize_holiday_row(row)}, status=201)
+    return json_error('Only official England bank holidays are supported. Manual holidays cannot be added.', status=405)
 
 
 @csrf_exempt
@@ -36700,59 +36613,7 @@ def curriculum_holiday_detail(request, identifier):
             return json_error('Holiday not found.', status=404)
         return JsonResponse(serialize_holiday_row(rows[0]))
 
-    if request.method not in {'PATCH', 'DELETE'}:
-        return json_error('Method not allowed.', status=405)
-
-    source_table = authored_holiday_table_name()
-    if not source_table:
-        return json_error('The holidays table is not provisioned.', status=404)
-
-    # Official ids are namespaced strings; manual ids may be integer columns.
-    # Comparing as text lets the read-only check below reject an official id
-    # without PostgreSQL trying to cast it to a manual row's numeric key.
-    rows = fetch_all(f'select * from {table_name(source_table)} where cast(id as text) = %s', [identifier])
-    if not rows:
-        # A GOV.UK id reaching a write is a client that has not noticed the two
-        # kinds apart, so say which it is rather than "not found".
-        if england_holiday_exists(identifier):
-            return json_error(HOLIDAY_READ_ONLY_MESSAGE, status=405)
-        return json_error('Holiday not found.', status=404)
-
-    if request.method == 'DELETE':
-        payload = archive_payload(source_table, rows[0].get('notes'))
-        if payload:
-            update_rows(source_table, 'id = %s', [identifier], payload)
-        else:
-            delete_rows(source_table, 'id = %s', [identifier])
-        invalidate_curriculum_cache()
-        return JsonResponse({'archived': True, 'id': identifier})
-
-    payload = json_body(request)
-    if payload is None:
-        return json_error('Invalid JSON body.')
-
-    updates = {'updated_at': datetime.utcnow()}
-    # Only what was sent is written. The Holidays page saves a type rename by
-    # PATCHing the type alone across every holiday that carries it, and a patch
-    # that also blanked the dates would move every one of those holidays.
-    if 'label' in payload:
-        updates['label'] = clean_str(payload.get('label'))
-    if 'type' in payload:
-        updates['type'] = clean_str(payload.get('type'))
-    if 'color' in payload:
-        updates['color'] = clean_str(payload.get('color'))
-    if 'notes' in payload:
-        updates['notes'] = clean_str(payload.get('notes'))
-    if 'startDate' in payload or 'endDate' in payload:
-        dates = holiday_date_payload(payload, existing=rows[0])
-        if isinstance(dates, JsonResponse):
-            return dates
-        updates['start_date'] = dates['start']
-        updates['end_date'] = dates['end']
-
-    update_rows(source_table, 'id = %s', [identifier], updates)
-    invalidate_curriculum_cache()
-    return JsonResponse({'updated': True, 'id': identifier})
+    return json_error('Only official England bank holidays are supported. Holidays are read-only.', status=405)
 
 
 def holiday_date_payload(payload, existing=None):
@@ -36810,8 +36671,9 @@ def curriculum_england_holidays(request):
         rows = fetch_all(f'''
             select *
             from {table_name(ENGLAND_HOLIDAYS_TABLE)}
+            where division = %s
             order by holiday_date
-        ''')
+        ''', ['england-and-wales'])
     results = [serialize_england_holiday_row(row) for row in rows]
     # The sync state rides along with the list rather than costing the page a
     # second request: "these are the dates" and "this is when they were last

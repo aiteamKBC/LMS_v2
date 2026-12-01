@@ -210,7 +210,7 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
     native = learning['detail']
     subjects = overview_subjects(learning)
     bounds_by_module = {r['module_id']: r for r in bounds}
-    displayed = display_modules(subjects, modules, links, bounds_by_module)
+    displayed = display_modules(subjects, modules, links, bounds_by_module, owner=owner)
     attendance_now = timezone.now()
     attendance_unavailable = False
     try:

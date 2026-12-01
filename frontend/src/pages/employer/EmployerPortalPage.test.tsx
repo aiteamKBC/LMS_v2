@@ -189,7 +189,8 @@ describe('employer home dashboard', () => {
     await userEvent.click(pin);
     const tooltip = within(await screen.findByRole('tooltip'));
     expect(tooltip.getByText('Activities').nextElementSibling).toHaveTextContent('2 / 5');
-    expect(tooltip.getByText('Hours progress').nextElementSibling).toHaveTextContent(hoursLabel);
+    expect(tooltip.getByText(/^Hours progress ·/).nextElementSibling).toHaveTextContent(hoursLabel);
+    expect(tooltip.getByText('Activity progress').nextElementSibling).toHaveTextContent('40%');
     expect(tooltip.getByText('Module status').nextElementSibling).toHaveTextContent(planned ? 'In progress' : 'Hours unavailable');
   });
 
@@ -216,7 +217,7 @@ describe('employer home dashboard', () => {
     expect(chart.getByRole('meter', { name: 'Off-the-job hours' })).toHaveAttribute('aria-valuenow', '36');
     const progressTable = within(screen.getByRole('table', { name: /Module progress for 2 learners/ }));
     expect(progressTable.getAllByRole('columnheader')).toHaveLength(2);
-    expect(progressTable.getByRole('link', { name: /Alex Learner.*75%/ })).toBeVisible();
+    expect(progressTable.getByRole('link', { name: /Alex Learner.*25%.*50 \/ 200 hours/ })).toBeVisible();
     expect(progressTable.getByRole('link', { name: /Morgan Learner.*10%/ })).toBeVisible();
     const filter = screen.getByRole('combobox', { name: 'Module' });
     expect(within(filter).getAllByRole('option')).toHaveLength(2);

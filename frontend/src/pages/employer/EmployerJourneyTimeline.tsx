@@ -110,6 +110,7 @@ function LearnerPin({ pin, learner, left, top, fieldWidth }: {
   }, [position]);
   const facts = pin.facts;
   const hours = facts?.hoursProgress;
+  const hoursProgress = journeyHoursProgress(hours);
   return <>
     <button ref={trigger} type="button" className={styles.pin} data-state={pin.state}
       style={{ left, top, '--pin-anchor': `${left}px`, '--pin-field-width': `${fieldWidth}px` } as CSSProperties}
@@ -122,15 +123,17 @@ function LearnerPin({ pin, learner, left, top, fieldWidth }: {
       style={{ left: position.left, top: position.top, maxHeight: position.maxHeight, transform: position.above ? 'translateY(-100%)' : undefined }}
       onMouseEnter={clearHide} onMouseLeave={hide}>
       <div className={styles.tooltipPerson}><span>{initials(learner.name)}</span><div><strong>{learner.name}</strong><small>{learner.programme || 'Programme not assigned'}{learner.cohort && ` · ${learner.cohort}`}</small></div></div>
-      <h3>{pin.title}</h3><div className={styles.tooltipProgress}><span>Activity progress · {pin.label}</span><strong>{percent(pin.percent)}</strong></div>
-      {pin.percent != null && <div className={styles.tooltipBar}><span style={{ width: `${pin.percent}%` }} /></div>}
+      <h3>{pin.title}</h3><div className={styles.tooltipProgress}><span>Hours progress · {hoursProgress.status}</span><strong>{percent(hoursProgress.percent)}</strong></div>
+      {hoursProgress.percent != null && <div className={styles.tooltipBar} role="progressbar"
+        aria-label={`${learner.name}, ${pin.title}, OTJ hours progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={hoursProgress.percent}>
+        <span style={{ width: `${hoursProgress.percent}%` }} /></div>}
       <p>{dateRange(pin.start, pin.end)}</p>
       <dl>
         <div><dt>Activities</dt><dd>{facts ? `${facts.activities.completed} / ${facts.activities.total}` : 'Unavailable'}</dd></div>
         <div><dt>OTJ hours</dt><dd>{validHours(hours?.actual) || validHours(hours?.planned)
           ? `${validHours(hours?.actual) ? number(hours.actual) : '—'} / ${validHours(hours?.planned) ? number(hours.planned) : '—'}` : 'Unavailable'}</dd></div>
-        <div><dt>Hours progress</dt><dd>{percent(pin.hoursPercent ?? null)}</dd></div>
-        <div><dt>Module status</dt><dd>{journeyHoursProgress(hours).status}</dd></div>
+        <div><dt>Activity progress</dt><dd>{percent(pin.percent)}</dd></div>
+        <div><dt>Module status</dt><dd>{hoursProgress.status}</dd></div>
         <div><dt>Attendance</dt><dd>{facts?.attendance ? `${facts.attendance.attended} / ${facts.attendance.total}` : 'Unavailable'}</dd></div>
         <div><dt>KSBs</dt><dd>{facts?.ksb ? `${facts.ksb.completed} / ${facts.ksb.total}` : 'Unavailable'}</dd></div>
       </dl>
@@ -346,7 +349,7 @@ export function EmployerJourneyTimeline({ employerId, learners, filtered, record
     {failed > 0 && <div className={styles.notice} role="alert"><CircleAlert size={17} /><p>{failed} learner record{failed === 1 ? '' : 's'} unavailable. Available progress is shown.</p><button type="button" onClick={onRetry}>Retry</button></div>}
     {holidaysFailed > 0 && <div className={styles.notice} role="alert"><CalendarDays size={17} /><p>Complete holiday calendars unavailable for {holidaysFailed} learner{holidaysFailed === 1 ? '' : 's'}. Available holidays are shown.</p><button type="button" onClick={schedules.retry}>Retry holidays</button></div>}
     <p className={styles.legend}><span className={styles.holidayKey} aria-hidden="true" />{holidaysLoading ? 'Loading holiday schedules…'
-      : `${holidays.length} recorded holidays · Gold marks run from Jan to Dec ${year} across the road. Hover, focus or tap for details. Learner pins show activity progress, matching My Learning. Hours progress is shown separately.`} Modules are complete when actual hours reach planned hours.</p>
+      : `${holidays.length} recorded holidays · Gold marks run from Jan to Dec ${year} across the road. Hover, focus or tap for details. Learner pins show activity progress, matching My Learning. Learner details show hours progress.`} Modules are complete when actual hours reach planned hours.</p>
     {loading && <LoadingSkeleton label="Loading learner journey timeline" />}
     {modules.length > 0 ? <div ref={viewport} id={scrollId} className={styles.viewport} onScroll={measure} role="region" aria-label={curved ? 'Curved modules learner journey' : 'All modules learner journey'} tabIndex={0}>
       <div className={styles.canvas} style={{ gridTemplateColumns: segments.map(segment => `minmax(${segment.width}px, 1fr)`).join(' '), minWidth: `${segments.reduce((sum, segment) => sum + segment.width, 0) + Math.max(0, segments.length - 1) * 4 + 40}px` }}>

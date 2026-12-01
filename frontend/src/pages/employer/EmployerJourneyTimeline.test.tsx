@@ -31,6 +31,28 @@ function showModule(hours: OverviewModule['hoursProgress'], activityPercent = 10
 }
 
 describe('journey module completion by planned hours', () => {
+  it.each([
+    { actual: 69, planned: 134, label: '51.49%', status: 'In progress' },
+    { actual: 0, planned: 134, label: '0%', status: 'Not started' },
+    { actual: 69, planned: null, label: 'Unavailable', status: 'Hours unavailable' },
+    { actual: null, planned: 134, label: 'Unavailable', status: 'Hours unavailable' },
+    { actual: 69, planned: 0, label: 'Unavailable', status: 'Hours unavailable' },
+  ])('shows hours in learner details while retaining the activity average: $actual / $planned', ({ actual, planned, label, status }) => {
+    const module = showModule({ actual, planned }, 48.16);
+    expect(within(module).getByRole('progressbar', { name: 'Module activity average' })).toHaveAttribute('aria-valuenow', '48.16');
+    fireEvent.focus(within(module).getByRole('button', { name: /Example Learner, Module, Activity progress 48.16%/ }));
+    const tooltip = within(screen.getByRole('tooltip'));
+    expect(tooltip.getByText(`Hours progress · ${status}`).nextElementSibling).toHaveTextContent(label);
+    expect(tooltip.getByText('Activity progress').nextElementSibling).toHaveTextContent('48.16%');
+    if (actual != null && planned != null && planned > 0) {
+      const bar = tooltip.getByRole('progressbar', { name: 'Example Learner, Module, OTJ hours progress' });
+      expect(Number(bar.getAttribute('aria-valuenow'))).toBeCloseTo(actual / planned * 100);
+      expect((bar.firstElementChild as HTMLElement).style.width).toBe(`${actual / planned * 100}%`);
+    } else {
+      expect(tooltip.queryByRole('progressbar')).not.toBeInTheDocument();
+    }
+  });
+
   it.each([10, 12])('marks a module complete at %s actual hours against 10 planned, independently of activities', actual => {
     const module = showModule({ actual, planned: 10 }, 0);
     expect(module).toHaveAttribute('data-complete', 'true');

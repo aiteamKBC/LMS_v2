@@ -1,18 +1,9 @@
 import type { CurriculumHoliday, DeliveryCalendarPolicy } from '@/lib/curriculumApi';
+import { isEnglandBankHoliday } from '@/lib/englandHolidays';
 
 export const CALENDAR_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 export const CALENDAR_COUNTRIES = [
   ['GB', 'England (existing default)', ['Saturday', 'Sunday']],
-  ['EG', 'Egypt', ['Friday', 'Saturday']],
-  ['SA', 'Saudi Arabia', ['Friday', 'Saturday']],
-  ['AE', 'United Arab Emirates', ['Saturday', 'Sunday']],
-  ['QA', 'Qatar', ['Friday', 'Saturday']],
-  ['KW', 'Kuwait', ['Friday', 'Saturday']],
-  ['BH', 'Bahrain', ['Friday', 'Saturday']],
-  ['OM', 'Oman', ['Friday', 'Saturday']],
-  ['US', 'United States (federal holidays)', ['Saturday', 'Sunday']],
-  ['CA', 'Canada (national holidays)', ['Saturday', 'Sunday']],
-  ['AU', 'Australia (national holidays)', ['Saturday', 'Sunday']],
 ] as const;
 
 export function calendarPreset(country = 'GB'): DeliveryCalendarPolicy {
@@ -21,11 +12,12 @@ export function calendarPreset(country = 'GB'): DeliveryCalendarPolicy {
 }
 
 export function effectiveCalendarHolidays(policy: DeliveryCalendarPolicy | null, rows: CurriculumHoliday[]): CurriculumHoliday[] {
+  rows = rows.filter(isEnglandBankHoliday);
   if (!policy) return rows;
   const excluded = new Set(policy.excludedHolidayIds);
   const unique = new Map<string, CurriculumHoliday>();
-  [...rows, ...policy.manualHolidays].forEach(row => {
-    if (!excluded.has(String(row.id)) && (policy.observePublicHolidays || row.source === 'authored')) unique.set(String(row.id), row);
+  rows.forEach(row => {
+    if (!excluded.has(String(row.id)) && policy.observePublicHolidays) unique.set(String(row.id), row);
   });
   return [...unique.values()];
 }

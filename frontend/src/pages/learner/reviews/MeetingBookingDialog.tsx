@@ -17,6 +17,13 @@ import styles from './meetingBooking.module.css';
  * resolves the full authorized calendar event before allowing a booking. */
 export type MeetingBookingSession = Pick<LearnerCalendarEvent, 'id' | 'eventKey' | 'source'> & Partial<LearnerCalendarEvent>;
 
+/** Scoped booking transport: employer clients expose only the selected review. */
+export interface MeetingBookingClient {
+  calendar: typeof fetchLearnerCalendarEvents;
+  slots: typeof fetchReviewSlots;
+  book: typeof bookLearnerCalendarSession;
+}
+
 type Props = {
   session: MeetingBookingSession;
   title: string;
@@ -25,6 +32,7 @@ type Props = {
   attendance?: MeetingAttendance;
   onClose: () => void;
   onBooked: (response: BookSessionResponse) => void;
+  bookingClient?: MeetingBookingClient;
 };
 
 function bookingBounds(date: string, time: string, durationMinutes: number) {
@@ -89,7 +97,7 @@ export default function MeetingBookingDialog(props: Props) {
   return <BookingFormBoundary onClose={props.onClose}><MeetingBookingForm {...props} /></BookingFormBoundary>;
 }
 
-function MeetingBookingForm({ session, title, learner, rules, attendance, onClose, onBooked }: Props) {
+function MeetingBookingForm({ session, title, learner, rules, attendance, onClose, onBooked, bookingClient }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -146,8 +154,8 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
     setLoading(true);
     setLoadError('');
     void Promise.all([
-      fetchLearnerCalendarEvents(learner.kind, learner.id, { revalidate: true }),
-      fetchCalendarConnections(learner.kind, learner.id).catch(() => ({ connections: [] })),
+      (bookingClient?.calendar || fetchLearnerCalendarEvents)(learner.kind, learner.id, { revalidate: true }),
+      bookingClient ? Promise.resolve({ connections: [] }) : fetchCalendarConnections(learner.kind, learner.id).catch(() => ({ connections: [] })),
     ]).then(([calendar, calendarConnections]) => {
       if (cancelled) return;
       const reviewId = session.importedReview?.id || session.reviewId;
@@ -165,6 +173,9 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
         throw new Error('This meeting can no longer be scheduled. Close this window and refresh the page.');
       }
       const resolved = saved;
+      if (bookingClient && hasExistingBooking(resolved)) {
+        throw new Error('This review already has a booking. Close this window and refresh the meeting list.');
+      }
       const nextRules = calendar.bookingCalendar || rules;
       setTarget(resolved);
       setCalendarRules(nextRules);
@@ -178,7 +189,7 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
       if (!cancelled) setLoadError(reason instanceof Error ? reason.message : 'Could not load this booking. Please try again.');
     }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [learner.kind, learner.id, initialBooking, revision]);
+  }, [learner.kind, learner.id, initialBooking, revision, bookingClient]);
 
   useEffect(() => {
     // An unparseable day (e.g. a five-digit year typed into the date field)
@@ -226,7 +237,7 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
       : undefined;
     const controller = new AbortController();
     setCoachAvailabilityLoading(true);
-    void fetchReviewSlots(learner.kind, learner.id, date, requestedDuration, {
+    void (bookingClient?.slots || fetchReviewSlots)(learner.kind, learner.id, date, requestedDuration, {
       excludeEventKey: eventKey, signal: controller.signal,
     }).then(times => {
       if (!cancelled) {
@@ -240,7 +251,7 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
       if (!cancelled) setCoachAvailabilityLoading(false);
     });
     return () => { cancelled = true; controller.abort(); };
-  }, [reviewBooking, target, date, dateRestriction, duration, rescheduling, session, attendance, monthly, learner.kind, learner.id, revision]);
+  }, [reviewBooking, target, date, dateRestriction, duration, rescheduling, session, attendance, monthly, learner.kind, learner.id, revision, bookingClient]);
 
   const requested = bookingBounds(date, time, Number(duration));
   const lmsConflict = requested ? calendarEvents.find(event => {
@@ -305,7 +316,7 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
           ...input, eventKey, reviewId,
           ...(imported ? { expectedBooking: aptemBookingSnapshot(target) } : {}),
         })
-        : await bookLearnerCalendarSession(learner.kind, learner.id, {
+        : await (bookingClient?.book || bookLearnerCalendarSession)(learner.kind, learner.id, {
           ...input, sessionType: monthly ? 'mcr' : curriculumReview ? 'review' : 'progress-review',
           eventKey: reviewId ? undefined : eventKey, reviewId,
           assignmentMonth: reviewId ? target.assignmentMonth || (session.targetDate || session.date || date).slice(0, 7) : undefined,
@@ -353,7 +364,7 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, onClos
           {bookingConflict
             ? <p>This time conflicts with {lmsConflict ? `“${lmsConflict.title}”` : 'an event in your personal calendar'}.</p>
             : !connections.length
-            ? <Link to={calendarHref}>Connect your personal calendar to prevent booking conflicts</Link>
+            ? bookingClient ? <p>The coach and learner calendars are checked before booking.</p> : <Link to={calendarHref}>Connect your personal calendar to prevent booking conflicts</Link>
             : availabilityLoading
               ? <p role="status">Checking your personal calendar…</p>
               : availabilityError && isAptemReview(target || session)
