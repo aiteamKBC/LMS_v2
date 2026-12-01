@@ -6,7 +6,6 @@ inside old source payloads must never be exported.
 
 import ast
 import hashlib
-import json
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
@@ -14,7 +13,7 @@ from urllib.parse import quote
 from django.conf import settings
 from django.core.cache import cache
 
-from .content import _json, canonical_url
+from .content import _json
 from .contract import ExportError, revision
 
 PREFIX = "legacy-course:"
@@ -201,8 +200,10 @@ def material_values(row):
 def quiz_definition(row, *, resolve=False):
     from learner_api.subject_content import (
         ContentUnavailable,
-        quiz_definition as original_definition,
         material_schema,
+    )
+    from learner_api.subject_content import (
+        quiz_definition as original_definition,
     )
 
     payload = row.get("material_payload") or {}
