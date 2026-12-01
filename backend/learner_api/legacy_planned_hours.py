@@ -1,9 +1,11 @@
 """Learner-specific planned hours for materials imported from the old LMS.
 
-Always project from the stored module hours. Never write the multiplied value
-back to a shared module or change recorded learning time.
+The target is authored module weeks times weekly hours, not component hours
+times weekly hours. Never write the learner's target back to a shared module
+or change recorded learning time.
 """
 from datetime import date
+from math import isfinite
 import re
 
 from .subject_dates import as_date
@@ -11,17 +13,46 @@ from .subject_dates import as_date
 
 def planned_hours(subject_id, module, owner):
     hours = module.get('total_otjh')
-    if hours is None or not subject_id.startswith('legacy:'):
+    if not is_imported_module(subject_id, module):
         return hours
     start = as_date((owner or {}).get('start_date'))
     if start is None:
         return hours
-    if start < date(2026, 2, 1):
-        return hours * 6
     programme = str((owner or {}).get('programme') or '').casefold()
-    if re.search(r'\bpcp\b|\bproject controls? professional\b', programme):
-        return hours * 9
-    if re.search(r'\bmarketing\b', programme):
-        return hours * 8
-    # No post-cutoff coefficient has been specified for other programmes.
-    return hours
+    if start < date(2026, 2, 1):
+        weekly_hours = 6
+    elif re.search(r'\bpcp\b|\bproject controls? professional\b', programme):
+        weekly_hours = 9
+    elif re.search(r'\bmarketing\b', programme):
+        weekly_hours = 8
+    else:
+        # No post-cutoff coefficient has been specified for other programmes.
+        return hours
+    weeks = module.get('weeks_number')
+    if isinstance(weeks, bool):
+        return None
+    try:
+        weeks = float(weeks)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not isfinite(weeks) or weeks < 0 or not weeks.is_integer():
+        return None
+    return int(weeks) * weekly_hours
+
+
+def is_imported_module(subject_id, module):
+    return subject_id.startswith('legacy:') or module.get('source_type') == 'mba-legacy'
+
+
+def project_modules(modules, owner, links=None):
+    """Keep learner-specific targets consistent in every module read surface."""
+    imported = {link['id']: ref for ref, link in (links or {}).items()
+                if ref.startswith('legacy:') and link.get('id')}
+    return [{**module, 'total_otjh': planned_hours(imported.get(module['id'], ''), module, owner)}
+            for module in modules]
+
+
+def total_hours(values):
+    """An unknown module target must not become a partial plan total."""
+    values = list(values)
+    return None if any(value is None for value in values) else round(sum(values), 2)

@@ -123,11 +123,10 @@ def module_learning_metrics(source, kind, owner, modules):
             card = matches[0] if len(matches) == 1 else None
         metric = (card or {}).get('ksbProgress') or {}
         planned = ((card or {}).get('planModule') or {}).get('total_otjh')
-        if module['id'].startswith('legacy:'):
-            # Legacy cards carry the learner-specific target; planModule can
-            # still contain the shared module's unmultiplied authoring value.
+        if card is not None and 'plannedHours' in card:
+            # An explicit imported target, including unknown, is authoritative.
             planned = (card or {}).get('plannedHours')
-        if planned is None:
+        elif planned is None:
             # Imported cards deliberately omit planModule. Their exact mapped
             # curriculum target is already resolved by the overview reader.
             planned = (module.get('detail') or {}).get('total_otjh')

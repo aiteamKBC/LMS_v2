@@ -95,6 +95,8 @@ class EmployerLearningParityTests(SimpleTestCase):
         cursor = MagicMock()
         cursor.__enter__.return_value = cursor
         cursor.fetchone.return_value = (100,)
+        cursor.description = [(name,) for name in ('id', 'total_otjh', 'weeks_number', 'source_type')]
+        cursor.fetchall.return_value = [('M1', 40, None, ''), ('M2', 60, None, '')]
         connection = SimpleNamespace(cursor=lambda: cursor, vendor='sqlite')
         with ExitStack() as stack:
             for target, value in (

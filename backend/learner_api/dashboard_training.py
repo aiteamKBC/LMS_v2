@@ -166,7 +166,7 @@ def module_rows(cur, ids, *, rich_id=None, identity_metadata=None):
         CASE WHEN m.module_catalogue_id=%s THEN m.description ELSE '' END AS description,
         m.start_date,m.end_date,m.tutor_name,
         coalesce(nullif(btrim(g.coach_name),''),m.coach_name) AS coach_name,
-        m.programme_name,m.cohort_name,m.group_name,m.total_otjh,m.weeks_number,m.sessions_number,m.cohort_id,
+        m.programme_name,m.cohort_name,m.group_name,m.total_otjh,m.weeks_number,m.sessions_number,m.cohort_id,m.source_type,
         coalesce(nullif(m.session_week_day,''),g.session_week_day) AS session_week_day,
         coalesce(nullif(m.session_start_time,''),g.session_start_time) AS session_start_time,
         coalesce(nullif(m.session_end_time,''),g.session_end_time) AS session_end_time
@@ -218,7 +218,7 @@ def display_modules(subjects, modules, links, bounds, *, owner=None):
     for subject in subjects:
         mid = (links.get(subject['id']) or {}).get('id') or subject.get('moduleId') or (subject['id'][8:] if subject['id'].startswith('current:') else None)
         detail = modules.get(mid) or {}
-        if subject['id'].startswith('legacy:') and 'total_otjh' in detail:
+        if 'total_otjh' in detail:
             detail = {**detail, 'total_otjh': planned_hours(subject['id'], detail, owner)}
         dates = sorted({a['date'] for a in subject['activities'] if a.get('date') and not a.get('needsReview')}
                        | {day_from_session(schedule.instant(bounds.get(mid, {}).get(k))) for k in ('first_start', 'last_start') if bounds.get(mid, {}).get(k)})
@@ -263,7 +263,7 @@ def selected_detail(source, owner, profile, records, selected, modules, links, *
     with connections['enrolment'].cursor() as cur:
         detail = metadata if metadata is not None else module_rows(cur, ids, rich_id=mid).get(mid) or {}
         sessions = schedule.plan_sessions(cur, str(source.email or '').strip().casefold(), ids) if ids else []
-    if selected['id'].startswith('legacy:') and 'total_otjh' in detail:
+    if 'total_otjh' in detail:
         detail = {**detail, 'total_otjh': planned_hours(selected['id'], detail, owner)}
     entry = schedule._canonical_module_progress(records, list(modules.values())).get(str(mid))
     activities = subject['activities']

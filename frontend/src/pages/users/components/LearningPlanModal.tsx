@@ -311,7 +311,8 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
   }, [data, chosen, search, pickerProgramme, standaloneByModule]);
 
   const moduleHours = useMemo(
-    () => coreModules.reduce((sum, m) => sum + Number(m.hours || 0), 0),
+    () => coreModules.some(module => module.hours == null) ? null
+      : coreModules.reduce((sum, m) => sum + Number(m.hours), 0),
     [coreModules],
   );
   const freeCourseHours = additionalModules.reduce((sum, module) => sum + Number(module.hours || 0), 0);
@@ -347,7 +348,7 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
 
   // The whole off-the-job commitment: taught modules plus the reviews that
   // count towards OTJH. The footer figure staff read is this one.
-  const totalHours = moduleHours + meetingHours + (apprenticeship ? 0 : freeCourseHours);
+  const totalHours = moduleHours == null ? null : moduleHours + meetingHours + (apprenticeship ? 0 : freeCourseHours);
 
   const dirty = useMemo(() => {
     if (!data) return false;

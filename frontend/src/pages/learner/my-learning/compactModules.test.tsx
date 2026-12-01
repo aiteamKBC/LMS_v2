@@ -139,11 +139,26 @@ describe('compact My Learning route', () => {
   it.each(['commercial', 'apprenticeship'] as const)('uses the imported learner target for hours while preserving native hours (%s)', async kind => {
     const catalogue = makeCatalogue(kind);
     catalogue.modules[1].plannedHours = 80;
+    catalogue.modules[1].planModule = { start_date: null, end_date: null, tutor_name: '', total_otjh: 160.4 };
     vi.mocked(fetch).mockImplementation(async input => String(input).includes('/certificates/')
       ? reply({ template: null, csrfToken: '' }) : reply(catalogue));
     route(`/learner/my-learning/${kind}/7`);
     await screen.findByRole('heading', { name: 'Old' });
     expect(screen.getByRole('progressbar', { name: 'Old hours progress' })).toHaveAttribute('aria-valuenow', '2.5');
+    expect(screen.getByRole('progressbar', { name: 'One hours progress' })).toHaveAttribute('aria-valuenow', '10');
+  });
+
+  it.each(['commercial', 'apprenticeship'] as const)('keeps an unknown weekly target unavailable instead of substituting component hours (%s)', async kind => {
+    const catalogue = makeCatalogue(kind);
+    catalogue.modules[1].plannedHours = null;
+    catalogue.modules[1].planModule = { start_date: null, end_date: null, tutor_name: '', total_otjh: 160.4 };
+    vi.mocked(fetch).mockImplementation(async input => String(input).includes('/certificates/')
+      ? reply({ template: null, csrfToken: '' }) : reply(catalogue));
+    route(`/learner/my-learning/${kind}/7`);
+    const card = within((await screen.findByRole('heading', { name: 'Old' })).closest('article')!);
+    expect(card.getByRole('progressbar', { name: 'Old hours progress' })).not.toHaveAttribute('aria-valuenow');
+    expect(card.getByText('Planned Unavailable')).toBeVisible();
+    expect(card.getByText('Completed 2h')).toBeVisible();
     expect(screen.getByRole('progressbar', { name: 'One hours progress' })).toHaveAttribute('aria-valuenow', '10');
   });
 
