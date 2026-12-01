@@ -18,7 +18,10 @@ class Command(BaseCommand):
         kinds = ('calendar', 'evidence', 'attendance')
         count = failures = 0
         while count < options['limit']:
-            status = run_one(kinds, owner=options['coach_email'].strip().casefold() or None)
+            claim = {'owner': options['coach_email'].strip().casefold() or None}
+            if count % 5 == 4:
+                claim['prefer_overdue'] = True
+            status = run_one(kinds, **claim)
             if status is None:
                 break
             count += 1

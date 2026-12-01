@@ -178,6 +178,9 @@ def _reflection_lineage(learner_id, activity_id):
 def create_reflection_submission(request):
     if request.method == "GET":
         return get_reflection_submission(request)
+    if request.method == "PATCH":
+        from .assignment_amendments import amend_assignment
+        return amend_assignment(request)
     return _submit_reflection(request)
 
 
@@ -235,7 +238,8 @@ def _submit_reflection(request):
     if submission_mode != "draft":
         if is_assignment_form:
             missing = []
-            if not assignment_answer:
+            answer_file = _dict(_dict(payload.get("monthlyAssignment")).get("answerFile")) if activity_type == "assignment" else {}
+            if not assignment_answer and not _text(answer_file.get("id")):
                 missing.append("assignmentAnswer")
             if not what_you_learned:
                 missing.append("whatYouLearned")
@@ -287,6 +291,8 @@ def _submit_reflection(request):
         except (TypeError, ValueError, OverflowError):
             return _error("assignmentElapsedSeconds must be a non-negative number.")
     full_submission = dict(payload)
+    full_submission.pop('assignmentAmendments', None)
+    full_submission.pop('assignmentEdit', None)
     # KSB review requests and corrections are staff-owned audit metadata.
     full_submission.pop('ksbReview', None)
     full_submission.pop('coachCreation', None)
@@ -687,6 +693,7 @@ def get_reflection_submission(request):
             return _error("Submission attempt not found.", 404)
         return JsonResponse({"submission": {**attempt, "id": str(row[0])}})
 
+    from .assignment_amendments import assignment_edit_state
     return JsonResponse(
         {
             "submission": {
@@ -699,6 +706,7 @@ def get_reflection_submission(request):
                 "reviewedAt": row[5].isoformat() if row[5] else None,
                 "submittedAt": row[6].isoformat() if row[6] else None,
                 "locked": row[1] == "accepted",
+                **({'assignmentEdit': assignment_edit_state(full_submission, row[1], row[6], row[5])} if activity_type == 'assignment' else {}),
             }
         }
     )

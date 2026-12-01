@@ -381,6 +381,31 @@ class SessionBunnyTests(TestCase):
 
 
 class RecordingSourceTests(TestCase):
+    def test_throttled_range_releases_the_task_and_preserves_provider_cooldown(self):
+        from urllib.error import HTTPError
+        failure=HTTPError('https://graph.microsoft.com/private',429,'private body',{'Retry-After':'7200'},io.BytesIO(b'private body'))
+        opener=Mock();opener.open.side_effect=failure
+        with patch('curriculum_api.session_recording_source.build_opener',return_value=opener), \
+                patch('curriculum_api.session_recording_source.sleep') as sleep:
+            with self.assertRaises(VideoImportError) as caught:
+                with download_recording('https://graph.microsoft.com/content','synthetic'):
+                    self.fail('Throttled content cannot be published')
+        self.assertEqual(caught.exception.status_code,429)
+        self.assertEqual(caught.exception.retry_after,7200)
+        self.assertNotIn('private',str(caught.exception))
+        self.assertTrue(failure.fp.closed)
+        opener.open.assert_called_once();sleep.assert_not_called()
+
+    def test_source_access_failure_retains_its_status_without_retrying(self):
+        from urllib.error import HTTPError
+        opener=Mock();opener.open.side_effect=HTTPError('https://graph.microsoft.com/private',403,'private',{},None)
+        with patch('curriculum_api.session_recording_source.build_opener',return_value=opener):
+            with self.assertRaises(VideoImportError) as caught:
+                resolve_recording_download('https://graph.microsoft.com/content','synthetic')
+        self.assertEqual(caught.exception.status_code,403)
+        self.assertNotIn('private',str(caught.exception))
+        opener.open.assert_called_once()
+
     def test_sharepoint_resolution_reads_only_header_and_keeps_url_out_of_durable_state(self):
         response = Mock(status=206, headers={'Content-Type': 'video/mp4'})
         response.geturl.return_value = 'https://tenant.sharepoint.com/short-lived-video'

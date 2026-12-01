@@ -61,11 +61,12 @@ export function ScheduleFieldLabel({ children }: { children: ReactNode }) {
   return <span className="mb-1 block text-[12px] font-semibold uppercase tracking-wide text-foreground-400">{children}</span>;
 }
 
-export function ScheduleTimeInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function ScheduleTimeInput({ value, onChange, min }: { value: string; onChange: (value: string) => void; min?: string }) {
   return (
     <input
       type="time"
       value={value}
+      min={min}
       onChange={(event) => onChange(event.target.value)}
       className="w-full rounded-lg border border-foreground-200 bg-background-50 px-3 py-2.5 text-[13px] text-foreground-900 transition focus:border-primary-300 focus:outline-none focus:ring-2 focus:ring-primary-100"
     />

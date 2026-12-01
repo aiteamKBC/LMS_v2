@@ -103,7 +103,8 @@ def unpack(row):
 
 
 def public_ticket(ticket):
-    return {**ticket, 'attachments': files.public(ticket.get('attachments', [])),
+    return {**{key: value for key, value in ticket.items() if key != '_qualityManagement'},
+            'attachments': files.public(ticket.get('attachments', [])),
             'replies': [{**{key: value for key, value in reply.items() if key not in {'accountId', 'attachments'}},
                          'attachments': files.public(reply.get('attachments', []))}
                         for reply in ticket.get('replies', [])]}
@@ -211,21 +212,24 @@ def close_feedback_ticket(*, ticket_id, learner_id, actor_name):
     Remote commits first. A local commit failure remains retryable: the next
     attempt sees the remote Closed state and finishes the local update once.
     The local row lock also serializes ticket creation and staff updates.
+
+    Returns ``(outcome, status)``: ``('closed', 'Closed')``, ``('no_ticket', None)``
+    when no learner-owned row exists, or ``('not_open', <current status>)``.
     """
     with transaction.atomic(using='enrolment'), connections['enrolment'].cursor() as cursor:
         cursor.execute(f'SELECT data, enrolment_id FROM {TABLE} WHERE id=%s FOR UPDATE', [str(ticket_id)])
         row = cursor.fetchone()
         if not row:
-            return 'not_required'
+            return 'no_ticket', None
         saved = unpack(row)
         if str(row[1]) != str(learner_id) or saved.get('assignedTeam') != 'Quality Team':
             raise TicketError('The linked Quality ticket does not match this feedback response.', 409)
         if saved.get('status') not in {'open', 'closed'}:
-            return 'not_required'
+            return 'not_open', saved.get('status')
         remote_status = assistant_conversations.close_open_quality_ticket(ticket_id=str(ticket_id))
         if remote_status != 'Closed':
             # Pending and any other non-open remote status are preserved.
-            return 'not_required'
+            return 'not_open', remote_status
         if saved.get('status') != 'closed':
             now = timezone.now().isoformat()
             saved['status'], saved['lastUpdate'] = 'closed', now
@@ -235,13 +239,13 @@ def close_feedback_ticket(*, ticket_id, learner_id, actor_name):
             })
             cursor.execute(f'UPDATE {TABLE} SET data=%s::jsonb WHERE id=%s',
                            [json.dumps(saved), str(ticket_id)])
-        return 'closed'
+        return 'closed', 'Closed'
 
 
 def detail(request, account, body, ticket_id, *, staff):
     with files.upload_session() as staged, transaction.atomic(using='enrolment'), connections['enrolment'].cursor() as cursor:
         where, params = ('', []) if staff else (' AND owner_account_id=%s', [account.pk])
-        cursor.execute(f'SELECT data FROM {TABLE} WHERE id=%s{where} FOR UPDATE', [str(ticket_id), *params])
+        cursor.execute(f'SELECT data,enrolment_id FROM {TABLE} WHERE id=%s{where} FOR UPDATE', [str(ticket_id), *params])
         row = cursor.fetchone()
         if not row:
             raise TicketError('Ticket not found.', 404)
@@ -274,6 +278,11 @@ def detail(request, account, body, ticket_id, *, staff):
                 raise TicketError('Invalid ticket status.')
             if body.get('expectedStatus') != ticket['status']:
                 raise TicketError('The ticket has changed. Refresh before updating its status.', 409)
+            if body['status'] == 'closed' and ticket.get('assignedTeam') == 'Quality Team':
+                if ticket.get('id') != str(ticket_id):
+                    raise TicketError('The linked Quality ticket identity changed. Please refresh.', 409)
+                from engagement_api.quality_tickets import sync_support_closure
+                sync_support_closure(ticket, learner_id=row[1])
             ticket['status'] = body['status']
             ticket['timeline'].append(dict(event=body['status'], timestamp=now, detail=account.display_name or 'Support'))
         elif action == 'assign' and staff:

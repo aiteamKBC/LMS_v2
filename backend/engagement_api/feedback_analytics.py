@@ -175,6 +175,13 @@ def question_analytics(family_ids=None, *, delivery_ids=None, submitted_from=Non
     for event_id, identifier in event_recipients:
         for form_id in event_forms[event_id]:
             base[form_id].add(('event', identifier))
+    attendee_forms = {q.section.form_id for q in questions
+                      if q.section.form_id in manual_form_ids and q.section.form.form_type == 'attendee_feedback'}
+    if delivery_ids is None and attendee_forms:
+        for form_id, identifier in FeedbackEventRecipient.objects.filter(
+            form_id__in=attendee_forms, revoked_at__isnull=True,
+        ).values_list('form_id', 'id'):
+            base[form_id].add(('event', identifier))
     rsvp = EventRsvpRecipient.objects.filter(
         campaign__form_id__in=manual_form_ids, revoked_at__isnull=True,
     ).exclude(campaign__status='cancelled').values_list('campaign__form_id', 'id') if delivery_ids is None else []

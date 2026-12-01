@@ -68,6 +68,18 @@ def claim(asset, identity, *, preferred=None):
     if asset.source_url != asset.source_at_start:
         raise VideoImportError('The shared recording source changed before its claim.')
     fingerprint = _fingerprint(identity)
+    # A prepared tutor video is a different representation of the same source.
+    # Coaching and historical original transfers must never adopt it as raw media.
+    from .tutor_video_jobs import configuration
+    from .tutor_video_policy import original_representation
+    try:
+        tutor_policy = configuration()
+    except VideoImportError:
+        # An unreadable tutor policy excludes tutor candidates, while coaching
+        # can still own its original file independently.
+        tutor_policy = {'enabled': True}
+    if not original_representation(asset, tutor_policy):
+        raise VideoImportError('New tutor recordings require the video-preparation path before upload.')
     with transaction.atomic():
         # Reuse an existing proved copy or in-flight original before choosing a
         # new uploader. Exact Graph URLs also let a known tutor import own the
@@ -76,6 +88,7 @@ def claim(asset, identity, *, preferred=None):
             library_id__in=_libraries()).filter(Q(scope__direct_source=identity)
             | Q(source_url=asset.source_url)).order_by('created_at', 'id'))
         candidates = [row for row in candidates if not is_reference(row)
+                      and original_representation(row, tutor_policy)
                       and row.source_url == row.source_at_start
                       and (not row.scope.get('direct_source') or row.scope['direct_source'] == identity)]
         copied = [row for row in candidates if row.video_id and row.scope.get('direct_source') == identity]
@@ -96,6 +109,8 @@ def claim(asset, identity, *, preferred=None):
         if anchor.target_kind != KIND or anchor.scope.get('source') != identity:
             raise VideoImportError('The shared Microsoft recording version changed. The original was retained.')
         owner = CurriculumVideoImport.objects.get(pk=anchor.scope['owner_import_id'])
+        if not original_representation(owner, tutor_policy):
+            raise VideoImportError('The original source owner is a prepared tutor video. Review is required.')
         if owner.target_kind not in KINDS or owner.library_id not in _libraries() or is_reference(owner):
             raise VideoImportError('The shared recording uploader identity is invalid.')
         current = CurriculumVideoImport.objects.select_for_update().get(pk=asset.pk)

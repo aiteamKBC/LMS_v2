@@ -1,10 +1,15 @@
 from django.urls import path
 from . import employer_feedback
 from . import response_emails
+from . import quality_ticket_management
+from . import attendee_feedback
+from . import attendee_emails
 
 from . import event_checkin, event_emails, event_feedback_views, event_rsvp_views, feedback, lecture_public_feedback, shared_reward_views, views, learning_policy_views
 
 urlpatterns = [
+    path('feedback/quality-tickets/', quality_ticket_management.collection, name='feedback-quality-ticket-management-list'),
+    path('feedback/quality-tickets/<int:pk>/', quality_ticket_management.detail, name='feedback-quality-ticket-management-detail'),
     path('feedback/responses/<int:pk>/emails/<uuid:email_id>/close-quality-ticket/', response_emails.retry_ticket_close, name='feedback-email-close-ticket'),
     # Reusable feedback-form engine. Staff management and learner-owned routes
     # are separate so each view can enforce the narrowest role/ownership rule.
@@ -21,6 +26,8 @@ urlpatterns = [
     path('feedback/forms/<int:pk>/duplicate/', feedback.form_duplicate, name='feedback-form-duplicate'),
     path('feedback/forms/<int:pk>/assignments/', feedback.form_assignments, name='feedback-form-assignments'),
     path('feedback/forms/<int:pk>/recipients/', feedback.form_recipients, name='feedback-form-recipients'),
+    path('feedback/forms/<int:pk>/attendees/', attendee_feedback.roster, name='feedback-form-attendees'),
+    path('feedback/forms/<int:pk>/attendee-email/', attendee_emails.email_setting, name='feedback-attendee-email-setting'),
     path('feedback/learners/', feedback.learner_options, name='feedback-learners'),
     path('feedback/responses/', feedback.responses_collection, name='feedback-responses'),
     path('feedback/responses/<int:pk>/', feedback.response_detail, name='feedback-response-detail'),

@@ -48,6 +48,8 @@ import { useLearnerReviewInstance } from "../reviews/LearnerReviewInstanceForm.h
 import { bookingInstant, firstAvailableBookingDate, parseBookingDay } from '../reviews/bookingDates';
 import CoachSessionTypePicker from './CoachSessionTypePicker';
 import { BUSINESS_TIME_ZONE } from '@/lib/timeZones';
+import { coachSessionTimeError } from '@/pages/coach/shared/bookingHours';
+import styles from './calendarHeader.module.css';
 
 type CalendarEvent = SharedCalendarEvent & Pick<ICSEvent, 'timeZone' | 'startsAt' | 'endsAt'> & { needsInitialReviewBooking?: boolean; isTimeEstimated?: boolean; bookingOnly?: boolean };
 
@@ -98,7 +100,7 @@ function CalendarMoreMenu({
   ];
 
   return (
-    <div className="relative" ref={ref}>
+    <div className={`relative ${styles.moreMenu}`} ref={ref}>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
@@ -1096,6 +1098,7 @@ function LearnerCalendarBody() {
   }, [bookDate, bookTime, bookDuration, busySlots, rescheduleEvent]);
 
   const availableReviewTimes = useMemo(() => reviewCoachSlots.filter(slot => {
+    if (coachSessionTimeError(bookType, slot)) return false;
     const start = bookingInstant(bookDate, slot);
     const end = start + Number(bookDuration) * 60_000;
     const ownStart = rescheduleEvent?.isoDate && !rescheduleEvent.timeToBeConfirmed
@@ -1117,7 +1120,7 @@ function LearnerCalendarBody() {
       return start < eventEnd && end > eventStart;
     });
     return !personalConflict && !lmsConflict;
-  }), [reviewCoachSlots, bookDate, bookDuration, rescheduleEvent, busySlots, myEvents, bookingSourceEvent?.id]);
+  }), [reviewCoachSlots, bookType, bookDate, bookDuration, rescheduleEvent, busySlots, myEvents, bookingSourceEvent?.id]);
 
   const selectedLmsConflict = useMemo(() => {
     if (!bookDate || !bookTime) return null;
@@ -1793,7 +1796,7 @@ function LearnerCalendarBody() {
         </>
       )}
 
-      <PageContainer className="learner-calendar-page">
+      <PageContainer className={`learner-calendar-page ${styles.page}`}>
 
         {(schedulingError || importedBooking.error) && <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{schedulingError || importedBooking.error}</p>}
         {calendarError && (
@@ -1814,7 +1817,7 @@ function LearnerCalendarBody() {
           icon="ri-calendar-2-line"
           title="My Calendar"
           description="Sessions, coaching and club events — all in one place"
-          className="calendar-page-header"
+          className={`calendar-page-header ${styles.header}`}
           decoration={<LearnerCalendarHeroArt />}
           actions={
             <>
@@ -1837,18 +1840,18 @@ function LearnerCalendarBody() {
 
         {/* ═══════════ TOP BAR: VIEW TOGGLE + NAV ═══════════ */}
         <Panel padding="sm" className="border border-foreground-200/70 shadow-sm">
-          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center sm:gap-4">
-          <div className="grid w-full grid-cols-3 items-center gap-1 rounded-xl bg-background-100 p-1 sm:flex sm:w-auto">
+          <div className={styles.toolbar}>
+          <div className={`${styles.viewToggle} grid grid-cols-3 items-center gap-1 rounded-xl bg-background-100 p-1`}>
             {([{ key: 'monthly' as ViewMode, label: 'Month', icon: 'ri-calendar-2-line' },{ key: 'weekly' as ViewMode, label: 'Week', icon: 'ri-calendar-view' },{ key: 'daily' as ViewMode, label: 'Day', icon: 'ri-calendar-line' }]).map((v) => (
               <button key={v.key} onClick={() => setViewMode(v.key)} className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-sm font-semibold transition-smooth whitespace-nowrap cursor-pointer sm:px-4 ${viewMode === v.key ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}><AppIcon className={`${v.icon} text-sm`}></AppIcon>{v.label}</button>
             ))}
           </div>
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
+          <div className={`${styles.navigation} rounded-xl border border-foreground-200/70 bg-background-50 p-1`}>
             <button onClick={handleToday} className="px-3 py-1.5 text-xs font-semibold text-primary-600 bg-primary-100 rounded-lg hover:bg-primary-200 transition-smooth cursor-pointer whitespace-nowrap">Today</button>
-            <div className="flex items-center gap-1">
-              <button aria-label={`Previous ${viewMode === 'monthly' ? 'month' : viewMode === 'weekly' ? 'week' : 'day'}`} onClick={handlePrev} className="w-8 h-8 rounded-lg flex items-center justify-center text-foreground-400 hover:bg-background-100 transition-smooth cursor-pointer"><AppIcon className="ri-arrow-left-s-line"></AppIcon></button>
-              <span className="text-sm font-heading font-bold text-foreground-900 min-w-[130px] text-center whitespace-nowrap">{viewMode === 'daily' ? `${DAYS_OF_WEEK[new Date(viewYear, viewMonth, selectedDay).getDay() === 0 ? 6 : new Date(viewYear, viewMonth, selectedDay).getDay() - 1]}, ${selectedDay} ${MONTH_NAMES[viewMonth]} ${viewYear}` : `${MONTH_NAMES[viewMonth]} ${viewYear}`}</span>
-              <button aria-label={`Next ${viewMode === 'monthly' ? 'month' : viewMode === 'weekly' ? 'week' : 'day'}`} onClick={handleNext} className="w-8 h-8 rounded-lg flex items-center justify-center text-foreground-400 hover:bg-background-100 transition-smooth cursor-pointer"><AppIcon className="ri-arrow-right-s-line"></AppIcon></button>
+            <div className="flex min-w-0 flex-1 items-center gap-1">
+              <button aria-label={`Previous ${viewMode === 'monthly' ? 'month' : viewMode === 'weekly' ? 'week' : 'day'}`} onClick={handlePrev} className="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center text-foreground-400 hover:bg-background-100 transition-smooth cursor-pointer"><AppIcon className="ri-arrow-left-s-line"></AppIcon></button>
+              <span className="min-w-0 flex-1 px-1 text-center text-sm font-heading font-bold text-foreground-900">{viewMode === 'daily' ? `${DAYS_OF_WEEK[new Date(viewYear, viewMonth, selectedDay).getDay() === 0 ? 6 : new Date(viewYear, viewMonth, selectedDay).getDay() - 1]}, ${selectedDay} ${MONTH_NAMES[viewMonth]} ${viewYear}` : `${MONTH_NAMES[viewMonth]} ${viewYear}`}</span>
+              <button aria-label={`Next ${viewMode === 'monthly' ? 'month' : viewMode === 'weekly' ? 'week' : 'day'}`} onClick={handleNext} className="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center text-foreground-400 hover:bg-background-100 transition-smooth cursor-pointer"><AppIcon className="ri-arrow-right-s-line"></AppIcon></button>
             </div>
           </div>
           </div>

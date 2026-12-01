@@ -15,6 +15,10 @@ def main():
     os.environ['DJANGO_SETTINGS_MODULE'] = 'config.settings_sqlite_test'
     os.environ['CURRICULUM_WARM'] = '0'
     os.environ['BUNNY_STREAM_ENABLED'] = 'false'
+    # Developer .env files may enable real transfer backends. Each test that
+    # exercises a cutover opts in explicitly; the regression baseline is local.
+    os.environ['BUNNY_RECORDING_DIRECT_FETCH_ENABLED'] = 'false'
+    os.environ['BUNNY_LIVE_RECORDING_UPLOADS_ENABLED'] = 'false'
     # The existing app startup hooks recognise test mode and do not start warmers.
     sys.argv = ['manage.py', 'test']
     from django.conf import settings
@@ -42,6 +46,21 @@ def main():
             'curriculum_api.test_recording_channel_source',
             'curriculum_api.test_video_uploads',
             'curriculum_api.test_session_bunny',
+            'curriculum_api.test_tutor_video_policy_no_db',
+            'curriculum_api.test_tutor_video_jobs',
+            'curriculum_api.test_tutor_video_evidence',
+            'curriculum_api.test_tutor_video_staff',
+            'curriculum_api.test_recording_identities',
+            'curriculum_api.test_recording_backoff',
+            'curriculum_api.test_recording_retry_backoff',
+            'curriculum_api.test_recording_identity_command',
+            'curriculum_api.test_tutor_video_recovery',
+            'curriculum_api.test_tutor_video_encoding',
+            'curriculum_api.test_tutor_video_vision',
+            'curriculum_api.test_tutor_video_speaker',
+            'curriculum_api.test_tutor_video_names',
+            'curriculum_api.test_tutor_video_gallery',
+            'curriculum_api.test_tutor_video_rebuild',
             'curriculum_api.test_session_captions',
             'curriculum_api.test_session_worker_preflight',
             'curriculum_api.test_youtube_download',

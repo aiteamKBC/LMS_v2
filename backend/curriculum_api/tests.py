@@ -653,6 +653,100 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
         organizer_env.start()
         self.addCleanup(organizer_env.stop)
 
+    def assert_people_save_preserves_recurrence_padding(self, *, weekday=False):
+        from copy import deepcopy
+        from coach_api.tests_support.graph_calendar import GraphCalendar
+
+        module_id, live_id = 'MOD-SILENT-PADDING', 'LIVE-SILENT-PADDING'
+        starts = ['2027-03-02T09:00:00Z', '2027-03-16T09:00:00Z']
+        calendar = GraphCalendar(event_id='event-padding', meeting_id='meeting-padding', join_suffix='padding',
+                                 starts=[starts[0], '2027-03-09T09:00:00Z', starts[1]],
+                                 attendees=['learner@example.invalid'])
+        for instance in calendar.instances:
+            instance.update(type='occurrence', seriesMasterId='event-padding')
+        link = calendar.event['onlineMeeting']['joinUrl']
+        views.authoring_upsert(views.AUTHORING_MODULES_TABLE, ['module_catalogue_id'], {
+            'module_catalogue_id': module_id, 'programme_id': 'PROG-RESTORE', 'title': 'Padding regression',
+            'sessions_number': 2, 'weeks_number': 3, 'week_boundary_mode': 'calendar',
+            'start_date': '2027-03-02', 'end_date': '2027-03-16',
+        })
+        views.authoring_upsert(views.LIVE_SESSIONS_TABLE, ['id'], {
+            'id': live_id, 'module_catalogue_id': module_id, 'module_title': 'Padding regression',
+            'organizer_email': 'tutor@example.com', 'graph_event_id': 'event-padding',
+            'online_meeting_id': 'meeting-padding', 'join_url': link, 'status': 'active',
+            'start_datetime': starts[0], 'duration_minutes': 60, 'repeat_pattern': 'weekly',
+            'repeat_occurrences': 2, 'timezone': 'GMT Standard Time',
+            'attendees': views.json_db_value(['learner@example.invalid']),
+            'presenters': views.json_db_value([]), 'co_organizers': views.json_db_value([]),
+            'lobby_bypass': 'invited', 'recording': 'none', 'spoken_language': 'en-GB',
+            'calendar_series': views.json_db_value([{
+                'day': 'Tuesday', 'eventId': 'event-padding', 'joinUrl': link,
+                'onlineMeetingId': 'meeting-padding', 'sessionNumbers': [1, 2],
+            }] if weekday else []),
+        })
+        for number, index in enumerate((0, 2), 1):
+            instance = calendar.instances[index]
+            views.authoring_upsert(views.LIVE_SESSION_OCCURRENCES_TABLE, ['id'], {
+                'id': f'OCC-SILENT-PADDING-{number}', 'live_session_id': live_id, 'session_number': number,
+                'scheduled_start': instance['start']['dateTime'], 'scheduled_end': instance['end']['dateTime'],
+                'graph_event_id': 'event-padding', 'join_url': link, 'status': 'scheduled',
+            })
+        previous_rows = views.authoring_fetch_all(views.LIVE_SESSION_OCCURRENCES_TABLE,
+                                                  'live_session_id = %s', [live_id], 'session_number asc')
+        previous_calendar = deepcopy(calendar.event)
+        payload = {
+            'title': 'Padding regression', 'eventId': 'event-padding', 'peopleOnly': True, 'invitationsOnly': True,
+            'localStartDateTime': '2027-03-02T09:00', 'startDateTimeUtc': starts[0],
+            'durationMinutes': 60, 'repeat': 'weekly', 'repeatOccurrences': 2,
+            'scheduledOccurrences': [{'sessionNumber': index + 1, 'startDateTimeUtc': start,
+                                      'durationMinutes': 60} for index, start in enumerate(starts)],
+        }
+        with patch('coach_api.views.has_graph_credentials', return_value=True), \
+                patch('coach_api.views.get_graph_settings', return_value={'timezone': 'GMT Standard Time'}), \
+                patch('coach_api.views.microsoft_graph_request', side_effect=calendar) as graph, \
+                patch.object(views, 'apply_teams_meeting_options', return_value=(True, {}, [])) as options, \
+                patch.object(views, 'prune_study_week_fillers', wraps=views.prune_study_week_fillers) as cleanup, \
+                patch('curriculum_api.study_week_teams.datetime') as clock:
+            clock.now.return_value = datetime(2026, 12, 1, tzinfo=timezone.utc)
+            for edits, group, column in (
+                ({'coOrganizers': ['co@example.invalid']}, 'roles', 'co_organizers'),
+                ({'presenters': ['presenter@example.invalid']}, 'roles', 'presenters'),
+                ({'lobbyBypass': 'organizer'}, 'settings', 'lobby_bypass'),
+            ):
+                with self.subTest(weekday=weekday, edits=edits):
+                    graph.reset_mock()
+                    payload.update(edits)
+                    response = self.client.patch(
+                        f'/curriculum_api/curriculum/teams-meetings/{live_id}/schedule/',
+                        data=json.dumps(payload), content_type='application/json',
+                    )
+                    self.assertEqual(response.status_code, 200, response.content)
+                    self.assertTrue(response.json()['optionsApplied'])
+                    self.assertEqual(response.json()['optionGroupsSent'], [group])
+                    self.assertEqual(options.call_args.kwargs['groups'], {group})
+                    cleanup.assert_not_called()
+                    saved = views.authoring_fetch_all(views.LIVE_SESSIONS_TABLE, 'id = %s', [live_id])[0]
+                    expected = next(iter(edits.values()))
+                    actual = views.as_json_value(saved[column], []) if isinstance(expected, list) else saved[column]
+                    self.assertEqual(actual, expected)
+                    self.assertEqual((saved['graph_event_id'], saved['join_url']), ('event-padding', link))
+                    self.assertEqual(views.authoring_fetch_all(views.LIVE_SESSION_OCCURRENCES_TABLE,
+                        'live_session_id = %s', [live_id], 'session_number asc'), previous_rows)
+                    self.assertEqual(len(calendar.instances), 3)  # The extra meeting is still present.
+                    for field in ('start', 'end', 'recurrence', 'onlineMeeting'):
+                        self.assertEqual(calendar.event.get(field), previous_calendar.get(field))
+                    for call in graph.call_args_list:
+                        self.assertNotIn(call.args[0], {'POST', 'DELETE'})
+                        if call.args[0] == 'PATCH':
+                            self.assertEqual(call.kwargs.get('extra_headers'), views.GRAPH_SILENT_INVITE_HEADERS)
+                            self.assertLessEqual(set(call.kwargs['payload']), {'attendees', 'hideAttendees'})
+
+    def test_shared_calendar_people_save_preserves_unrelated_recurrence_padding(self):
+        self.assert_people_save_preserves_recurrence_padding()
+
+    def test_weekday_calendar_people_save_preserves_unrelated_recurrence_padding(self):
+        self.assert_people_save_preserves_recurrence_padding(weekday=True)
+
     @patch('coach_api.views.microsoft_graph_request')
     @patch('coach_api.views.has_graph_credentials', return_value=True)
     @patch('coach_api.views.get_graph_settings', return_value={

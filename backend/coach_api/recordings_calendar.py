@@ -76,6 +76,8 @@ def load_coach_calendar(coach_email, start, end):
     if not owner or '@' not in owner:
         raise ValueError('An authorised coach mailbox is required.')
     from .views import get_graph_settings, microsoft_graph_request
+    from curriculum_api.recording_identities import microsoft_user
+    mailbox = microsoft_user(owner)
     deadline = monotonic() + 30
 
     query = urlencode({
@@ -93,7 +95,7 @@ def load_coach_calendar(coach_email, start, end):
             raise TimeoutError('Coach calendar read budget exceeded.')
         return microsoft_graph_request(method, path, extra_headers={'Prefer': 'outlook.timezone="UTC"'})
 
-    return collection(read, f'users/{quote(owner, safe="")}/calendarView?{query}',
+    return collection(read, f'users/{quote(mailbox, safe="")}/calendarView?{query}',
                       get_graph_settings()['base_url'])
 
 

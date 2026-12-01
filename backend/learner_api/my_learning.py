@@ -52,9 +52,10 @@ def catalogue_module_rows(cur, ids, *, identity_metadata):
     from .student_activity import _builder_cover_url
     from .subject_origins import imported_course_links
     from .builder_activity_dates import STUDY_WEEK_SCHEDULE_SQL
+    from .module_hours import planned_module_sql
     cur.execute(read_sql(f'''SELECT m.module_catalogue_id AS id,m.title,m.cover_image_url,
         m.start_date,m.end_date,m.tutor_name,m.programme_id,m.programme_name,
-        m.cohort_name,m.group_name,m.total_otjh,m.sessions_number,m.source_type,m.source_id,
+        m.cohort_name,m.group_name,{planned_module_sql()} AS total_otjh,m.sessions_number,m.source_type,m.source_id,
         m.session_week_day,m.session_start_time,m.session_end_time,m.cohort_id,
         to_jsonb(m)->'session_overrides' AS session_overrides,
         {STUDY_WEEK_SCHEDULE_SQL} AS study_schedule

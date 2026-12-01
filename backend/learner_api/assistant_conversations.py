@@ -220,8 +220,12 @@ def record_ticket(*, account, ticket: dict) -> None:
         ) from exc
 
 
-def close_open_quality_ticket(*, ticket_id: str) -> str:
-    """Close only this existing Quality ticket; never create a missing copy."""
+def close_open_quality_ticket(*, ticket_id: str, include_pending=False) -> str:
+    """Close this existing Quality ticket, without creating a missing copy.
+
+    Email follow-ups retain their Open-only rule. An explicit support-desk
+    closure also permits Pending, matching the portal's supported active states.
+    """
     if 'assistant_conversations' not in connections.databases:
         raise AssistantConversationSyncError('The Ticketing system connection is not configured.')
     try:
@@ -235,15 +239,50 @@ def close_open_quality_ticket(*, ticket_id: str) -> str:
             if len(rows) != 1 or rows[0][2] != 'Quality Team':
                 raise AssistantConversationSyncError('The linked Quality ticket could not be identified.')
             portal_id, status, _ = rows[0]
-            if status == 'Open':
+            if status in ({'Open', 'Pending'} if include_pending else {'Open'}):
                 cursor.execute(
                     f"UPDATE {PORTAL_TICKETS} SET status='Closed', closed_at=NOW(), updated_at=NOW() "
-                    "WHERE id=%s AND status='Open'", [portal_id],
+                    "WHERE id=%s AND status=%s", [portal_id, status],
                 )
                 return 'Closed'
             return str(status)
     except Exception as exc:
         raise AssistantConversationSyncError('The linked Quality ticket could not be closed in technicalsupport. Please retry.') from exc
+
+
+def record_general_quality_ticket(*, ticket):
+    """Create a general Quality ticket without minting a learner/account identity."""
+    if 'assistant_conversations' not in connections.databases:
+        raise AssistantConversationSyncError('The Ticketing system connection is not configured.')
+    try:
+        with transaction.atomic(using='assistant_conversations'), connections['assistant_conversations'].cursor() as cursor:
+            ticket_id = str(ticket['id'])
+            cursor.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', [ticket_id])
+            existing = _find_existing_portal_ticket(cursor, ticket_id)
+            if existing:
+                return  # Never reopen or recreate an already-linked ticket.
+            cursor.execute("SELECT column_name,is_nullable FROM information_schema.columns WHERE table_schema='public' "
+                           "AND table_name='tickets' AND column_name IN ('learner_id','submitted_for_learner_id')")
+            columns = dict(cursor.fetchall())
+            if columns != {'learner_id': 'YES', 'submitted_for_learner_id': 'YES'}:
+                raise AssistantConversationSyncError('The Ticketing schema must support general tickets without learner identity.')
+            cursor.execute("SELECT nextval('public.tickets_id_seq')")
+            pk = cursor.fetchone()[0]
+            public_id = f'KBC-{pk:06d}'
+            quality_source = 'quality_review' if ticket.get('qualityStorage') == 'quality_review' else 'feedback'
+            metadata = json.dumps({'source': 'lms', 'lms_ticket_id': ticket_id, 'ticket_public_id': public_id,
+                'requester_role': 'anonymous' if ticket.get('anonymous') else 'guest',
+                'requester_source': quality_source, 'assigned_team': 'Quality Team'})
+            cursor.execute(f'''INSERT INTO {PORTAL_TICKETS}
+                (id,public_id,learner_id,category,inquiry,status,assigned_team,priority,metadata,
+                 technical_subcategory,subject,submitted_for_learner_id,can_show_conversation,can_receive_chat)
+                VALUES (%s,%s,NULL,%s,%s,'Open','Quality Team',%s,%s::jsonb,NULL,%s,NULL,FALSE,FALSE)''',
+                [pk, public_id, _portal_category(ticket['category']), ticket['description'],
+                 _portal_priority(ticket['priority']), metadata, ticket['title']])
+    except AssistantConversationSyncError:
+        raise
+    except Exception as exc:
+        raise AssistantConversationSyncError('The general Quality ticket could not be synchronized. Please retry.') from exc
 
 
 def ticket_status(*, ticket_id: str) -> str | None:

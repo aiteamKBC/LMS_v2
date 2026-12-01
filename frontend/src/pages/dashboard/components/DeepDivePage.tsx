@@ -166,6 +166,10 @@ function statusClass(status?: string) {
   }
 }
 
+function isDeepDiveStatusInScope(status?: string) {
+  return ["active", "delivery"].includes(status?.trim().toLowerCase() || "");
+}
+
 export default function DeepDivePage() {
   const [learners, setLearners] = useState<UserListRow[]>([]);
   const [deepDiveRecords, setDeepDiveRecords] = useState<DeepDiveRecord[]>([]);
@@ -236,7 +240,7 @@ export default function DeepDivePage() {
         referenceNumber: record.uln || recordText(record, "reference"),
       } satisfies UserListRow;
       return { key: `deep-dive:${record.id}`, learner, record, lmsId: matchedLearner?.id ?? record.lmsLearnerId };
-    });
+    }).filter(({ learner }) => isDeepDiveStatusInScope(learner.programmeStatus));
   }, [deepDiveRecords, learners]);
 
   const programmes = useMemo(
@@ -485,11 +489,11 @@ export default function DeepDivePage() {
           <h1 className="mt-1 font-heading text-[26px] font-semibold leading-tight tracking-[-0.02em] text-foreground-950">Deep Dive</h1>
           <p className="mt-1.5 max-w-3xl text-[13px] leading-relaxed text-foreground-600">A monthly review workspace for planned learner milestones, programme progress and review ownership.</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2"><input ref={fileInput} type="file" accept=".ods,.xlsx,.xls" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void handleWorkbookImport(file); }} /><button type="button" disabled={importing || syncing} onClick={() => fileInput.current?.click()} className="inline-flex items-center gap-1.5 rounded-md bg-primary-600 px-3 py-2 font-label text-[12px] font-semibold text-background-50 transition hover:bg-primary-700 disabled:cursor-wait disabled:opacity-60"><i className={importing ? "ri-loader-4-line animate-spin" : "ri-upload-2-line"} aria-hidden="true" />{importing ? "Importing…" : "Import Deep Dive workbook"}</button><button type="button" disabled={importing || syncing} onClick={() => void handleCreatedUsersSync()} className="inline-flex items-center gap-1.5 rounded-md border border-primary-200 bg-primary-50 px-3 py-2 font-label text-[12px] font-semibold text-primary-800 transition hover:bg-primary-100 disabled:cursor-wait disabled:opacity-60"><i className={syncing ? "ri-loader-4-line animate-spin" : "ri-refresh-line"} aria-hidden="true" />{syncing ? "Syncing…" : "Sync 30 learners"}</button><span className="rounded-full border border-background-200 bg-background-50 px-3 py-1.5 text-[11px] text-foreground-600">Default period: last 12 months</span></div>
+        <div className="flex flex-wrap items-center gap-2"><input ref={fileInput} type="file" accept=".ods,.xlsx,.xls" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void handleWorkbookImport(file); }} /><button type="button" disabled={importing || syncing} onClick={() => fileInput.current?.click()} className="inline-flex items-center gap-1.5 rounded-md bg-primary-600 px-3 py-2 font-label text-[12px] font-semibold text-background-50 transition hover:bg-primary-700 disabled:cursor-wait disabled:opacity-60"><i className={importing ? "ri-loader-4-line animate-spin" : "ri-upload-2-line"} aria-hidden="true" />{importing ? "Importing…" : "Import Deep Dive workbook"}</button><button type="button" disabled={importing || syncing} onClick={() => void handleCreatedUsersSync()} className="inline-flex items-center gap-1.5 rounded-md border border-primary-200 bg-primary-50 px-3 py-2 font-label text-[12px] font-semibold text-primary-800 transition hover:bg-primary-100 disabled:cursor-wait disabled:opacity-60"><i className={syncing ? "ri-loader-4-line animate-spin" : "ri-refresh-line"} aria-hidden="true" />{syncing ? "Syncing…" : "Sync up to 30 learners"}</button><span className="rounded-full border border-background-200 bg-background-50 px-3 py-1.5 text-[11px] text-foreground-600">Default period: last 12 months</span></div>
       </header>
 
       <div className="rounded-xl border border-primary-100 bg-primary-50/50 px-4 py-3 text-[12px] leading-relaxed text-foreground-700">
-        <span className="font-semibold text-foreground-900">Source:</span> Imported Deep Dive workbook rows and matched LMS learner records. The monthly sync adds the next 30 learners grouped by ILR postcode area; learners without an ILR postcode remain eligible. It does not create accounts or overwrite authoritative LMS fields.
+        <span className="font-semibold text-foreground-900">Source:</span> Imported Deep Dive workbook rows and matched LMS learner records. The monthly sync adds up to 30 Active/Delivery learners grouped by ILR postcode area; learners without an ILR postcode remain eligible. It does not create accounts or overwrite authoritative LMS fields.
       </div>
 
       {deepDiveError ? <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12px] text-amber-950">{deepDiveError}<button type="button" className="ml-3 font-semibold underline" onClick={() => setRetry((value) => value + 1)}>Retry</button></div> : null}

@@ -41,6 +41,7 @@ from coach_api.auth import (
     is_coach_view_as,
 )
 from coach_api.errors import coach_error, request_id_for
+from coach_api.booking_hours import validate_coach_session_start
 from coach_api.cache.learners import (
     acquire_caseload_lock,
     cache_caseload,
@@ -152,6 +153,7 @@ from curriculum_api.views import (
     build_module_session_plan,
     COHORT_AUTHORING_DETAILS_TABLE,
     cohort_selected_holidays_by_cohort,
+    curriculum_read_scope,
     delivery_days_per_week,
     get_program_config_rows,
     get_training_rows,
@@ -1446,6 +1448,7 @@ def contact_value(contact: dict, *keys: str):
 def learner_employer_attendee(
     learner: LearnerProfile | SimpleNamespace,
     source_row: CommercialUser | EnrolmentUser | SimpleNamespace | dict | None = None,
+    *, employers_by_id: dict | None = None,
 ) -> dict[str, str]:
     """Best effort employer contact for Progress Review invites.
 
@@ -1462,11 +1465,9 @@ def learner_employer_attendee(
     employer_id = row_value(source, "employer_id", "Employer_id", "employerId", "EmployerId")
     if employer_id not in (None, ""):
         try:
-            employer = Employer.objects.filter(pk=employer_id).only(
-                "first_name",
-                "surname",
-                "email",
-            ).first()
+            employer = employers_by_id.get(int(employer_id)) if employers_by_id is not None else (
+                Employer.objects.filter(pk=employer_id).only("first_name", "surname", "email").first()
+            )
         except (DatabaseError, ValueError, TypeError):
             employer = None
         if employer is not None:
@@ -10040,13 +10041,58 @@ def collect_live_session_events(
         return []
 
     program_configs_by_id = program_config_by_id(get_program_config_rows())
+    # Resolve the caller's delivery scope before reading weeks or Teams rows.
+    # The training-row adapter retains legacy group/name matching; child reads
+    # then use only the verified module IDs, not the whole authoring catalogue.
+    scoped_training_rows = []
+    for row in authoring_modules_as_training_rows(ensure_tables=False):
+        if not is_operational_training_row(row) or not clean_text(row.get("module_name")):
+            continue
+        identity = programme_identity(row, program_configs_by_id)
+        programme = identity["name"]
+        cohort = actual_cohort_identity(row, programme)
+        if not cohort:
+            continue
+        group = actual_group_identity(row, cohort["id"])
+        if not group:
+            continue
+        if learner_module_ids is not None:
+            if clean_text(row.get("_meta", {}).get("module_catalogue_id")) not in learner_module_ids:
+                continue
+        elif learner_scope is not None:
+            if not live_session_matches_curriculum_scope(
+                programme=programme, cohort=cohort["name"], group=group["name"],
+                programme_id=clean_text(identity.get("sourceId")), cohort_id=cohort["id"], group_id=group["id"],
+                learner_programme=clean_text(learner_scope.get("programme")),
+                learner_cohort=clean_text(learner_scope.get("cohort")),
+                learner_group=clean_text(learner_scope.get("group")),
+                learner_programme_id=clean_text(learner_scope.get("programme_id")),
+                learner_cohort_id=clean_text(learner_scope.get("cohort_id")),
+                learner_group_id=clean_text(learner_scope.get("group_id")),
+            ):
+                continue
+        elif not live_session_matches_assigned_group(
+            programme=programme, cohort=cohort["name"], group=group["name"],
+            assigned_groups=assigned_groups, programme_id=clean_text(identity.get("sourceId")),
+            cohort_id=cohort["id"], group_id=group["id"],
+        ):
+            continue
+        scoped_training_rows.append((row, programme, cohort, group))
+    module_ids = sorted({clean_text(row.get("_meta", {}).get("module_catalogue_id"))
+                         for row, _, _, _ in scoped_training_rows} - {""})
+    if not module_ids:
+        return []
     weeks_by_module: dict[str, list[dict]] = {}
     # Module Builder retains archived/library copies for reuse and audit. They
     # must not participate in the delivery calendar or they shift the mapping
     # from authored weeks to Teams occurrences (for example, Oct 9 can vanish
     # behind an archived copy of an earlier week).
     for week in active_week_rows(
-        authoring_fetch_all(AUTHORING_WEEKS_TABLE, ensure_tables=False)
+        authoring_fetch_all(
+            AUTHORING_WEEKS_TABLE, "module_catalogue_id = ANY(%s)", [module_ids], ensure_tables=False,
+            columns=["id", "module_catalogue_id", "week_number", "title", "deleted_at",
+                     "is_programme_deleted", "is_deleted", "library_state"],
+        )
     ):
         module_catalogue_id = clean_text(week.get("module_catalogue_id"))
         if module_catalogue_id:
@@ -10063,7 +10109,7 @@ def collect_live_session_events(
         # Fetch a superset of the live-session types only. The exact normalized
         # check below still excludes aliases/retired types, without transferring
         # every quiz, assignment and content component to render a calendar.
-        "type ilike %s", ["%live_session%"],
+        "type ilike %s AND module_catalogue_id = ANY(%s)", ["%live_session%", module_ids],
         ensure_tables=False,
         columns=[
             "id", "type", "module_catalogue_id", "week_id", "live_sessions_link",
@@ -10095,8 +10141,8 @@ def collect_live_session_events(
     try:
         active_series = authoring_fetch_all(
             LIVE_SESSIONS_TABLE,
-            "status = %s",
-            ["active"],
+            "status = %s AND module_catalogue_id = ANY(%s)",
+            ["active", module_ids],
             "updated_at desc, created_at desc",
             ensure_tables=False,
         )
@@ -10105,7 +10151,11 @@ def collect_live_session_events(
             if module_id and module_id not in active_series_by_module:
                 active_series_by_module[module_id] = series
         active_series_ids = {clean_text(series.get("id")) for series in active_series}
-        for occurrence in authoring_fetch_all(LIVE_SESSION_OCCURRENCES_TABLE, ensure_tables=False):
+        occurrences = authoring_fetch_all(
+            LIVE_SESSION_OCCURRENCES_TABLE, "live_session_id = ANY(%s)",
+            [sorted(active_series_ids)], ensure_tables=False,
+        ) if active_series_ids else []
+        for occurrence in occurrences:
             series_id = clean_text(occurrence.get("live_session_id"))
             if series_id in active_series_ids:
                 occurrences_by_series_and_number[
@@ -10119,54 +10169,7 @@ def collect_live_session_events(
     today = date.today()
 
     events: list[dict] = []
-    # The current curriculum source is the normalized authoring schema. Reading
-    # it once avoids the previous duplicate full-table pass and skips DDL checks
-    # that belong to deployment/migrations, not a dashboard GET request.
-    training_rows = authoring_modules_as_training_rows(ensure_tables=False)
-    for row in training_rows:
-        if not is_operational_training_row(row):
-            continue
-        if not clean_text(row.get("module_name")):
-            continue
-        identity = programme_identity(row, program_configs_by_id)
-        programme = identity["name"]
-        cohort = actual_cohort_identity(row, programme)
-        if not cohort:
-            continue
-        group = actual_group_identity(row, cohort["id"])
-        if not group:
-            continue
-        if learner_module_ids is not None:
-            if clean_text(row.get("_meta", {}).get("module_catalogue_id")) not in learner_module_ids:
-                continue
-        elif learner_scope is not None:
-            if not live_session_matches_curriculum_scope(
-                programme=programme,
-                cohort=cohort["name"],
-                group=group["name"],
-                programme_id=clean_text(identity.get("sourceId")),
-                cohort_id=cohort["id"],
-                group_id=group["id"],
-                learner_programme=clean_text(learner_scope.get("programme")),
-                learner_cohort=clean_text(learner_scope.get("cohort")),
-                learner_group=clean_text(learner_scope.get("group")),
-                learner_programme_id=clean_text(learner_scope.get("programme_id")),
-                learner_cohort_id=clean_text(learner_scope.get("cohort_id")),
-                learner_group_id=clean_text(learner_scope.get("group_id")),
-            ):
-                continue
-        else:
-            if not live_session_matches_assigned_group(
-                programme=programme,
-                cohort=cohort["name"],
-                group=group["name"],
-                assigned_groups=assigned_groups,
-                programme_id=clean_text(identity.get("sourceId")),
-                cohort_id=cohort["id"],
-                group_id=group["id"],
-            ):
-                continue
-
+    for row, programme, cohort, group in scoped_training_rows:
         module_start = row.get("start_date")
         if not module_start:
             continue
@@ -10622,6 +10625,26 @@ def resolve_coach_review_events(
     commercial_rows, enrolment_rows = (
         source_schedule_rows if source_schedule_rows is not None else fetch_source_schedule_rows(learners)
     )
+    sources_by_learner = {
+        str(learner.id): resolve_caseload_source_row(
+            learner, commercial_rows=commercial_rows, enrolment_rows=enrolment_rows,
+        ) for learner in learners
+    }
+    employer_sources = [
+        sources_by_learner[str(learner.id)] or getattr(learner, "_caseload_source", None)
+        for learner in learners
+    ]
+    employer_ids = {parse_int(row_value(source, "employer_id", "Employer_id", "employerId", "EmployerId"), 0)
+                    for source in employer_sources}
+    employer_ids.discard(0)
+    try:
+        employers_by_id = {employer.pk: employer for employer in Employer.objects.filter(pk__in=employer_ids).only(
+            "id", "first_name", "surname", "email",
+        )} if employer_ids else {}
+    except DatabaseError:
+        # Preserve the contact adapter's best-effort fallback without retrying
+        # an unavailable employer table separately for every learner.
+        employers_by_id = {}
     native_learners = [
         learner for learner in learners
         if int(learner.id) not in aptem_by_profile and int(learner.id) not in identity_conflicts
@@ -10637,10 +10660,10 @@ def resolve_coach_review_events(
         if learner is None or review_event_category(event) != "progress-review":
             continue
         if learner_id not in employer_attendees:
-            source_row = resolve_caseload_source_row(
-                learner, commercial_rows=commercial_rows, enrolment_rows=enrolment_rows,
+            source_row = sources_by_learner[learner_id]
+            employer_attendees[learner_id] = learner_employer_attendee(
+                learner, source_row, employers_by_id=employers_by_id,
             )
-            employer_attendees[learner_id] = learner_employer_attendee(learner, source_row)
         attendee = employer_attendees[learner_id]
         if attendee:
             events[index] = {**event, "employerName": attendee["name"], "employerEmail": attendee["email"]}
@@ -10706,10 +10729,8 @@ def resolve_coach_review_events(
             issues.append({"learnerId": str(learner.id), "code": "review_schedule_unavailable"})
             continue
 
-        source_row = resolve_caseload_source_row(
-            learner, commercial_rows=commercial_rows, enrolment_rows=enrolment_rows,
-        )
-        employer_attendee = learner_employer_attendee(learner, source_row)
+        source_row = sources_by_learner[str(learner.id)]
+        employer_attendee = learner_employer_attendee(learner, source_row, employers_by_id=employers_by_id)
         counts["learnersWithDates"] += 1
         learner_status = clean_text(getattr(learner, "programme_status", None) or getattr(learner, "status", None))
         window_start = start_date or learner_start_date
@@ -10763,6 +10784,7 @@ def resolve_coach_review_events(
     }
 
 
+@curriculum_read_scope(targeted_child_reads=True)
 def collect_generated_timetable(
     owner_email: str,
     start_date: date | None = None,
@@ -11718,6 +11740,11 @@ def coach_timetable_schedule_event(request):
 
     catchup_record, owner_name = find_catchup_calendar_record(owner_email, event_key)
     if catchup_record:
+        try:
+            validate_coach_session_start(catchup_record.event_type, scheduled_date, scheduled_time, duration_minutes,
+                                         existing=catchup_record)
+        except ValueError as exc:
+            return validation_error_response(ValidationError({"scheduledTime": [str(exc)]}))
         learner_rows = fetch_owner_active_learner_profiles(owner_email)
         learner_map = build_learner_profile_map(learner_rows)
         learner = learner_map.get(catchup_record.learner_id)
@@ -11768,6 +11795,10 @@ def coach_timetable_schedule_event(request):
 
     catchup_template_event, owner_name = find_catchup_template_event(owner_email, event_key)
     if catchup_template_event:
+        try:
+            validate_coach_session_start("catch-up", scheduled_date, scheduled_time, duration_minutes)
+        except ValueError as exc:
+            return validation_error_response(ValidationError({"scheduledTime": [str(exc)]}))
         learner_rows = fetch_owner_active_learner_profiles(owner_email)
         learner_map = build_learner_profile_map(learner_rows)
         learner_id = int(catchup_template_event["learnerId"])
@@ -11856,6 +11887,17 @@ def coach_timetable_schedule_event(request):
         owner_name = existing_native.owner_name
     if not base_event:
         return JsonResponse({"detail": "Calendar event not found for this coach."}, status=404)
+    session_type = clean_text(base_event.get("source")).lower()
+    if session_type in {"catch-up", "student-support"}:
+        current_session = CoachCalendarEvent.objects.filter(
+            event_key=event_key, owner_email__iexact=owner_email,
+            learner_id=int(base_event["learnerId"]), event_type=session_type,
+        ).only("event_type", "status", "scheduled_date", "scheduled_time", "duration_minutes").first()
+        try:
+            validate_coach_session_start(session_type, scheduled_date, scheduled_time, duration_minutes,
+                                         existing=current_session)
+        except ValueError as exc:
+            return validation_error_response(ValidationError({"scheduledTime": [str(exc)]}))
     if (
         base_event.get("reviewSource") == "aptem"
         and base_event.get("status") == CoachCalendarEvent.STATUS_COMPLETED
@@ -12163,6 +12205,11 @@ def coach_timetable_book_event(request):
             },
             status=200,
         )
+
+    try:
+        validate_coach_session_start(session_type, scheduled_date, scheduled_time, duration_minutes)
+    except ValueError as exc:
+        return validation_error_response(ValidationError({"scheduledTime": [str(exc)]}))
 
     if coach_learner_personal_calendar_conflicts(
         learner, scheduled_date, scheduled_time, duration_minutes, timezone_offset_minutes
@@ -15474,10 +15521,20 @@ def _review_learner_identity(learner):
 
 def _coach_review_instance_definition(instance_row):
     definition = curriculum_review_instances.review_instance_form_definition(instance_row)
+    if (definition.get('template', {}).get('reviewTypeCode') == REVIEW_TYPE_CODE_MCM
+            and definition.get('signatures', {}).get('advisor', {}).get('signed')):
+        from . import mcm_monthly_log
+        definition['coachMonthlyLog'] = mcm_monthly_log.status(
+            instance_row.get('learner_id'), instance_row.get('target_date'))
     learner = LearnerProfile.objects.filter(pk=instance_row.get("learner_id")).only(
-        "full_name", "email", "programme", "programme_id",
+        "full_name", "email", "programme", "programme_id", "enrolment_id",
     ).first()
     definition.update(_review_learner_identity(learner))
+    if definition.get('template', {}).get('reviewTypeCode') == REVIEW_TYPE_CODE_MCM and learner and learner.enrolment_id:
+        from .mcm_monthly_log import reporting_month
+        month = reporting_month(instance_row.get('target_date'))
+        if month:
+            definition['monthlyLogPreview'] = {'learnerId': learner.enrolment_id, 'month': month}
     record = _review_instance_calendar_record(instance_row)
     if record and record.event_key and (record.meeting_link or record.graph_web_link):
         definition["calendarMeeting"] = {
@@ -15998,6 +16055,14 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
         ),
         "historicalReview": review,
     }
+    if migrated_form and review_type_code == 'aptem_mcm' and signatures['advisor']['signed']:
+        from . import mcm_monthly_log
+        definition['coachMonthlyLog'] = mcm_monthly_log.status(profile_id, target_date)
+    if migrated_form and review_type_code == 'aptem_mcm' and learner.enrolment_id:
+        from .mcm_monthly_log import reporting_month
+        month = reporting_month(target_date)
+        if month:
+            definition['monthlyLogPreview'] = {'learnerId': learner.enrolment_id, 'month': month}
     if migrated_form:
         from coach_api.migrated_summary_binding import answer_version
         from coach_api.migrated_summary_generation import summary_binding_response
@@ -17397,6 +17462,21 @@ def coach_review_instance_signature(request, instance_id):
     role = clean_text(payload.get("role")).lower()
     if role != "advisor":
         return JsonResponse({"detail": "A coach may only sign as the coach."}, status=403)
+    retry_log = payload.get('retryMonthlyLogSignature', False)
+    if type(retry_log) is not bool:
+        return JsonResponse({"detail": "retryMonthlyLogSignature must be a boolean."}, status=400)
+    if retry_log:
+        if 'signature' in payload:
+            return JsonResponse({"detail": "Retry uses the saved MCM signature."}, status=400)
+        definition = _coach_review_instance_definition(instance_row)
+        saved = definition.get('signatures', {}).get('advisor', {})
+        if definition.get('template', {}).get('reviewTypeCode') != REVIEW_TYPE_CODE_MCM or not saved.get('signed'):
+            return JsonResponse({"detail": "There is no signed MCM Monthly Log to retry."}, status=409)
+        from . import mcm_monthly_log
+        definition['coachMonthlyLog'] = mcm_monthly_log.sync(
+            instance_row.get('learner_id'), instance_row.get('target_date'),
+            saved.get('signature'), saved.get('signedName'))
+        return JsonResponse(definition)
     owner_email = authenticated_coach_email(request)
     try:
         result = curriculum_review_instances.record_review_instance_signature(
@@ -17406,12 +17486,18 @@ def coach_review_instance_signature(request, instance_id):
         )
     except ValueError as exc:
         return JsonResponse({"detail": str(exc)}, status=400)
-    # No mirror call here: record_review_instance_signature owns the calendar
-    # projection for every signature, in the same transaction as the status
-    # change. One canonical transition, one mirror.
-    return JsonResponse(_coach_review_instance_definition(
-        curriculum_review_instances.get_review_instance(instance_row["id"])
-    ))
+    # The canonical review/calendar transaction has committed. Monthly Logs is
+    # a separate reporting write; a failure must leave the MCM signed and be
+    # visible to the coach for a retry using the saved mark.
+    definition = _coach_review_instance_definition(
+        curriculum_review_instances.get_review_instance(instance_row["id"]))
+    if definition.get('template', {}).get('reviewTypeCode') == REVIEW_TYPE_CODE_MCM:
+        from . import mcm_monthly_log
+        saved = result.get('signatures', {}).get('advisor', {})
+        definition['coachMonthlyLog'] = mcm_monthly_log.sync(
+            instance_row.get('learner_id'), instance_row.get('target_date'),
+            saved.get('signature'), saved.get('signedName'))
+    return JsonResponse(definition)
 
 
 def _sync_calendar_record_to_review_instance_status(instance_row: dict) -> None:
