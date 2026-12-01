@@ -47,6 +47,30 @@ class TutorVideoVisionTests(unittest.TestCase):
         self.assertTrue(np.all(output == 220))
         tracker.locate.assert_not_called()
 
+    def test_lowered_teams_share_keeps_its_bottom_and_excludes_participants(self):
+        tracker = self.tracker()
+        frame = np.zeros((540, 960, 3), dtype=np.uint8)
+        x, y, w, h = tracker.layout['screen']
+        y += 10
+        frame[y:y+h, x:x+w] = 220
+        for rect in tracker.layout['cameras']:
+            cx, cy, cw, ch = rect
+            frame[cy:cy+ch, cx:cx+cw] = (10,120,240)
+        # Distinct bottom content would be lost by the previous crop.
+        frame[y+h-4:y+h, :w] = (80,90,100)
+        self.assertTrue(shared_layout(frame, tracker.layout))
+        output = tracker.compose(frame, None, '', 0, camera_enabled=False)
+        expected = cv2.resize(frame[y:y+h,:w],(960,540),interpolation=cv2.INTER_CUBIC)
+        self.assertTrue(np.array_equal(output, expected))
+        self.assertFalse(np.any(np.all(output == (10,120,240),axis=2)))
+
+    def test_unrecognised_share_shift_still_hides_every_source_pixel(self):
+        tracker = self.tracker()
+        frame = np.full((540,960,3),(10,120,240),np.uint8)
+        self.assertFalse(shared_layout(frame,tracker.layout))
+        output = tracker.compose(frame,None,'',0,camera_enabled=False)
+        self.assertFalse(np.any(np.all(output == (10,120,240),axis=2)))
+
     def test_missing_camera_match_retains_screen_and_neutral_panel(self):
         tracker, frame = self.tracker(), self.frame()
         output = tracker.compose(frame, 'tutor', 'Example Tutor', 0, camera_enabled=True)

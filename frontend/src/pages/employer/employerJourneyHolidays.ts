@@ -3,6 +3,7 @@ import { learnerKey } from './employerDashboardData';
 import { moduleDate } from './employerModuleTimelineData';
 import type { JourneyModule } from './employerJourneyTimelineData';
 import type { JourneySchedules } from './useEmployerJourneyHolidays';
+import { isEnglandBankHoliday } from '@/lib/englandHolidays';
 
 export type JourneyHoliday = { key: string; label: string; start: string; end: string; position: number; learners: string[] };
 const day = (value: string) => Date.parse(`${value}T12:00:00Z`);
@@ -22,6 +23,7 @@ export function journeyHolidays(module: JourneyModule, learners: EmployerLearner
     // Module marks describe the teaching schedule. The full annual calendar
     // also includes selected holidays with no teaching slot or module dates.
     for (const holiday of (assigned.curriculumSlots || []).flatMap(slot => slot.holidays || [])) {
+        if (!isEnglandBankHoliday(holiday)) continue;
         const from = moduleDate(holiday.startDate);
         const to = holiday.endDate ? moduleDate(holiday.endDate) : from;
         if (!from || !to || from > to || to < start || from > end) continue;
@@ -49,6 +51,7 @@ export function annualJourneyHolidays(learners: EmployerLearnerCard[], records: 
     const selected = schedule.holidayCalendar?.available ? schedule.holidayCalendar.holidays
       : schedule.modules.flatMap(module => (module.curriculumSlots || []).flatMap(slot => slot.holidays || []));
     for (const holiday of selected) {
+      if (!isEnglandBankHoliday(holiday)) continue;
       const from = moduleDate(holiday.startDate);
       const to = moduleDate(holiday.endDate || holiday.startDate);
       if (!from || !to || from > to || to < start || from > end) continue;

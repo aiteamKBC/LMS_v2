@@ -1,16 +1,12 @@
 import { CountryCalendarPanel } from './CountryCalendarPanel';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { DatePickerField } from '@/components/feature/DatePickerField';
-import { showCurriculumAlert, showCurriculumConfirm } from '@/components/feature/CurriculumSweetAlert';
+import { showCurriculumAlert } from '@/components/feature/CurriculumSweetAlert';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { curriculumNavItems } from '@/mocks/navigation';
 import {
-  archiveCurriculumHoliday,
-  createCurriculumHoliday,
   fetchCurriculumHolidays,
   fetchEnglandHolidaySyncs,
   refreshEnglandHolidays,
-  updateCurriculumHoliday,
   type CurriculumHoliday,
   type EnglandHolidayChange,
   type EnglandHolidaySync,
@@ -18,25 +14,17 @@ import {
 } from '@/lib/curriculumApi';
 import { cleanText, formatDateLabel, matchesSearch } from '../shared/entities/model';
 import {
-  ColorControl,
-  EntityDrawer,
   EntityEmptyState,
   EntityFilterBar,
   EntityHero,
   EntityTable,
-  FormField,
   HeroSecondaryButton,
   InlineError,
-  NamedActions,
   PlainCell,
   StackedCell,
-  TextControl,
   WorkspacePanel,
 } from '../shared/entities/ui';
-import { useDrawerState } from '../shared/entities/useDrawerState';
 
-const MANUAL_TYPE = 'Manual holiday';
-const MANUAL_COLOR = '#7c3aed';
 
 const GRID = 'grid grid-cols-[minmax(220px,1.4fr)_120px_120px_72px_100px_minmax(120px,1fr)_168px]';
 
@@ -49,49 +37,6 @@ const COLUMNS = [
   { label: 'Notes' },
   { label: '' },
 ];
-
-interface ManualHolidayForm {
-  label: string;
-  startDate: string;
-  endDate: string;
-  type: string;
-  color: string;
-}
-
-const EMPTY_FORM: ManualHolidayForm = {
-  label: '',
-  startDate: '',
-  endDate: '',
-  type: '',
-  color: MANUAL_COLOR,
-};
-
-interface HolidayTypeOption {
-  label: string;
-  color: string;
-  count: number;
-}
-
-/**
- * The types already in use on manual holidays, most-used first. A type is not
- * a record of its own — it is just the `type` text a holiday carries — so
- * these are suggestions to fill the Type field from, not a list to manage.
- */
-function collectTypeOptions(manualHolidays: CurriculumHoliday[]): HolidayTypeOption[] {
-  const byKey = new Map<string, HolidayTypeOption>();
-  for (const holiday of manualHolidays) {
-    const label = cleanText(holiday.type);
-    if (!label) continue;
-    const key = label.toLowerCase();
-    const existing = byKey.get(key);
-    if (existing) {
-      existing.count += 1;
-    } else {
-      byKey.set(key, { label, color: holiday.color || MANUAL_COLOR, count: 1 });
-    }
-  }
-  return Array.from(byKey.values()).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
-}
 
 function isBankHoliday(holiday: CurriculumHoliday): boolean {
   return holiday.source === 'gov.uk';
@@ -173,16 +118,8 @@ export default function CurriculumEnglandHolidaysPage() {
   const [search, setSearch] = useState('');
   const [yearFilter, setYearFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
-  const [editingId, setEditingId] = useState<string | number | null>(null);
-  const drawer = useDrawerState<ManualHolidayForm>(EMPTY_FORM);
 
-  /**
-   * `fresh` is for the reloads that follow a write on this page -- the GOV.UK
-   * check, and adding, editing or deleting a manual holiday. Only those need
-   * the backend to rebuild its holidays payload rather than answer from it.
-   * Opening the page is not one of them: it used to bypass both caches, which
-   * made every visit wait for a rebuild of a calendar nobody had just changed.
-   */
+  /** Reload after an explicit GOV.UK check without reusing the calendar cache. */
   const load = useCallback(async (signal?: AbortSignal, { fresh = false } = {}) => {
     setLoading(true);
     setError(null);
@@ -198,7 +135,7 @@ export default function CurriculumEnglandHolidaysPage() {
         }),
       ]);
       if (signal?.aborted) return;
-      setHolidays(calendarRows);
+      setHolidays(calendarRows.filter(isBankHoliday));
       setSyncs(log.results || []);
       setSyncStatus(log.status || null);
       setLoaded(true);
@@ -217,8 +154,6 @@ export default function CurriculumEnglandHolidaysPage() {
   }, [load]);
 
   const bankHolidays = useMemo(() => holidays.filter(isBankHoliday), [holidays]);
-  const manualHolidays = useMemo(() => holidays.filter(holiday => !isBankHoliday(holiday)), [holidays]);
-  const typeOptions = useMemo(() => collectTypeOptions(manualHolidays), [manualHolidays]);
   const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const thisYear = today.slice(0, 4);
 
@@ -246,7 +181,6 @@ export default function CurriculumEnglandHolidaysPage() {
     return sorted.filter(holiday => {
       if (yearFilter && holidayYear(holiday) !== yearFilter) return false;
       if (sourceFilter === 'gov.uk' && !isBankHoliday(holiday)) return false;
-      if (sourceFilter === 'manual' && isBankHoliday(holiday)) return false;
       return matchesSearch(search, [holiday.label, holiday.startDate, holiday.endDate, holiday.notes, holiday.type]);
     });
   }, [holidays, search, sourceFilter, yearFilter]);
@@ -275,77 +209,6 @@ export default function CurriculumEnglandHolidaysPage() {
     }
   }, [load]);
 
-  const openAddDrawer = useCallback(() => {
-    setEditingId(null);
-    drawer.openWith(EMPTY_FORM);
-  }, [drawer]);
-
-  const openEditDrawer = useCallback((holiday: CurriculumHoliday) => {
-    setEditingId(holiday.id);
-    drawer.openWith({
-      label: holiday.label,
-      startDate: cleanText(holiday.startDate),
-      endDate: cleanText(holiday.endDate) === cleanText(holiday.startDate) ? '' : cleanText(holiday.endDate),
-      type: cleanText(holiday.type),
-      color: holiday.color || MANUAL_COLOR,
-    });
-  }, [drawer]);
-
-  const saveManualHoliday = async () => {
-    const form = drawer.form;
-    if (!form.label.trim()) { drawer.setError('Give the holiday a name.'); return; }
-    if (!form.startDate) { drawer.setError('Set the start date.'); return; }
-    if (form.endDate && form.endDate < form.startDate) {
-      drawer.setError('The end date cannot be before the start date.');
-      return;
-    }
-
-    drawer.setSaving(true);
-    drawer.setError(null);
-    try {
-      const payload = {
-        label: form.label.trim(),
-        startDate: form.startDate,
-        endDate: form.endDate || form.startDate,
-        type: form.type.trim(),
-        color: form.type.trim() ? form.color || MANUAL_COLOR : MANUAL_COLOR,
-      };
-      if (editingId != null) {
-        await updateCurriculumHoliday(editingId, payload);
-      } else {
-        await createCurriculumHoliday(payload);
-      }
-      drawer.close();
-      setEditingId(null);
-      await load(undefined, { fresh: true });
-      await showCurriculumAlert({
-        title: editingId != null ? 'Manual holiday updated' : 'Manual holiday added',
-        text: editingId != null
-          ? `${payload.label} has been updated.`
-          : `${payload.label} has been added to the bank holiday calendar.`,
-        timer: 1800,
-      });
-    } catch (err) {
-      drawer.setError(err instanceof Error ? err.message : 'The manual holiday could not be saved.');
-    } finally {
-      drawer.setSaving(false);
-    }
-  };
-
-  const deleteManualHoliday = async (holiday: CurriculumHoliday) => {
-    await showCurriculumConfirm({
-      title: 'Delete manual holiday?',
-      text: `${holiday.label} will be removed from the bank holiday calendar. This does not touch GOV.UK bank holidays.`,
-      icon: 'warning',
-      confirmButtonText: 'Delete holiday',
-      onConfirm: async () => {
-        await archiveCurriculumHoliday(holiday.id);
-        await load(undefined, { fresh: true });
-      },
-      successTitle: 'Manual holiday deleted',
-    });
-  };
-
   return (
     <WorkspaceShell
       role="curriculum"
@@ -353,7 +216,7 @@ export default function CurriculumEnglandHolidaysPage() {
       navItems={curriculumNavItems}
       workspaceLabel="Curriculum Studio"
       pageTitle="Holiday Calendars"
-      pageSubtitle="GOV.UK bank holidays plus manually added dates"
+      pageSubtitle="Official England bank holidays from GOV.UK"
       userName="Rachel Myers"
       userRole="Curriculum Designer"
     >
@@ -361,11 +224,10 @@ export default function CurriculumEnglandHolidaysPage() {
         <EntityHero
           eyebrow="Curriculum Studio"
           title="Holiday Calendars"
-          description="England and Wales bank holidays stay synced from GOV.UK. Add a manual holiday here when you need an extra non-delivery date in the same calendar."
+          description="Only official England bank holidays are shown, using the England and Wales division of GOV.UK."
           loading={loading && !loaded}
           stats={[
             { icon: 'ri-flag-line', label: 'GOV.UK holidays', value: bankHolidays.length },
-            { icon: 'ri-edit-line', label: 'Manual holidays', value: manualHolidays.length },
             { icon: 'ri-calendar-event-line', label: `In ${thisYear}`, value: holidays.filter(holiday => holidayYear(holiday) === thisYear).length },
             {
               icon: 'ri-calendar-check-line',
@@ -374,7 +236,6 @@ export default function CurriculumEnglandHolidaysPage() {
               detail: nextHoliday?.label,
             },
           ]}
-          primaryAction={{ label: 'Add manual holiday', onClick: openAddDrawer }}
           secondaryActions={(
             <HeroSecondaryButton
               icon="ri-refresh-line"
@@ -392,7 +253,7 @@ export default function CurriculumEnglandHolidaysPage() {
         <WorkspacePanel
           title="GOV.UK updates"
           description={lastChecked
-            ? `Last checked ${stampLabel(lastChecked)}. Manual holidays are kept separately and are not overwritten by GOV.UK.`
+            ? `Last checked ${stampLabel(lastChecked)}. Only official England bank holidays are used.`
             : 'The GOV.UK feed has not recorded a successful check yet.'}
         >
           {logError ? (
@@ -448,7 +309,6 @@ export default function CurriculumEnglandHolidaysPage() {
               options: [
                 { value: '', label: 'All holidays' },
                 { value: 'gov.uk', label: 'GOV.UK' },
-                { value: 'manual', label: 'Manual' },
               ],
             },
             {
@@ -476,127 +336,21 @@ export default function CurriculumEnglandHolidaysPage() {
               title={holidays.length ? 'No holidays match these filters' : 'No bank holidays stored yet'}
               message={holidays.length
                 ? 'Clear a filter, or search for a different holiday.'
-                : 'Use Check GOV.UK now to sync the official feed, or add a manual holiday.'}
-              action={holidays.length ? undefined : { label: 'Add manual holiday', onClick: openAddDrawer }}
+                : 'Use Check GOV.UK now to sync the official England feed.'}
             />
           )}
-          renderRow={holiday => {
-            const bankHoliday = isBankHoliday(holiday);
-            return (
-              <>
-                <StackedCell
-                  primary={(
-                    <span className="flex items-center gap-2">
-                      <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: holiday.color || (bankHoliday ? '#dc2626' : MANUAL_COLOR) }}
-                      />
-                      {holiday.label}
-                    </span>
-                  )}
-                  secondary={bankHoliday ? 'England and Wales' : (cleanText(holiday.type) || MANUAL_TYPE)}
-                />
-                <PlainCell>{formatDateLabel(holiday.startDate)}</PlainCell>
-                <PlainCell>{formatDateLabel(holiday.endDate || holiday.startDate)}</PlainCell>
-                <PlainCell align="center">{inclusiveDays(holiday)}</PlainCell>
-                <PlainCell>{bankHoliday ? 'GOV.UK' : 'Manual'}</PlainCell>
-                <PlainCell>{cleanText(holiday.notes, '-')}</PlainCell>
-                {bankHoliday ? (
-                  <PlainCell align="right">-</PlainCell>
-                ) : (
-                  <NamedActions
-                    actions={[
-                      { icon: 'ri-edit-line', label: 'Edit', title: 'Edit this manual holiday', onClick: () => openEditDrawer(holiday) },
-                      { icon: 'ri-delete-bin-line', label: 'Delete', title: 'Delete this manual holiday', onClick: () => void deleteManualHoliday(holiday) },
-                    ]}
-                  />
-                )}
-              </>
-            );
-          }}
+          renderRow={holiday => <>
+            <StackedCell primary={holiday.label} secondary="England and Wales" />
+            <PlainCell>{formatDateLabel(holiday.startDate)}</PlainCell>
+            <PlainCell>{formatDateLabel(holiday.endDate || holiday.startDate)}</PlainCell>
+            <PlainCell align="center">{inclusiveDays(holiday)}</PlainCell>
+            <PlainCell>GOV.UK</PlainCell>
+            <PlainCell>{cleanText(holiday.notes, '-')}</PlainCell>
+            <PlainCell align="right">-</PlainCell>
+          </>}
         />
       </div>
 
-      <EntityDrawer
-        open={drawer.open}
-        title={editingId != null ? 'Edit manual holiday' : 'Add manual holiday'}
-        subtitle="Manual holidays sit beside GOV.UK bank holidays and are not overwritten by GOV.UK sync."
-        onClose={() => { drawer.close(); setEditingId(null); }}
-        onSubmit={saveManualHoliday}
-        submitLabel={editingId != null ? 'Save changes' : 'Add holiday'}
-        submitDisabled={
-          !drawer.form.label.trim()
-          || !drawer.form.startDate
-          || Boolean(drawer.form.endDate && drawer.form.endDate < drawer.form.startDate)
-        }
-        saving={drawer.saving}
-        error={drawer.error}
-        dirty={drawer.dirty}
-        width="w-[440px]"
-      >
-        <FormField label="Name" required>
-          <TextControl
-            value={drawer.form.label}
-            onChange={value => drawer.patch({ label: value })}
-            placeholder="e.g. College closure"
-          />
-        </FormField>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <DatePickerField
-            label="Start date"
-            required
-            value={drawer.form.startDate}
-            onChange={value => drawer.patch({
-              startDate: value,
-              // An end date the new start date has moved past no longer describes a
-              // real range, so it is cleared rather than left to fail at submit.
-              endDate: drawer.form.endDate && drawer.form.endDate < value ? '' : drawer.form.endDate,
-            })}
-          />
-          <DatePickerField
-            label="End date"
-            value={drawer.form.endDate}
-            onChange={value => drawer.patch({ endDate: value })}
-            min={drawer.form.startDate || undefined}
-            disabled={!drawer.form.startDate}
-            helper={drawer.form.startDate ? 'Leave blank for one day.' : 'Set the start date first.'}
-          />
-        </div>
-        <FormField label="Type" hint="Optional — e.g. Workshop, Staff training, Exam week.">
-          <TextControl
-            value={drawer.form.type}
-            onChange={value => drawer.patch({ type: value })}
-            placeholder="e.g. Workshop"
-          />
-        </FormField>
-        {typeOptions.length > 0 && (
-          <div className="-mt-2 flex flex-wrap items-center gap-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-foreground-400">Already used:</span>
-            {typeOptions.map(option => {
-              const active = drawer.form.type.trim().toLowerCase() === option.label.toLowerCase();
-              return (
-                <button
-                  key={option.label}
-                  type="button"
-                  onClick={() => drawer.patch({ type: option.label, color: option.color })}
-                  aria-pressed={active}
-                  className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold transition-smooth ${
-                    active ? 'border-primary-300 bg-primary-50 text-primary-700' : 'border-background-200 bg-background-50 text-foreground-600 hover:bg-background-100'
-                  }`}
-                >
-                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: option.color }} />
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
-        {drawer.form.type.trim() && (
-          <FormField label="Type colour" as="group">
-            <ColorControl value={drawer.form.color} onChange={color => drawer.patch({ color })} />
-          </FormField>
-        )}
-      </EntityDrawer>
     </WorkspaceShell>
   );
 }

@@ -218,7 +218,7 @@ export function SubjectCard({ subject, cover, tone = 'purple', onOpen, template,
   const completedHours = subject.source === 'legacy' || subject.replacementCourseRef || subject.transferredProgress != null
     ? subject.acceptedHours ?? null
     : moduleProgress?.hours.actual ?? subject.acceptedHours ?? null;
-  const plannedHours = planModule?.total_otjh ?? null;
+  const plannedHours = subject.card?.plannedHours ?? planModule?.total_otjh ?? null;
   const origin = subject.importedCourseRef || subject.replacementCourseRef ? 'legacy' : subject.source;
   return <article className={`group ${styles.card} ${styles.subjectTheme} ${styles.moduleCard}`} data-tone={tone} data-source={origin}>
     <button type="button" onClick={onOpen} className={styles.cardButton}>
