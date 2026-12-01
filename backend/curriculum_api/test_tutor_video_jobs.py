@@ -426,6 +426,63 @@ class TutorVideoJobsTests(TestCase):
                 recover_review_reason=['prepared_video_frame_metadata_changed'],stdout=StringIO())
         self.assertEqual(jobs.configuration(),self.config)
 
+    def test_explicit_historical_review_uses_the_current_fixed_release_without_media_actions(self):
+        from django.core.management import call_command
+        from io import StringIO
+        self.transfer()
+        job = CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+        source = job.scope['task_definition']
+        self.revision(job, reason='shared_content_not_confirmed')
+        original_job = dict(job.scope)
+        current = dict(self.control.scope)
+        self.asset.status = 'failed'
+        self.asset.save()
+        call_command('configure_tutor_video', enable=True, recover_from_task_definition=source,
+            recover_review_reason=['shared_content_not_confirmed'],
+            allow_legacy_encoder_completion=True, stdout=StringIO())
+        config = jobs.configuration()
+        self.assertEqual({k:v for k,v in config.items() if k != 'review_recovery'}, current)
+        self.assertEqual(config['review_recovery']['from_task_definition'], source)
+        job.refresh_from_db()
+        self.assertEqual(job.scope, original_job)
+        self.aws.run_task.assert_not_called()
+        self.client.upload.assert_not_called()
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertEqual(jobs.resume_repaired_jobs(), 1)
+        job.refresh_from_db()
+        self.assertEqual(job.scope['state'], 'waiting')
+        self.assertEqual(job.scope['task_definition'], current['task_definition'])
+        self.asset.refresh_from_db()
+        self.assertEqual(self.asset.status, 'failed')
+        self.aws.run_task.assert_not_called()
+
+    def test_historical_review_rejects_unbound_and_cross_family_sources(self):
+        from django.core.management import call_command, CommandError
+        from io import StringIO
+        self.transfer()
+        job = CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+        source = job.scope['task_definition']
+        self.revision(job, reason='shared_content_not_confirmed')
+        current = dict(self.control.scope)
+        for invalid in (current['task_definition'], source.rsplit(':', 1)[0]+':9',
+                        source.replace('example-tutor', 'other-tutor'),
+                        source.replace('123456789012', '999999999999'),
+                        source.replace('eu-west-2', 'eu-west-1'), 'latest'):
+            with self.subTest(source=invalid), self.assertRaises(CommandError):
+                call_command('configure_tutor_video', enable=True, recover_from_task_definition=invalid,
+                    recover_review_reason=['shared_content_not_confirmed'], stdout=StringIO())
+            self.assertEqual(jobs.configuration(), current)
+
+    def test_historical_review_requires_enable_and_an_explicit_reason(self):
+        from django.core.management import call_command, CommandError
+        from io import StringIO
+        source = self.config['task_definition']
+        for options in ({'enable':True}, {'pause':True, 'recover_review_reason':['shared_content_not_confirmed']}):
+            with self.subTest(options=options), self.assertRaises(CommandError):
+                call_command('configure_tutor_video', recover_from_task_definition=source,
+                    stdout=StringIO(), **options)
+            self.assertEqual(jobs.configuration(), self.config)
+
     def test_a_fixed_revision_still_respects_the_saved_provider_cooldown(self):
         self.transfer()
         job=CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
