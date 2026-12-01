@@ -108,6 +108,11 @@ is `schedule`; an explicit dispatch does not prove recurring operation. If an
 active workflow stops scheduling, inspect GitHub's actor/default-branch guidance
 and renew its cron through a reviewed commit by an active writer. Do not create
 another AWS scheduler or export a GitHub credential as an unreviewed workaround.
+Completed `CI/CD` and `Aptem learner synchronization` runs on this repository's
+main branch also trigger a health check. These independent completion events
+do not change either upstream workflow or establish a guaranteed polling cadence.
+The monitor checks out trusted main, never upstream artifacts or a fork's source;
+both cleanup and collection reject foreign-repository or other-branch runs.
 It groups the same defect across recordings into one labelled GitHub Issue.
 Provider/configuration failures and privacy/identity/layout holds do not call a
 paid model. Evidenced programming faults from the current owning worker may

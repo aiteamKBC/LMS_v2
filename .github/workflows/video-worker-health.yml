@@ -3,6 +3,10 @@ on:
   schedule:
     - cron: '9,24,39,54 * * * *'
   workflow_dispatch:
+  workflow_run:
+    workflows: ['CI/CD', 'Aptem learner synchronization']
+    types: [completed]
+    branches: [main]
 permissions:
   contents: read
 concurrency:
@@ -11,7 +15,10 @@ concurrency:
 jobs:
   agent-cleanup:
     name: Clean up ended worker agent sessions
-    if: github.ref == 'refs/heads/main' && vars.VIDEO_WORKER_MONITOR_ENABLED == 'true' && vars.VIDEO_WORKER_AGENT_PROVIDER == 'agents'
+    if: >-
+      github.ref == 'refs/heads/main' && vars.VIDEO_WORKER_MONITOR_ENABLED == 'true' && vars.VIDEO_WORKER_AGENT_PROVIDER == 'agents' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.id == github.event.repository.id))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -32,7 +39,10 @@ jobs:
         run: python .github/ci/video_worker_agents.py cleanup
   collect:
     needs: agent-cleanup
-    if: always() && github.ref == 'refs/heads/main' && vars.VIDEO_WORKER_MONITOR_ENABLED == 'true'
+    if: >-
+      always() && github.ref == 'refs/heads/main' && vars.VIDEO_WORKER_MONITOR_ENABLED == 'true' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.id == github.event.repository.id))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
