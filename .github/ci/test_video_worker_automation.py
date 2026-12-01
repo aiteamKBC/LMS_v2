@@ -172,5 +172,21 @@ class ControlTests(unittest.TestCase):
             budget=model_budget(gh,1)
         self.assertFalse(budget['allowed']);self.assertGreaterEqual(budget['used'],11)
 
+    def test_alternate_incident_number_formats_cannot_bypass_the_two_attempt_cap(self):
+        from unittest.mock import Mock
+        gh=Mock()
+        def pages(path,key=None):
+            if path.endswith('video-worker-candidate.yml/runs'):return []
+            if path.endswith('/runs'):
+                return [{'id':index,'display_title':'Video worker repair #'+number}
+                    for index,number in enumerate(('01','+1',' ١ '),1)]
+            return [{'name':'Codex repair','started_at':NOW.isoformat(),'conclusion':'success'}]
+        gh.pages.side_effect=pages
+        with patch('video_worker_github.datetime') as clock:
+            clock.now.return_value=NOW
+            budget=model_budget(gh,1)
+        self.assertEqual(budget['incident_attempts'],3)
+        self.assertFalse(budget['allowed'])
+
 
 if __name__=='__main__':unittest.main()

@@ -142,10 +142,15 @@ def model_budget(gh,incident=0):
         # last month. Count actual job start times, not workflow creation dates.
         path='/actions/workflows/'+workflow+'/runs'
         for run in gh.pages(path,'workflow_runs'):
+            title=run.get('display_title','')
+            try:
+                named_incident=int(title.removeprefix('Video worker repair #')) \
+                    if title.startswith('Video worker repair #') else None
+            except (ValueError,TypeError,OverflowError):named_incident=None
             for job in gh.pages('/actions/runs/'+str(run['id'])+'/jobs?filter=all','jobs'):
                 if job.get('name') not in ('Codex repair','Independent numeric review') \
                         or not str(job.get('started_at','')).startswith(month+'-') \
                         or job.get('conclusion')=='skipped':continue
                 used+=1
-                if workflow=='video-worker-repair.yml' and run.get('display_title')=='Video worker repair #'+str(incident):attempts+=1
+                if workflow=='video-worker-repair.yml' and named_incident==incident:attempts+=1
     return {'allowed':used<=10 and (not incident or attempts<=2),'used':used,'incident_attempts':attempts,'month':month}
