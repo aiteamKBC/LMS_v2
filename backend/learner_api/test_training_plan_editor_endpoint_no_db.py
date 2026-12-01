@@ -78,16 +78,37 @@ class CanonicalTrainingPlanEditorNoDatabaseTests(SimpleTestCase):
         )
         self.assertNotIn("assignmentMode", projection[0])
 
-    def test_canonical_candidate_has_no_destructive_mirror_or_progression_call(self):
+    def test_canonical_writer_preserves_progression_without_destructive_mirror(self):
         source = inspect.getsource(learning_plan.canonical_learning_plan)
-        self.assertIn("reconcile_training_plan(", source)
+        self.assertIn("reconcile_canonical_module_selection(", source)
         self.assertIn("expected_version=editor_request.expected_plan_version", source)
         self.assertNotIn("sync_learning_plan_mirror(", source)
-        self.assertNotIn("advance_learner(", source)
+        self.assertIn("advance_learner(learner)", source)
         self.assertNotIn("stored_training_plan(", source)
 
-    def test_canonical_writer_is_not_the_active_route_while_gate_is_blocked(self):
+    def test_canonical_writer_is_the_active_route(self):
         active = resolve("/learner_api/learning-plan/101/").func
-        self.assertIs(active, learning_plan.learning_plan)
-        self.assertIsNot(active, learning_plan.canonical_learning_plan)
+        self.assertIs(active, learning_plan.canonical_learning_plan)
+        self.assertIsNot(active, learning_plan.learning_plan)
+
+    def test_module_roster_route_uses_the_canonical_writer(self):
+        active = resolve("/learner_api/module-learners/M-1/").func
+        self.assertIs(active, learning_plan.canonical_module_learners)
+        self.assertIsNot(active, learning_plan.module_learners)
+
+    def test_retained_canonical_subtrees_are_not_rehydrated_from_curriculum(self):
+        retained = [{
+            "moduleId": "M-HISTORICAL",
+            "weeks": [{"weekId": "W-OLD", "components": [{"componentId": "C-OLD"}]}],
+        }]
+        with patch(
+            "learner_api.learning_plan._canonical_tree_for_modules",
+            return_value=[{"moduleId": "M-NEW", "weeks": []}],
+        ) as hydrate:
+            requested = learning_plan._requested_canonical_plan(
+                retained, ["M-HISTORICAL", "M-NEW"]
+            )
+        self.assertIs(requested[0], retained[0])
+        self.assertEqual(requested[1]["moduleId"], "M-NEW")
+        hydrate.assert_called_once_with(["M-NEW"])
 

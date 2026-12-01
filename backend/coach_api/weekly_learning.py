@@ -52,16 +52,7 @@ def visible_week_rows(weeks, session_markers):
 
 
 def assignment_projection(query):
-    """Read assignment IDs/modes from JSON in SQL, never its content snapshot."""
-    from django.db.models import JSONField
-    from django.db.models.expressions import RawSQL
-    for field, column in (('training_plan', 'Training_plan'), ('learning_plan', 'Learning_plan')):
-        query = query.annotate(**{f'_weekly_{field}': RawSQL(
-            f'''CASE WHEN jsonb_typeof("{column}"::jsonb)='array' THEN
-              (SELECT coalesce(jsonb_agg(jsonb_build_object('moduleId',item->>'moduleId',
-                'assignmentMode',item->>'assignmentMode')), '[]'::jsonb)
-               FROM jsonb_array_elements("{column}"::jsonb) item WHERE jsonb_typeof(item)='object')
-              ELSE NULL END''', [], output_field=JSONField())})
+    """Compatibility shim: canonical readers no longer project plan JSON."""
     return query
 
 
@@ -117,10 +108,7 @@ def week_rows(modules, today):
 def read_weekly_learning(context, selection=None, *, module_id=None, include_weeks=True, include_actions=False,
                          module_navigation=False, prefer_current=True):
     from learner_api.weekly_hours import module_activity_hours, selected_activity_hours, activity_hours_index
-    from learner_api.learning_plan import (
-        _effective_plan_ids,
-        install_canonical_training_plan_module_ids,
-    )
+    from learner_api.learning_plan import install_canonical_training_plan_module_ids
     from learner_api import canonical_learning
     from learner_api.training_plan_dashboard import rows, attach_curriculum_slots, plan_session
     from learner_api.learner_detail import _display_component_title, _display_quiz_title, _component_ksb_items, _RESOURCE_URL_KEYS
@@ -133,10 +121,13 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
     install_canonical_training_plan_module_ids(source, owner)
     canonical_only = bool(owner.get('_canonical_plan_only'))
     canonical_plan = list(getattr(source, '_canonical_training_plan', None) or [])
-    assigned_ids = (list(dict.fromkeys(
+    assigned_ids = list(dict.fromkeys(
         str(entry.get('moduleId')) for entry in canonical_plan
         if isinstance(entry, dict) and entry.get('moduleId')
-    )) if canonical_only else _effective_plan_ids(source, {}))
+    ))
+    # Imported/source-course membership is historical navigation only. It may
+    # keep an old course visible, but never enters ``content_ids`` and therefore
+    # cannot authorize current Training Plan content.
     ids = (assigned_ids if canonical_only else
            list(dict.fromkeys([*assigned_ids, *canonical_learning.curriculum_module_ids_for(owner)])))
     if module_id is not None and str(module_id) not in set(map(str, ids)):

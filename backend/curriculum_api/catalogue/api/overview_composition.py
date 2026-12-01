@@ -35,7 +35,7 @@ from curriculum_api.catalogue.infrastructure.placement_runtime import serialize_
 from curriculum_api.catalogue.domain.staff_identity import staff_assignment_key
 
 
-def build_curriculum_payload(visibility='operational', compact=False, force=False, *, learner_profiles=False):
+def build_curriculum_payload(visibility='operational', compact=False, force=False, *, learner_profiles=True):
     from curriculum_api.catalogue.application.cached_reads import build_curriculum_payload as query
     return query(
         visibility, compact, force, learner_profiles=learner_profiles,
@@ -45,7 +45,7 @@ def build_curriculum_payload(visibility='operational', compact=False, force=Fals
     )
 
 
-def build_curriculum_overview(visibility='operational', compact=False, force=False, *, learner_profiles=False):
+def build_curriculum_overview(visibility='operational', compact=False, force=False, *, learner_profiles=True):
     from curriculum_api.catalogue.application.cached_reads import build_curriculum_overview as implementation
     return implementation(
         visibility, compact, force, learner_profiles=learner_profiles,
@@ -54,12 +54,12 @@ def build_curriculum_overview(visibility='operational', compact=False, force=Fal
     )
 
 
-def build_curriculum_payload_from_rows(rows, visibility='operational', compact=False, *, home_summary=False, module_list=False, delivery_source=None, programme_list=False, learner_profiles=False):
+def build_curriculum_payload_from_rows(rows, visibility='operational', compact=False, *, home_summary=False, module_list=False, delivery_source=None, programme_list=False, learner_profiles=True):
     with curriculum_read_scope():
         return _build_curriculum_payload_from_rows(rows, visibility, compact=compact, home_summary=home_summary, module_list=module_list, delivery_source=delivery_source, programme_list=programme_list, learner_profiles=learner_profiles)
 
 
-def _build_curriculum_payload_from_rows(rows, visibility='operational', compact=False, *, home_summary=False, module_list=False, delivery_source=None, programme_list=False, learner_profiles=False):
+def _build_curriculum_payload_from_rows(rows, visibility='operational', compact=False, *, home_summary=False, module_list=False, delivery_source=None, programme_list=False, learner_profiles=True):
     from curriculum_api.catalogue.application.overview_delivery import _build_curriculum_payload_from_rows as implementation
     return implementation(
         rows, visibility, compact, home_summary=home_summary, module_list=module_list, delivery_source=delivery_source, programme_list=programme_list, learner_profiles=learner_profiles,

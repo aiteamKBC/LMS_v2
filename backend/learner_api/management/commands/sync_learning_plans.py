@@ -1,20 +1,8 @@
-"""Project every learner's assigned plan into normalized learner relations.
+"""Refresh compatibility fields from canonical Training Plan ownership.
 
-The plan staff edit lives on ``enrolment."Created_users"."Learning_plan"``.
-This copies it to the two places that had no view of it:
-
-* ``Learner.learner_training_plan_*`` -- what every coach, marking and
-  reporting surface reads.
-* ``Created_users`` Modules/Weeks/Components -- the legacy comma-joined title
-  columns, so they cannot describe a plan the learner no longer has.
-
-Resolved through ``get_training_plan``, the same resolver the learner's own "My
-learning" page uses, so the mirror shows what the learner sees.
-
-A learner with no plan gets an empty mirror, deliberately: that is the honest
-answer, and a stale copy of a plan somebody has since cleared would be worse
-than a blank. Most learners are currently in that state because their
-programme has no live modules -- reported in the summary rather than hidden.
+The command name is retained for operations compatibility. Its direction is
+now canonical-to-legacy only: it cannot import or reconcile legacy JSON into
+normalized ownership.
 
     python manage.py sync_learning_plans
     python manage.py sync_learning_plans --apply
@@ -23,13 +11,17 @@ programme has no live modules -- reported in the summary rather than hidden.
 from django.core.management.base import BaseCommand
 from django.db import DatabaseError, connections, transaction
 
-from learner_api.learning_plan import _plan_titles, sync_learning_plan_mirror
-from learner_api.mappers import get_training_plan
+from learner_api.learning_plan import (
+    _compatibility_projection,
+    _plan_titles,
+    sync_learning_plan_mirror,
+)
 from learner_api.models import EnrolmentUser, LearnerProfile
+from learner_api.training_plan_writes import TrainingPlanWriteError, training_plan_snapshot
 
 
 class Command(BaseCommand):
-    help = "Project each learner's assigned learning plan into normalized learner relations."
+    help = "Refresh legacy compatibility fields from canonical Training Plan ownership."
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -59,19 +51,23 @@ class Command(BaseCommand):
             for start in range(0, len(values), size):
                 yield values[start:start + size]
 
-        have_profile = set()
+        profiles = {}
         for chunk in in_chunks(ids):
-            have_profile.update(
+            profiles.update(dict(
                 LearnerProfile.objects.filter(enrolment_id__in=chunk)
-                .values_list("enrolment_id", flat=True)
-            )
+                .values_list("enrolment_id", "id")
+            ))
 
         with_plan, without_plan, no_profile = [], [], []
         for chunk in in_chunks(ids):
             for source in EnrolmentUser.all_learners.filter(pk__in=chunk):
-                plan = get_training_plan(source) or []
-                if source.pk not in have_profile:
+                profile_id = profiles.get(source.pk)
+                if profile_id is None:
                     no_profile.append(source)
+                    without_plan.append(source)
+                    continue
+                snapshot = training_plan_snapshot(profile_id, using="enrolment")
+                plan = list(snapshot.plan)
                 if plan:
                     with_plan.append((source, plan))
                 else:
@@ -86,7 +82,9 @@ class Command(BaseCommand):
             ))
 
         for source, plan in with_plan[:10]:
-            modules, _weeks, _components = _plan_titles(plan)
+            modules, _weeks, _components = _plan_titles(
+                _compatibility_projection(plan)
+            )
             self.stdout.write(
                 f"    {source.pk:<6} {(source.username or '')[:28]:30} "
                 f"{len(plan)} module(s): {modules[:60]}"
@@ -104,16 +102,18 @@ class Command(BaseCommand):
         # rows in a single transaction exceeded the statement timeout -- which
         # rolled back the lot, including the learners that had already
         # succeeded. Per-learner means a slow or failing row costs only itself.
-        for source in [s for s, _p in with_plan] + without_plan:
+        for source in [s for s, _p in with_plan] + [
+            source for source in without_plan if source.pk in profiles
+        ]:
             try:
                 with transaction.atomic(using="enrolment"):
                     with connections["enrolment"].cursor() as cur:
                         # The pooler leaks default_transaction_read_only between
                         # clients, so each transaction states that it writes.
                         cur.execute("SET TRANSACTION READ WRITE")
-                    sync_learning_plan_mirror(source)
+                    sync_learning_plan_mirror(source, strict=True)
                 mirrored += 1
-            except DatabaseError as exc:
+            except (DatabaseError, TrainingPlanWriteError) as exc:
                 failed += 1
                 self.stderr.write(self.style.WARNING(
                     f"  learner {source.pk}: {exc}"

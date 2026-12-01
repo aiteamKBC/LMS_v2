@@ -92,6 +92,9 @@ class CaseFileContext:
         self._attendance_register = None
         self._attendance_register_loaded = False
         self._attendance_lock = Lock()
+        self._canonical_owner = None
+        self._canonical_owner_loaded = False
+        self._canonical_owner_lock = Lock()
         self.stage_measurements = []
         self._stage_lock = Lock()
 
@@ -112,14 +115,7 @@ class CaseFileContext:
                 if not self.profile_only and self.request.path.rstrip('/').split('/')[-1] == 'overview':
                     fields = {'id', 'aptem_id', 'learner_type', 'email', 'username', *SOURCE_WINDOW_FIELDS}
                 query = EnrolmentUser.all_learners.filter(pk=self.profile.enrolment_id).only(*sorted(fields))
-                weekly = not self.profile_only and (narrow_learning or self.request.path.rstrip('/').split('/')[-1] in {'weekly-learning', 'monthly-focus'})
-                if weekly:
-                    from .weekly_learning import assignment_projection
-                    query = assignment_projection(query)
                 self._source = query.first()
-                if weekly and self._source is not None:
-                    self._source.training_plan = self._source._weekly_training_plan
-                    self._source.learning_plan = self._source._weekly_learning_plan
                 if self._source is not None:
                     self._source._case_file_profile = self.profile
                     self.profile.coach_rag = None
@@ -157,6 +153,18 @@ class CaseFileContext:
                         self._attendance_register = []
                     self._attendance_register_loaded = True
         return self._attendance_register
+
+    def canonical_owner(self):
+        """Validated normalized identity once per Case-file request."""
+        if not self._canonical_owner_loaded:
+            with self._canonical_owner_lock:
+                if not self._canonical_owner_loaded:
+                    if self.profile is not None and self.profile.enrolment_id:
+                        self._canonical_owner = canonical_learning.require_profile(
+                            self.profile.enrolment_id,
+                        )
+                    self._canonical_owner_loaded = True
+        return self._canonical_owner
 
     def read(self, path, params=None):
         key = (path, tuple(sorted((params or {}).items())))
@@ -408,7 +416,8 @@ def overview_percent(done, total):
 
 def read_overview_learning(context):
     """One canonical record read serves totals and recorded course counts."""
-    owner = canonical_learning.require_profile(context.profile.enrolment_id)
+    owner = (context.canonical_owner() if callable(getattr(context, 'canonical_owner', None))
+             else canonical_learning.require_profile(context.profile.enrolment_id))
     records = canonical_learning.entries_for(owner, overview_only=True)
     # Keep source_subjects' completion semantics separate from the workspace
     # enrichment used by metrics_bulk. Neither changes stored accepted hours.
@@ -438,6 +447,7 @@ def build_overview(context):
         return canonical_module_progress(
             context.source,
             context.profile,
+            owner=context.canonical_owner(),
             read_projection=lambda: canonical_progress_facts(context),
             register=register,
             register_module_ids=module_ids,

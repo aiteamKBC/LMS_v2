@@ -4,7 +4,7 @@
 def attach_module_assignment_counts(
     modules,
     *,
-    learner_profiles=False,
+    learner_profiles=True,
     clean_str,
     load_assignment_counts,
     load_status_counts
@@ -14,8 +14,8 @@ def attach_module_assignment_counts(
     Every card shows this eagerly, so it has to be cheap for a whole list, not
     one query per module.
 
-    Bulk Attendance opts into the canonical profile/plan-module membership
-    rule shared by its scope rosters. Other callers retain the legacy counts.
+    Canonical profile/plan-module membership is the default current-state rule.
+    The legacy reader remains available only to the explicit comparison command.
 
     The legacy counting rule lives in `learner_assignments.bulk_assigned_learner_counts`
     and is still the reference implementation; what runs here is the jsonb

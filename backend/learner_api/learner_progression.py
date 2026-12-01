@@ -71,11 +71,19 @@ def _learner_kind(learner):
 
 
 def _has_assigned_learning_plan(learner):
-    """Whether a learner has a saved plan assigned by the delivery team."""
-    return bool(
-        getattr(learner, "learning_plan", None)
-        or getattr(learner, "training_plan", None)
+    """Whether normalized ownership contains at least one assigned module."""
+    from .models import LearnerProfile, LearnerTrainingPlanModule
+
+    profile_ids = list(
+        LearnerProfile.objects.using("enrolment")
+        .filter(enrolment_id=getattr(learner, "pk", None))
+        .values_list("id", flat=True)[:2]
     )
+    if len(profile_ids) != 1:
+        return False
+    return LearnerTrainingPlanModule.objects.using("enrolment").filter(
+        learner_id=profile_ids[0]
+    ).exists()
 
 
 def _has_platform_invitation(learner):

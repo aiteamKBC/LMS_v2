@@ -212,7 +212,7 @@ export interface PlatformOverview {
     last30d: number;
   };
   curriculum: { available: boolean; programmes: number; cohorts: number; modules: number };
-  delivery: { available: boolean; activeLearners: number; inactiveLearners: number };
+  delivery: { available: boolean; error?: string | null; activeLearners: number; inactiveLearners: number };
 }
 
 export function fetchPlatformOverview(): Promise<PlatformOverview> {

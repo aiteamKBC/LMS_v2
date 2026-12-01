@@ -12,7 +12,7 @@ pattern as learner_api.curriculum).
     POST /learner_api/quizzes/<int:quiz_id>/submit/?learnerId=<id>&kind=<commercial|apprenticeship>
                                                           -> grades the attempt server-side
                                                              and appends it to
-                                                             "Learner"."Active_users"."Weekly_Quizzes"
+                                                             "Learner".learner_progress_entries
 
 `matching`/`image_matching`/`ordering`/`keywords` answer rows are all authored
 with is_correct=True (they ARE the answer key, not distractors), so those types
@@ -302,7 +302,17 @@ def _programme_quiz_context(kind, learner_id, quiz_id, component_id=None, *, inc
         if component.get("isQuiz") is True
         and str((component.get("quizMeta") or {}).get("quizId")) == str(quiz_id)
     ]
-    matches = [component for component in matches if str(component.get("componentId")) == requested_component]
+    from .quiz_component_identity import standalone_quiz_component_id
+    matches = [
+        component for component in matches
+        if str(component.get("componentId") or "") == requested_component
+        or (
+            not component.get("componentId")
+            and standalone_quiz_component_id(
+                component.get("moduleId"), component.get("weekId"), quiz_id,
+            ) == requested_component
+        )
+    ]
     if not matches:
         return source, None, _error("Quiz not found.", 404)
     return source, matches[0], None

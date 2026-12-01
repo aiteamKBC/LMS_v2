@@ -46,7 +46,7 @@ from django.db import DatabaseError, connections, transaction
 from django.db.models import Q
 from django.http import JsonResponse
 from django.utils import timezone
-from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.csrf import ensure_csrf_cookie
 
 from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
 from curriculum_api.canonical_read_sql import module_expected_otjh_sql
@@ -69,17 +69,15 @@ from .module_placement_sql import module_placement_names_sql
 from .ksb_definition_links import assigned_definition_ids, attach_definition_ids
 from .learner_progression import advance_learner
 from .learning_plan import (
-    _group_module_ids,
+    TRAINING_PLAN_DATABASE,
+    _compatibility_projection,
+    _write_compatibility_projection,
     learner_group_module_ids,
     learner_programme_modules,
     _module_payload,
-    _programme_modules,
     _rows,
-    _saved_modules,
-    sync_learning_plan_mirror,
 )
 from .mappers import ValidationError, _s, training_plan_field
-from .placement_links import placement_ids
 from .models import (
     EnrolmentUser,
     LearnerProfile,
@@ -90,6 +88,11 @@ from .models import (
     LearnerTrainingPlanWeek,
 )
 from .submission_audit import SUBMISSION_AUDIT_SQL, record_submission_row
+from .training_plan_writes import (
+    TrainingPlanConflict,
+    TrainingPlanWriteError,
+    training_plan_snapshot,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -629,6 +632,7 @@ def _progress_pairing(learner, from_id, to_id):
     return pairs, suggested, ""
 
 
+@ensure_csrf_cookie
 @learner_self_or_staff(kwarg="pk")
 def module_shift_progress(request, pk):
     """The week-by-week pairing behind the progress step of a shift."""
@@ -970,24 +974,13 @@ def _archive_unmatched_progress(
 
 
 def _base_plan(learner):
-    """The plan a shift starts from: what is saved, else the group's preset.
-
-    An unsaved learner is shown their group's preset everywhere else, so a shift
-    has to move them within that same list — otherwise the first shift for a
-    learner whose plan was never saved would be rejected as "not on the plan".
-    Materialising it here means that shift saves the preset along with the move,
-    which is exactly what agreeing to a plan does.
-    """
-    saved = _saved_modules(learner)
-    if saved:
-        return saved
-
-    # By the ids the learner's placement holds; see placement_links.
-    ids = placement_ids(learner)
-    programme = _s(learner.programme)
-    catalogue = {m["moduleId"]: m for m in learner_programme_modules(learner)}
-    preset_ids = learner_group_module_ids(learner)
-    return [catalogue[i] for i in preset_ids if i in catalogue]
+    """The canonical plan a shift starts from; presets never imply ownership."""
+    profile = learner_profile_for_source(learner)
+    if profile is None:
+        return []
+    return list(training_plan_snapshot(
+        profile.id, using=TRAINING_PLAN_DATABASE
+    ).plan)
 
 
 def _shifted_plan(learner, plan, target, from_id):
@@ -1006,18 +999,16 @@ def _shifted_plan(learner, plan, target, from_id):
 
 
 def _replace_mirrored_module(profile, from_id, target):
-    """Replace one module in the relational learner-plan mirror.
+    """Replace one module in the authoritative relational learner plan.
 
     Rebuilding every module, week and component made a one-module shift take
-    more than a minute for a large learner plan.  The source JSON remains the
-    record of truth; this updates only the mirror branch whose id changed.
-    ``False`` asks the caller to use the full repair path when an old/incomplete
-    mirror cannot be updated safely.
+    more than a minute for a large learner plan. This updates only the canonical
+    branch whose id changed while retaining existing row identities.
     """
     validated = validate_training_plan_relationships([target])
     target_module = validated[0]
 
-    matches = list(LearnerTrainingPlanModule.objects.filter(
+    matches = list(LearnerTrainingPlanModule.objects.using(TRAINING_PLAN_DATABASE).filter(
         learner=profile, curriculum_module_id=from_id,
     )[:2])
     if len(matches) != 1:
@@ -1025,7 +1016,7 @@ def _replace_mirrored_module(profile, from_id, target):
 
     module_row = matches[0]
     module_row.curriculum_module_id = target_module["module_id"]
-    module_row.save(update_fields=["curriculum_module"])
+    module_row.save(using=TRAINING_PLAN_DATABASE, update_fields=["curriculum_module"])
 
     # Preserve existing week/component row IDs by reconciling stable positions.
     # The previous implementation deleted every week and cascaded every
@@ -1053,9 +1044,13 @@ def _replace_mirrored_module(profile, from_id, target):
         week_rows_by_position[position] = row
 
     if week_updates:
-        LearnerTrainingPlanWeek.objects.bulk_update(week_updates, ["curriculum_week"])
+        LearnerTrainingPlanWeek.objects.using(TRAINING_PLAN_DATABASE).bulk_update(
+            week_updates, ["curriculum_week"]
+        )
     if week_creates:
-        created = LearnerTrainingPlanWeek.objects.bulk_create(week_creates)
+        created = LearnerTrainingPlanWeek.objects.using(
+            TRAINING_PLAN_DATABASE
+        ).bulk_create(week_creates)
         if any(row.pk is None for row in created):
             saved = {
                 row.position: row for row in module_row.weeks
@@ -1068,7 +1063,9 @@ def _replace_mirrored_module(profile, from_id, target):
     target_positions = set(week_rows_by_position)
     surplus_week_ids = [row.pk for row in existing_weeks if row.position not in target_positions]
     if surplus_week_ids:
-        LearnerTrainingPlanWeek.objects.filter(pk__in=surplus_week_ids).delete()
+        LearnerTrainingPlanWeek.objects.using(TRAINING_PLAN_DATABASE).filter(
+            pk__in=surplus_week_ids
+        ).delete()
 
     component_updates = []
     component_creates = []
@@ -1098,142 +1095,54 @@ def _replace_mirrored_module(profile, from_id, target):
         )
 
     if component_updates:
-        LearnerTrainingPlanComponent.objects.bulk_update(
+        LearnerTrainingPlanComponent.objects.using(TRAINING_PLAN_DATABASE).bulk_update(
             component_updates, ["curriculum_component"], batch_size=1000,
         )
     if component_creates:
-        LearnerTrainingPlanComponent.objects.bulk_create(component_creates, batch_size=1000)
+        LearnerTrainingPlanComponent.objects.using(
+            TRAINING_PLAN_DATABASE
+        ).bulk_create(component_creates, batch_size=1000)
     if surplus_component_ids:
-        LearnerTrainingPlanComponent.objects.filter(pk__in=surplus_component_ids).delete()
+        LearnerTrainingPlanComponent.objects.using(TRAINING_PLAN_DATABASE).filter(
+            pk__in=surplus_component_ids
+        ).delete()
     return True
 
 
-def _replace_json_plan_module(model, pk, field_name, existing_plan, from_id, target, explicit):
-    """Replace one item in a stored jsonb plan without uploading the whole plan."""
-    if not isinstance(existing_plan, list) or not any(
-        isinstance(module, dict) and _s(module.get("moduleId")) == from_id
-        for module in existing_plan
-    ):
-        return False
-
-    connection = connections["enrolment"]
-    table = connection.ops.quote_name(model._meta.db_table)
-    column = connection.ops.quote_name(model._meta.get_field(field_name).column)
-    with connection.cursor() as cursor:
-        cursor.execute(
-            f"""
-            UPDATE {table} AS learner
-            SET {column} = rebuilt.plan
-            FROM (
-                SELECT coalesce(jsonb_agg(
-                    CASE
-                        WHEN item.module ->> 'moduleId' = %s THEN %s::jsonb
-                        WHEN %s THEN item.module || jsonb_build_object('assignmentMode', 'explicit')
-                        ELSE item.module
-                    END
-                    ORDER BY item.position
-                ), '[]'::jsonb) AS plan
-                FROM jsonb_array_elements(coalesce(
-                    (SELECT source.{column} FROM {table} AS source WHERE source.id = %s),
-                    '[]'::jsonb
-                )) WITH ORDINALITY AS item(module, position)
-            ) AS rebuilt
-            WHERE learner.id = %s
-            """,
-            [from_id, json.dumps(target), explicit, pk, pk],
-        )
-        return cursor.rowcount == 1
-
-
-def _sync_legacy_titles_from_json(learner, plan_field):
-    """Rebuild legacy title columns inside Postgres, without uploading them."""
-    connection = connections["enrolment"]
-    table = connection.ops.quote_name(EnrolmentUser._meta.db_table)
-    plan_column = connection.ops.quote_name(
-        EnrolmentUser._meta.get_field(plan_field).column,
-    )
-    modules_column = connection.ops.quote_name(EnrolmentUser._meta.get_field("modules").column)
-    weeks_column = connection.ops.quote_name(EnrolmentUser._meta.get_field("weeks").column)
-    components_column = connection.ops.quote_name(EnrolmentUser._meta.get_field("components").column)
-    array_or_empty = (
-        "CASE WHEN jsonb_typeof({value}) = 'array' THEN {value} ELSE '[]'::jsonb END"
-    )
-    weeks_json = array_or_empty.format(value="module.item -> 'weeks'")
-    components_json = array_or_empty.format(value="week.item -> 'components'")
-    with connection.cursor() as cursor:
-        cursor.execute(
-            f"""
-            UPDATE {table} AS learner
-            SET {modules_column} = coalesce((
-                    SELECT string_agg(module.item ->> 'moduleTitle', ', ' ORDER BY module.position)
-                    FROM jsonb_array_elements(coalesce(learner.{plan_column}, '[]'::jsonb))
-                         WITH ORDINALITY AS module(item, position)
-                    WHERE nullif(module.item ->> 'moduleTitle', '') IS NOT NULL
-                ), ''),
-                {weeks_column} = coalesce((
-                    SELECT string_agg(
-                        concat_ws(' · ', module.item ->> 'moduleTitle', week.item ->> 'weekTitle'),
-                        ', ' ORDER BY module.position, week.position
-                    )
-                    FROM jsonb_array_elements(coalesce(learner.{plan_column}, '[]'::jsonb))
-                         WITH ORDINALITY AS module(item, position)
-                    CROSS JOIN LATERAL jsonb_array_elements({weeks_json})
-                         WITH ORDINALITY AS week(item, position)
-                    WHERE nullif(week.item ->> 'weekTitle', '') IS NOT NULL
-                ), ''),
-                {components_column} = coalesce((
-                    SELECT string_agg(
-                        concat_ws(' · ', module.item ->> 'moduleTitle',
-                                  week.item ->> 'weekTitle', component.item ->> 'componentTitle'),
-                        ', ' ORDER BY module.position, week.position, component.position
-                    )
-                    FROM jsonb_array_elements(coalesce(learner.{plan_column}, '[]'::jsonb))
-                         WITH ORDINALITY AS module(item, position)
-                    CROSS JOIN LATERAL jsonb_array_elements({weeks_json})
-                         WITH ORDINALITY AS week(item, position)
-                    CROSS JOIN LATERAL jsonb_array_elements({components_json})
-                         WITH ORDINALITY AS component(item, position)
-                    WHERE nullif(component.item ->> 'componentTitle', '') IS NOT NULL
-                ), '')
-            WHERE learner.id = %s
-            """,
-            [learner.pk],
-        )
-
-
 def _save_shifted_plan(learner, shifted_plan, from_id="", to_id=""):
-    """Store a shift and update only the changed learner-plan mirror branch."""
-    plan_field = training_plan_field(learner)
-    existing_plan = getattr(learner, plan_field, None)
-    setattr(learner, plan_field, shifted_plan)
+    """Retired JSON-first writer retained only to fail closed for old imports."""
+    raise TrainingPlanConflict(
+        "legacy_writer_retired",
+        "The legacy JSON-first Module Shift writer is retired.",
+    )
+
+def _save_canonical_shifted_plan(learner, shifted_plan, from_id="", to_id=""):
+    """Mutate canonical rows first, then project their exact result to JSON."""
     target = next(
         (module for module in shifted_plan if _s(module.get("moduleId")) == to_id),
         None,
     )
-    explicit = bool(shifted_plan) and all(
-        not isinstance(module, dict) or module.get("assignmentMode") == "explicit"
-        for module in shifted_plan
-    )
-    if target is None or not _replace_json_plan_module(
-        EnrolmentUser, learner.pk, plan_field, existing_plan, from_id, target, explicit,
-    ):
-        learner.save(update_fields=[plan_field])
-
     profile = learner_profile_for_source(learner)
+    if profile is None or target is None:
+        raise ValidationError("The learner has no canonical Training Plan to shift.")
+    profile = (
+        LearnerProfile._base_manager.using(TRAINING_PLAN_DATABASE)
+        .select_for_update()
+        .get(pk=profile.pk)
+    )
+    current = training_plan_snapshot(profile.id, using=TRAINING_PLAN_DATABASE)
+    current_ids = [row["moduleId"] for row in current.plan]
+    if from_id not in current_ids or to_id in current_ids:
+        raise ValidationError("The Training Plan changed. Reload it before shifting modules.")
+    if not _replace_mirrored_module(profile, from_id, target):
+        raise ValidationError("The canonical module assignment could not be shifted safely.")
+    updated = training_plan_snapshot(profile.id, using=TRAINING_PLAN_DATABASE)
+    projection = _compatibility_projection(updated.plan)
+    _write_compatibility_projection(learner, projection)
+    shifted_plan[:] = projection
+    return training_plan_field(learner), profile, True
 
-    mirrored = False
-    if profile is not None and target is not None:
-        mirrored = _replace_mirrored_module(profile, from_id, target)
 
-    _sync_legacy_titles_from_json(learner, plan_field)
-    if profile is not None and not mirrored:
-        # Legacy/incomplete mirrors still get the established full repair.
-        sync_learning_plan_mirror(learner, strict=True)
-        mirrored = True
-    return plan_field, profile, mirrored
-
-
-@csrf_exempt
 # Shifting a module rewrites the learner's plan and repoints their progress
 # entries; only the learner themselves or staff may write it.
 @learner_self_or_staff(kwarg="pk")
@@ -1337,7 +1246,7 @@ def module_shift(request, pk):
             hydrated_target = hydrate_training_plan([target], strict=True)
             target = hydrated_target[0] if hydrated_target else target
             shifted_plan = _shifted_plan(learner, plan, target, from_id)
-            _plan_field, mirrored_profile, mirror_updated = _save_shifted_plan(
+            _plan_field, mirrored_profile, mirror_updated = _save_canonical_shifted_plan(
                 learner, shifted_plan, from_id, to_id,
             )
             counts = (
@@ -1381,7 +1290,7 @@ def module_shift(request, pk):
             # A review left behind because the target already had one of its own.
             "reviewsKept": counts["reviewsKept"],
         })
-    except ValidationError as exc:
+    except (ValidationError, TrainingPlanWriteError) as exc:
         return _error(str(exc), 400)
     except DatabaseError as exc:
         logger.exception("module_shift: save failed")

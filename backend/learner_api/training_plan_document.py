@@ -7,8 +7,7 @@ plan that delivers it. All three parties sign it.
 Content is assembled from what we already hold:
   * programme particulars  -> the learner's record and their group's dates
   * employment details     -> the learner's employer and the Extended ILR
-  * the learning plan      -> the modules on enrolment."Created_users".Learning_plan,
-    which is what the learning-plan editor writes
+  * the learning plan      -> normalized Learner Training Plan assignments
   * off-the-job hours      -> that plan's total
 
 Those values are SNAPSHOT at issue: once three parties have signed, editing the
@@ -34,10 +33,9 @@ from .apprenticeship_agreement import (
     _group_dates,
     _weeks_between,
 )
-from .learning_plan import _saved_modules, learner_group_module_ids, learner_programme_modules
+from .learning_plan import CanonicalTrainingPlanIdentityError, canonical_planned_modules
 from .learner_progression import advance_learner
 from .mappers import _s
-from .planned_learning import learner_type, planned_modules
 from .models import EnrolmentUser, TrainingPlanDocument
 
 logger = logging.getLogger(__name__)
@@ -68,15 +66,8 @@ def _extended_ilr_answers(learner_id):
 
 
 def _plan_modules(learner):
-    """The learner's learning plan, falling back to their group's preset."""
-    catalogue = {m["moduleId"]: m for m in learner_programme_modules(learner)}
-    saved = _saved_modules(learner)
-    ids = (
-        [_s(m.get("moduleId")) for m in saved]
-        if saved
-        else learner_group_module_ids(learner)
-    )
-    return planned_modules([catalogue[i] for i in ids if i in catalogue], learner_type(learner))
+    """Current normalized modules used when deriving a new document."""
+    return canonical_planned_modules(learner)
 
 
 # How a component's `type` reads in the Method column of the printed plan.
@@ -361,6 +352,8 @@ def training_plan_document(request, pk):
 
         derived = derive_content(learner)
         document = _active_document(_learner_kind(learner), learner.pk)
+    except CanonicalTrainingPlanIdentityError as exc:
+        return _error(str(exc), 409)
     except DatabaseError as exc:
         logger.exception("training_plan_document: build failed")
         return _error(f"Database error: {exc}", 502)
@@ -419,6 +412,8 @@ def issue_training_plan(request, pk):
                 epa=derived["epa"],
                 contacts=derived["contacts"],
             )
+    except CanonicalTrainingPlanIdentityError as exc:
+        return _error(str(exc), 409)
     except DatabaseError as exc:
         logger.exception("issue_training_plan: failed")
         return _error(f"Database error: {exc}", 502)

@@ -69,72 +69,67 @@ class PlanTitleColumnsTests(SimpleTestCase):
 
 
 class SyncMirrorTests(SimpleTestCase):
-    """What reaches each table, and what happens when one cannot be written."""
+    """The compatibility sync is canonical-to-legacy only."""
 
     def _sync(self, plan, pk=19):
         source = type("Source", (), {"pk": pk})()
-        with patch("learner_api.mappers.get_training_plan", return_value=plan), \
-                patch("learner_api.learning_plan.EnrolmentUser") as enrolment, \
-                patch("learner_api.active_users.replace_training_plan") as child_rows, \
-                patch("learner_api.models.LearnerProfile") as profile:
+        profile = type("Profile", (), {"id": 91})()
+        snapshot = type("Snapshot", (), {"plan": tuple(plan)})()
+        with patch("learner_api.learning_plan._canonical_profile_for", return_value=profile) as owner, \
+                patch("learner_api.learning_plan.training_plan_snapshot", return_value=snapshot) as read, \
+                patch("learner_api.learning_plan._compatibility_projection", return_value=plan) as project, \
+                patch("learner_api.learning_plan._write_compatibility_projection") as write:
             count = sync_learning_plan_mirror(source)
-        return count, enrolment, profile, child_rows
+        return count, source, profile, owner, read, project, write
 
-    def test_the_mirror_gets_the_structured_plan(self):
-        _count, _enrolment, profile, child = self._sync(PLAN)
+    def test_canonical_plan_is_projected_to_compatibility(self):
+        count, source, profile, owner, read, project, write = self._sync(PLAN)
 
-        profile.objects.only.assert_called_once_with("id", "enrolment_id")
-        profile.objects.only.return_value.filter.assert_called_with(enrolment_id=19)
-        child.assert_called_once_with(profile.objects.only.return_value.filter.return_value.first.return_value, PLAN)
+        self.assertEqual(count, 1)
+        owner.assert_called_once_with(source)
+        read.assert_called_once_with(profile.id, using="enrolment")
+        project.assert_called_once_with(tuple(PLAN))
+        write.assert_called_once_with(source, PLAN)
 
-    def test_a_cleared_plan_nulls_the_mirror(self):
-        # Not skipped: a learner whose plan was removed must not keep a copy of
-        # it in the table every coach surface reads.
-        _count, _enrolment, profile, child = self._sync([])
+    def test_empty_canonical_plan_clears_compatibility(self):
+        count, source, _profile, _owner, _read, _project, write = self._sync([])
 
-        child.assert_called_once_with(profile.objects.only.return_value.filter.return_value.first.return_value, [])
+        self.assertEqual(count, 0)
+        write.assert_called_once_with(source, [])
 
-    def test_the_mirror_is_matched_on_enrolment_id(self):
-        # Never on a LearnerProfile pk: that reference goes stale after
-        # sync_active_user, which silently missed 367 rows once already.
-        _count, _enrolment, profile, _child = self._sync(PLAN, pk=101)
+    def test_owner_is_resolved_by_the_exact_enrolment_bridge(self):
+        _count, source, _profile, owner, _read, _project, _write = self._sync(PLAN, pk=101)
 
-        profile.objects.only.return_value.filter.assert_called_with(enrolment_id=101)
+        self.assertEqual(source.pk, 101)
+        owner.assert_called_once_with(source)
 
     def test_a_learner_with_no_pk_is_left_alone(self):
         self.assertEqual(sync_learning_plan_mirror(None), 0)
 
     def test_a_database_failure_does_not_raise(self):
-        # The plan itself is already saved by the time this runs, so a failed
-        # mirror must not turn a successful staff edit into an error.
         source = type("Source", (), {"pk": 19})()
-        with patch("learner_api.mappers.get_training_plan", return_value=PLAN), \
-                patch("learner_api.active_users.replace_training_plan"), \
-                patch("learner_api.models.LearnerProfile") as profile:
-            profile.objects.only.side_effect = DatabaseError("pooler said no")
+        with patch(
+            "learner_api.learning_plan._canonical_profile_for",
+            side_effect=DatabaseError("pooler said no"),
+        ):
             self.assertEqual(sync_learning_plan_mirror(source), 0)
 
-    def test_the_child_rows_the_learner_page_reads_are_written(self):
-        # LearnerProfile.training_plan is assembled from plan_modules/weeks/
-        # components, not from the jsonb. Writing only the jsonb stored the
-        # plan and still showed the learner an empty "My learning" page.
-        _count, _enrolment, _profile, child_rows = self._sync(PLAN)
-
-        self.assertEqual(child_rows.call_count, 1)
-        self.assertEqual(child_rows.call_args.args[1], PLAN)
-
-    def test_plan_sync_never_reads_or_rebuilds_legacy_free_courses(self):
+    def test_sync_never_reads_legacy_plan_or_free_courses(self):
         class Source:
             pk = 19
+
+            @property
+            def training_plan(self):
+                raise AssertionError("legacy Training_plan must not be read")
 
             @property
             def free_courses(self):
                 raise AssertionError("legacy Free_courses must not be read")
 
-        with patch("learner_api.mappers.get_training_plan", return_value=PLAN), \
-                patch("learner_api.learning_plan.EnrolmentUser"), \
-                patch("learner_api.active_users.replace_training_plan"), \
-                patch("learner_api.models.LearnerProfile"):
+        with patch("learner_api.learning_plan._canonical_profile_for", return_value=type("P", (), {"id": 91})()), \
+                patch("learner_api.learning_plan.training_plan_snapshot", return_value=type("S", (), {"plan": tuple(PLAN)})()), \
+                patch("learner_api.learning_plan._compatibility_projection", return_value=PLAN), \
+                patch("learner_api.learning_plan._write_compatibility_projection"):
             self.assertEqual(sync_learning_plan_mirror(Source()), 1)
 
 

@@ -2,8 +2,8 @@
 from django.db import connections
 
 from .identity import learner_profile_for_source
-from .learning_plan import effective_training_plan, request_preset_cache
-from .mappers import _s, flatten_training_plan, get_training_plan
+from .learning_plan import effective_training_plan, install_canonical_training_plan_module_ids
+from .mappers import _s, flatten_training_plan, stored_training_plan
 from .retained_quiz_progress import retain_quiz_progress
 from .weekly_learning import _progress
 
@@ -57,10 +57,15 @@ def retain_imported_quiz_progress(detail, profile):
 def read_quiz_list(source, pk):
     from .learner_detail import _append_week_quizzes, _resolve_from_master
 
-    assigned = effective_training_plan(source, request_preset_cache(source))
+    profile = learner_profile_for_source(source, pk, heal=False, fields=('id', 'enrolment_id'))
+    if profile is None:
+        source._canonical_training_plan = []
+    else:
+        install_canonical_training_plan_module_ids(source, profile)
+    assigned = effective_training_plan(source)
     # Native rows are rebuilt from published master content. Only id-less
     # historical snapshots need flattening; their quizzes must remain visible.
-    snapshots = [item for item in get_training_plan(source)
+    snapshots = [item for item in (stored_training_plan(source) or [])
                  if isinstance(item, dict) and not item.get('moduleId')]
     modules, weeks, components = flatten_training_plan(snapshots)
     modules, weeks, components = _resolve_from_master(
@@ -69,7 +74,6 @@ def read_quiz_list(source, pk):
         live_session_ids=False, expected_otjh=False)
     weeks, components = _append_week_quizzes(
         weeks, components, assigned_modules=assigned, strict=True, native_week_ids=True)
-    profile = learner_profile_for_source(source, pk, heal=False, fields=('id', 'enrolment_id'))
     attempts, _, _ = _progress(profile, active_only=True)
     detail = {'components': components, 'quizAttempts': attempts}
     retain_imported_quiz_progress(detail, profile)

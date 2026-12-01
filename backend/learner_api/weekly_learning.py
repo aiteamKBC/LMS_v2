@@ -9,7 +9,6 @@ from datetime import timezone
 
 
 from .point_structure import point_projection
-from .identity import learner_profile_for_source
 from .learning_plan import effective_training_plan, request_preset_cache
 from .mappers import _s, flatten_training_plan, get_training_plan
 from .models import _serialise_quiz_ref
@@ -182,6 +181,14 @@ def build_learning_content_summary(source, pk, *, learning_summary=False, assign
     from .learner_detail import (_annotate_otjh, _append_week_quizzes,
                                  _apply_programme_assignment_template, _resolve_from_master)
 
+    if not hasattr(source, '_canonical_training_plan'):
+        from .identity import learner_profile_for_source
+        from .learning_plan import install_canonical_training_plan_modules
+        profile = learner_profile_for_source(source, pk, heal=False, fields=('id', 'enrolment_id'))
+        if profile is None:
+            source._canonical_training_plan = []
+        else:
+            install_canonical_training_plan_modules(source, profile)
     canonical_plan = (list(getattr(source, '_canonical_training_plan') or [])
                       if hasattr(source, '_canonical_training_plan') else None)
     if assigned_modules is None:

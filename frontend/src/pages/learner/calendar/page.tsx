@@ -1072,7 +1072,7 @@ function LearnerCalendarBody() {
         if (!cancelled && writeVersion === calendarWriteVersionRef.current) setCalendarError(err.message);
       })
       .finally(() => { if (!cancelled) setCalendarLoading(false); });
-    // The assigned coach (Active_users mirror) — powers the "Book a session" panel.
+    // The assigned canonical coach powers the "Book a session" panel.
     fetchLearnerCoach(myLearner.id)
       .then((res) => { if (!cancelled) setCoach(res.coachEmail ? { name: res.coachName || 'Your coach', email: res.coachEmail } : null); })
       .catch(() => { /* no mirror row / no coach assigned — booking panel shows a hint */ });

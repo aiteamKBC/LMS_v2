@@ -347,7 +347,7 @@ export default function AdminDashboard() {
                 <h3 className="text-sm font-heading font-semibold text-foreground-900 mb-4">Learner delivery</h3>
                 <div className="grid grid-cols-2 gap-2">
                   <RailFigure value={overview.delivery.activeLearners} label="Active" tone="ok" />
-                  <RailFigure value={overview.delivery.inactiveLearners} label="Archived" tone="neutral" />
+                  <RailFigure value={overview.delivery.inactiveLearners} label="Not active" tone="neutral" />
                 </div>
               </section>
             )}

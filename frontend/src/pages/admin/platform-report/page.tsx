@@ -106,8 +106,8 @@ function buildSections(o: PlatformOverview): Section[] {
       icon: 'ri-graduation-cap-line',
       available: o.delivery.available,
       rows: [
-        { label: 'Active learners', value: o.delivery.activeLearners, source: 'Learner."Active_users"', metric: 'delivery.activeLearners' },
-        { label: 'Archived learners', value: o.delivery.inactiveLearners, source: 'Learner."Unactive_users"', metric: 'delivery.inactiveLearners' },
+        { label: 'Active learners', value: o.delivery.activeLearners, source: 'Learner.learners', metric: 'delivery.activeLearners' },
+        { label: 'Not in active delivery', value: o.delivery.inactiveLearners, source: 'Learner.learners', metric: 'delivery.inactiveLearners' },
       ],
     },
   ];
