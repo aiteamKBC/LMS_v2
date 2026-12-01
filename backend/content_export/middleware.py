@@ -6,7 +6,7 @@ class ServiceRequestIsolation:
         self.get_response = get_response
 
     def __call__(self, request):
-        if request.path_info.startswith("/login_api/content-export/v1/"):
+        if request.path_info.startswith("/login_api/content-export/"):
             request.META.pop("HTTP_COOKIE", None)
             request.COOKIES = {}
         return self.get_response(request)
