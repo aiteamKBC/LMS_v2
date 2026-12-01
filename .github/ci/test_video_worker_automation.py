@@ -56,6 +56,16 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(len(gh.dispatched),3)
         self.assertEqual(gh.states[1]['phase'],'needs_human')
 
+    def test_foreign_diagnostics_wait_until_the_current_owner_observes_the_same_fault(self):
+        gh=FakeGitHub();value=snapshot();value['rows'][0]['current_worker_failure']=False
+        self.collect(gh,value)
+        self.assertEqual(gh.states[1]['phase'],'awaiting_diagnostics')
+        self.assertEqual(gh.dispatched,[])
+        value['rows'][0]['current_worker_failure']=True
+        self.collect(gh,value)
+        self.assertEqual(gh.states[1]['phase'],'proposing')
+        self.assertEqual(len(gh.dispatched),1)
+
     def test_new_failure_in_same_group_prevents_closing_old_delivered_incident(self):
         gh=FakeGitHub([state()]);value=snapshot()
         second=deepcopy(value['rows'][0]);second['id']='b'*24

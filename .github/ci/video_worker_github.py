@@ -9,9 +9,10 @@ from urllib.request import Request,urlopen
 
 REPOSITORY='aiteamKBC/LMS_v2'
 LABEL='video-worker-incident'
-PHASES=frozenset({'detected','needs_human','proposing','checking','review_required','awaiting_worker',
+PHASES=frozenset({'detected','needs_human','proposing','checking','review_required','awaiting_worker','awaiting_diagnostics',
     'awaiting_processor_release','budget_exhausted','monitor_unavailable','resolved'})
 PHASE_AR={'detected':'تم رصد العطل','needs_human':'يحتاج تدخل المسؤول','proposing':'Codex يجهّز إصلاحًا',
+    'awaiting_diagnostics':'بانتظار تشخيص من الوركر الحالي',
     'checking':'الإصلاح تحت الاختبار','review_required':'بانتظار مراجعة PR','awaiting_worker':'بانتظار استكمال الوركر',
     'awaiting_processor_release':'بانتظار إصدار المعالج عبر Terraform','budget_exhausted':'توقف طلبات AI عند حد التشغيل',
     'monitor_unavailable':'تعذّرت قراءة تقرير الوركر','resolved':'تم التحقق من الوصول'}

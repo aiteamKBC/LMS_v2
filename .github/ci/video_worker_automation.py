@@ -10,7 +10,7 @@ import subprocess
 import time
 
 from video_worker_github import GitHub,GitHubFailure,model_budget,parse_state,REPOSITORY
-from video_worker_incidents import validate_snapshot,group_incidents,confirmed_delivery,deployed_source_commit
+from video_worker_incidents import validate_snapshot,group_incidents,confirmed_delivery,deployed_source_commit,CODE_ERRORS
 from video_worker_policy import validate_result,patch_paths,numeric_retry_change_only,existing_tests_preserved,AUTO_SOURCE,AUTO_TEST
 
 MONITOR_KEY=hashlib.sha256(b'video-worker-monitor-reader').hexdigest()[:24]
@@ -128,11 +128,12 @@ def collect(gh):
                 # The candidate workflow owns the exact-head checks and merge.
                 dispatched=dispatch_once(gh,'video-worker-candidate.yml',issue,state,
                     {'pr':str(state['pr']),'incident':str(issue['number'])})
-        elif group['can_propose'] and state['phase'] in ('detected','proposing') and not dispatched:
+        elif group['can_propose'] and state['phase'] in ('detected','proposing','awaiting_diagnostics') and not dispatched:
             state['phase']='proposing'
             dispatched=dispatch_once(gh,'video-worker-repair.yml',issue,state,
                 {'incident':str(issue['number']),'mode':'repair'})
-        elif not group['can_propose'] and state['phase']=='detected':state['phase']='needs_human'
+        elif not group['can_propose'] and state['phase']=='detected':
+            state['phase']='awaiting_diagnostics' if group['reason']=='code_failure' and group['error_type'] in CODE_ERRORS else 'needs_human'
         gh.save(issue['number'],state)
 
 
