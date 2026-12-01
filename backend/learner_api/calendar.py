@@ -1774,7 +1774,13 @@ def onboarding_review_idempotency_parts(kind, pk, session_type, cancelled_count)
 # session is administration, not a claim about the learner's own work.
 @learner_self_or_staff(kwarg="pk")
 def learner_calendar_book(request, kind, pk):
+    return book_calendar_session(request, kind, pk)
+
+
+def book_calendar_session(request, kind, pk, *, payload=None):
     """Book a session with the learner's assigned coach.
+
+    The caller must authorize the learner and permitted meeting type first.
 
         POST /learner_api/calendar/<kind>/<pk>/book/
         {"sessionType": "catch-up" | "student-support",
@@ -1821,10 +1827,11 @@ def learner_calendar_book(request, kind, pk):
     if learner is None:
         return _error("Learner not found.", 404)
 
-    try:
-        payload = json.loads(request.body or b"{}")
-    except json.JSONDecodeError:
-        return _error("Invalid JSON body.", 400)
+    if payload is None:
+        try:
+            payload = json.loads(request.body or b"{}")
+        except json.JSONDecodeError:
+            return _error("Invalid JSON body.", 400)
 
     session_type = _s(payload.get("sessionType"))
     is_onboarding_review = session_type in ONBOARDING_REVIEW_TYPES

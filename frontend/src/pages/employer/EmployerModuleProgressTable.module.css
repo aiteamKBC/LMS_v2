@@ -64,7 +64,7 @@
 .panel:global(#employer-module-progress) .table tbody tr:nth-child(even) { background: var(--matrix-soft) !important; }
 .panel:global(#employer-module-progress) .table td { padding: 5px 6px; text-align: center !important; border-bottom-color: var(--matrix-line) !important; }
 .panel:global(#employer-module-progress) .table tbody tr:last-child > * { border-bottom: 0 !important; }
-.cell, .missing { display: flex; align-items: center; justify-content: center; min-height: 32px; padding: 5px 10px; border: 1px solid transparent; border-radius: 5px; font-variant-numeric: tabular-nums; }
+.cell, .missing { display: flex; flex-direction: column; gap: 2px; align-items: center; justify-content: center; min-height: 48px; padding: 5px 10px; border: 1px solid transparent; border-radius: 5px; font-variant-numeric: tabular-nums; }
 .panel:global(#employer-module-progress) .cell { position: relative; display: flex; width: 100%; max-width: none; background: var(--matrix-step-start); color: var(--employer-muted); font-weight: 700; font-size: 13px; text-decoration: none; transition: box-shadow .15s, border-color .15s; }
 .panel:global(#employer-module-progress) .cell[data-tone='low'] { background: var(--matrix-step-low); color: color-mix(in srgb, var(--employer-warning) 75%, var(--employer-ink)); }
 .panel:global(#employer-module-progress) .cell[data-tone='medium'] { background: var(--matrix-step-medium); color: var(--matrix-step-medium-ink); }
@@ -72,8 +72,9 @@
 .panel:global(#employer-module-progress) .cell[data-tone='complete'] { background: var(--matrix-step-complete); color: var(--employer-on-primary); }
 .panel:global(#employer-module-progress) .cell:hover { border-color: currentColor; box-shadow: 0 2px 7px #32136d14; }
 .value { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.hours { color: inherit; font-size: 11px; font-weight: 500; line-height: 1.4; }
 .panel:global(#employer-module-progress) .cell:focus-visible { outline: 2px solid var(--matrix-accent); outline-offset: 2px; }
-.missing { border-style: dashed; border-color: var(--matrix-line); color: var(--matrix-muted); font-size: 12px; font-weight: 500; }
+.missing { border-style: dashed; border-color: var(--matrix-line); background: var(--matrix-surface); color: var(--matrix-muted); font-size: 12px; font-weight: 500; }
 .notEnrolled { color: var(--matrix-muted); opacity: .55; }
 .panel .table .rowStatus { padding: 16px; color: var(--matrix-muted); text-align: left !important; }
 .notice { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px; margin-bottom: 12px; border: 1px solid var(--matrix-line); border-radius: 10px; color: var(--matrix-ink); }
@@ -83,7 +84,9 @@
 .empty button { margin-top: 10px; }
 .footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; color: var(--matrix-muted); font-size: 10px; line-height: 1.4; }
 .footer p { margin: 0; }
-.footerDivider { margin: 0 5px; }
+.legend { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 16px; }
+.legend > span { display: inline-flex; align-items: center; gap: 5px; }
+.legend b { font-weight: 650; }
 :global([data-theme='dark']) .panel { --matrix-step-medium: #253d50; --matrix-step-medium-ink: #b8d8f1; }
 
 @media (max-width: 700px) {
@@ -98,6 +101,7 @@
   .panel:global(#employer-module-progress) .table tbody th a { font-size: 12px; }
   .table tbody th small { font-size: 10px; }
   .panel:global(#employer-module-progress) .table td { padding: 4px; }
-  .cell, .missing { min-height: 36px; }
+  .cell, .missing { min-height: 48px; }
+  .legend { justify-content: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) { .search, .cell { transition: none !important; } }

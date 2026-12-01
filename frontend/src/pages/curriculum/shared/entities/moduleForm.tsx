@@ -1,4 +1,5 @@
 import { CALENDAR_COUNTRIES, CALENDAR_DAYS, calendarSessionClashes } from './deliveryCalendar';
+import { isEnglandBankHoliday } from '@/lib/englandHolidays';
 import { DeliveryCalendarEditor } from './DeliveryCalendarEditor';
 import type { DeliveryCalendarPolicy } from '@/lib/curriculumApi';
 import { moduleFormTarget, type ModuleFormDeliveryRef, type ModuleFormTarget } from './moduleForm.helpers';
@@ -623,8 +624,8 @@ export function ModuleFormDrawer({
   const legacyCalendarHolidays = useMemo(() => holidaysForScheduling(holidays, selectedCohort?.startDate,
     calendarPolicy ? [] : selectedCohort?.excludedHolidayIds), [holidays, selectedCohort, calendarPolicy]);
   const cohortHolidays = useMemo(
-    () => [...(calendarRows || (effectiveCalendarPolicy?.country && effectiveCalendarPolicy.country !== 'GB' ? [] : legacyCalendarHolidays)), ...(module?.sessionHolidays || [])],
-    [calendarRows, effectiveCalendarPolicy, legacyCalendarHolidays, module?.sessionHolidays],
+    () => (calendarRows || (effectiveCalendarPolicy?.country && effectiveCalendarPolicy.country !== 'GB' ? [] : legacyCalendarHolidays)).filter(isEnglandBankHoliday),
+    [calendarRows, effectiveCalendarPolicy, legacyCalendarHolidays],
   );
 
   // What the group this module is delivered by actually runs to -- which is

@@ -6,7 +6,9 @@ export type OverviewModule = {
   id: string; title: string; start: string; end: string;
   activities: { completed: number; total: number };
   /** Opt-in employer summary; counts handed-in assignments independently of marking. */
-  assignments?: { submitted: number; total: number };
+  assignments?: { submitted: number; total: number;
+    /** Aptem plan components shared by assigned deliveries of the same topic. */
+    subject?: { key: string; submitted: number; total: number } };
   attendance: { attended: number; total: number } | null;
   hours: { actual: number | null; planned: number | null };
   /** Opt-in employer summary; the same actual and planned hours as My Learning. */
