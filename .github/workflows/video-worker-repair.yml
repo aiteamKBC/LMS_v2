@@ -54,7 +54,7 @@ jobs:
           MODE: ${{ inputs.mode }}
         run: python .github/ci/video_worker_automation.py prepare --incident "$INCIDENT" --mode "$MODE"
   codex:
-    name: Codex repair
+    name: Agent repair
     needs: prepare
     if: needs.prepare.outputs.active == 'true'
     runs-on: ubuntu-latest
@@ -83,8 +83,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - if: inputs.mode != 'smoke'
-        run: python -m pip install -r .control/backend/requirements.txt
       - name: Write validated data packet
         env:
           PACKET: ${{ needs.prepare.outputs.packet }}
@@ -94,21 +92,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INCIDENT: ${{ inputs.incident }}
         run: python .control/.github/ci/video_worker_automation.py budget --incident "$INCIDENT"
-      # Keep Codex last. The job has no AWS, DB, media or GitHub write credentials.
+      # The API key stays in this trusted client. The model gets only a bounded
+      # source reader, no execution environment, credentials or shell.
       - id: codex
         if: steps.budget.outputs.allowed == 'true'
-        uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec # v1
+        env:
+          OPENAI_API_KEY: ${{ secrets.VIDEO_WORKER_AGENTS_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          VIDEO_WORKER_AGENT_MODEL: ${{ vars.VIDEO_WORKER_AGENT_MODEL || 'gpt-6.1-sol' }}
+          MODE: ${{ inputs.mode }}
+        run: python .control/.github/ci/video_worker_agents.py "$MODE" --repository .candidate --journal .control/agent-session.json
+      - name: Keep sanitized session cleanup receipt
+        if: always() && steps.budget.outputs.allowed == 'true'
+        uses: actions/upload-artifact@v4
         with:
-          openai-api-key: ${{ secrets.VIDEO_WORKER_CODEX_API_KEY }}
-          codex-version: '0.172.0'
-          model: ${{ vars.VIDEO_WORKER_CODEX_MODEL || 'gpt-5.3-codex' }}
-          effort: medium
-          safety-strategy: drop-sudo
-          sandbox: ${{ inputs.mode == 'smoke' && 'read-only' || 'workspace-write' }}
-          allow-bots: 'true'
-          working-directory: .candidate
-          prompt-file: .control/.github/codex/video-worker-${{ inputs.mode == 'smoke' && 'smoke' || 'repair' }}.md
-          output-schema-file: .control/.github/codex/video-worker-result.schema.json
+          name: video-worker-agent-${{ github.run_id }}
+          path: .control/agent-session.json
+          retention-days: 7
+          if-no-files-found: warn
   publish:
     needs: [prepare, codex]
     if: always() && needs.prepare.outputs.active == 'true'

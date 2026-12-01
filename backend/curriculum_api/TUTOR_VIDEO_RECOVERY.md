@@ -100,15 +100,26 @@ or byte limit is explicitly reported as incomplete coverage, never success.
 It groups the same defect across recordings into one labelled GitHub Issue.
 Provider/configuration failures and privacy/identity/layout holds do not call a
 paid model. Evidenced programming faults from the current owning worker may
-request a Codex repair; unknown or foreign-runtime diagnostics need an operator.
+request an agent repair; unknown or foreign-runtime diagnostics need an operator.
 Known CPU TypeError/KeyError/AttributeError faults are held after their first
 attempt, with safe diagnostics, rather than repeatedly paying for the same
 encoder failure. A reviewed new processor revision can resume them through the
 existing bounded recovery path. No privacy threshold is lowered.
 
-Codex runs without AWS, database, media or GitHub write credentials, behind the
-official action's API proxy with drop-sudo and a network-restricted sandbox.
-It returns a schema-bound source patch. A separate trusted publisher validates
+The repair client uses the documented OpenAI Agents API, not the Codex CLI or
+Codex GitHub Action. The linked API-credit benefit covers Agents API usage;
+do not cancel the benefit or modify organization billing to enable this path.
+An explicit synthetic test must still verify the project's access. See
+https://developers.openai.com/api/docs/guides/chatgpt-api-credits and
+https://developers.openai.com/api/docs/guides/agents-api/quickstart.
+
+The agent has no execution environment, shell, network tools, vaults, AWS,
+database, media or GitHub credentials. Its only tool reads bounded slices of
+approved worker files from exact Git blobs, never the checkout's local edits,
+untracked files or secrets. Calls and source bytes are capped. It proposes a
+schema-bound source patch and reports no executed checks. The existing trusted
+GitHub workflows run the actual tests; no additional hosted VM is created.
+A separate trusted publisher validates
 paths, file modes, size and base revision before opening a PR. Candidate CI uses
 trusted main workflows and an immutable candidate SHA. Existing tests cannot be
 weakened for automatic merging; trusted original retry tests run separately.
@@ -136,19 +147,46 @@ month, including cancelled/retried jobs and independent reviews, and at most two
 repair attempts per incident. This is a run limit, not a guaranteed dollar cap.
 Healthy polls make no model requests. Disable `VIDEO_WORKER_MONITOR_ENABLED`
 to stop automated proposal/monitor runs; the media worker continues normally.
-The API key is an encrypted GitHub secret `VIDEO_WORKER_CODEX_API_KEY`, never a
-workflow variable or checked-in file. The configurable model is
-`VIDEO_WORKER_CODEX_MODEL`; use a model available to the configured API project.
+The application API key is an encrypted GitHub secret
+`VIDEO_WORKER_AGENTS_API_KEY`, never a workflow variable or checked-in file. It
+needs `api.agents.read`, `api.agents.write` and `api.responses.write`. The
+configurable model is `VIDEO_WORKER_AGENT_MODEL` (default `gpt-6.1-sol`). The
+key stays in the trusted HTTP client and is never given to the agent.
 
-`VIDEO_WORKER_CODEX_ENABLED` is separately disabled by default. Enable it only
-after the explicit synthetic connection test succeeds with an account eligible
-for Codex usage. When absent/false, monitoring and incident tracking continue,
+Each invocation creates one session, requests a 50-cent session spend control,
+and checks that the API accepted the limit. This provider control is best effort:
+readings may lag, active work may exceed it, and it is not a guaranteed hard cap.
+The client also bounds runtime (240 seconds), token readings, source reads and
+response sizes. It never blindly repeats session creation. A completed root turn
+and validated final output are required; an idle session alone is not success.
+Every exit requests cancellation and deletion, with a sanitized lifecycle receipt
+retained as a GitHub artifact. `VIDEO_WORKER_AGENT_PROVIDER=agents` enables an
+independent monitor job that removes only this integration's sessions owned by
+completed main repair/candidate runs, including cancelled jobs. Active or foreign
+sessions are untouched; incomplete cleanup coverage fails visibly. A cleanup
+failure disables new model dispatch without stopping health collection, and each
+model invocation also reconciles older workflow sessions before creating work.
+
+The API uses eligible promotional credit first, then purchased credit. Set a
+project spend limit and enable hard enforcement if required; enforcement can lag
+slightly. Review the organization's auto-reload setting before unattended usage.
+No billing setting or credit benefit is changed by these workflows. A job-count
+cap, session spend control or alert does not guarantee promotional-only spending.
+See https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform.
+
+`VIDEO_WORKER_CODEX_ENABLED` is the retained compatibility name of the AI
+readiness switch and is separately disabled by default. It now gates Agents API
+proposals and reviews. Enable it only after the exact merged workflow's explicit
+synthetic connection test succeeds and the operator's spend controls are ready.
+When absent/false, monitoring and incident tracking continue,
 but proposals and paid independent reviews do not run, and automatic merging
 cannot proceed. Code incidents wait in `ai_unavailable` and may resume after
 access is verified. The manually requested `mode=smoke` connection test remains
-available while this switch is off. Model access/billing eligibility is distinct
-from an ordinary Responses API call succeeding; never bypass an account restriction
-or change organization billing benefits as part of a code repair.
+available while this switch is off. The test must exercise the actual Agents API
+source-reader function and cleanup, not merely an ordinary Responses API call.
+The old Codex key/model variables are not used by this provider. Never disguise
+Codex CLI traffic, bypass an account restriction, or change billing benefits as
+part of a repair. This integration uses a separately documented, covered API.
 
 Follow GitHub Issues with label `video-worker-incident` and the Video worker
 Actions. PR merge does not close an incident. Every affected recording must

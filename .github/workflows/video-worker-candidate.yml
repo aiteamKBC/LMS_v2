@@ -126,18 +126,19 @@ jobs:
         run: python .control/.github/ci/video_worker_automation.py budget
       - id: review
         if: steps.budget.outputs.allowed == 'true'
-        uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec # v1
+        env:
+          OPENAI_API_KEY: ${{ secrets.VIDEO_WORKER_AGENTS_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          VIDEO_WORKER_AGENT_MODEL: ${{ vars.VIDEO_WORKER_AGENT_MODEL || 'gpt-6.1-sol' }}
+        run: python .control/.github/ci/video_worker_agents.py review --repository .candidate --journal .control/agent-session.json
+      - name: Keep sanitized independent review receipt
+        if: always() && steps.budget.outputs.allowed == 'true'
+        uses: actions/upload-artifact@v4
         with:
-          openai-api-key: ${{ secrets.VIDEO_WORKER_CODEX_API_KEY }}
-          codex-version: '0.172.0'
-          model: ${{ vars.VIDEO_WORKER_CODEX_MODEL || 'gpt-5.3-codex' }}
-          effort: medium
-          safety-strategy: drop-sudo
-          sandbox: read-only
-          allow-bots: 'true'
-          working-directory: .candidate
-          prompt-file: .control/.github/codex/video-worker-review.md
-          output-schema-file: .control/.github/codex/video-worker-review.schema.json
+          name: video-worker-agent-review-${{ github.run_id }}
+          path: .control/agent-session.json
+          retention-days: 7
+          if-no-files-found: warn
   finish:
     needs: [context, recordings, backend, attachments, teams, policy, review]
     if: always() && needs.context.outputs.active == 'true'
