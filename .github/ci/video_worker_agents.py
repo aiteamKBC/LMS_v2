@@ -259,7 +259,8 @@ def run_session(client, body, source, journal, clock=time.monotonic, sleep=time.
     initial_reads = source.calls
     proof = {'integration': INTEGRATION, 'started_at': datetime.now(timezone.utc).isoformat(),
              'model': body['agent']['model'], 'environment': 'none', 'session_deleted': False,
-             'requested_budget_cents': SESSION_CENTS, 'success': False}
+             'requested_budget_cents': SESSION_CENTS, 'success': False,
+             'workflow_run': body['metadata']['run'], 'workflow_attempt': body['metadata']['attempt']}
     def save():
         Path(journal).write_text(json.dumps(proof, indent=2), encoding='utf-8')
     save()

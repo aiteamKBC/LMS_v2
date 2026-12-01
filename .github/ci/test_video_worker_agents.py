@@ -195,6 +195,7 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(result['outcome'], 'needs_human')
         self.assertTrue(proof['success'] and proof['root_turn_completed'] and proof['session_deleted'])
         self.assertEqual(proof['source_reads'], 1)
+        self.assertEqual(proof['workflow_attempt'], '1')
         self.assertEqual(sum(m == 'POST' and p == '/agents/sessions' for m, p, _ in client.calls), 1)
         returned = [d for m, p, d in client.calls if m == 'POST' and p.endswith('/events')]
         self.assertTrue(any(v['events'][0].get('call_id') == 'call_test' for v in returned))

@@ -106,7 +106,7 @@ jobs:
         if: always() && steps.budget.outputs.allowed == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: video-worker-agent-${{ github.run_id }}
+          name: video-worker-agent-${{ github.run_id }}-${{ github.run_attempt }}
           path: .control/agent-session.json
           retention-days: 7
           if-no-files-found: warn
@@ -134,7 +134,7 @@ jobs:
       - name: Validate proposal and publish only its allowed patch
         env:
           GH_TOKEN: ${{ github.token }}
-          MODEL_RESULT: ${{ needs.codex.outputs.result }}
+          MODEL_RESULT: ${{ needs.codex.result == 'success' && needs.codex.outputs.result || '' }}
           MODEL_ALLOWED: ${{ needs.codex.outputs.allowed }}
           INCIDENT: ${{ inputs.incident }}
           MODE: ${{ inputs.mode }}
