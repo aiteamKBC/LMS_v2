@@ -50,6 +50,12 @@ upload a recording, or call the publisher to claim that the automatic flow works
    `--recover-review-reason prepared_video_frame_metadata_changed` and/or
    `--recover-review-reason shared_content_not_confirmed`. Approval applies only
    from the previous exact task definition to the newly selected definition.
+   If the held result predates that previous revision, use
+   `--recover-from-task-definition <exact-old-ARN>` to select its source
+   explicitly. The source must have matching held results and belong to the
+   fixed release's account, region and ECS family. The current verified target,
+   activation date, network and capacity can stay unchanged. This changes only
+   the approval; the scheduled worker still proves completion and rechecks media.
    An unrelated deployment is not approval to retry a privacy hold.
 5. Older processors did not record `encoder_completed`. Only after reviewing
    their deployed terminal contract may the same release also specify
