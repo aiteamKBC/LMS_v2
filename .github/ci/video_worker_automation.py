@@ -94,7 +94,8 @@ def collect(gh):
         issue,state=existing[MONITOR_KEY];state['phase']='monitor_restored';gh.save(issue['number'],state,close=True)
     if any(snapshot['discovery'].values()):
         state={'key':DISCOVERY_KEY,'ids':[],'phase':'discovery_attention','pr':None,'run':None,
-            'stage':'unknown','validations':0,'month':datetime.now(timezone.utc).strftime('%Y-%m')}
+            'stage':'unknown','validations':0,'month':datetime.now(timezone.utc).strftime('%Y-%m'),
+            'discovery':snapshot['discovery']}
         if DISCOVERY_KEY in existing:gh.save(existing[DISCOVERY_KEY][0]['number'],state)
         else:gh.create_incident(state)
     elif DISCOVERY_KEY in existing:

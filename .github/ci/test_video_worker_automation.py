@@ -98,6 +98,7 @@ class ControlTests(unittest.TestCase):
         self.collect(gh,value)
         self.assertEqual(gh.states[1]['key'],automation.DISCOVERY_KEY)
         self.assertEqual(gh.states[1]['phase'],'discovery_attention');self.assertEqual(gh.dispatched,[])
+        self.assertEqual(gh.states[1]['discovery'],{'failed':1,'stale':0})
         value['discovery']['failed']=0
         self.collect(gh,value)
         self.assertEqual(gh.closed,[1]);self.assertEqual(gh.states[1]['phase'],'monitor_restored')

@@ -111,6 +111,10 @@ def parse_state(body):
         if not isinstance(ids,list) or len(ids)>300 or any(not isinstance(item,str) or not re.fullmatch(r'[a-f0-9]{24}',item) for item in ids):return None
         pr=raw.get('pr')
         if pr is not None and (type(pr) is not int or not 0<pr<1_000_000_000):return None
+        counters=raw.get('discovery')
+        if not isinstance(counters,dict):counters={}
+        discovery={key:counters[key] if type(counters.get(key)) is int and 0<=counters[key]<=1_000_000 else 0
+            for key in ('failed','stale')}
         return {'key':raw['key'],'ids':list(dict.fromkeys(ids)),'phase':raw['phase'],'pr':pr,
             'stage':raw.get('stage') if raw.get('stage') in ('transfer','publication','processing','unknown') else 'unknown',
             'run':raw.get('run') if type(raw.get('run')) is int and raw['run']>0 else None,
@@ -118,6 +122,7 @@ def parse_state(body):
             'dispatches':min(3,max(0,int(raw.get('dispatches',0)))),
             'deploy_attempts':min(2,max(0,int(raw.get('deploy_attempts',0)))),
             'overflow':raw.get('overflow') is True,
+            'discovery':discovery,
             'month':raw.get('month') if re.fullmatch(r'20[0-9]{2}-(?:0[1-9]|1[0-2])',str(raw.get('month',''))) else ''}
     except (ValueError,TypeError,OverflowError):return None
 
@@ -125,8 +130,12 @@ def parse_state(body):
 def render_state(state):
     phase=state['phase'] if state['phase'] in PHASES else 'needs_human'
     lines=['متابعة ورْكر تسجيلات Teams','','الحالة: **'+PHASE_AR[phase]+'**.',
-        'التسجيلات المعنية: '+str(len(state['ids']))+'.',
         'الوركر يستكمل المعالجة والربط؛ Codex يراجع الكود ويقترح الإصلاح.']
+    if state['ids']:lines+=['التسجيلات المعنية: '+str(len(state['ids']))+'.']
+    if phase=='discovery_attention':
+        counters=state.get('discovery',{})
+        lines+=['مهام اكتشاف متعثرة: '+str(int(counters.get('failed',0)))+
+            '؛ مهام متأخرة: '+str(int(counters.get('stale',0)))+'.']
     if state.get('pr'):lines+=['','[مراجعة الإصلاح](https://github.com/'+REPOSITORY+'/pull/'+str(int(state['pr']))+')']
     if state.get('run'):lines+=['','[تشغيل المتابعة](https://github.com/'+REPOSITORY+'/actions/runs/'+str(int(state['run']))+')']
     lines+=['','<!-- video-worker-state:v1 '+json.dumps(state,ensure_ascii=True,separators=(',',':'))+' -->']
