@@ -2,6 +2,9 @@
 from datetime import timedelta
 from io import BytesIO
 import json
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -17,10 +20,10 @@ from openpyxl import Workbook
 
 from login.models import LoginAccount
 from login.security import hash_token
-from . import attendee_feedback as api, attendee_emails, event_feedback, event_feedback_views as public, feedback
+from . import attendee_feedback as api, attendee_emails, event_emails, event_feedback, event_feedback_views as public, event_rsvp, feedback
 from .feedback_analytics import question_analytics
 from .form_reporting import form_report_counts
-from .models import (Event, FeedbackAnswer, FeedbackEventCampaign, FeedbackEventRecipient,
+from .models import (Event, EventRsvpCampaign, EventRsvpRecipient, FeedbackAnswer, FeedbackEventCampaign, FeedbackEventRecipient,
                      FeedbackForm, FeedbackQuestion, FeedbackResponse, FeedbackSection, FeedbackAttendeeEmailSetting)
 
 
@@ -196,6 +199,58 @@ class AttendeeFeedbackTests(unittest.TestCase):
         self.assertNotIn('href="#feedback-preview"', data['html'])
         self.assertFalse(FeedbackAttendeeEmailSetting.objects.exists())
         self.assertFalse(FeedbackEventRecipient.objects.exists()); self.mail.assert_not_called()
+
+    def test_email_preview_and_invitation_work_in_backend_only_package(self):
+        # Docker's build context contains backend/, without a frontend sibling.
+        # Stage the real app files and assets, excluding Python caches.
+        source = Path(event_emails.__file__).resolve().parent
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            package = root / 'app' / 'engagement_api'
+            shutil.copytree(source, package, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+            self.assertFalse((root / 'frontend').exists())
+            self.assertFalse((root / 'app' / 'frontend').exists())
+            event_emails._event_logo_bytes.cache_clear()
+            try:
+                with patch.object(event_emails, '__file__', str(package / 'event_emails.py')):
+                    payload = {'action': 'preview', 'subject': 'Invitation', 'body': 'Welcome'}
+                    result = attendee_emails.email_setting(self.request(payload), self.form.id)
+                    self.assertEqual(result.status_code, 200)
+                    html = json.loads(result.content)['html']
+                    self.assertIn('src="data:image/png;base64,', html)
+                    self.assertIn('Open feedback form', html)
+                    self.assertFalse(FeedbackEventRecipient.objects.exists())
+                    self.assertFalse(FeedbackAttendeeEmailSetting.objects.exists())
+                    self.mail.assert_not_called()
+                    self.prepare(); result = api.send_pending(self.form.id)
+                    self.assertEqual((result['sent'], result['failed']), (1, 0))
+                    attachment, = self.mail.call_args.kwargs['attachments']
+                    self.assertTrue(attachment['is_inline'])
+                    self.assertTrue(attachment['content'].startswith(b'\x89PNG\r\n\x1a\n'))
+                    # The same logo reader serves normal event feedback and RSVP.
+                    event = Event.objects.create(title='Example event', description='', date='1 Dec 2026',
+                                                 time='', location='Online', type='online', organizer='Reviewer')
+                    event_guest = FeedbackEventRecipient.objects.create(
+                        event=event, attendee_name='Event guest', attendee_email='event@example.test',
+                    )
+                    event_feedback.send_event_invitations(event, [event_guest])
+                    event_guest.refresh_from_db()
+                    self.assertEqual(event_guest.invite_status, 'sent')
+                    rsvp_form = FeedbackForm.objects.create(
+                        title='Example RSVP', form_type='event_rsvp', status='published', created_by='Reviewer',
+                    )
+                    campaign = EventRsvpCampaign.objects.create(event=event, form=rsvp_form, created_by='Reviewer')
+                    rsvp_guest = EventRsvpRecipient.objects.create(
+                        campaign=campaign, recipient_name='RSVP guest', recipient_email='rsvp@example.test',
+                    )
+                    event_rsvp.send_invitations(campaign, [rsvp_guest])
+                    rsvp_guest.refresh_from_db()
+                    self.assertEqual(rsvp_guest.invite_status, 'sent')
+                    self.assertEqual(self.mail.call_count, 3)
+                    for sent in self.mail.call_args_list:
+                        self.assertEqual(sent.kwargs['attachments'][0]['content'], attachment['content'])
+            finally:
+                event_emails._event_logo_bytes.cache_clear()
 
     def test_email_setting_rejects_invalid_copy_and_unapproved_fields(self):
         cases = [{'subject': '', 'body': 'Valid'}, {'subject': 'Bad\nheader', 'body': 'Valid'},
