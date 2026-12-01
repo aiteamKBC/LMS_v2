@@ -35,6 +35,7 @@ const AdminAnnouncementsPage = lazyRoute(() => import("../pages/admin/announceme
 const CoachDirectoryPage = lazyRoute(() => import("../pages/admin/coach-directory/page"));
 const CoachBookingPage = lazyRoute(() => import("../pages/coach-booking/page"));
 const LmsIntroductionPage = lazyRoute(() => import("../pages/lms-introduction/page"));
+const MonthlyLearnerUnsubscribePage = lazyRoute(() => import("../pages/monthly-learner-unsubscribe/page"));
 const ApprenticeshipApplicationPage = lazyRoute(() => import("../pages/apprenticeship-application/page"));
 const AdminUsersPage = lazyRoute(() => import("../pages/admin/users/page"));
 const PlatformReportPage = lazyRoute(() => import("../pages/admin/platform-report/page"));
@@ -1118,6 +1119,10 @@ const routes: RouteObject[] = [
     element: <LmsIntroductionPage />,
   },
   {
+    path: "/unsubscribe/monthly-learner-resources",
+    element: <MonthlyLearnerUnsubscribePage />,
+  },
+  {
     // The public apprenticeship eligibility form, for people with no account.
     path: "/apprenticeship_application",
     element: <ApprenticeshipApplicationPage />,
@@ -1932,6 +1937,7 @@ const routes: RouteObject[] = [
 const PUBLIC_PATHS = new Set([
   "/coach-booking/:slug",
   "/lms-introduction",
+  "/unsubscribe/monthly-learner-resources",
   "/apprenticeship_application",
   "/",
   "/login",
