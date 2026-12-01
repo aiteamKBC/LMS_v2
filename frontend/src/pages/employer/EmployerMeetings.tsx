@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import type { EmployerLearnerCard } from '@/api/employerPortal';
 import { fetchEmployerTeamsMeetings, type EmployerTeamsMeetings } from '@/api/employerMeetings';
 import type { LearnerCalendarEvent } from '@/api/learnerCalendar';
-import { employerReviewBookingClient } from '@/api/employerReviewBooking';
+import { canBookEmployerReview, employerReviewBookingClient } from '@/api/employerReviewBooking';
 import MeetingBookingDialog from '@/pages/learner/reviews/MeetingBookingDialog';
 import { BookingErrorBoundary } from '@/components/feature/BookingErrorBoundary';
 import { meetingBookingWarning } from '@/pages/learner/reviews/meetingBooking';
@@ -90,12 +90,7 @@ export function EmployerMeetings({ employerId, learners, reviews, today, returnS
         const invitation = plannedInvitations.get(item.meeting);
         const syncPending = event.invited === false || Boolean(event.syncState && event.syncState !== 'synced');
         const joinUrl = invitation ? normalUrl(invitation.joinUrl) : presentation.booked && !syncPending ? presentation.joinUrl : null;
-        const importedType = event.importedReview?.type.trim().toLowerCase();
-        const canBook = !invitation && !presentation.booked && !event.bookingReserved
-          && ['not-scheduled', 'planned', 'scheduled'].includes(event.status)
-          && ['progress-review', 'review'].includes(event.source)
-          && (!event.importedReview || (!event.importedReview.completedDate
-            && ['progress review', 'progress review (+ skills radar)'].includes(importedType || '')));
+        const canBook = !invitation && !presentation.booked && canBookEmployerReview(event);
         return <article key={`${learnerKey(learner)}:${event.eventKey}`} className={styles.meetingItem}>
           <div><Link className={styles.learnerName} to={learnerHref(employerId, learner, 'reviews')} state={returnState}>{learner.name}</Link>
             <Link className={styles.reviewTitle} to={learnerReviewHref(employerId, learner, event.eventKey)} state={returnState}>{event.title}{event.occurrenceNumber ? ` #${event.occurrenceNumber}` : ''}</Link>

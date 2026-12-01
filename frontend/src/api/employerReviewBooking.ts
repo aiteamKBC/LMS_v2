@@ -1,7 +1,18 @@
 import type { LearnerKind } from './learnerDetail';
 import { invalidateLearnerCalendarCache } from './learnerCalendar';
-import type { BookSessionResponse, LearnerCalendarResponse, BookSessionInput } from './learnerCalendar';
+import type { BookSessionResponse, LearnerCalendarResponse, BookSessionInput, LearnerCalendarEvent } from './learnerCalendar';
 import type { MeetingBookingClient } from '@/pages/learner/reviews/MeetingBookingDialog';
+
+/** Keep the employer dashboard and learner review screens on the same booking rules. */
+export function canBookEmployerReview(event: LearnerCalendarEvent): boolean {
+  const imported = event.importedReview;
+  if (!['not-scheduled', 'planned', 'scheduled'].includes(event.status)
+    || !['progress-review', 'review'].includes(event.source) || event.bookingReserved) return false;
+  if (imported && (imported.completedDate
+    || !['progress review', 'progress review (+ skills radar)'].includes(imported.type.trim().toLowerCase()))) return false;
+  return !(event.scheduledDate && event.scheduledTime && (!imported || event.calendarEventKey)
+    && ['scheduled', 'in-progress'].includes(event.bookingStatus || event.status));
+}
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { credentials: 'include', ...init });

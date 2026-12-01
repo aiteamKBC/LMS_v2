@@ -135,10 +135,16 @@ describe('employer direct review booking', () => {
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
   });
 
-  it('does not offer a second booking for reserved or confirmed reviews', () => {
-    show([{ ...planned, bookingReserved: true }, { ...planned, id: 'booked', eventKey: 'booked', calendarEventKey: 'booked:44',
-      status: 'scheduled', bookingStatus: 'scheduled', scheduledDate: '2027-02-16', scheduledTime: '10:00' }]);
+  it.each([
+    ['reserved', { ...planned, bookingReserved: true }],
+    ['confirmed', { ...planned, id: 'booked', eventKey: 'booked', calendarEventKey: 'booked:44',
+      status: 'scheduled', bookingStatus: 'scheduled', scheduledDate: '2027-02-16', scheduledTime: '10:00' }],
+  ] as const)('does not offer a second booking for a %s review', async (_state, event) => {
+    show([event]);
+    await waitFor(() => expect(screen.queryByText('Checking Teams invitations')).not.toBeInTheDocument());
     expect(screen.queryByRole('button', { name: /^Book time/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('link', { name: 'View review' })).toHaveLength(2);
+    expect(screen.getByRole('link', { name: 'View review' })).toHaveAttribute('href',
+      `/employers/8/learner/apprenticeship/11?tab=reviews&reviewId=${encodeURIComponent(event.eventKey)}`);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
