@@ -17,13 +17,27 @@ instead of starting their own build, then build it themselves.
 Safety:
 - Apply it *below* the access decorators (``learner_self_or_staff``,
   ``learner_journal_view``) so authorization still runs on every request.
-- The key includes the signed-in account and its role, the full path and the
-  query string, so one viewer never receives a response built for another.
+- The key includes the signed-in account and its role, the path and the query
+  parameters, so one viewer never receives a response built for another.
+  The parameters are taken from ``request.GET`` -- what the view reads -- and
+  not from ``get_full_path()``, which reads ``META``: the coach Case File
+  (coach_api.case_file) calls learner views with a copied request whose
+  ``path`` and ``GET`` are replaced but whose ``META`` is the coach's own, so
+  two different reads of one path would otherwise share an entry.
 - Any successful write under the learner's ``/learner_api/.../<kind>/<pk>/``
   paths bumps that learner's version (``LearnerReadCacheMiddleware``), so the
   learner's next read is rebuilt rather than up to 30 s stale.
 - The cache is an accelerator only: any cache error falls through to a normal
   build.
+
+Two optional per-reader settings (a reader that passes neither behaves as before):
+- ``ttl``: ``callable(request) -> seconds`` for a reader whose lifetime
+  depends on the request, e.g. one section of a page. Without it the shared
+  rule above applies.
+- ``scope``: ``callable(request) -> str`` naming a shared version the response
+  also depends on (e.g. the curriculum epoch). It is part of the key, so moving
+  that version retires the entries. If it fails, the request is built without
+  the cache.
 """
 from functools import wraps
 import hashlib
@@ -95,10 +109,18 @@ def bump_learner(kind, pk):
         log.debug('learner read cache bump failed', exc_info=True)
 
 
-def _key(request, name, kind, pk):
+def _request_identity(request):
+    """The path plus the query parameters the view will read (see Safety)."""
+    query = request.GET.urlencode()
+    return f'{request.path}?{query}' if query else request.path
+
+
+def _key(request, name, kind, pk, scope=''):
     account = getattr(request, 'login_account', None)
     viewer = f"{getattr(account, 'pk', '')}:{getattr(account, 'role', '')}" if account else 'anon'
-    raw = f"{viewer}|{request.get_full_path()}"
+    raw = f"{viewer}|{_request_identity(request)}"
+    if scope:
+        raw += f"|{scope}"
     digest = hashlib.sha256(raw.encode()).hexdigest()[:32]
     source_version = cache.get(CACHE_GENERATION_KEY) or 'initial'
     if name in _CALENDAR_READS:
@@ -115,17 +137,19 @@ def _restore(stored):
     return response
 
 
-def cached_learner_read(name, *, default_ttl=0):
+def cached_learner_read(name, *, default_ttl=0, ttl=None, scope=None):
     def decorator(view):
         @wraps(view)
         def wrapped(request, *args, **kwargs):
-            ttl = ttl_seconds(default_ttl)
-            kind = kwargs.get('kind')
-            pk = kwargs.get('pk', kwargs.get('learner_id'))
-            if not ttl or request.method != 'GET' or kind is None or pk is None or _calendar_transaction_open(name):
+            try:
+                seconds = ttl_seconds(default_ttl) if ttl is None else max(0, int(ttl(request) or 0))
+            except Exception:
+                seconds = 0
+            kind, pk = kwargs.get('kind'), kwargs.get('pk', kwargs.get('learner_id'))
+            if not seconds or request.method != 'GET' or kind is None or pk is None or _calendar_transaction_open(name):
                 return view(request, *args, **kwargs)
             try:
-                key = _key(request, name, kind, pk)
+                key = _key(request, name, kind, pk, scope(request) if scope is not None else '')
                 stored = cache.get(key)
                 if stored is not None:
                     return _restore(stored)
@@ -145,7 +169,7 @@ def cached_learner_read(name, *, default_ttl=0):
                         break
                     if stored is not None:
                         try:
-                            if name not in _CALENDAR_READS or key == _key(request, name, kind, pk):
+                            if name not in _CALENDAR_READS or key == _key(request, name, kind, pk, scope(request) if scope is not None else ''):
                                 return _restore(stored)
                         except Exception:
                             pass
@@ -170,12 +194,12 @@ def cached_learner_read(name, *, default_ttl=0):
                     publish = not _calendar_transaction_open(name)
                     if publish and name in _CALENDAR_READS:
                         try:
-                            publish = key == _key(request, name, kind, pk)
+                            publish = key == _key(request, name, kind, pk, scope(request) if scope is not None else '')
                         except Exception:
                             publish = False
                     if publish:
                         cache.set(key, (200, response.get('Content-Type', 'application/json'),
-                                        response.content), timeout=ttl)
+                                        response.content), timeout=seconds)
                 return response
             finally:
                 try:

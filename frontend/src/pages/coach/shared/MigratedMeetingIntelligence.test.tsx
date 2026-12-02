@@ -235,7 +235,7 @@ describe('migrated meeting intelligence', () => {
     expect(api.fetch.mock.calls.every(call => call[2]?.refresh === false)).toBe(true);
   });
 
-  it('shows an inert Check Session for admin view-as and hides it on completed reviews', async () => {
+  it('shows an inert Check Session for admin view-as and permits checks on completed reviews', async () => {
     const user = userEvent.setup();
     const { rerender } = render(<MigratedMeetingIntelligence instanceId={id} family="aptem_mcm" status="in-progress" viewAs />);
     await screen.findByText(/Admin view-as is read-only/);
@@ -246,7 +246,7 @@ describe('migrated meeting intelligence', () => {
     expect(button).not.toHaveFocus();
     await user.keyboard('{Enter} ');
     rerender(<MigratedMeetingIntelligence instanceId={id} family="aptem_mcm" status="completed" viewAs={false} />);
-    expect(screen.queryByRole('button', { name: 'Check Session' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Check Session' })).toBeEnabled());
     expect(api.fetch.mock.calls.every(call => call[2]?.refresh === false)).toBe(true);
     expect(api.save).not.toHaveBeenCalled();
   });
@@ -265,5 +265,25 @@ describe('migrated meeting intelligence', () => {
     expect(screen.queryByRole('button', { name: 'Check Session' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Admin view-as/)).not.toBeInTheDocument();
+  });
+});
+
+describe('imported review session checks', () => {
+  it.each(['scheduled', 'in-progress', 'awaiting-signature', 'completed'])(
+    'keeps Check Session available for the assigned coach at %s', async status => {
+      render(<MigratedMeetingIntelligence instanceId="imported-review:synthetic" family="aptem_mcm"
+        status={status} viewAs={false} meetingLink="https://example.invalid/meeting" />);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Check Session' })).toBeEnabled());
+    },
+  );
+
+  it('keeps view-as and conflicting templates unable to check', async () => {
+    const { rerender } = render(<MigratedMeetingIntelligence instanceId="imported-review:synthetic"
+      family="aptem_mcm" status="completed" viewAs meetingLink="https://example.invalid/meeting" />);
+    expect(screen.queryByRole('button', { name: 'Check Session' })).not.toBeInTheDocument();
+    rerender(<MigratedMeetingIntelligence instanceId="imported-review:synthetic"
+      family="aptem_mcm" status="completed" viewAs={false} readOnly meetingLink="https://example.invalid/meeting" />);
+    expect(screen.queryByRole('button', { name: 'Check Session' })).not.toBeInTheDocument();
+    await waitFor(() => expect(api.fetch).toHaveBeenCalledTimes(2));
   });
 });

@@ -7,9 +7,11 @@ Dirty rows retain their last value, and a lease protects concurrent changes.
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import logging
+import os
 import threading
 import uuid
 
+from django.conf import settings
 from django.db import connections, transaction
 from django.db.models import Q
 from django.db.models.functions import Lower, Trim
@@ -176,6 +178,28 @@ def refresh_one(scope_ids):
         return False
     finally:
         connections.close_all()
+
+
+RECONCILE_CLAIM_KEY = 'coach:activity-plan-reconcile'
+
+
+def reconcile_interval():
+    return max(int(getattr(settings, 'COACH_ACTIVITY_PLAN_RECONCILE_SECONDS', 60)), 5)
+
+
+def claim_reconcile(interval):
+    """True for exactly one process per interval across all coach tasks.
+
+    Retained for explicit reconciliation callers; event-driven refreshes do
+    not start a polling worker. The shared cache lets one caller claim each
+    interval. Cache failure permits reconciliation rather than blocking it.
+    """
+    try:
+        from django.core.cache import cache
+        return bool(cache.add(RECONCILE_CLAIM_KEY, os.getpid(), timeout=interval))
+    except Exception:
+        log.warning('activity_plan_reconcile_claim_failed', exc_info=True)
+        return True
 
 
 def request_refresh(ids):
