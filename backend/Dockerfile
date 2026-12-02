@@ -5,7 +5,7 @@
 # Settings are NOT baked in: ECS injects them from AWS Secrets Manager.
 # ------------------------------------------------------------
 FROM node:22.23.4-bookworm-slim@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d AS youtube-node
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 # PIP_DEFAULT_TIMEOUT / PIP_RETRIES: tolerate slow or flaky connections to PyPI
 ENV PYTHONDONTWRITEBYTECODE=1 \
