@@ -37,10 +37,9 @@ def payload():
 
 class ReflectionPolicyTests(unittest.TestCase):
     def test_port_lineage_tracks_the_actual_source_form_readiness(self):
-        form = (
-            Path(__file__).parents[2]
-            / "frontend/src/components/feature/ReflectionWindow.tsx"
-        )
+        roots = (Path(__file__).parents[2] / "frontend", Path("/test-frontend"))
+        frontend = next(root for root in roots if root.is_dir())
+        form = frontend / "src/components/feature/ReflectionWindow.tsx"
         source = form.read_text(encoding="utf-8")
         block = source[
             source.index("  const wordCount = reflection.trim()") : source.index(
