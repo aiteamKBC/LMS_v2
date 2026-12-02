@@ -1230,6 +1230,12 @@ def insights_dashboard(request):
         family_ids = list(FeedbackForm.objects.filter(template_key=selected.template_key).values_list('id', flat=True))
     else:
         family_ids = list(FeedbackForm.objects.filter(form_type=kind).values_list('id', flat=True)) if kind else None
+    if request.GET.get('classificationsOnly') == '1':
+        return JsonResponse({'analytics': question_analytics(
+            family_ids, group_id=group, module_id=module, classification=classification,
+            classifications_only=True, **period,
+            excluded_form_title_pattern=QUALITY_DASHBOARD_HIDDEN_FORM_TITLE_PATTERN,
+        )})
     return JsonResponse({'analytics': {
         **question_analytics(family_ids, group_id=group, classification=classification, dashboard=True,
                              **({'module_id': module} if module else {}), **period,

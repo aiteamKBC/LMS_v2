@@ -47,18 +47,22 @@ MODULES_SQL = '''SELECT m.module_catalogue_id, m.title, m.programme_name, m.coho
     ORDER BY m.programme_name, m.cohort_name, m.group_name, m.title, m.module_catalogue_id'''
 
 # Same series filter as the module Sessions tab, so both list the same recordings.
-RECORDINGS_SQL = '''SELECT a.id AS artifact_id, a.created_datetime, a.end_datetime, a.metadata,
+# The library only needs provider state and visibility. The remaining artifact
+# metadata contains Graph/import payloads that are never returned by this page.
+# Preserve legacy non-object JSON for artifact_metadata's existing decoder.
+RECORDINGS_SQL = '''SELECT a.id AS artifact_id, a.created_datetime, a.end_datetime,
+        CASE WHEN jsonb_typeof(a.metadata)='object' THEN jsonb_build_object(
+            'lmsBunnyRecording', a.metadata -> 'lmsBunnyRecording',
+            'lmsHiddenFromLearners', a.metadata -> 'lmsHiddenFromLearners'
+        ) ELSE a.metadata END AS metadata,
         a.call_id, a.content_correlation_id,
         o.id AS occurrence_id, o.live_session_id AS series_id, o.session_number, o.scheduled_start,
         s.timezone AS series_timezone,
-        m.module_catalogue_id, m.title AS module_title, m.programme_name, m.cohort_name, m.group_name,
-        (m.deleted_at IS NOT NULL OR COALESCE(m.is_programme_deleted, false)) AS module_archived,
-        p.status AS programme_status, r.status AS archive_status
+        m.module_catalogue_id, r.status AS archive_status
     FROM curriculum.live_session_artifacts a
     JOIN curriculum.live_session_occurrences o ON o.id=a.occurrence_id
     JOIN curriculum.live_sessions s ON s.id=o.live_session_id
     JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
-    LEFT JOIN curriculum.programmes p ON p.programme_id=m.programme_id
     LEFT JOIN curriculum.session_result_archive r ON r.artifact_id=a.id
     WHERE a.artifact_type='recording' AND s.status NOT IN ('deleted','superseded','failed')
     ORDER BY o.scheduled_start, a.created_datetime, a.id'''
@@ -76,51 +80,36 @@ WEEKS_SQL = '''SELECT x.id, x.module_catalogue_id, x.week_number, x.title, x.dis
     ORDER BY x.display_order, x.week_number, x.id'''
 
 # Only transfer settings consumed by this read-only library. Full component settings
-# contain meeting payloads that are large and never used here. Keep non-object
-# legacy JSON unchanged so _settings retains its existing decoding semantics.
-LIVE_COMPONENTS_SQL = '''SELECT x.id AS component_id, x.week_id, x.module_catalogue_id, CASE WHEN jsonb_typeof(x.settings_json)='object' THEN jsonb_build_object(
+# contain meeting payloads that are large and never used here. Omit null scalar
+# settings: every consumer uses .get(), so absent and null are equivalent. Keep
+# non-object legacy JSON unchanged for _settings's existing decoding semantics.
+LIVE_COMPONENTS_SQL = '''SELECT x.id AS component_id, x.week_id, x.module_catalogue_id, CASE WHEN jsonb_typeof(x.settings_json)='object' THEN jsonb_strip_nulls(jsonb_build_object(
             'teamsOccurrenceId', x.settings_json -> 'teamsOccurrenceId',
             'teamsLiveSessionId', x.settings_json -> 'teamsLiveSessionId',
             'teamsSessionNumber', x.settings_json -> 'teamsSessionNumber',
             'extraTeamsLiveSessionId', x.settings_json -> 'extraTeamsLiveSessionId',
             'recordingSeriesId', x.settings_json -> 'recordingSeriesId',
             'recordingDate', x.settings_json -> 'recordingDate'
-        ) ELSE x.settings_json END AS settings_json
+        )) ELSE x.settings_json END AS settings_json
     FROM curriculum.components x JOIN curriculum.modules m ON m.module_catalogue_id=x.module_catalogue_id
     WHERE x.module_catalogue_id=ANY(%s) AND COALESCE(x.library_state, '')<>'library'
     AND (x.type IN ('live-session','live_session') OR x.settings_json->>'recordingSeriesId' IS NOT NULL)
     AND ''' + _KEPT_WITH_MODULE + '''
     ORDER BY x.display_order, x.id'''
 
-# Every live session of every running module, for the sessions that need attention.
-ATTENTION_COMPONENTS_SQL = '''SELECT c.id AS component_id, c.title AS component_title,
-        c.week_id, c.module_catalogue_id, CASE WHEN jsonb_typeof(c.settings_json)='object' THEN jsonb_build_object(
-            'teamsOccurrenceId', c.settings_json -> 'teamsOccurrenceId',
-            'teamsLiveSessionId', c.settings_json -> 'teamsLiveSessionId',
-            'teamsSessionNumber', c.settings_json -> 'teamsSessionNumber',
-            'extraTeamsLiveSessionId', c.settings_json -> 'extraTeamsLiveSessionId'
-        ) ELSE c.settings_json END AS settings_json,
-        w.week_number, w.title AS week_title, w.module_catalogue_id AS week_module_catalogue_id, w.display_order,
-        m.title AS module_title, m.programme_name, m.cohort_name, m.group_name, p.status AS programme_status
-    FROM curriculum.components c
-    JOIN curriculum.weeks w ON w.id=c.week_id
-    JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id
-    LEFT JOIN curriculum.programmes p ON p.programme_id=m.programme_id
-    WHERE c.type IN ('live-session','live_session') AND c.deleted_at IS NULL
-    AND NOT COALESCE(c.is_programme_deleted, false) AND COALESCE(c.library_state, '')<>'library'
-    AND w.deleted_at IS NULL AND NOT COALESCE(w.is_programme_deleted, false)
-    AND m.deleted_at IS NULL AND NOT COALESCE(m.is_programme_deleted, false)
-    ORDER BY w.display_order, w.week_number, c.display_order, c.id'''
-
-# Author labels also remain useful for archived deliveries. Keep only weeks
-# deleted with their parent module; a separately removed component is not a link.
-CALENDAR_COMPONENTS_SQL = '''SELECT c.id AS component_id, c.title AS component_title,
-        c.week_id,
-        c.module_catalogue_id, CASE WHEN jsonb_typeof(c.settings_json)='object' THEN jsonb_build_object(
+# Read component identities once for ownership, attention and the calendar.
+# These views have different archive/week rules and ordering: retain explicit
+# eligibility flags and database sort ranks rather than broadening any view.
+LIBRARY_COMPONENTS_SQL = '''WITH candidates AS (
+    SELECT c.id AS component_id, c.title AS component_title, c.week_id,
+        c.module_catalogue_id,
+        CASE WHEN jsonb_typeof(c.settings_json)='object' THEN jsonb_strip_nulls(jsonb_build_object(
             'teamsOccurrenceId', c.settings_json -> 'teamsOccurrenceId',
             'teamsLiveSessionId', c.settings_json -> 'teamsLiveSessionId',
             'teamsSessionNumber', c.settings_json -> 'teamsSessionNumber',
             'extraTeamsLiveSessionId', c.settings_json -> 'extraTeamsLiveSessionId',
+            'recordingSeriesId', c.settings_json -> 'recordingSeriesId',
+            'recordingDate', c.settings_json -> 'recordingDate',
             'sessionDateTimeUtc', c.settings_json -> 'sessionDateTimeUtc',
             'teamsStartDateTimeUtc', c.settings_json -> 'teamsStartDateTimeUtc',
             'sessionDate', c.settings_json -> 'sessionDate',
@@ -128,35 +117,36 @@ CALENDAR_COMPONENTS_SQL = '''SELECT c.id AS component_id, c.title AS component_t
             'sessionTimeZone', c.settings_json -> 'sessionTimeZone',
             'durationMinutes', c.settings_json -> 'durationMinutes',
             'teamsDurationMinutes', c.settings_json -> 'teamsDurationMinutes'
-        ) ELSE c.settings_json END AS settings_json, w.week_number, w.title AS week_title,
-        m.title AS module_title, m.programme_name, m.cohort_name, m.group_name,
-        (m.deleted_at IS NOT NULL OR COALESCE(m.is_programme_deleted, false)) AS module_archived,
-        p.status AS programme_status
+        )) ELSE c.settings_json END AS settings_json,
+        w.week_number, w.title AS week_title, w.module_catalogue_id AS week_module_catalogue_id,
+        (c.module_catalogue_id=ANY(%s) AND ''' + _KEPT_WITH_MODULE.replace('x.', 'c.') + ''') AS recording_owner,
+        (c.type IN ('live-session','live_session') AND c.deleted_at IS NULL
+          AND NOT COALESCE(c.is_programme_deleted, false)
+          AND w.id IS NOT NULL AND w.deleted_at IS NULL AND NOT COALESCE(w.is_programme_deleted, false)
+          AND m.deleted_at IS NULL AND NOT COALESCE(m.is_programme_deleted, false)) AS attention_component,
+        (c.type IN ('live-session','live_session') AND w.module_catalogue_id=c.module_catalogue_id
+          AND COALESCE(w.library_state, '')<>'library'
+          AND ''' + _KEPT_WITH_MODULE.replace('x.', 'c.') + '''
+          AND ''' + _KEPT_WITH_MODULE.replace('x.', 'w.') + ''') AS calendar_component,
+        row_number() OVER (ORDER BY c.display_order, c.id) AS owner_order,
+        row_number() OVER (ORDER BY w.display_order, w.week_number, c.display_order, c.id) AS attention_order
     FROM curriculum.components c
-    JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
     JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id
-    LEFT JOIN curriculum.programmes p ON p.programme_id=m.programme_id
-    WHERE c.type IN ('live-session','live_session')
-      AND COALESCE(c.library_state, '')<>'library'
-      AND COALESCE(w.library_state, '')<>'library'
-      AND ''' + _KEPT_WITH_MODULE.replace('x.', 'c.') + '''
-      AND ''' + _KEPT_WITH_MODULE.replace('x.', 'w.') + '''
-    ORDER BY c.id'''
+    LEFT JOIN curriculum.weeks w ON w.id=c.week_id
+    WHERE COALESCE(c.library_state, '')<>'library'
+      AND (c.type IN ('live-session','live_session') OR c.settings_json->>'recordingSeriesId' IS NOT NULL)
+)
+SELECT * FROM candidates
+WHERE recording_owner OR attention_component OR calendar_component
+ORDER BY component_id'''
 
 # Scheduled sessions, with what the last results sync of their meeting reported.
 OCCURRENCES_SQL = '''SELECT o.id, o.live_session_id, o.session_number, o.scheduled_start, o.scheduled_end,
         o.status, o.actual_start, s.status AS series_status, j.state AS job_state, j.finished_at AS job_finished_at,
         s.module_catalogue_id, s.module_title AS series_module_title, s.timezone AS series_timezone,
-        COALESCE(NULLIF(o.join_url, ''), s.join_url) AS join_url,
-        m.title AS module_title, m.programme_name, m.cohort_name, m.group_name,
-        (m.deleted_at IS NOT NULL OR COALESCE(m.is_programme_deleted, false)) AS module_archived,
-        p.status AS programme_status,
-        EXISTS (SELECT 1 FROM curriculum.live_session_artifacts a
-                WHERE a.occurrence_id=o.id AND a.artifact_type='recording') AS has_recording
+        COALESCE(NULLIF(o.join_url, ''), s.join_url) AS join_url
     FROM curriculum.live_session_occurrences o
     JOIN curriculum.live_sessions s ON s.id=o.live_session_id
-    LEFT JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
-    LEFT JOIN curriculum.programmes p ON p.programme_id=m.programme_id
     LEFT JOIN curriculum.session_result_jobs j ON j.live_session_id=s.id
     WHERE o.scheduled_start IS NOT NULL AND s.status NOT IN ('deleted','superseded','failed')'''
 
@@ -247,6 +237,27 @@ def module_index(rows):
         'archived': bool(row.get('deleted_at') or row.get('is_programme_deleted')),
         'programmeActive': programme_active(row.get('programme_status')),
     } for row in rows]
+
+
+def module_details(rows, modules):
+    """Reuse the module directory instead of transferring labels in every row."""
+    result = []
+    for row in rows:
+        module = modules.get(row.get('module_catalogue_id')) or {}
+        result.append({**row, 'module_title': module.get('title'),
+                       'programme_name': module.get('programme_name'),
+                       'cohort_name': module.get('cohort_name'), 'group_name': module.get('group_name'),
+                       'programme_status': module.get('programme_status'),
+                       'module_archived': bool(module.get('deleted_at') or module.get('is_programme_deleted'))})
+    return result
+
+
+def component_views(rows):
+    """Keep each original view's eligibility and database ordering."""
+    owners = sorted((row for row in rows if row.get('recording_owner')), key=lambda row: row['owner_order'])
+    attention = sorted((row for row in rows if row.get('attention_component')), key=lambda row: row['attention_order'])
+    calendar = [row for row in rows if row.get('calendar_component')]
+    return owners, attention, calendar
 
 
 def programme_active(status):
@@ -606,19 +617,28 @@ def build_library(recordings, weeks, components, attention=None, placement_revie
 @require_role('admin', 'staff')
 def recordings_library(request):
     try:
-        modules = module_index(read(MODULES_SQL))
-        recordings = read(RECORDINGS_SQL)
+        module_rows = read(MODULES_SQL)
+        modules = module_index(module_rows)
+        module_map = {row['module_catalogue_id']: row for row in module_rows}
+        recordings = module_details(read(RECORDINGS_SQL), module_map)
         module_ids = sorted({row['module_catalogue_id'] for row in recordings})
         weeks = read(WEEKS_SQL, [module_ids]) if module_ids else []
-        components = read(LIVE_COMPONENTS_SQL, [module_ids]) if module_ids else []
+        try:
+            component_rows = module_details(read(LIBRARY_COMPONENTS_SQL, [module_ids]), module_map)
+            components, schedule_components, calendar_components = component_views(component_rows)
+        except DatabaseError:
+            # A calendar/schema failure must still leave saved recordings
+            # accessible through the smaller, original ownership read.
+            components = read(LIVE_COMPONENTS_SQL, [module_ids]) if module_ids else []
+            schedule_components = calendar_components = None
     except DatabaseError:
         return unavailable()
     placement_reviews = set()
     try:
         now = datetime.now(timezone.utc)
-        schedule_components = read(ATTENTION_COMPONENTS_SQL)
-        calendar_components = read(CALENDAR_COMPONENTS_SQL)
-        occurrences = read(OCCURRENCES_SQL)
+        if calendar_components is None:
+            raise DatabaseError('The calendar component read is unavailable.')
+        occurrences = module_details(read(OCCURRENCES_SQL), module_map)
         placement_reviews = placement_review_ids(recordings, occurrences)
         confirmed_occurrences = {row['occurrence_id'] for row in recordings
                                  if row['artifact_id'] not in placement_reviews}

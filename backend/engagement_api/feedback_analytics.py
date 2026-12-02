@@ -103,14 +103,22 @@ def lecture_analytics_options(family_ids=None):
 
 
 def question_analytics(family_ids=None, *, delivery_ids=None, submitted_from=None, submitted_until=None,
-                       group_id=None, module_id=None, classification=None, dashboard=False, excluded_form_title_pattern=None):
+                       group_id=None, module_id=None, classification=None, dashboard=False, excluded_form_title_pattern=None,
+                       classifications_only=False):
     response_scope = {'group_id': group_id} if group_id else {}
     if module_id:
         response_scope['module_id'] = module_id
     responses = completed_report_responses(family_ids, delivery_ids=delivery_ids, submitted_from=submitted_from, submitted_until=submitted_until, excluded_form_title_pattern=excluded_form_title_pattern, **response_scope)
     all_responses = (completed_report_responses(family_ids, delivery_ids=delivery_ids, excluded_form_title_pattern=excluded_form_title_pattern, **response_scope)
-                     if dashboard and (submitted_from is not None or submitted_until is not None) else responses)
+                     if dashboard and not classifications_only and (submitted_from is not None or submitted_until is not None) else responses)
     submitted = FeedbackAnswer.objects.filter(response__status='completed')
+    if classifications_only:
+        # Classification needs submitted answers only, never assignment coverage
+        # or answers outside the requested period.
+        if submitted_from is not None:
+            submitted = submitted.filter(response__submitted_at__gte=submitted_from)
+        if submitted_until is not None:
+            submitted = submitted.filter(response__submitted_at__lt=submitted_until)
     if delivery_ids is not None:
         submitted = submitted.filter(response__delivery_id__in=delivery_ids)
     if group_id:
@@ -132,6 +140,20 @@ def question_analytics(family_ids=None, *, delivery_ids=None, submitted_from=Non
     if delivery_ids is not None:
         query = query.filter(section__form__deliveries__id__in=delivery_ids).distinct()
     questions = list(query)
+    if classifications_only:
+        # Inclusion and weights depend only on the immutable question settings.
+        # Reuse the normal scorer without building recipient opportunities,
+        # distributions or dashboard coverage for every question.
+        rows = [question_metrics(question, (), answers=()) for question in questions]
+        question_answers = [(question, question.submitted_answers) for question in questions]
+        classified = response_classifications(rows, question_answers, responses)
+        if classification:
+            selected = {row['responseId'] for row in classified['responses'] if row['classification'] == classification}
+            responses = [response for response in responses if response.id in selected]
+            question_answers = [(question, [answer for answer in answers if answer.response.id in selected])
+                                for question, answers in question_answers]
+            classified = response_classifications(rows, question_answers, responses)
+        return {'insights': {'classification': classified}}
     if not questions:
         if classification:
             responses = responses if classification == 'unscored' else []
