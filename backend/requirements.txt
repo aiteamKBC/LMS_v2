@@ -64,7 +64,7 @@ pydantic_core==2.46.4
 pymupdf==1.28.0
 PyYAML==6.0.4
 pyOpenSSL==26.4.0
-pypdf==6.21.4
+pypdf==7.2.0
 python-docx==1.2.0
 python-pptx==1.0.2
 rapidocr==3.10.0
