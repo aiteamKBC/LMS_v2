@@ -1,8 +1,9 @@
 """One approved full-speaker layout, with the same verified lecturer identity."""
 from .tutor_video_vision import CameraTracker, centered_camera, crop
 
-VISUAL_REVISION = 'shared-and-verified-speaker-3'
-SUPPORTED_VISUAL_REVISIONS = frozenset({'shared-and-verified-speaker-1', 'shared-and-verified-speaker-2', VISUAL_REVISION})
+VISUAL_REVISION = 'shared-and-verified-speaker-4'
+SUPPORTED_VISUAL_REVISIONS = frozenset({'shared-and-verified-speaker-1', 'shared-and-verified-speaker-2',
+                                      'shared-and-verified-speaker-3', VISUAL_REVISION})
 
 
 def speaker_geometry(width, height):
@@ -12,6 +13,7 @@ def speaker_geometry(width, height):
     return {'cameras': [rect((0, 68, 1674, 946))], 'labels': [rect((0, 1030, 330, 50))],
             'gap': rect((1674, 152, 244, 8)), 'sidebar': rect((1674, 8, 244, 140)),
             'vertical_gap': rect((1674, 180, 244, 16)),
+            'four_tile_gap': rect((1674, 240, 244, 16)),
             'name_remainder': rect((330, 1030, 1344, 50))}
 
 
@@ -33,7 +35,8 @@ def speaker_layout(frame, layout):
             and dark(frame[:max(1, y-2), :w]) >= 0.97
             and dark(frame[min(frame.shape[0]-1, y+h+2):, :w]) >= 0.90
             and (dark(crop(frame, layout['gap'])) >= 0.95
-                 or dark(crop(frame, layout['vertical_gap'])) >= 0.95)
+                 or dark(crop(frame, layout['vertical_gap'])) >= 0.95
+                 or dark(crop(frame, layout['four_tile_gap'])) >= 0.95)
             and dark(crop(frame, layout['sidebar'])) <= 0.90)
 
 
