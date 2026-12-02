@@ -551,6 +551,13 @@ def transfer_if_required(asset, artifact, source):
         return False
     if source != asset.source_url or source != asset.source_at_start:
         raise VideoImportError('The tutor video source changed before preparation.')
+    from .tutor_video_evidence import prelecture_exclusion
+    reviewed = prelecture_exclusion(asset)
+    if reviewed:
+        asset.status, asset.error = 'processing', ''
+        asset.scope = {**asset.scope, 'tutor_part_exclusion': {
+            'binding':binding(asset),'source_sha256':reviewed['source_sha256'],'published':False}}
+        return True  # Stay retryable until the normal publisher commits the exclusion.
     if not config or config.get('enabled') is not True:
         raise VideoImportError('Tutor video preparation is paused; no original was uploaded.')
     try:
