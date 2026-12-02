@@ -5691,9 +5691,6 @@ export interface CountryCalendarStatus {
 }
 
 export async function importCountryCalendar(country: string, startDate: string, endDate: string): Promise<{ holidays: CurriculumHoliday[] }> {
-  if (country.toUpperCase() !== 'GB') {
-    throw new Error('Only England is supported. Choose the England delivery calendar.');
-  }
   const firstYear = Number(startDate.slice(0, 4));
   const lastYear = Number(endDate.slice(0, 4));
   if (!Number.isInteger(firstYear) || !Number.isInteger(lastYear) || lastYear < firstYear || lastYear - firstYear > 6) {
@@ -5716,6 +5713,7 @@ export function fetchCountryCalendars(): Promise<{ calendars: CountryCalendarSta
 }
 
 export async function syncCountryCalendars(): Promise<{ success: boolean; calendars: Array<CountryCalendarStatus & { status: string }>; england: { status: string } }> {
+  const saved = await fetchCountryCalendars();
   const calendars: Array<CountryCalendarStatus & { status: string }> = [];
   let england: { status: string; message?: string } = { status: 'error' };
   try {
@@ -5726,5 +5724,15 @@ export async function syncCountryCalendars(): Promise<{ success: boolean; calend
   } catch (reason) {
     england = { status: 'error', message: reason instanceof Error ? reason.message : 'England sync failed' };
   }
-  return { success: england.status === 'ok', england, calendars };
+  for (const row of saved.calendars) {
+    try {
+      const response = await fetchJson<{ calendar: CountryCalendarStatus & { status: string } }>('/curriculum/country-calendars/sync/', {
+        method: 'POST', csrf: true, timeoutMs: 30000, body: JSON.stringify({ country: row.country, year: row.year }),
+      });
+      calendars.push(response.calendar);
+    } catch (reason) {
+      calendars.push({ ...row, status: 'error', message: reason instanceof Error ? reason.message : 'Sync failed' });
+    }
+  }
+  return { success: england.status === 'ok' && calendars.every(row => row.status === 'ok'), england, calendars };
 }

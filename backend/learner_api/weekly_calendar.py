@@ -46,6 +46,10 @@ def cohort_holidays(cohort_ids):
         return {}
     from curriculum_api.calendar_policy import england_holiday_rows
     holidays = sorted(england_holiday_rows(holidays), key=holiday_row_sort_key)
+    from curriculum_api.calendar_policy import read_policy
+    from curriculum_api.delivery_calendar import policy_holidays
+    from curriculum_api.views import cohort_holiday_period_end
     return {clean_str(cohort['cohort_id']): scheduling_holidays_from(
-                holidays, cohort.get('start_date'), parse_json_value(cohort.get('excluded_holiday_ids'), []))
+                policy_holidays(read_policy(cohort), cohort.get('start_date'), cohort_holiday_period_end(cohort), holidays),
+                cohort.get('start_date'), parse_json_value(cohort.get('excluded_holiday_ids'), []))
             for cohort in cohorts if clean_str(cohort.get('cohort_id'))}
