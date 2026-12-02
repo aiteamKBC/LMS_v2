@@ -143,6 +143,18 @@ class RecordingHealthTests(TestCase):
         self.assertTrue(result['source_hashes'])
         self.assertNotIn('PRIVATE',json.dumps(result))
 
+    def test_old_completed_openings_do_not_fill_the_current_health_report(self):
+        self.asset.status='superseded'
+        self.asset.scope={'tutor_part_exclusion':{'published':True}}
+        self.asset.save(update_fields=['status','scope'])
+        CurriculumVideoImport.objects.filter(pk=self.asset.pk).update(updated_at=self.now-timedelta(days=2))
+        with patch.object(health,'_live_projections',return_value={}), \
+                patch.object(health,'_coach_projections',return_value={}), \
+                patch.object(health,'_discovery_health',return_value={'failed':0,'stale':0}):
+            result=health.snapshot(self.now,visual_diagnostics=True)
+        self.assertEqual(result['rows'],[])
+        self.assertFalse(result['truncated'])
+
     def test_disabling_during_an_inflight_put_cannot_be_overwritten_by_success_metadata(self):
         self.control()
         def disable(**kwargs):

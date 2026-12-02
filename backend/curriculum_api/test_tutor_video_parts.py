@@ -92,6 +92,16 @@ class PrelecturePartTests(TestCase):
         self.assertIsNone(prelecture_exclusion(self.part))
         self.assertEqual(self.part.status,'failed')
 
+    def test_reenqueued_held_opening_can_be_reviewed_but_running_parent_cannot(self):
+        self.part.status='processing';self.part.save(update_fields=['status'])
+        with self.assertRaises(CommandError):self.approve()
+        self.part.status='queued';self.part.save(update_fields=['status'])
+        self.approve()
+        self.part.refresh_from_db();self.job.refresh_from_db()
+        self.assertEqual(self.part.status,'queued')
+        self.assertEqual(self.job.scope['state'],'review_required')
+        self.assertIsNotNone(prelecture_exclusion(self.part))
+
     def test_normal_worker_excludes_without_provider_calls_and_projection_is_retryable(self):
         self.approve()
         from .tutor_video_jobs import transfer_if_required

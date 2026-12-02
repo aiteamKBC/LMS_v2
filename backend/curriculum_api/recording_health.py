@@ -233,7 +233,8 @@ def snapshot(now=None, *, visual_diagnostics=False):
     now=now or timezone.now()
     pending=Q(status__in=['queued','processing','uploading','failed'])
     if visual_diagnostics:
-        pending |= Q(status='superseded', scope__tutor_part_exclusion__published=True)
+        pending |= Q(status='superseded', scope__tutor_part_exclusion__published=True,
+                     updated_at__gte=now-timedelta(days=1))
     rows=CurriculumVideoImport.objects.filter(target_kind__in=['live_session','coach_recording']).filter(
         pending|Q(status='ready',updated_at__gte=now-timedelta(days=1)))
     values=list(rows.order_by('status','updated_at','pk').values('pk','target_kind','status','created_at','updated_at',

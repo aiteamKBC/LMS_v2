@@ -64,7 +64,7 @@ class Command(BaseCommand):
         with transaction.atomic():
             job = CurriculumVideoImport.objects.select_for_update().get(target_kind='tutor_video_job', target_id=str(asset.pk))
             locked = CurriculumVideoImport.objects.select_for_update().get(pk=asset.pk)
-            if (binding(locked) != binding(asset) or locked.video_id or locked.status != 'failed'
+            if (binding(locked) != binding(asset) or locked.video_id or locked.status not in ('failed', 'queued')
                     or job.scope.get('binding') != binding(locked)
                     or job.scope.get('state') != 'review_required' or job.scope.get('reason') != 'shared_content_not_confirmed'
                     or (locked.lease_until and locked.lease_until > timezone.now())
