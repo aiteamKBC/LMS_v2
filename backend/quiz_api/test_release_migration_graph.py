@@ -11,7 +11,8 @@ from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.state import ProjectState
 
 
-ENGAGEMENT = ('engagement_api', '0019_merge_feedback_branches')
+PREVIOUS_ENGAGEMENT = ('engagement_api', '0019_merge_feedback_branches')
+ENGAGEMENT = ('engagement_api', '0020_merge_feedback_yes_no_link')
 LEARNER = ('learner_api', '0040_merge_learner_branches')
 QUIZ = ('quiz_api', '0008_free_component_placements')
 
@@ -31,10 +32,16 @@ class ReleaseMigrationGraphTests(unittest.TestCase):
         self.assertEqual(self.loader.graph.leaf_nodes('engagement_api'), [ENGAGEMENT])
         merge = self.loader.disk_migrations[ENGAGEMENT]
         self.assertEqual(set(merge.dependencies), {
+            ('engagement_api', '0019_feedback_yes_no_link'),
+            PREVIOUS_ENGAGEMENT,
+        })
+        self.assertEqual(merge.operations, [])
+        previous = self.loader.disk_migrations[PREVIOUS_ENGAGEMENT]
+        self.assertEqual(set(previous.dependencies), {
             ('engagement_api', '0016_merge_engagement_outbox'),
             ('engagement_api', '0018_attendee_email_settings'),
         })
-        self.assertEqual(merge.operations, [])
+        self.assertEqual(previous.operations, [])
 
     def test_learner_merge_preserves_all_three_leaves(self):
         self.assertEqual(self.loader.graph.leaf_nodes('learner_api'), [LEARNER])
@@ -63,6 +70,7 @@ class ReleaseMigrationGraphTests(unittest.TestCase):
 
     def test_engagement_both_parent_orders_have_identical_state(self):
         self.assert_parent_orders_commute(ENGAGEMENT)
+        self.assert_parent_orders_commute(PREVIOUS_ENGAGEMENT)
 
     def test_learner_all_six_parent_orders_have_identical_state(self):
         self.assert_parent_orders_commute(LEARNER)
@@ -70,6 +78,8 @@ class ReleaseMigrationGraphTests(unittest.TestCase):
     def test_quiz_target_does_not_pull_in_unrelated_branch_heads(self):
         ancestors = self.loader.graph.forwards_plan(QUIZ)
         self.assertNotIn(ENGAGEMENT, ancestors)
+        self.assertNotIn(PREVIOUS_ENGAGEMENT, ancestors)
+        self.assertNotIn(('engagement_api', '0019_feedback_yes_no_link'), ancestors)
         self.assertNotIn(LEARNER, ancestors)
         self.assertIn(('curriculum_api', '0084_free_course_authoring_prerequisites'), ancestors)
         self.assertIn(('learner_api', '0025_legacy_quiz_retake_grants'), ancestors)

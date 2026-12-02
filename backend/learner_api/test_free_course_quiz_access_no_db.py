@@ -333,6 +333,40 @@ class GenericQuizCompatibilityTests(SimpleTestCase):
         all_learners.get.assert_called_once_with(pk="19")
         default_manager.get.assert_not_called()
 
+    def test_standalone_programme_quiz_requires_the_exact_assigned_identity(self):
+        from .quiz_component_identity import standalone_quiz_component_id
+
+        for kind in ("commercial", "apprenticeship"):
+            with self.subTest(kind=kind):
+                source_row = source()
+                model = SimpleNamespace(objects=Mock(), DoesNotExist=type("Missing", (Exception,), {}))
+                model.objects.get.return_value = source_row
+                assigned = {"moduleId": "MAIN-1", "weekId": "WEEK-1",
+                            "isQuiz": True, "quizMeta": {"quizId": 7}}
+                identity = standalone_quiz_component_id("MAIN-1", "WEEK-1", 7)
+                with patch.dict(quizzes.SOURCE_MODELS, {kind: model}), \
+                     patch("learner_api.learner_detail.build_learner_detail",
+                           return_value={"components": [assigned]}) as projection:
+                    _, component, error = quizzes._programme_quiz_context(kind, "19", 7, identity)
+                    self.assertIs(component, assigned)
+                    self.assertIsNone(error)
+                    projection.assert_called_with(
+                        source_row, "19", compact=True, read_only=True, quiz_view=True,
+                        activity_component_id=identity,
+                    )
+                    for other in (
+                        standalone_quiz_component_id("MAIN-2", "WEEK-1", 7),
+                        standalone_quiz_component_id("MAIN-1", "WEEK-2", 7),
+                        standalone_quiz_component_id("MAIN-1", "WEEK-1", 8),
+                    ):
+                        _, component, error = quizzes._programme_quiz_context(kind, "19", 7, other)
+                        self.assertIsNone(component)
+                        self.assertEqual(error.status_code, 404)
+                    projection.return_value = {"components": []}
+                    _, component, error = quizzes._programme_quiz_context(kind, "19", 7, identity)
+                    self.assertIsNone(component)
+                    self.assertEqual(error.status_code, 404)
+
     def test_generic_access_check_failure_is_safe_and_fail_closed(self):
         with patch.object(permissions, "authenticate_request", return_value=LEARNER_19), \
              patch.object(quizzes, "_programme_quiz_context", side_effect=DatabaseError("secret-host")):
