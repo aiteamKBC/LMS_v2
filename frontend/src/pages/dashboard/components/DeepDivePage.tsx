@@ -5,12 +5,22 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchEnrolmentBoard, fetchEnrolmentUsers } from "@/api/enrolmentUsers";
 import { fetchDeepDiveIlrContact, fetchDeepDiveRecord, fetchDeepDiveSummaries, importDeepDiveWorkbook, markDeepDiveRecordReviewed, sha256File, syncDeepDiveFromCreatedUsers, updateDeepDiveRecord, workbookToDeepDiveRows, type DeepDiveOperationalDetails, type DeepDiveRecord, type DeepDiveReviewItem } from "@/api/deepDive";
 import type { EnrolmentBoard, UserListRow } from "@/pages/users/types";
-import { BarChart3, CalendarCheck2, CheckCircle2, ChevronDown, ChevronRight, Clock3, HandHeart, LayoutDashboard, Pencil, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, BarChart3, CalendarCheck2, CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock3, ClipboardCheck, HandHeart, LayoutDashboard, LayoutGrid, List, Pencil, RefreshCw, Search, Settings, ShieldCheck, Upload, Users, X } from "lucide-react";
 import styles from "./DeepDivePage.module.css";
 
 type ReviewStatusFilter = "all" | "reviewed" | "awaiting";
 type ReviewListKind = "reviewed" | "awaiting";
 type JourneyRow = { key: string; learner: UserListRow; record: DeepDiveRecord | null; lmsId: string | null };
+const JOURNEY_PAGE_SIZE = 5;
+
+function LearnerIdentity({ learner }: { learner: UserListRow }) {
+  const name = learner.name || "Unnamed learner";
+  return <span className={styles.rowIdentity}><span className={styles.rowAvatar} aria-hidden="true">{name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("")}</span><span><strong>{name}</strong><small>{learner.email || learner.referenceNumber || "No reference recorded"}</small></span></span>;
+}
+
+function JourneyReviewBadge({ reviewed }: { reviewed: boolean }) {
+  return <span className={`${styles.journeyReviewBadge} ${reviewed ? styles.reviewed : styles.awaiting}`}><span aria-hidden="true" />{reviewed ? "Reviewed" : "Awaiting review"}</span>;
+}
 type DeepDiveEditValues = Pick<DeepDiveRecord, "firstName" | "surname" | "fullName" | "dateOfBirth" | "uln" | "qualification" | "level" | "startDate" | "practicalEndDate" | "apprenticeshipEndDate" | "plannedGatewayDate" | "plannedEpaDate" | "reviewedBy" | "notes">;
 
 function displayDate(value?: string | null) {
@@ -178,6 +188,8 @@ export default function DeepDivePage() {
   const [programme, setProgramme] = useState("All programmes");
   const [status, setStatus] = useState("All statuses");
   const [reviewStatus, setReviewStatus] = useState<ReviewStatusFilter>("all");
+  const [journeyView, setJourneyView] = useState<"list" | "grid">("list");
+  const [page, setPage] = useState(1);
   const [reviewListKind, setReviewListKind] = useState<ReviewListKind | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedBoard, setSelectedBoard] = useState<EnrolmentBoard | null>(null);
@@ -277,16 +289,12 @@ export default function DeepDivePage() {
     });
   }, [mergedRows, programme, query, reviewStatus, status]);
 
-  const postcodeGroups = useMemo(() => {
-    const groups = new Map<string, JourneyRow[]>();
-    filteredRows.forEach((row) => {
-      const area = postcodeArea(row);
-      const rows = groups.get(area) || [];
-      rows.push(row);
-      groups.set(area, rows);
-    });
-    return Array.from(groups, ([area, rows]) => ({ area, rows }));
-  }, [filteredRows]);
+  const pageCount = Math.max(1, Math.ceil(filteredRows.length / JOURNEY_PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pageOffset = (currentPage - 1) * JOURNEY_PAGE_SIZE;
+  const pageRows = filteredRows.slice(pageOffset, pageOffset + JOURNEY_PAGE_SIZE);
+  const pageNumbers = Array.from({ length: pageCount }, (_, index) => index + 1)
+    .filter((number) => number === 1 || number === pageCount || Math.abs(number - currentPage) <= 1 || (currentPage <= 3 && number <= 5));
 
   const selectedRow = selectedId ? mergedRows.find((row) => row.key === selectedId) ?? null : null;
   const selected = selectedRow?.learner ?? null;
@@ -483,28 +491,30 @@ export default function DeepDivePage() {
   }
 
   return (
-    <div className="space-y-5">
-      <header className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <p className="font-label text-[10.5px] font-semibold uppercase tracking-[0.14em] text-primary-700">Quality Assurance · learner journey</p>
-          <h1 className="mt-1 font-heading text-[26px] font-semibold leading-tight tracking-[-0.02em] text-foreground-950">Deep Dive</h1>
-          <p className="mt-1.5 max-w-3xl text-[13px] leading-relaxed text-foreground-600">A monthly review workspace for planned learner milestones, programme progress and review ownership.</p>
+    <div className={styles.page}>
+      <header className={styles.hero}>
+        <div className={styles.heroCopy}>
+          <p className={styles.heroEyebrow}>Quality Assurance</p>
+          <h1>Deep Dive</h1>
+          <p className={styles.heroDescription}>A monthly review workspace for planned learner milestones, programme progress and review coverage.</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2"><input ref={fileInput} type="file" accept=".ods,.xlsx,.xls" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void handleWorkbookImport(file); }} /><RecordingButton variant="primary" type="button" disabled={importing || syncing} onClick={() => fileInput.current?.click()} className="inline-flex items-center gap-1.5 rounded-md bg-primary-600 px-3 py-2 font-label text-[12px] font-semibold text-background-50 transition hover:bg-primary-700 disabled:cursor-wait disabled:opacity-60"><i className={importing ? "ri-loader-4-line animate-spin" : "ri-upload-2-line"} aria-hidden="true" />{importing ? "Importing…" : "Import Deep Dive workbook"}</RecordingButton><RecordingButton type="button" disabled={importing || syncing} onClick={() => void handleCreatedUsersSync()} className="inline-flex items-center gap-1.5 rounded-md border border-primary-200 bg-primary-50 px-3 py-2 font-label text-[12px] font-semibold text-primary-800 transition hover:bg-primary-100 disabled:cursor-wait disabled:opacity-60"><i className={syncing ? "ri-loader-4-line animate-spin" : "ri-refresh-line"} aria-hidden="true" />{syncing ? "Syncing…" : "Sync up to 30 learners"}</RecordingButton><span className="rounded-full border border-background-200 bg-background-50 px-3 py-1.5 text-[11px] text-foreground-600">Default period: last 12 months</span></div>
+        <div className={styles.heroActions}>
+          <input ref={fileInput} type="file" accept=".ods,.xlsx,.xls" className="hidden" aria-label="Deep Dive workbook" onChange={(event) => { const file = event.target.files?.[0]; if (file) void handleWorkbookImport(file); }} />
+          <RecordingButton variant="primary" type="button" disabled={importing || syncing} onClick={() => fileInput.current?.click()} className={styles.importButton}><Upload size={17} aria-hidden="true" />{importing ? "Importing…" : "Import Deep Dive workbook"}</RecordingButton>
+          <RecordingButton type="button" disabled={importing || syncing} onClick={() => void handleCreatedUsersSync()} className={styles.syncButton}>{syncing ? <RefreshCw size={17} className="animate-spin" aria-hidden="true" /> : <Users size={17} aria-hidden="true" />}{syncing ? "Syncing…" : "Sync up to 30 learners"}</RecordingButton>
+          <span className={styles.period}><Settings size={17} aria-hidden="true" />Default period (last 12 months)</span>
+        </div>
       </header>
-
-      <div className="rounded-xl border border-primary-100 bg-primary-50/50 px-4 py-3 text-[12px] leading-relaxed text-foreground-700">
-        <span className="font-semibold text-foreground-900">Source:</span> Imported Deep Dive workbook rows and matched LMS learner records. The monthly sync adds up to 30 Active/Delivery learners grouped by ILR postcode area; learners without an ILR postcode remain eligible. It does not create accounts or overwrite authoritative LMS fields.
-      </div>
 
       {deepDiveError ? <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12px] text-amber-950">{deepDiveError}<RecordingButton type="button" className="ml-3 font-semibold underline" onClick={() => setRetry((value) => value + 1)}>Retry</RecordingButton></div> : null}
       {error ? <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12px] text-amber-950">Learner directory: {error}<RecordingButton type="button" className="ml-3 font-semibold underline" onClick={() => setRetry((value) => value + 1)}>Retry</RecordingButton></div> : null}
       {importMessage ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[12px] text-emerald-900">{importMessage}</div> : null}
 
-      <section className="grid gap-3 sm:grid-cols-3" aria-label="Deep Dive summary">
-        {summaryCards.map((card) => {
-          const content = <><p className="font-label text-[10.5px] font-semibold uppercase tracking-[0.1em] text-foreground-500">{card.label}</p><p className="mt-2 font-heading text-[28px] font-semibold text-foreground-950">{card.value}</p><p className="mt-1 text-[11px] text-foreground-500">{card.caption}</p></>;
-          return card.kind ? <RecordingButton variant="surface" key={card.label} type="button" className={`${styles.summaryCard} rounded-xl border border-background-200 bg-background-50 p-4 text-left transition hover:border-primary-300 hover:bg-primary-50/30 focus:outline-none focus:ring-2 focus:ring-primary-200`} onClick={() => setReviewListKind(card.kind)}>{content}</RecordingButton> : <article key={card.label} className={`${styles.summaryCard} rounded-xl border border-background-200 bg-background-50 p-4`}>{content}</article>;
+      <section className={styles.summary} aria-label="Deep Dive summary">
+        {summaryCards.map((card, index) => {
+          const Icon = [Users, ClipboardCheck, AlertTriangle][index];
+          const content = <><span className={styles.summaryIcon}><Icon size={26} aria-hidden="true" /></span><div className={styles.summaryContent}><p>{card.label}</p><strong>{card.value}</strong><small>{card.caption}</small></div><svg className={styles.summaryWave} viewBox="0 0 220 75" fill="none" aria-hidden="true"><path d="M0 55 C32 55 38 23 72 29 S116 49 147 28 S183 7 220 10 L220 75 L0 75Z" fill="currentColor" opacity=".07" /><path d="M0 55 C32 55 38 23 72 29 S116 49 147 28 S183 7 220 10" stroke="currentColor" strokeWidth="1.8" /></svg></>;
+          return card.kind ? <RecordingButton variant="surface" key={card.label} type="button" className={styles.summaryCard} onClick={() => setReviewListKind(card.kind)}>{content}</RecordingButton> : <article key={card.label} className={styles.summaryCard}>{content}</article>;
         })}
       </section>
 
@@ -515,54 +525,75 @@ export default function DeepDivePage() {
         </section>
       </div> : null}
 
-      <section className="rounded-xl border border-background-200 bg-background-50 p-4" aria-label="Deep Dive filters">
-        <div className="grid items-end gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <label className="min-w-0 text-[11px] font-medium text-foreground-600">Search learner, email, reference or coach<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search…" className="mt-1.5 h-11 w-full rounded-[10px] border border-background-200 bg-background-50 px-3.5 text-[14px] text-foreground-900 outline-none transition hover:border-primary-200 focus:border-primary-400 focus:ring-2 focus:ring-primary-100" /></label>
+      <section className={styles.filters} aria-label="Deep Dive filters">
+        <div className={styles.filterGrid}>
+          <label className={styles.searchField}>Search learner, email, reference or coach<span><Search size={17} aria-hidden="true" /><input value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} placeholder="Search…" /></span></label>
           <div className="min-w-0">
             <label htmlFor="deep-dive-programme" className="mb-1.5 block text-[11px] font-medium text-foreground-600">Programme</label>
-            <SelectMenu id="deep-dive-programme" value={programme} onChange={setProgramme} size="sm" searchable searchPlaceholder="Search programmes…" options={[{ value: "All programmes", label: "All programmes" }, ...programmes.map((item) => ({ value: item, label: item }))]} />
+            <SelectMenu id="deep-dive-programme" value={programme} onChange={(value) => { setProgramme(value); setPage(1); }} size="sm" searchable searchPlaceholder="Search programmes…" options={[{ value: "All programmes", label: "All programmes" }, ...programmes.map((item) => ({ value: item, label: item }))]} />
           </div>
           <div className="min-w-0">
             <label htmlFor="deep-dive-programme-status" className="mb-1.5 block text-[11px] font-medium text-foreground-600">Programme status</label>
-            <SelectMenu id="deep-dive-programme-status" value={status} onChange={setStatus} size="sm" options={[{ value: "All statuses", label: "All statuses" }, ...statuses.map((item) => ({ value: item, label: item }))]} />
+            <SelectMenu id="deep-dive-programme-status" value={status} onChange={(value) => { setStatus(value); setPage(1); }} size="sm" options={[{ value: "All statuses", label: "All statuses" }, ...statuses.map((item) => ({ value: item, label: item }))]} />
           </div>
           <div className="min-w-0">
             <label htmlFor="deep-dive-review-status" className="mb-1.5 block text-[11px] font-medium text-foreground-600">Review status</label>
-            <SelectMenu id="deep-dive-review-status" value={reviewStatus} onChange={(value) => setReviewStatus(value as ReviewStatusFilter)} size="sm" options={[{ value: "all", label: "All learners" }, { value: "reviewed", label: "Reviewed" }, { value: "awaiting", label: "Awaiting review" }]} />
+            <SelectMenu id="deep-dive-review-status" value={reviewStatus} onChange={(value) => { setReviewStatus(value as ReviewStatusFilter); setPage(1); }} size="sm" options={[{ value: "all", label: "All learners" }, { value: "reviewed", label: "Reviewed" }, { value: "awaiting", label: "Awaiting review" }]} />
           </div>
         </div>
       </section>
 
-      <section className="min-w-0 overflow-hidden rounded-xl border border-background-200 bg-background-50 shadow-sm" aria-label="Learner Deep Dive table">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-background-200 px-4 py-3"><div><h2 id="deep-dive-journey-title" className="font-heading text-[15px] font-semibold text-foreground-950">Learner journey</h2><p className="mt-0.5 text-[11px] text-foreground-500">{filteredRows.length} of {mergedRows.length} learners shown</p></div><span className="text-[11px] text-foreground-500">Click a row for details</span></div>
-        <div
+      <section className={styles.journey} aria-label="Learner Deep Dive table">
+        <div className={styles.journeyHeading}>
+          <div className={styles.journeyTitle}><span className={styles.journeyIcon}><Users size={24} aria-hidden="true" /></span><div><h2 id="deep-dive-journey-title">Learner journey</h2><p>{filteredRows.length} of {mergedRows.length} learners in scope</p></div></div>
+          <div className={styles.journeyTools}><div className={styles.viewToggle} role="group" aria-label="Learner journey view"><RecordingButton variant="surface" type="button" aria-label="List view" aria-pressed={journeyView === "list"} onClick={() => setJourneyView("list")}><List size={19} aria-hidden="true" /></RecordingButton><RecordingButton variant="surface" type="button" aria-label="Grid view" aria-pressed={journeyView === "grid"} onClick={() => setJourneyView("grid")}><LayoutGrid size={18} aria-hidden="true" /></RecordingButton></div><span>Click a row for details</span></div>
+        </div>
+        <div className={styles.journeyPanel}>
+        {journeyView === "list" ? <div
           role="region"
           aria-labelledby="deep-dive-journey-title"
           tabIndex={0}
-          className="max-h-[min(65dvh,640px)] overflow-auto overscroll-contain [scrollbar-gutter:stable] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-400"
+          className={styles.tableScroll}
         >
-          <table aria-labelledby="deep-dive-journey-title" className={`${styles.journeyTable} w-full min-w-[1100px] !overflow-visible text-left text-[12px] [&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:whitespace-nowrap [&_th]:shadow-[inset_0_-1px_0_var(--kbc-border)]`}>
+          <table aria-labelledby="deep-dive-journey-title" className={styles.journeyTable}>
             <thead className="bg-background-100 text-[10.5px] uppercase tracking-[0.08em] text-foreground-500"><tr><th scope="col" className="w-[23%] px-4 py-3 font-semibold">Learner</th><th scope="col" className="w-[25%] px-4 py-3 font-semibold">Programme / cohort</th><th scope="col" className="px-4 py-3 font-semibold">Status</th><th scope="col" className="px-4 py-3 font-semibold">Planned dates</th><th scope="col" className="px-4 py-3 font-semibold">Reviewed date</th><th scope="col" className="px-4 py-3 font-semibold">Review status</th><th scope="col" className="px-4 py-3 font-semibold">Details</th></tr></thead>
             <tbody className="divide-y divide-background-100">
-              {postcodeGroups.flatMap(({ rows }, groupIndex) => rows.map((row, rowIndex) => {
+              {pageRows.map((row, rowIndex) => {
                   const { learner, record } = row;
                   const isSelected = selectedId === row.key;
-                  const groupDivider = groupIndex > 0 && rowIndex === 0 ? "border-t-2 border-primary-200" : "";
-                  return <tr key={row.key} className={`${groupDivider} cursor-pointer align-top transition-colors hover:bg-primary-50/40 ${isSelected ? "bg-primary-50/60" : ""}`} onClick={() => setSelectedId(isSelected ? null : row.key)}>
-                    <td className="break-words px-4 py-3"><RecordingButton variant="surface" type="button" className="text-left" onClick={() => setSelectedId(isSelected ? null : row.key)}><p className="font-semibold text-primary-700 hover:text-primary-900">{learner.name || "Unnamed learner"}</p><p className="mt-0.5 break-all text-[11px] text-foreground-500">{learner.email || learner.referenceNumber || "No reference recorded"}</p></RecordingButton></td>
+                  const groupDivider = rowIndex > 0 && postcodeArea(pageRows[rowIndex - 1]) !== postcodeArea(row) ? styles.groupDivider : "";
+                  return <tr key={row.key} className={groupDivider} aria-selected={isSelected} onClick={() => setSelectedId(isSelected ? null : row.key)}>
+                    <td><RecordingButton variant="surface" type="button" className={styles.learnerNameButton} onClick={(event) => { event.stopPropagation(); setSelectedId(isSelected ? null : row.key); }}><LearnerIdentity learner={learner} /></RecordingButton></td>
                     <td className="break-words px-4 py-3 text-foreground-700">{programmeLabel(learner)}</td>
-                    <td className="whitespace-nowrap px-4 py-3"><span className={`inline-flex rounded-full px-2 py-1 text-[10.5px] font-semibold ${statusClass(learner.programmeStatus)}`}>{learner.programmeStatus || "Not recorded"}</span></td>
-                    <td className="whitespace-nowrap px-4 py-3 text-foreground-700"><p>{displayDate(record?.startDate || learner.learnerStartDate || learner.startDate)}</p><p className="mt-0.5 text-[11px] text-foreground-500">to {displayDate(record?.practicalEndDate || learner.learnerEndDate || learner.endDate)}</p></td>
+                    <td><span className={`${styles.programmeStatus} ${statusClass(learner.programmeStatus)}`}><span aria-hidden="true" />{learner.programmeStatus || "Not recorded"}</span></td>
+                    <td><span className={styles.plannedDates}><CalendarDays size={15} aria-hidden="true" /><span>{displayDate(record?.startDate || learner.learnerStartDate || learner.startDate)} – {displayDate(record?.practicalEndDate || learner.learnerEndDate || learner.endDate)}</span></span></td>
                     <td className="whitespace-nowrap px-4 py-3 text-foreground-700">{record?.reviewedAt ? displayDate(record.reviewedAt.slice(0, 10)) : "Not reviewed"}</td>
-                    <td className="whitespace-nowrap px-4 py-3"><span className={record?.reviewedBy ? "font-semibold text-emerald-700" : "font-semibold text-foreground-800"}>{record?.reviewedBy ? "Reviewed" : "Awaiting review"}</span></td>
-                    <td className="whitespace-nowrap px-4 py-3"><RecordingButton type="button" className="font-semibold text-primary-700 hover:text-primary-900" onClick={(event) => { event.stopPropagation(); setSelectedId(row.key); }}>View details →</RecordingButton></td>
+                    <td><JourneyReviewBadge reviewed={Boolean(record?.reviewedBy)} /></td>
+                    <td><RecordingButton type="button" className={styles.detailsButton} aria-label={`View details for ${learner.name || "Unnamed learner"}`} onClick={(event) => { event.stopPropagation(); setSelectedId(row.key); }}><span>View details</span><ArrowRight size={15} aria-hidden="true" /></RecordingButton></td>
                   </tr>;
-                }))}
+                })}
             </tbody>
           </table>
+        </div> : <div className={styles.learnerGrid} aria-label="Learner journey cards">{pageRows.map(({ key, learner, record }) => <article key={key} className={styles.learnerCard}>
+          <LearnerIdentity learner={learner} />
+          <p className={styles.cardProgramme}>{programmeLabel(learner)}</p>
+          <span className={`${styles.programmeStatus} ${statusClass(learner.programmeStatus)}`}><span aria-hidden="true" />{learner.programmeStatus || "Not recorded"}</span>
+          <dl><div><dt>Planned start</dt><dd>{displayDate(record?.startDate || learner.learnerStartDate || learner.startDate)}</dd></div><div><dt>Planned end</dt><dd>{displayDate(record?.practicalEndDate || learner.learnerEndDate || learner.endDate)}</dd></div><div><dt>Reviewed date</dt><dd>{record?.reviewedAt ? displayDate(record.reviewedAt.slice(0, 10)) : "Not reviewed"}</dd></div></dl>
+          <div className={styles.cardFooter}><JourneyReviewBadge reviewed={Boolean(record?.reviewedBy)} /><RecordingButton type="button" className={styles.detailsButton} aria-label={`View details for ${learner.name || "Unnamed learner"}`} onClick={() => setSelectedId(key)}><span>View details</span><ArrowRight size={15} aria-hidden="true" /></RecordingButton></div>
+        </article>)}</div>}
+        {filteredRows.length === 0 ? <div className={styles.emptyState}><Search size={28} aria-hidden="true" /><p>No learners match the selected filters.</p></div> : null}
+        <footer className={styles.tableFooter}>
+          <p role="status">Showing {filteredRows.length ? pageOffset + 1 : 0}–{Math.min(pageOffset + JOURNEY_PAGE_SIZE, filteredRows.length)} of {filteredRows.length} learners</p>
+          <nav className={styles.pagination} aria-label="Learner journey pagination">
+            <RecordingButton variant="surface" type="button" aria-label="Previous page" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={17} aria-hidden="true" /></RecordingButton>
+            {pageNumbers.map((number, index) => <span key={number}>{index > 0 && number - pageNumbers[index - 1] > 1 ? <span className={styles.pageGap}>…</span> : null}<RecordingButton variant="surface" type="button" aria-label={`Page ${number}`} aria-current={currentPage === number ? "page" : undefined} onClick={() => setPage(number)}>{number}</RecordingButton></span>)}
+            <RecordingButton variant="surface" type="button" aria-label="Next page" disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)}><ChevronRight size={17} aria-hidden="true" /></RecordingButton>
+          </nav>
+        </footer>
         </div>
-        {filteredRows.length === 0 ? <p className="px-4 py-8 text-center text-[12px] text-foreground-500">No learners match the selected filters.</p> : null}
       </section>
+
+      <footer className={styles.pageFooter}><details className={styles.sourceDetails}><summary>Source and sync details</summary><p>Imported Deep Dive workbook rows and matched LMS learner records. The monthly sync adds up to 30 Active/Delivery learners grouped by ILR postcode area; learners without an ILR postcode remain eligible. It does not create accounts or overwrite authoritative LMS fields.</p></details><p><span aria-hidden="true" />Form submission and quality approval are tracked separately.</p></footer>
 
       {selected ? <div className={styles.learnerOverlay} role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedId(null); }}>
         <section ref={learnerDialog} className={styles.learnerDialog} role="dialog" aria-modal="true" aria-labelledby="deep-dive-learner-title">

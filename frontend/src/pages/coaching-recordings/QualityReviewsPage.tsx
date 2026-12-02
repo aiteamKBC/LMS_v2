@@ -7,7 +7,6 @@ import { qualityReviews, qualityForms, qualityReviewTickets, qualityTicketBucket
 import FeedbackTicketPanel from '@/pages/dashboard/components/FeedbackTicketPanel';
 import QualityModal from './QualityModal';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
-import { WorkspaceHeroBanner } from '@/components/feature/WorkspaceHeroBanner';
 import RecordingSelect from './RecordingSelect';
 import { curriculumNavItems } from '@/mocks/navigation';
 import { CALENDAR_TIME_ZONES } from '@/pages/curriculum/recordings/utils';
@@ -114,15 +113,15 @@ export default function QualityReviewsPage({ embedded = false }: { embedded?: bo
   const content = <main id={embedded ? 'main-content' : undefined} className={styles.page}>
       <div className={styles.pageLinks}><RecordingLink className="inline-flex items-center gap-2 text-sm font-semibold text-primary-700" to="/curriculum/coaching-recordings"><ArrowLeft size={16} />Coach meetings calendar</RecordingLink><RecordingLink className={button} to={`/curriculum/quality/forms${reviewType ? `?type=${reviewType}` : ''}`}>Edit quality forms</RecordingLink></div>
       {invalidReview && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">This saved review link is invalid. <RecordingButton type="button" className={`${button} ml-2`} onClick={() => setParams(writeLocation(applied))}>Close invalid review link</RecordingButton></div>}
-      <WorkspaceHeroBanner
-        className="workspace-page-banner"
-        heading="h1"
-        eyebrow="Quality assurance"
-        title="Quality Checks"
-        description="Reviewing evidence, recordings, and actions in one place."
-        icon="ri-shield-check-line"
-        decorative
-      />
+      <header className={styles.hero}>
+        <div className={styles.heroCopy}>
+          <p className={styles.eyebrow}>Quality assurance</p>
+          <h1>Quality Checks</h1>
+          <p className={styles.heroSubtitle}>Reviewing evidence, recordings, and actions in one place.</p>
+        </div>
+        <img className={styles.heroVisual} src={`${import.meta.env.BASE_URL}assets/executive-overview-banner.webp`}
+          width={1200} height={800} alt="" aria-hidden="true" decoding="async" />
+      </header>
       <section aria-label="Loaded review summary" className={styles.stats}>
         {loadedStats.map(({ label, count, icon: Icon }) => <div className={styles.stat} key={label}>
           <span className={styles.statIcon}><Icon size={23} aria-hidden="true" /></span>

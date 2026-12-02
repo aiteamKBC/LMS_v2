@@ -24,9 +24,10 @@ import { RecordingsPageHelp } from '@/pages/curriculum/recordings/help/Recording
 
 const control = 'max-w-full min-w-0 rounded-lg border border-background-200 bg-white px-3 py-2 text-sm text-foreground-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500';
 const phaseLabels = { ended: 'Ended', upcoming: 'Upcoming', 'in-progress': 'Within scheduled time', cancelled: 'Cancelled' };
-const filterLabels = { ...phaseLabels, ready: 'Ready to action', attention: 'Needs attention', all: 'All meetings' };
+const filterLabels = { ...phaseLabels, ready: 'Ready to action', recordings: 'With recordings', attention: 'Needs attention', all: 'All meetings' };
 const meetingStatusOptions = [
   { value: 'ready', label: filterLabels.ready, icon: 'ri-checkbox-circle-line' },
+  { value: 'recordings', label: filterLabels.recordings, icon: 'ri-video-line' },
   { value: 'attention', label: filterLabels.attention, icon: 'ri-error-warning-line' },
   { value: 'ended', label: filterLabels.ended, icon: 'ri-check-double-line' },
   { value: 'upcoming', label: filterLabels.upcoming, icon: 'ri-calendar-line' },
@@ -396,16 +397,26 @@ export default function CoachingRecordingsPage({ workspace = 'curriculum' }: { w
             />
         </div>
       </div>
-      <div className={`${styles.meetingSummary} mt-4 flex flex-wrap gap-2`} aria-label="Meeting summary">
+      <div className={styles.meetingSummary} role="group" aria-label="Meeting summary" aria-busy={loading || refreshing}>
         {[
-          { label: 'Meetings in this period', count: scopedMeetings.length, icon: CalendarDays },
-          { label: 'Meetings with recordings', count: scopedMeetings.filter(row => hasPlayableRecording(row, now)).length, icon: Video },
-          { label: 'Upcoming meetings', count: filterMeetings(scopedMeetings, 'upcoming', 'all', 'all', now).length, icon: CalendarDays },
-          { label: 'Coach calendars checked', count: data?.coverage.checkedCoachEmails.length ?? 0, icon: Users },
-        ].map(({ label, count, icon: Icon }) => <div key={label} className="flex items-center gap-2 rounded-full border border-background-200 bg-white px-3 py-2 text-xs">
-          <Icon aria-hidden="true" size={16} className="text-primary-500" />{(data || workspace === 'coach') && <span className="font-bold text-foreground-950">{data ? count : '—'}</span>}
-          <span className="text-foreground-600">{label}{loading && data ? ' · loading' : ''}</span>
-        </div>)}
+          { label: 'Meetings in this period', count: allMatching.length, icon: CalendarDays, filter: 'all' as const },
+          { label: 'Meetings with recordings', count: filterMeetings(allMatching, 'recordings', 'all', 'all', now).length, icon: Video, filter: 'recordings' as const },
+          { label: 'Upcoming meetings', count: filterMeetings(allMatching, 'upcoming', 'all', 'all', now).length, icon: CalendarDays, filter: 'upcoming' as const },
+        ].map(({ label, count, icon: Icon, filter }) => <RecordingButton variant="surface" type="button" key={label}
+          className={styles.summaryItem} disabled={!data} aria-pressed={Boolean(data) && phase === filter}
+          title={data ? `Show ${label.toLowerCase()}` : coach ? 'Meeting totals are not loaded yet' : 'Choose a coach to load meeting totals'}
+          onClick={() => { setPhase(filter); setSelectedSession(null); }}>
+          <Icon aria-hidden="true" size={18} /><span className={styles.summaryLabel}>{label}</span>
+          <span className={styles.summaryCount} aria-label={!data ? 'Not loaded' : undefined}>{data ? count : '—'}</span>
+        </RecordingButton>)}
+        <RecordingButton variant="surface" type="button" className={styles.summaryItem} disabled={!data}
+          aria-haspopup="dialog" aria-expanded={showSyncDetails}
+          title={data ? 'View calendar checks and sync details' : coach ? 'Calendar checks are not loaded yet' : 'Choose a coach to check their calendar'}
+          onClick={() => { setSelectedSession(null); setShowSyncDetails(true); }}>
+          <Users aria-hidden="true" size={18} /><span className={styles.summaryLabel}>Coach calendars checked</span>
+          <span className={styles.summaryCount} aria-label={!data ? 'Not loaded' : undefined}>{data ? data.coverage.checkedCoachEmails.length : '—'}</span>
+          <ChevronRight aria-hidden="true" size={14} />
+        </RecordingButton>
       </div>
       {workspace === 'curriculum' && !coach && !loading && !error && <section className={styles.emptyState} aria-label="No coach selected">
         <div className={styles.emptyIllustration} aria-hidden="true"><CalendarDays size={70} strokeWidth={1.4} /><Video size={34} strokeWidth={1.7} /></div>
