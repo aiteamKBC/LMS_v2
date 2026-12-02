@@ -537,6 +537,20 @@ def activity(config, module_id, component_id):
             row["work_requirements"] = _json(
                 requirements(conn, module, row, authored_settings=authored_settings)
             )
+        elif row["type"] == "reflection" or any(
+            row.get(flag)
+            for flag in (
+                "reflection_required",
+                "workplace_evidence_required",
+                "tutor_validation_required",
+                "coach_validation_required",
+            )
+        ):
+            from .reflection_policy import requirements as reflection_requirements
+
+            row["reflection_requirements"] = _json(
+                reflection_requirements(conn, module, row)
+            )
         if row["type"] == "quiz":
             row["quiz"] = native_quiz(conn, row["settings"].get("linkedQuizId"))
             row["assets"] += quiz_image_assets(row["quiz"])
@@ -630,6 +644,7 @@ def export(request, operation, module_id=None, component_id=None):
         if operation == "capabilities":
             from .legacy import legacy_engine
             from .work import engine as work_engine
+            from .reflection_policy import engine as reflection_engine
 
             return response(
                 {
@@ -643,6 +658,7 @@ def export(request, operation, module_id=None, component_id=None):
                     "legacy_courses": True,
                     "delivery_references": True,
                     "work_engine": work_engine(),
+                    "reflection_engine": reflection_engine(),
                     "max_page_size": 100,
                     "writes": False,
                 }
