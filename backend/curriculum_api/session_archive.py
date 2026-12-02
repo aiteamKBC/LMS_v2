@@ -113,7 +113,12 @@ def archive_series(series_id, *, lease_id=None, artifact_ids=None):
                 asset = process(asset.pk, session_lease_id=lease_id)
                 caption_candidates = caption_candidates or asset.status == 'ready'
                 if asset.status != 'ready':
-                    errors.append(asset.error or f"Bunny is processing recording {artifact['id']}.")
+                    from .tutor_video_evidence import prelecture_exclusion
+                    excluded = (asset.status == 'superseded'
+                        and asset.scope.get('tutor_part_exclusion', {}).get('published') is True
+                        and prelecture_exclusion(asset) is not None)
+                    if not excluded:
+                        errors.append(asset.error or f"Bunny is processing recording {artifact['id']}.")
             except VideoImportError as failure:
                 errors.append(str(failure))
             except Exception as failure:

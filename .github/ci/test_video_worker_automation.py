@@ -89,6 +89,28 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(gh.states[1]['phase'],'proposing')
         self.assertEqual(len(gh.dispatched),1)
 
+    def test_existing_visual_hold_gets_one_diagnosis_per_source_without_repeating_paid_calls(self):
+        value=snapshot();value['rows'][0].update(reason='privacy_review',review_reason='shared_content_not_confirmed')
+        current=state();current.update(key=incident_key(value['rows'][0]),phase='needs_human')
+        gh=FakeGitHub([current])
+        self.collect(gh,value)
+        self.assertEqual(len(gh.dispatched),1)
+        self.assertTrue(gh.states[1]['diagnosis_only'])
+        gh.states[1]['phase']='needs_human'
+        self.collect(gh,value)
+        self.assertEqual(len(gh.dispatched),1)
+        value['source_hashes']={key:'b'*64 for key in value['source_hashes']}
+        self.collect(gh,value)
+        self.assertEqual(len(gh.dispatched),2)
+
+    def test_visual_diagnostic_cannot_close_just_because_file_is_playable(self):
+        value=snapshot();value['rows'][0].update(status='ready',reason='privacy_review',
+            review_reason='lecturer_camera_unconfirmed',published=True,component_linked=True,
+            transcript_ready=True,captions_ready=True)
+        current=state();current.update(key=incident_key(value['rows'][0]),phase='needs_human')
+        gh=FakeGitHub([current]);self.collect(gh,value)
+        self.assertEqual(gh.closed,[])
+
     def test_new_failure_in_same_group_prevents_closing_old_delivered_incident(self):
         gh=FakeGitHub([state()]);value=snapshot()
         second=deepcopy(value['rows'][0]);second['id']='b'*24
