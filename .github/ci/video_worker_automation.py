@@ -88,6 +88,7 @@ def ensure_merged_deployment(gh,state,pr):
 def collect(gh):
     snapshot=fresh_snapshot()
     groups=group_incidents(snapshot)
+    diagnostic_source=hashlib.sha256(json.dumps(snapshot['source_hashes'],sort_keys=True).encode()).hexdigest()
     gh.ensure_label()
     existing={state['key']:(issue,state) for issue,state in gh.incidents()}
     if MONITOR_KEY in existing:
@@ -125,6 +126,9 @@ def collect(gh):
         identifiers=list(dict.fromkeys([*state['ids'],*group['ids']]))
         state['overflow']=state.get('overflow',False) or len(identifiers)>300
         state['ids']=identifiers[:300]
+        if (group['reason']=='privacy_review' and group['can_propose'] and not state.get('pr')
+                and state['phase']=='needs_human' and state.get('diagnostic_source')!=diagnostic_source):
+            state['phase']='detected'
         if state['overflow']:
             state['phase']='needs_human';gh.save(issue['number'],state);continue
         if state.get('pr'):
@@ -141,6 +145,9 @@ def collect(gh):
             if os.environ.get('VIDEO_WORKER_CODEX_ENABLED')!='true':state['phase']='ai_unavailable'
             else:
                 state['phase']='proposing'
+                if group['reason']=='privacy_review':
+                    state['diagnostic_source']=diagnostic_source
+                    state['diagnosis_only']=True
                 dispatched=dispatch_once(gh,'video-worker-repair.yml',issue,state,
                     {'incident':str(issue['number']),'mode':'repair'})
         elif not group['can_propose'] and state['phase']=='detected':
@@ -202,7 +209,7 @@ def publish(gh,number,mode,repository):
             gh.save(number,state)
             gh.dispatch('video-worker-candidate.yml',{'pr':str(state['pr']),'incident':str(number)})
         else:
-            state['phase']=('awaiting_processor_release' if state['stage']=='processing' else 'awaiting_worker') \
+            state['phase']=('awaiting_processor_release' if state['stage']=='processing' or state.get('diagnosis_only') else 'awaiting_worker') \
                 if result['outcome']=='already_fixed' else 'needs_human'
             gh.save(number,state)
         return

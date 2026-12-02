@@ -36,7 +36,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 from login.permissions import require_role
 
-from .session_media_policy import artifact_metadata
+from .session_media_policy import artifact_metadata, prelecture_artifact
 from .session_component_identity import TIMEZONE_ALIASES
 from .session_results import read, unavailable
 from .session_results_policy import instant
@@ -728,7 +728,8 @@ def build_library(recordings, weeks, components, attention=None, placement_revie
             'status': recording_status(state), 'duplicateCount': 0,
             **({'playbackProvider': 'bunny'} if uses_bunny else {}),
             'placementReview': row['artifact_id'] in placement_reviews and not explicitly_placed,
-            'hiddenFromLearners': artifact_metadata(row).get('lmsHiddenFromLearners') is True}
+            'hiddenFromLearners': artifact_metadata(row).get('lmsHiddenFromLearners') is True,
+            **({'teachingExclusion':'before_verified_teaching'} if prelecture_artifact(row) else {})}
         kept[key] = item
         bucket['recordings'].append(item)
     for module_id, entry in (attention or {}).items():

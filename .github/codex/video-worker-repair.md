@@ -31,6 +31,19 @@ Codex repairs source; ONLY THE REAL WORKER returns the videos after deployment.
    upload merely to get past a publication error. Never mark an import ready,
    clear a hold/lease, alter a policy, or call a local publisher/dispatcher.
 
+6. A `privacy_review` packet authorizes diagnosis and a tested source proposal
+   only. `lecturer_identity_unverified` means a delivered recording has no
+   verified lecturer camera; `lecturer_camera_unconfirmed` does not prove that
+   the original camera was on. Diagnose teaching grants separately from visual
+   tile selection. Check duplicate rows for one exact primary mailbox, explicit
+   revocations and cross-primary aliases. Do not match staff by a similar name.
+   A `shared_content_not_confirmed` part needs source evidence, not a blanket
+   retry approval, a guessed lecturer or an unverified non-teaching exclusion.
+   Use `needs_human` if the sanitized evidence cannot establish a code defect.
+   Delivery alone cannot close a visual-quality incident. Vision/identity fixes
+   require review and a matching immutable processor release before the normal
+   worker retries; never report media restored from a source patch alone.
+
 ## Patch and verification
 
 - Make the smallest cohesive fix and add a synthetic regression that fails

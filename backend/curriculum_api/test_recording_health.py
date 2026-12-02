@@ -49,6 +49,36 @@ class RecordingHealthTests(TestCase):
             self.assertFalse(health.public_row(row,projection,self.now)['published'])
         self.assertTrue(health.public_row(row,{'publication':True,'playback':True,'processed':True},self.now)['published'])
 
+    def test_missing_camera_is_visible_without_falsifying_successful_delivery(self):
+        row=self.row();row['status']='ready'
+        row['scope__tutor_video_receipt']={'decode_verified':True,'mode':'screen_only',
+            'camera_visible_seconds':0,'evidence_reason':'no_eligible_sustained_speaker','name':'PRIVATE'}
+        projection={'publication':True,'playback':True,'processed':True,'component':True,'transcript':True,'captions':True}
+        self.assertEqual(health.public_row(row,projection,self.now)['reason'],'none')
+        result=health.public_row(row,projection,self.now,visual_diagnostics=True)
+        self.assertTrue(result['published'])
+        self.assertEqual((result['reason'],result['review_reason'],result['stage']),
+            ('privacy_review','lecturer_identity_unverified','processing'))
+        self.assertNotIn('PRIVATE',json.dumps(result))
+
+    def test_camera_absence_never_claims_that_a_source_camera_was_on(self):
+        row=self.row();row['status']='ready'
+        row['scope__tutor_video_receipt']={'decode_verified':True,'mode':'screen_only','camera_visible_seconds':0}
+        self.assertEqual(health.public_row(row,{},self.now,visual_diagnostics=True)['review_reason'],
+            'lecturer_camera_unconfirmed')
+        row['scope__live_replacement_import_id']='replacement'
+        self.assertEqual(health.public_row(row,{},self.now,visual_diagnostics=True)['reason'],'none')
+        row.pop('scope__live_replacement_import_id')
+        row['target_kind']='coach_recording'
+        self.assertEqual(health.public_row(row,{},self.now,visual_diagnostics=True)['reason'],'none')
+
+    def test_verified_camera_and_unmeasured_legacy_receipt_do_not_raise_false_absence(self):
+        row=self.row();row['status']='ready'
+        for receipt in ({},{'decode_verified':False,'mode':'screen_only','camera_visible_seconds':0},
+                        {'decode_verified':True,'mode':'screen_and_tutor','camera_visible_seconds':50}):
+            row['scope__tutor_video_receipt']=receipt
+            self.assertEqual(health.public_row(row,{},self.now,visual_diagnostics=True)['reason'],'none')
+
     def test_processor_code_incident_requires_exact_deployed_source_hashes(self):
         projection={'job_state':'review_required','job_reason':'processor_code_requires_review',
             'processor_failure':{'type':'KeyError','stage':'processing','runtime':'ecs',

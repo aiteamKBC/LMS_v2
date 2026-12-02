@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from curriculum_api.session_media_policy import artifact_metadata
+from curriculum_api.session_media_policy import artifact_metadata, prelecture_artifact, hidden_artifact_ids
 from curriculum_api.session_results_policy import instant
 
 
@@ -42,7 +42,7 @@ def library_namespace():
     namespace = {
         'datetime': datetime, 'timedelta': timedelta, 'timezone': timezone,
         'ZoneInfo': ZoneInfo, 'ZoneInfoNotFoundError': ZoneInfoNotFoundError,
-        'json': json, 'artifact_metadata': artifact_metadata, 'instant': instant,
+        'json': json, 'artifact_metadata': artifact_metadata, 'instant': instant, 'prelecture_artifact':prelecture_artifact,
         'threading': threading,
         'TIMEZONE_ALIASES': {'GMT Standard Time': 'Europe/London'},
         'DatabaseError': DatabaseUnavailable, 'JsonResponse': Response,
@@ -489,6 +489,32 @@ class RecordingsLibraryProjectionTests(unittest.TestCase):
         packed[0]['rows'] = json.dumps(packed[0]['rows'])
         self.assertEqual(self.library['library_snapshot'](packed)['components'], rows)
 
+
+
+
+class PrelectureProjectionTests(unittest.TestCase):
+    def test_reviewed_intro_has_an_explicit_exclusion_not_fake_readiness(self):
+        import uuid
+        payload={'state':'excluded','videoId':'','importId':str(uuid.uuid4()),
+                 'teachingExclusion':'before_verified_teaching','sourceSha256':'a'*64}
+        row=recording(metadata={'lmsBunnyRecording':payload},archive_status='excluded')
+        library=library_namespace()
+        result=library['build_library']([row],[],[])
+        item=result['deliveries'][0]['weeks'][0]['recordings'][0]
+        self.assertEqual(item['teachingExclusion'],'before_verified_teaching')
+        self.assertNotEqual(item['state'],'ready')
+        self.assertEqual(result['recordingCount'],1)
+
+    def test_reviewed_intro_does_not_hide_the_shared_lecture_transcript(self):
+        import uuid
+        payload={'state':'excluded','videoId':'','importId':str(uuid.uuid4()),
+                 'teachingExclusion':'before_verified_teaching','sourceSha256':'a'*64}
+        intro={'id':'INTRO','artifact_type':'recording','metadata':{'lmsBunnyRecording':payload},'call_id':'CALL'}
+        main={'id':'MAIN','artifact_type':'recording','metadata':{},'call_id':'CALL'}
+        transcript={'id':'TEXT','artifact_type':'transcript','metadata':{},'call_id':'CALL'}
+        self.assertEqual(hidden_artifact_ids([intro,main,transcript]),{'INTRO'})
+        intro['metadata']['lmsBunnyRecording'].pop('sourceSha256')
+        self.assertEqual(hidden_artifact_ids([intro,main,transcript]),set())
 
 if __name__ == '__main__':
     unittest.main()
