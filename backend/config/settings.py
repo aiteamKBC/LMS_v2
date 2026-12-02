@@ -442,6 +442,10 @@ MIDDLEWARE = [
     # Django's own AuthenticationMiddleware so both identities are available and
     # neither shadows the other while the admin still uses django.contrib.auth.
     'login.middleware.LoginSessionMiddleware',
+    # Per-account limits on the AI checks and the heaviest dashboards
+    # (improvement plan REL-6). Needs request.login_account, so it follows
+    # LoginSessionMiddleware. See config/request_throttle.py.
+    'config.request_throttle.RequestThrottleMiddleware',
     # A successful write to a learner's /learner_api/.../<kind>/<pk>/ paths
     # invalidates their cached dashboard/My Learning reads (learner_api/response_cache.py).
     'learner_api.response_cache.LearnerReadCacheMiddleware',
@@ -1150,6 +1154,27 @@ if not DEBUG:
 # known to overwrite it — so it defaults to off and must be enabled deliberately
 # once the deployment is behind LiteSpeed/Cloudflare.
 TRUST_PROXY_IP_HEADER = os.environ.get("TRUST_PROXY_IP_HEADER", "false").lower() == "true"
+
+# How many proxies add themselves to X-Forwarded-For after the client. Each
+# proxy APPENDS the address it received the request from, so the client is the
+# N-th entry from the right; anything further left was sent by the client and
+# can be forged. Behind CloudFront -> load balancer this is 2 (CloudFront
+# appends the viewer, the load balancer appends the CloudFront edge). 0 keeps
+# the old behaviour (leftmost entry), for proxies that overwrite the header.
+try:
+    TRUSTED_PROXY_HOPS = max(0, int(os.environ.get("TRUSTED_PROXY_HOPS", "0")))
+except ValueError:
+    TRUSTED_PROXY_HOPS = 0
+
+# Request limits (config/request_throttle.py and the per-IP sign-in and reset
+# checks in login/security.py): off | log | enforce. Start with log.
+REQUEST_THROTTLE_MODE = os.environ.get("REQUEST_THROTTLE_MODE", "log").strip().lower()
+
+# Addresses or networks (comma-separated, e.g. the college office's public
+# address) that the per-IP sign-in and reset limits never apply to.
+LOGIN_THROTTLE_EXEMPT_IPS = [
+    value.strip() for value in os.environ.get("LOGIN_THROTTLE_EXEMPT_IPS", "").split(",") if value.strip()
+]
 
 # Prefer Argon2 when the optional dependency is installed, otherwise Django's
 # PBKDF2 default. Both are acceptable; Argon2 is the stronger choice and is what
