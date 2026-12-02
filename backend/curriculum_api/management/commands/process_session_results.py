@@ -231,6 +231,13 @@ class Command(BaseCommand):
             except Exception as people_failure:
                 logging.getLogger(__name__).warning('Teams people phase is unavailable (%s); session job outcomes are unchanged.',
                                                     type(people_failure).__name__)
+        if options['scheduled']:
+            try:
+                from curriculum_api.recording_health import publish_if_due
+                publish_if_due()
+            except Exception as health_failure:
+                logger.warning('Video worker health reporting is unavailable (%s); session outcomes are unchanged.',
+                               type(health_failure).__name__)
         if failed:
             error = CommandError('Some session jobs need retry; saved results remain available.')
             error.session_jobs_need_retry = True

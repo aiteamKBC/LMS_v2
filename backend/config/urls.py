@@ -24,6 +24,8 @@ from mcp_api import views as mcp_views
 from system_audit import performance as system_performance
 
 urlpatterns = [
+    path('login_api/content-export/v2/', include('content_export.live_urls')),
+    path('login_api/content-export/v1/', include('content_export.urls')),
     path('api/batch/', api_get_batch, name='api-get-batch'),
     # Production LiteSpeed forwards the established *_api prefixes to Django,
     # while unknown /api/* paths fall through to the SPA index. Keep the old

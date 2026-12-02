@@ -27,11 +27,13 @@ class Command(BaseCommand):
             help='Approve rechecking a held post-encode result only on this fixed processor revision.')
         parser.add_argument('--allow-legacy-encoder-completion', action='store_true',
             help='Accept reviewed older post-encode terminal results when ECS history has expired.')
+        parser.add_argument('--recover-from-task-definition', default='',
+            help='Exact older held revision, in the same ECS family, to recheck on the verified fixed release.')
 
     def handle(self, *args, **options):
         import json
         from curriculum_api.models import CurriculumVideoImport
-        from curriculum_api.tutor_video_jobs import POLICY_ID, POLICY_KIND, JOURNAL_STATUS, MAX_RUNNING, configuration
+        from curriculum_api.tutor_video_jobs import POLICY_ID, POLICY_KIND, JOB_KIND, JOURNAL_STATUS, MAX_RUNNING, configuration
         config = configuration() or {}
         previous_task = config.get('task_definition')
         if options['show']:
@@ -66,12 +68,26 @@ class Command(BaseCommand):
             if task != previous_task:
                 config.pop('review_recovery', None)
         reasons = options.get('recover_review_reason') or []
+        explicit_source = options.get('recover_from_task_definition') or ''
         if reasons:
-            if not options['enable'] or not previous_task or previous_task == config.get('task_definition'):
+            source_task = explicit_source or previous_task
+            target_task = config.get('task_definition') or ''
+            if not options['enable'] or not source_task or source_task == target_task:
                 raise CommandError('Review recovery requires enabling a different, verified fixed processor revision.')
-            config['review_recovery'] = {'from_task_definition': previous_task,
+            if explicit_source:
+                pattern = r'arn:aws:ecs:[a-z0-9-]+:\d{12}:task-definition/[\w-]+:[1-9]\d*'
+                if (not re.fullmatch(pattern, source_task) or not re.fullmatch(pattern, target_task)
+                        or source_task.rsplit(':', 1)[0] != target_task.rsplit(':', 1)[0]):
+                    raise CommandError('The historical source must be an exact revision in the fixed task family.')
+                if not CurriculumVideoImport.objects.filter(target_kind=JOB_KIND, status=JOURNAL_STATUS,
+                        scope__state='review_required', scope__task_definition=source_task,
+                        scope__reason__in=reasons).exists():
+                    raise CommandError('No held post-encode result matches that source revision and reason.')
+            config['review_recovery'] = {'from_task_definition': source_task,
                 'to_task_definition': config['task_definition'], 'reasons': sorted(set(reasons)),
                 'allow_legacy_encoder_completion': options.get('allow_legacy_encoder_completion') is True}
+        elif explicit_source:
+            raise CommandError('A historical source requires an explicit post-encode reason and fixed revision.')
         elif options.get('allow_legacy_encoder_completion'):
             raise CommandError('Legacy completion needs an explicit post-encode reason and fixed revision.')
         if options['enable']:

@@ -97,9 +97,10 @@ describe('employer direct review booking', () => {
     show();
     await userEvent.click(screen.getByRole('button', { name: /^Book time/ }));
     const dialog = within(await screen.findByRole('dialog'));
-    expect(await dialog.findByRole('alert')).toHaveTextContent('Coach calendar unavailable.');
+    const availabilityError = await dialog.findByRole('alert');
+    expect(availabilityError).toHaveTextContent('Coach calendar unavailable.');
     expect(dialog.getByRole('button', { name: 'Book session' })).toBeDisabled();
-    await userEvent.click(dialog.getByRole('button', { name: 'Retry availability' }));
+    await userEvent.click(within(availabilityError).getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(dialog.getByRole('combobox', { name: 'Time' })).toBeEnabled());
   });
 

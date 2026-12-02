@@ -45,7 +45,7 @@ def failure_details(failure, stage):
     """Controlled diagnostics only: never exception messages, locals or URLs."""
     from .bunny_stream import MissingBunnyCredential
 
-    detail = {'at': _stamp(clock()), 'stage': stage if stage in ('transfer', 'publication') else 'transfer',
+    detail = {'at': _stamp(clock()), 'stage': stage if stage in ('transfer', 'publication', 'processing') else 'transfer',
               'runtime': 'ecs' if os.environ.get('ECS_CONTAINER_METADATA_URI_V4') else 'standalone',
               'dispatcher': os.environ.get('TUTOR_VIDEO_DISPATCH_ENABLED', '').lower() == 'true',
               'instance': hashlib.sha256(socket.gethostname().encode()).hexdigest()[:12]}

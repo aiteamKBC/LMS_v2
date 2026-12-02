@@ -124,8 +124,11 @@ def apply_reviewed_identities(records, aliases=(), legacy_links=(), rules=(), *,
     ambiguous = ambiguous_guest_names(records)
     protected = {str(email).strip().casefold() for email in protected_emails}
     candidates = defaultdict(dict)
+    emails_by_profile = defaultdict(set)
     alternatives = []
     for email, learner in (learners or {}).items():
+        if email and learner.get('learnerProfileId') is not None:
+            emails_by_profile[str(learner['learnerProfileId'])].add(email)
         name_key = attendance_name_key(learner.get('name'))
         if name_key and email:
             candidates[name_key][email] = learner
@@ -133,6 +136,19 @@ def apply_reviewed_identities(records, aliases=(), legacy_links=(), rules=(), *,
             local, separator, _domain = str(email).partition('@')
             alternatives.append((email, learner, _name_parts(name_key),
                                  _name_parts(local.split('+', 1)[0]) if separator else ()))
+    def reviewed_email(saved):
+        # Saved emails can change. The reviewed learner ID is authoritative,
+        # but only if this complete module roster resolves it unambiguously.
+        canonical = str(saved.get('canonical_email') or '').strip().casefold()
+        if learners is None:
+            return canonical
+        profile = saved.get('learner_profile_id')
+        if profile is not None:
+            current = emails_by_profile.get(str(profile), set())
+            return next(iter(current)) if len(current) == 1 else None
+        # Older aliases without IDs cannot prove an email change.
+        return canonical if canonical in learners else None
+
     result = []
     automatic = []
     claims = defaultdict(set)
@@ -151,7 +167,11 @@ def apply_reviewed_identities(records, aliases=(), legacy_links=(), rules=(), *,
         row['identityRule'] = rule
         if rule is not None:
             if rule.get('active') and (specific or not collision):
-                row['email'] = rule['canonical_email']
+                target = reviewed_email(rule)
+                if target:
+                    row['email'] = target
+                else:
+                    row['identityReviewRequired'] = True
             else:
                 row['identityReviewRequired'] = key[0] != 'email'
         elif collision:
@@ -160,7 +180,11 @@ def apply_reviewed_identities(records, aliases=(), legacy_links=(), rules=(), *,
             old = (aliases.get(key[1]) if key[0] == 'email' else
                    legacy.get((str(row.get('occurrence_id')), str(row.get('id')))))
             if old:
-                row['email'] = old['canonical_email']
+                target = reviewed_email(old)
+                if target:
+                    row['email'] = target
+                else:
+                    row['identityReviewRequired'] = True
                 row['identityRule'] = {**old, 'active': True, 'revision': 0,
                                        'identity_kind': key[0], 'identity_value': key[1]}
             elif (str(row.get('email') or '').strip().casefold() not in (learners or {})

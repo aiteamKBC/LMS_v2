@@ -405,7 +405,7 @@ class RegisterTests(unittest.TestCase):
         def __or__(self, other): return self
 
     def roster(self, records, *, assigned=True, invited=True, launched=False, complete=True, stored_attendees=None, recovery_guest=False,
-               display_name='Example Learner', role='attendee', protected=()):
+               display_name='Example Learner', role='attendee', protected=(), identity_rules=()):
         learner = types.SimpleNamespace(id=13, enrolment_id=7, full_name='Example Learner', email='a@example.invalid', coach_name='Coach')
         session = types.SimpleNamespace(id='S', module_catalogue_id='M', module_title='Module', attendees=['a@example.invalid'] if invited else [], presenters=list(protected))
         if stored_attendees is not None:
@@ -428,7 +428,7 @@ class RegisterTests(unittest.TestCase):
             'projection_operation': lambda name: nullcontext(),
             'datetime_timezone': timezone, 'parse_datetime': instant, 'Q': self.Q,
             '_attendance_alias_rows': lambda *_args: [],
-            'identity_rules': lambda *_args: [], 'apply_reviewed_identities': apply_reviewed_identities,
+            'identity_rules': lambda *_args: list(identity_rules), 'apply_reviewed_identities': apply_reviewed_identities,
             'series_identity_emails': series_identity_emails,
             '_attendance_identity_link_rows': lambda *_args: [], 'attendance_name_key': attendance_name_key,
             '_replaced_attendance_sources': lambda *_args: {},
@@ -474,6 +474,19 @@ class RegisterTests(unittest.TestCase):
         rows = self.roster([('staff@another.invalid', [visit('00:00', '03:01')])],
                            display_name='Learner', role='Presenter', protected=['staff@another.invalid'])
         self.assertEqual([row['attendance_status'] for row in rows], ['absent', 'absent'])
+
+    def test_reporting_resolves_stale_reviewed_email_to_the_same_profile(self):
+        for source_email in ('a@example.invalid', 'personal@example.invalid'):
+            with self.subTest(source_email=source_email):
+                rows = self.roster([(source_email, [visit('00:00', '03:01')])], identity_rules=[{
+                    'module_catalogue_id': 'M', 'identity_kind': 'email',
+                    'identity_value': source_email, 'learner_profile_id': 13,
+                    'canonical_email': 'old@example.invalid', 'active': True, 'revision': 1,
+                }])
+                self.assertEqual([row['attendance_status'] for row in rows], ['present', 'absent'])
+                self.assertEqual([row['attended_seconds'] for row in rows], [181, 0])
+                self.assertEqual(rows[0]['learner_profile_id'], 13)
+                self.assertEqual(rows[0]['learner_email'], 'a@example.invalid')
 
     def test_stored_json_invitees_keep_verified_attendance_and_ignore_invalid_entries(self):
         rows = self.roster([('a@example.invalid', [visit('00:00', '03:01')])],
@@ -871,6 +884,73 @@ class EndpointTests(unittest.TestCase):
                                  [('member@example.invalid', 1, 7200)])
                 self.assertEqual(records[0]['total_attendance_seconds'], seconds)
                 self.assertEqual(len(records), 6)  # Hidden rows remain in the original evidence.
+
+    def test_saved_identity_follows_profile_email_and_replaces_stale_absence(self):
+        self.ns['apply_recovery'] = lambda rows: None
+        self.ns['attendance_alias_rows'] = Mock(return_value=[])
+        occurrence = {'id': 'O', 'session_number': 1, 'status': 'completed',
+                      'attendance_report_id': 'R', 'actual_end': '2026-10-07T12:00Z',
+                      'scheduled_start': '2026-10-07T10:00Z', 'scheduled_end': '2026-10-07T12:00Z'}
+        source = {'id': 'A', 'occurrence_id': 'O', 'email': 'current@example.invalid',
+                  'display_name': 'Example', 'total_attendance_seconds': 7090, 'intervals': []}
+        rule = {'identity_kind': 'email', 'identity_value': source['email'],
+                'learner_profile_id': 7, 'canonical_email': 'old@example.invalid',
+                'display_name': 'Example', 'active': True, 'revision': 1}
+        register = [{'occurrence_id': 'O', 'learner_profile_id': 7,
+                     'learner_email': source['email'], 'learner_name': 'Example Learner',
+                     'attendance_status': 'absent', 'attended_seconds': 0}]
+        original = copy.deepcopy((source, rule, register))
+        self.ns['identity_rules'].return_value = [rule]
+        self.ns['known_learner_emails'].return_value = {source['email']}
+        self.ns['read'].side_effect = [[occurrence], [source], register, []]
+        result = self.ns['result_rows']({'id': 'S', 'module_catalogue_id': 'M'})[0]
+        self.assertEqual(result['unmatchedAttendance'], [])
+        self.assertEqual(result['attendance'][0]['email'], source['email'])
+        self.assertEqual(result['attendance'][0]['seconds'], 7090)
+        self.assertEqual(result['attendance'][0]['attendance'], 1)
+        self.assertEqual(result['linkedIdentities'][0]['learnerName'], 'Example Learner')
+        self.assertEqual(result['linkedIdentities'][0]['aliasEmail'], source['email'])
+        self.assertEqual(result['linkedIdentities'][0]['revision'], 1)
+        self.assertEqual((source, rule, register), original)
+        self.cursor.execute.assert_not_called()
+
+    def test_unmatched_saved_link_preserves_source_identity_and_corrected_link_restores_presence(self):
+        self.ns['apply_recovery'] = lambda rows: None
+        self.ns['attendance_alias_rows'] = Mock(return_value=[])
+        occurrence = {'id': 'O', 'session_number': 1, 'status': 'completed',
+                      'attendance_report_id': 'R', 'actual_end': '2026-10-07T12:00Z',
+                      'scheduled_start': '2026-10-07T10:00Z', 'scheduled_end': '2026-10-07T12:00Z'}
+        register = [{'occurrence_id': 'O', 'learner_profile_id': 8,
+                     'learner_email': 'current@example.invalid', 'learner_name': 'Example Learner',
+                     'attendance_status': 'absent', 'attended_seconds': 0}]
+        for source_email in ('', 'personal@example.invalid'):
+            with self.subTest(source_email=source_email):
+                source = {'id': 'A', 'occurrence_id': 'O', 'email': source_email,
+                          'display_name': 'Example Guest', 'total_attendance_seconds': 7090, 'intervals': []}
+                original = copy.deepcopy(source)
+                rule = {'module_catalogue_id': 'M', 'identity_kind': 'email' if source_email else 'guest_name',
+                        'identity_value': source_email or 'example guest', 'learner_profile_id': 7,
+                        'canonical_email': 'old@example.invalid', 'display_name': 'Example Guest',
+                        'active': True, 'revision': 1}
+                self.ns['identity_rules'].return_value = [rule]
+                self.ns['read'].side_effect = [[occurrence], [source], register, []]
+                result = self.ns['result_rows']({'id': 'S', 'module_catalogue_id': 'M'})[0]
+                self.assertEqual(len(result['unmatchedAttendance']), 1)
+                person = result['unmatchedAttendance'][0]
+                self.assertEqual(person['email'], source_email)
+                self.assertEqual(person['seconds'], 7090)
+                self.assertEqual(person['sourceRecordIds'], ['A'])
+                self.assertEqual(result['linkedIdentities'][0]['sourceRecordIds'], ['A'])
+                self.assertEqual(result['attendance'][0]['seconds'], 0)
+                self.assertEqual(source, original)
+                self.ns['identity_rules'].return_value = [{**rule, 'learner_profile_id': 8,
+                    'canonical_email': 'current@example.invalid', 'revision': 2}]
+                self.ns['read'].side_effect = [[occurrence], [source], register, []]
+                corrected = self.ns['result_rows']({'id': 'S', 'module_catalogue_id': 'M'})[0]
+                self.assertEqual(corrected['unmatchedAttendance'], [])
+                self.assertEqual(corrected['attendance'][0]['seconds'], 7090)
+                self.assertEqual(corrected['attendance'][0]['attendance'], 1)
+                self.assertEqual(source, original)
 
     def test_known_module_member_requiring_identity_review_stays_visible(self):
         self.ns['apply_recovery'] = lambda rows: None

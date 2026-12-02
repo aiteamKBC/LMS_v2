@@ -53,6 +53,7 @@ def main():
             'curriculum_api.test_recording_identities',
             'curriculum_api.test_recording_backoff',
             'curriculum_api.test_recording_retry_backoff',
+            'curriculum_api.test_recording_health',
             'curriculum_api.test_recording_identity_command',
             'curriculum_api.test_tutor_video_recovery',
             'curriculum_api.test_tutor_video_encoding',
