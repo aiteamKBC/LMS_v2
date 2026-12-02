@@ -53,12 +53,20 @@ def _staff(account):
         'id', 'email', 'username', 'access', 'access_extra').first()
 
 
-def _coaches():
+def _coaches(*, active_only=False):
     # Coach may be a secondary grant. Do not rely on primary Access alone.
+    from curriculum_api.recording_identities import policy
+    excluded = set(policy().get('excluded_staff_ids', []))
+    disabled = set()
+    if active_only:
+        from login.models import LoginAccount
+        disabled = set(LoginAccount.objects.filter(subject_type='staff', is_active=False)
+                       .values_list('subject_id', flat=True))
     found = {}
-    for row in StaffUser.objects.only('email', 'username', 'access', 'access_extra').order_by('id'):
+    for row in StaffUser.objects.only('id', 'email', 'username', 'access', 'access_extra', 'status').order_by('id'):
         email = _email(row.email)
-        if email and ACCESS_COACH in accesses_for_staff(row):
+        active = row.id not in disabled and _email(row.status) in ('', 'active', 'fulluser')
+        if email and row.id not in excluded and (not active_only or active) and ACCESS_COACH in accesses_for_staff(row):
             found[email] = {'email': email, 'name': row.username or email}
     return sorted(found.values(), key=lambda row: (row['name'].casefold(), row['email']))
 
@@ -671,6 +679,16 @@ def coaching_recording_content(request):
         anchors=[artifact_metadata(row) for row in job.result.get('artifacts',[])]
         if not occurrence_parts([artifact_metadata(artifact)],window,anchors=anchors):
             return _response({'error': 'Recording occurrence changed.', 'code': 'recording_session_mismatch'}, 409)
+        if request.GET.get('format') == 'playback':
+            from .recordings_bunny import playback
+            from curriculum_api.bunny_stream import VideoImportError
+            try:
+                manifest = playback(job, artifact)
+            except VideoImportError:
+                return _response({'error': 'This recording is still being prepared.', 'code': 'recording_pending'}, 409)
+            response = _response(manifest or {'kind': 'microsoft'})
+            response['Cache-Control'] = 'private, no-store'
+            return response
         from .views import get_graph_settings, microsoft_graph_request
         from .recordings_cache import recent_read
         from .recordings_transport import valid_range, recording_response

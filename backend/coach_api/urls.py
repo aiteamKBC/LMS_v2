@@ -6,6 +6,7 @@ from .csrf import coach_csrf_token
 from .recordings_api import coaching_recordings_calendar, coaching_recording_session, coaching_recording_content, coaching_recordings_learners, coaching_saved_evidence_download, coaching_saved_evidence_pdf
 from .recordings_quality_api import coaching_quality_suggestion
 from .quality_review_api import review_context, reviews, review_detail, review_image, review_document, review_attachment, review_evidence_file
+from .quality_review_tickets import collection as quality_review_tickets, detail as quality_review_ticket
 from .quality_form_api import quality_form, quality_forms
 from .recordings_link_api import coaching_linked_meeting
 from .completion_api import completion_notifications
@@ -30,6 +31,8 @@ from .enrolment_documents import (
     coach_enrolment_documents,
 )
 from .review_pdf import coach_mcm_pdf
+from .review_transcript_pdf import coach_review_transcript_pdf
+from .previous_review_transcript_pdf import previous_review_transcript_pdf
 from .migrated_completion_views import (
     migrated_review_submit, migrated_review_coach_sign,
     migrated_review_complete, migrated_review_generate_pdf,
@@ -96,6 +99,8 @@ urlpatterns = [
     path('coaching-recordings/quality/form', quality_form, name='coaching-quality-form'),
     path('coaching-recordings/quality/forms', quality_forms, name='coaching-quality-forms'),
     path('coaching-recordings/quality/reviews', reviews, name='coaching-quality-reviews'),
+    path('coaching-recordings/quality/tickets', quality_review_tickets, name='coaching-quality-tickets'),
+    path('coaching-recordings/quality/tickets/<uuid:review_id>', quality_review_ticket, name='coaching-quality-ticket'),
     path('coaching-recordings/quality/reviews/<uuid:review_id>', review_detail, name='coaching-quality-detail'),
     path('coaching-recordings/quality/reviews/<uuid:review_id>/pdf', review_document, name='coaching-quality-pdf'),
     path('coaching-recordings/quality/reviews/<uuid:review_id>/documents/<int:version>', review_attachment, name='coaching-quality-attachment'),
@@ -118,6 +123,7 @@ urlpatterns = [
     path('coach/case-file/<int:learner_id>/ksbs/<str:code>', case_file_ksb_detail, name='case-file-ksb-detail'),
     path('coach/case-file/<int:learner_id>/<str:section>', case_file_section, name='case-file-section'),
     path('migrated-reviews/<str:review_id>/progress', migrated_review_progress, name='migrated-review-progress'),
+    path('coach/timetable/events/<str:event_key>/transcript-pdf/<str:artifact_id>', coach_review_transcript_pdf, name='coach-review-transcript-pdf'),
     path('migrated-reviews/<str:review_id>/intelligence', migrated_review_intelligence, name='migrated-review-intelligence'),
     path('migrated-reviews/<str:review_id>/check-session', migrated_review_check_session, name='migrated-review-check-session'),
     path('migrated-reviews/<str:review_id>/summary', migrated_review_summary, name='migrated-review-summary'),
@@ -217,6 +223,8 @@ urlpatterns = [
     path('coach/reviews/<str:instance_id>/book', coach_review_instance_book, name='coach-review-instance-book'),
     path('coach/reviews/<str:instance_id>/local-status', coach_review_instance_local_status, name='coach-review-instance-local-status'),
     path('coach/reviews/<str:instance_id>/previous', coach_review_instance_previous, name='coach-review-instance-previous'),
+    path('coach/reviews/<str:instance_id>/previous/transcript-pdf', previous_review_transcript_pdf,
+         name='coach-previous-review-transcript-pdf'),
     path('coach/reviews/<str:instance_id>/answers', coach_review_instance_answers, name='coach-review-instance-answers'),
     path('coach/reviews/<str:instance_id>/meeting-summary', coach_review_instance_meeting_summary, name='coach-review-instance-meeting-summary'),
     path('coach/reviews/<str:instance_id>/complete', coach_review_instance_complete, name='coach-review-instance-complete'),

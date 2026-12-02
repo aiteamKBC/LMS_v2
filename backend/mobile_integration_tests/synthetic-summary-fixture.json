@@ -1,0 +1,1752 @@
+{
+  "source": "lms",
+  "moduleId": "MOD-KBC-PMP-M01-SMR",
+  "learnerId": "501",
+  "policy": {
+    "enabled": true,
+    "version": "2026-10-first-attempt-v2",
+    "startsAt": "2026-10-19T09:50:32.930251+00:00",
+    "pointsPerGbp": 100,
+    "formula": {
+      "pointsPerHour": 1,
+      "quizThreshold": 70,
+      "quizPointPerCorrect": 1,
+      "perfectQuizPointPerCorrect": 2,
+      "hourActivities": [
+        "reading",
+        "powerpoint",
+        "podcast",
+        "video",
+        "quiz"
+      ],
+      "bonusPoints": {
+        "inclusiveness": 500,
+        "linkedin-start": 1000,
+        "linkedin-learning": 1000,
+        "promotion-story": 20000,
+        "career-planner": 100,
+        "module-feedback": 100,
+        "wellbeing": 100,
+        "semester-winner": 1000
+      }
+    },
+    "minimumStudySeconds": 0
+  },
+  "points": {
+    "learnerId": "501",
+    "earned": 30000,
+    "committed": 20500,
+    "balance": 9500
+  },
+  "study": {
+    "acceptedStudySeconds": 0,
+    "basis": "reward_accepted_active_intervals",
+    "formalOtj": false,
+    "pendingSessionCount": 0
+  },
+  "opportunities": [
+    {
+      "id": "inclusiveness",
+      "title": "Complete the inclusiveness test",
+      "points": 500,
+      "status": "available",
+      "opensOn": null,
+      "closesOn": null,
+      "verifiedAt": null,
+      "actionable": false,
+      "actionUrl": null
+    },
+    {
+      "id": "linkedin-start",
+      "title": "Share your programme start on LinkedIn",
+      "points": 1000,
+      "status": "available",
+      "opensOn": null,
+      "closesOn": null,
+      "verifiedAt": null,
+      "actionable": false,
+      "actionUrl": null
+    },
+    {
+      "id": "linkedin-learning",
+      "title": "Share what you learned on LinkedIn",
+      "points": 1000,
+      "status": "available",
+      "opensOn": null,
+      "closesOn": null,
+      "verifiedAt": null,
+      "actionable": false,
+      "actionUrl": null
+    },
+    {
+      "id": "promotion-story",
+      "title": "Share your promotion case study",
+      "points": 20000,
+      "status": "available",
+      "opensOn": null,
+      "closesOn": null,
+      "verifiedAt": null,
+      "actionable": false,
+      "actionUrl": null
+    },
+    {
+      "id": "career-planner",
+      "title": "Complete the career planner",
+      "points": 100,
+      "status": "available",
+      "opensOn": null,
+      "closesOn": null,
+      "verifiedAt": null,
+      "actionable": false,
+      "actionUrl": null
+    },
+    {
+      "id": "module-feedback",
+      "title": "Module feedback and London masterclass booking",
+      "points": 100,
+      "status": "needs_dates",
+      "opensOn": null,
+      "closesOn": null,
+      "verifiedAt": null,
+      "actionable": false,
+      "actionUrl": null
+    },
+    {
+      "id": "wellbeing",
+      "title": "Mid-module wellbeing questionnaire",
+      "points": 100,
+      "status": "needs_dates",
+      "opensOn": null,
+      "closesOn": null,
+      "verifiedAt": null,
+      "actionable": false,
+      "actionUrl": null
+    },
+    {
+      "id": "semester-winner",
+      "title": "Module leaderboard winner and Award of the Semester",
+      "points": 1000,
+      "status": "needs_dates",
+      "opensOn": null,
+      "closesOn": null,
+      "verifiedAt": null,
+      "actionable": false,
+      "actionUrl": null
+    }
+  ],
+  "voucherOptions": [
+    {
+      "rewardId": "1",
+      "amountGbp": 1,
+      "points": 100,
+      "remaining": 45
+    }
+  ],
+  "voucherRequests": [
+    {
+      "requestId": "request-204",
+      "claimId": "205",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.989576+00:00"
+    },
+    {
+      "requestId": "request-203",
+      "claimId": "204",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.979998+00:00"
+    },
+    {
+      "requestId": "request-202",
+      "claimId": "203",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.971290+00:00"
+    },
+    {
+      "requestId": "request-201",
+      "claimId": "202",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.961539+00:00"
+    },
+    {
+      "requestId": "request-200",
+      "claimId": "201",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.952112+00:00"
+    },
+    {
+      "requestId": "request-199",
+      "claimId": "200",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.943058+00:00"
+    },
+    {
+      "requestId": "request-198",
+      "claimId": "199",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.933679+00:00"
+    },
+    {
+      "requestId": "request-197",
+      "claimId": "198",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.924779+00:00"
+    },
+    {
+      "requestId": "request-196",
+      "claimId": "197",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.914627+00:00"
+    },
+    {
+      "requestId": "request-195",
+      "claimId": "196",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.905949+00:00"
+    },
+    {
+      "requestId": "request-194",
+      "claimId": "195",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.895286+00:00"
+    },
+    {
+      "requestId": "request-193",
+      "claimId": "194",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.886781+00:00"
+    },
+    {
+      "requestId": "request-192",
+      "claimId": "193",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.878235+00:00"
+    },
+    {
+      "requestId": "request-191",
+      "claimId": "192",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.869628+00:00"
+    },
+    {
+      "requestId": "request-190",
+      "claimId": "191",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.860721+00:00"
+    },
+    {
+      "requestId": "request-189",
+      "claimId": "190",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.851520+00:00"
+    },
+    {
+      "requestId": "request-188",
+      "claimId": "189",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.840285+00:00"
+    },
+    {
+      "requestId": "request-187",
+      "claimId": "188",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.828134+00:00"
+    },
+    {
+      "requestId": "request-186",
+      "claimId": "187",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.818535+00:00"
+    },
+    {
+      "requestId": "request-185",
+      "claimId": "186",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.807439+00:00"
+    },
+    {
+      "requestId": "request-184",
+      "claimId": "185",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.797216+00:00"
+    },
+    {
+      "requestId": "request-183",
+      "claimId": "184",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.789041+00:00"
+    },
+    {
+      "requestId": "request-182",
+      "claimId": "183",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.779254+00:00"
+    },
+    {
+      "requestId": "request-181",
+      "claimId": "182",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.770614+00:00"
+    },
+    {
+      "requestId": "request-180",
+      "claimId": "181",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.759153+00:00"
+    },
+    {
+      "requestId": "request-179",
+      "claimId": "180",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.749997+00:00"
+    },
+    {
+      "requestId": "request-178",
+      "claimId": "179",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.741056+00:00"
+    },
+    {
+      "requestId": "request-177",
+      "claimId": "178",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.729750+00:00"
+    },
+    {
+      "requestId": "request-176",
+      "claimId": "177",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.720255+00:00"
+    },
+    {
+      "requestId": "request-175",
+      "claimId": "176",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.709434+00:00"
+    },
+    {
+      "requestId": "request-174",
+      "claimId": "175",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.696297+00:00"
+    },
+    {
+      "requestId": "request-173",
+      "claimId": "174",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.685308+00:00"
+    },
+    {
+      "requestId": "request-172",
+      "claimId": "173",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.673936+00:00"
+    },
+    {
+      "requestId": "request-171",
+      "claimId": "172",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.663549+00:00"
+    },
+    {
+      "requestId": "request-170",
+      "claimId": "171",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.654510+00:00"
+    },
+    {
+      "requestId": "request-169",
+      "claimId": "170",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.643541+00:00"
+    },
+    {
+      "requestId": "request-168",
+      "claimId": "169",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.634567+00:00"
+    },
+    {
+      "requestId": "request-167",
+      "claimId": "168",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.625172+00:00"
+    },
+    {
+      "requestId": "request-166",
+      "claimId": "167",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.615330+00:00"
+    },
+    {
+      "requestId": "request-165",
+      "claimId": "166",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.605780+00:00"
+    },
+    {
+      "requestId": "request-164",
+      "claimId": "165",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.596774+00:00"
+    },
+    {
+      "requestId": "request-163",
+      "claimId": "164",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.588149+00:00"
+    },
+    {
+      "requestId": "request-162",
+      "claimId": "163",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.578203+00:00"
+    },
+    {
+      "requestId": "request-161",
+      "claimId": "162",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.568135+00:00"
+    },
+    {
+      "requestId": "request-160",
+      "claimId": "161",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.559233+00:00"
+    },
+    {
+      "requestId": "request-159",
+      "claimId": "160",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.550723+00:00"
+    },
+    {
+      "requestId": "request-158",
+      "claimId": "159",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.541765+00:00"
+    },
+    {
+      "requestId": "request-157",
+      "claimId": "158",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.533231+00:00"
+    },
+    {
+      "requestId": "request-156",
+      "claimId": "157",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.524696+00:00"
+    },
+    {
+      "requestId": "request-155",
+      "claimId": "156",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.516324+00:00"
+    },
+    {
+      "requestId": "request-154",
+      "claimId": "155",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.508646+00:00"
+    },
+    {
+      "requestId": "request-153",
+      "claimId": "154",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.500537+00:00"
+    },
+    {
+      "requestId": "request-152",
+      "claimId": "153",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.492408+00:00"
+    },
+    {
+      "requestId": "request-151",
+      "claimId": "152",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.483950+00:00"
+    },
+    {
+      "requestId": "request-150",
+      "claimId": "151",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.475072+00:00"
+    },
+    {
+      "requestId": "request-149",
+      "claimId": "150",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.466647+00:00"
+    },
+    {
+      "requestId": "request-148",
+      "claimId": "149",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.457373+00:00"
+    },
+    {
+      "requestId": "request-147",
+      "claimId": "148",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.448395+00:00"
+    },
+    {
+      "requestId": "request-146",
+      "claimId": "147",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.439914+00:00"
+    },
+    {
+      "requestId": "request-145",
+      "claimId": "146",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.431205+00:00"
+    },
+    {
+      "requestId": "request-144",
+      "claimId": "145",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.423115+00:00"
+    },
+    {
+      "requestId": "request-143",
+      "claimId": "144",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.413988+00:00"
+    },
+    {
+      "requestId": "request-142",
+      "claimId": "143",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.402781+00:00"
+    },
+    {
+      "requestId": "request-141",
+      "claimId": "142",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.392345+00:00"
+    },
+    {
+      "requestId": "request-140",
+      "claimId": "141",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.381303+00:00"
+    },
+    {
+      "requestId": "request-139",
+      "claimId": "140",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.373178+00:00"
+    },
+    {
+      "requestId": "request-138",
+      "claimId": "139",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.363566+00:00"
+    },
+    {
+      "requestId": "request-137",
+      "claimId": "138",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.353698+00:00"
+    },
+    {
+      "requestId": "request-136",
+      "claimId": "137",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.340718+00:00"
+    },
+    {
+      "requestId": "request-135",
+      "claimId": "136",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.327583+00:00"
+    },
+    {
+      "requestId": "request-134",
+      "claimId": "135",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.318176+00:00"
+    },
+    {
+      "requestId": "request-133",
+      "claimId": "134",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.308113+00:00"
+    },
+    {
+      "requestId": "request-132",
+      "claimId": "133",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.296878+00:00"
+    },
+    {
+      "requestId": "request-131",
+      "claimId": "132",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.287721+00:00"
+    },
+    {
+      "requestId": "request-130",
+      "claimId": "131",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.275761+00:00"
+    },
+    {
+      "requestId": "request-129",
+      "claimId": "130",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.261526+00:00"
+    },
+    {
+      "requestId": "request-128",
+      "claimId": "129",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.250593+00:00"
+    },
+    {
+      "requestId": "request-127",
+      "claimId": "128",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.240815+00:00"
+    },
+    {
+      "requestId": "request-126",
+      "claimId": "127",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.230900+00:00"
+    },
+    {
+      "requestId": "request-125",
+      "claimId": "126",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.221318+00:00"
+    },
+    {
+      "requestId": "request-124",
+      "claimId": "125",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.211642+00:00"
+    },
+    {
+      "requestId": "request-123",
+      "claimId": "124",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.201922+00:00"
+    },
+    {
+      "requestId": "request-122",
+      "claimId": "123",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.190517+00:00"
+    },
+    {
+      "requestId": "request-121",
+      "claimId": "122",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.176534+00:00"
+    },
+    {
+      "requestId": "request-120",
+      "claimId": "121",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.163877+00:00"
+    },
+    {
+      "requestId": "request-119",
+      "claimId": "120",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.154710+00:00"
+    },
+    {
+      "requestId": "request-118",
+      "claimId": "119",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.144806+00:00"
+    },
+    {
+      "requestId": "request-117",
+      "claimId": "118",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.135706+00:00"
+    },
+    {
+      "requestId": "request-116",
+      "claimId": "117",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.125290+00:00"
+    },
+    {
+      "requestId": "request-115",
+      "claimId": "116",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.116375+00:00"
+    },
+    {
+      "requestId": "request-114",
+      "claimId": "115",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.107792+00:00"
+    },
+    {
+      "requestId": "request-113",
+      "claimId": "114",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.098717+00:00"
+    },
+    {
+      "requestId": "request-112",
+      "claimId": "113",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.087706+00:00"
+    },
+    {
+      "requestId": "request-111",
+      "claimId": "112",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.076315+00:00"
+    },
+    {
+      "requestId": "request-110",
+      "claimId": "111",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.065410+00:00"
+    },
+    {
+      "requestId": "request-109",
+      "claimId": "110",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.056229+00:00"
+    },
+    {
+      "requestId": "request-108",
+      "claimId": "109",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.046629+00:00"
+    },
+    {
+      "requestId": "request-107",
+      "claimId": "108",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.037732+00:00"
+    },
+    {
+      "requestId": "request-106",
+      "claimId": "107",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.028521+00:00"
+    },
+    {
+      "requestId": "request-105",
+      "claimId": "106",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.018674+00:00"
+    },
+    {
+      "requestId": "request-104",
+      "claimId": "105",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:34.008202+00:00"
+    },
+    {
+      "requestId": "request-103",
+      "claimId": "104",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.998058+00:00"
+    },
+    {
+      "requestId": "request-102",
+      "claimId": "103",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.984952+00:00"
+    },
+    {
+      "requestId": "request-101",
+      "claimId": "102",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.975654+00:00"
+    },
+    {
+      "requestId": "request-100",
+      "claimId": "101",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.965625+00:00"
+    },
+    {
+      "requestId": "request-99",
+      "claimId": "100",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.954314+00:00"
+    },
+    {
+      "requestId": "request-98",
+      "claimId": "99",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.941544+00:00"
+    },
+    {
+      "requestId": "request-97",
+      "claimId": "98",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.927962+00:00"
+    },
+    {
+      "requestId": "request-96",
+      "claimId": "97",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.918466+00:00"
+    },
+    {
+      "requestId": "request-95",
+      "claimId": "96",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.909764+00:00"
+    },
+    {
+      "requestId": "request-94",
+      "claimId": "95",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.900984+00:00"
+    },
+    {
+      "requestId": "request-93",
+      "claimId": "94",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.892288+00:00"
+    },
+    {
+      "requestId": "request-92",
+      "claimId": "93",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.884089+00:00"
+    },
+    {
+      "requestId": "request-91",
+      "claimId": "92",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.875435+00:00"
+    },
+    {
+      "requestId": "request-90",
+      "claimId": "91",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.866509+00:00"
+    },
+    {
+      "requestId": "request-89",
+      "claimId": "90",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.856137+00:00"
+    },
+    {
+      "requestId": "request-88",
+      "claimId": "89",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.844936+00:00"
+    },
+    {
+      "requestId": "request-87",
+      "claimId": "88",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.834642+00:00"
+    },
+    {
+      "requestId": "request-86",
+      "claimId": "87",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.823379+00:00"
+    },
+    {
+      "requestId": "request-85",
+      "claimId": "86",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.813434+00:00"
+    },
+    {
+      "requestId": "request-84",
+      "claimId": "85",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.804203+00:00"
+    },
+    {
+      "requestId": "request-83",
+      "claimId": "84",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.792721+00:00"
+    },
+    {
+      "requestId": "request-82",
+      "claimId": "83",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.779971+00:00"
+    },
+    {
+      "requestId": "request-81",
+      "claimId": "82",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.769830+00:00"
+    },
+    {
+      "requestId": "request-80",
+      "claimId": "81",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.760276+00:00"
+    },
+    {
+      "requestId": "request-79",
+      "claimId": "80",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.749957+00:00"
+    },
+    {
+      "requestId": "request-78",
+      "claimId": "79",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.736357+00:00"
+    },
+    {
+      "requestId": "request-77",
+      "claimId": "78",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.724954+00:00"
+    },
+    {
+      "requestId": "request-76",
+      "claimId": "77",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.711630+00:00"
+    },
+    {
+      "requestId": "request-75",
+      "claimId": "76",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.701556+00:00"
+    },
+    {
+      "requestId": "request-74",
+      "claimId": "75",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.688653+00:00"
+    },
+    {
+      "requestId": "request-73",
+      "claimId": "74",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.675105+00:00"
+    },
+    {
+      "requestId": "request-72",
+      "claimId": "73",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.664782+00:00"
+    },
+    {
+      "requestId": "request-71",
+      "claimId": "72",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.652690+00:00"
+    },
+    {
+      "requestId": "request-70",
+      "claimId": "71",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.639169+00:00"
+    },
+    {
+      "requestId": "request-69",
+      "claimId": "70",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.627322+00:00"
+    },
+    {
+      "requestId": "request-68",
+      "claimId": "69",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.615991+00:00"
+    },
+    {
+      "requestId": "request-67",
+      "claimId": "68",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.607352+00:00"
+    },
+    {
+      "requestId": "request-66",
+      "claimId": "67",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.598220+00:00"
+    },
+    {
+      "requestId": "request-65",
+      "claimId": "66",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.588479+00:00"
+    },
+    {
+      "requestId": "request-64",
+      "claimId": "65",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.578367+00:00"
+    },
+    {
+      "requestId": "request-63",
+      "claimId": "64",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.569030+00:00"
+    },
+    {
+      "requestId": "request-62",
+      "claimId": "63",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.559283+00:00"
+    },
+    {
+      "requestId": "request-61",
+      "claimId": "62",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.549815+00:00"
+    },
+    {
+      "requestId": "request-60",
+      "claimId": "61",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.540950+00:00"
+    },
+    {
+      "requestId": "request-59",
+      "claimId": "60",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.532740+00:00"
+    },
+    {
+      "requestId": "request-58",
+      "claimId": "59",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.523822+00:00"
+    },
+    {
+      "requestId": "request-57",
+      "claimId": "58",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.514021+00:00"
+    },
+    {
+      "requestId": "request-56",
+      "claimId": "57",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.504885+00:00"
+    },
+    {
+      "requestId": "request-55",
+      "claimId": "56",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.493360+00:00"
+    },
+    {
+      "requestId": "request-54",
+      "claimId": "55",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.483383+00:00"
+    },
+    {
+      "requestId": "request-53",
+      "claimId": "54",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.475175+00:00"
+    },
+    {
+      "requestId": "request-52",
+      "claimId": "53",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.466476+00:00"
+    },
+    {
+      "requestId": "request-51",
+      "claimId": "52",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.458158+00:00"
+    },
+    {
+      "requestId": "request-50",
+      "claimId": "51",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.450447+00:00"
+    },
+    {
+      "requestId": "request-49",
+      "claimId": "50",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.442311+00:00"
+    },
+    {
+      "requestId": "request-48",
+      "claimId": "49",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.434358+00:00"
+    },
+    {
+      "requestId": "request-47",
+      "claimId": "48",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.426216+00:00"
+    },
+    {
+      "requestId": "request-46",
+      "claimId": "47",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.416576+00:00"
+    },
+    {
+      "requestId": "request-45",
+      "claimId": "46",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.405193+00:00"
+    },
+    {
+      "requestId": "request-44",
+      "claimId": "45",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.396134+00:00"
+    },
+    {
+      "requestId": "request-43",
+      "claimId": "44",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.388080+00:00"
+    },
+    {
+      "requestId": "request-42",
+      "claimId": "43",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.379501+00:00"
+    },
+    {
+      "requestId": "request-41",
+      "claimId": "42",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.371084+00:00"
+    },
+    {
+      "requestId": "request-40",
+      "claimId": "41",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.362538+00:00"
+    },
+    {
+      "requestId": "request-39",
+      "claimId": "40",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.353392+00:00"
+    },
+    {
+      "requestId": "request-38",
+      "claimId": "39",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.343505+00:00"
+    },
+    {
+      "requestId": "request-37",
+      "claimId": "38",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.334554+00:00"
+    },
+    {
+      "requestId": "request-36",
+      "claimId": "37",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.325320+00:00"
+    },
+    {
+      "requestId": "request-35",
+      "claimId": "36",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.314363+00:00"
+    },
+    {
+      "requestId": "request-34",
+      "claimId": "35",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.305868+00:00"
+    },
+    {
+      "requestId": "request-33",
+      "claimId": "34",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.296090+00:00"
+    },
+    {
+      "requestId": "request-32",
+      "claimId": "33",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.286976+00:00"
+    },
+    {
+      "requestId": "request-31",
+      "claimId": "32",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.276656+00:00"
+    },
+    {
+      "requestId": "request-30",
+      "claimId": "31",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.263307+00:00"
+    },
+    {
+      "requestId": "request-29",
+      "claimId": "30",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.252362+00:00"
+    },
+    {
+      "requestId": "request-28",
+      "claimId": "29",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.241529+00:00"
+    },
+    {
+      "requestId": "request-27",
+      "claimId": "28",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.231832+00:00"
+    },
+    {
+      "requestId": "request-26",
+      "claimId": "27",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.222658+00:00"
+    },
+    {
+      "requestId": "request-25",
+      "claimId": "26",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.212291+00:00"
+    },
+    {
+      "requestId": "request-24",
+      "claimId": "25",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.202455+00:00"
+    },
+    {
+      "requestId": "request-23",
+      "claimId": "24",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.190997+00:00"
+    },
+    {
+      "requestId": "request-22",
+      "claimId": "23",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.178085+00:00"
+    },
+    {
+      "requestId": "request-21",
+      "claimId": "22",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.164789+00:00"
+    },
+    {
+      "requestId": "request-20",
+      "claimId": "21",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.152869+00:00"
+    },
+    {
+      "requestId": "request-19",
+      "claimId": "20",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.141205+00:00"
+    },
+    {
+      "requestId": "request-18",
+      "claimId": "19",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.130669+00:00"
+    },
+    {
+      "requestId": "request-17",
+      "claimId": "18",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.122758+00:00"
+    },
+    {
+      "requestId": "request-16",
+      "claimId": "17",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.114189+00:00"
+    },
+    {
+      "requestId": "request-15",
+      "claimId": "16",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.106268+00:00"
+    },
+    {
+      "requestId": "request-14",
+      "claimId": "15",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.097710+00:00"
+    },
+    {
+      "requestId": "request-13",
+      "claimId": "14",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.088918+00:00"
+    },
+    {
+      "requestId": "request-12",
+      "claimId": "13",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.079637+00:00"
+    },
+    {
+      "requestId": "request-11",
+      "claimId": "12",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.071147+00:00"
+    },
+    {
+      "requestId": "request-10",
+      "claimId": "11",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.062521+00:00"
+    },
+    {
+      "requestId": "request-9",
+      "claimId": "10",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.053875+00:00"
+    },
+    {
+      "requestId": "request-8",
+      "claimId": "9",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.044013+00:00"
+    },
+    {
+      "requestId": "request-7",
+      "claimId": "8",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.035325+00:00"
+    },
+    {
+      "requestId": "request-6",
+      "claimId": "7",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.026125+00:00"
+    },
+    {
+      "requestId": "request-5",
+      "claimId": "6",
+      "amountGbp": 1,
+      "points": 100,
+      "status": "pending",
+      "requestedAt": "2026-10-21T09:50:33.017529+00:00"
+    }
+  ],
+  "leaderboard": {
+    "optedIn": false,
+    "displayName": "",
+    "entries": []
+  }
+}

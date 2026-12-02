@@ -160,6 +160,9 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
     It never restricts the learner-wide reconciliation population by month.
     """
     from learner_api.projection_performance import projection_stage
+    from learner_api.catalogue_fact_encoding import (
+        PROGRESS_FIELDS, SOURCE_FIELDS, JOURNAL_FIELDS, HISTORICAL_FIELDS, fact_sql, restore_fact,
+    )
 
     # My Learning needs lineage/completion and canonical seconds, never KSB
     # metrics or reporting-history bodies. Presence of segments still gates
@@ -208,7 +211,7 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
                 THEN jsonb_build_object('retakeTimeChoice',progress.source_payload->'retakeTimeChoice','original_source_ref',progress.source_payload->'original_source_ref')
                 ELSE progress.source_payload END AS source_payload,
                 progress.feed_kind,to_jsonb(progress)->'actual_basis' AS actual_basis"""
-            payload = 'to_jsonb(p)'
+            payload = fact_sql([(field, f'p.{field}') for field in PROGRESS_FIELDS], compact=True)
         elif training_summary or monthly_summary:
             columns += ",progress.source_payload,progress.feed_kind,to_jsonb(progress)->'actual_basis' AS actual_basis"
         else:
@@ -217,6 +220,10 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
     historical_payload = ("jsonb_build_object('source_system',h.source_system,"
         "'source_course_ref',h.source_course_ref,'source_activity_id',h.source_activity_id)"
         if training_summary else 'to_jsonb(h)')
+    if catalogue_summary:
+        historical_payload = fact_sql(HISTORICAL_FIELDS, compact=True)
+    source_payload = fact_sql(SOURCE_FIELDS, compact=catalogue_summary)
+    journal_payload = fact_sql(JOURNAL_FIELDS, compact=catalogue_summary)
     ksb_cte = '' if catalogue_summary else f''', progress_ksbs AS (
         SELECT k.progress_id,jsonb_agg(k.ksb_code ORDER BY k.position) AS payload
         FROM "Learner".learner_progress_ksbs k
@@ -235,15 +242,7 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
             JOIN canonical p ON p.id=s.progress_id AND p.learner_id=s.learner_id
             GROUP BY s.progress_id
         ), activity_sources AS (
-            SELECT s.canonical_progress_id AS progress_id,jsonb_agg(jsonb_build_object(
-                'source_id',s.id,'source_system',s.source_system,'source_activity_id',s.source_activity_id,
-                'completed',s.completed,
-                'source_course_ref',c.source_course_ref,'source_course_id',c.id,
-                'course_title',c.source_course_title,'catalogue_id',a.id,
-                'component_ref',coalesce(nullif(s.curriculum_component_ref,''),a.curriculum_component_ref),
-                'module_ref',c.curriculum_module_ref,'group_ref',c.curriculum_group_ref,
-                'activity_status',s.activity_status,
-                'source_activity_kind',a.source_activity_kind) ORDER BY s.id) AS payload
+            SELECT s.canonical_progress_id AS progress_id,jsonb_agg({source_payload} ORDER BY s.id) AS payload
             FROM "Learner".learner_activity_sources s
             JOIN canonical p ON s.canonical_progress_id=p.id AND s.learner_id=p.learner_id
             LEFT JOIN curriculum.source_activities a ON a.id=s.source_catalog_activity_id AND a.deleted_at IS NULL
@@ -251,9 +250,7 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
             WHERE s.deleted_at IS NULL
             GROUP BY s.canonical_progress_id
         ), journal_routes AS (
-            SELECT j.progress_id,jsonb_agg(jsonb_build_object(
-                'group_id',j.group_id,'activity_id',j.activity_id,'source_ref',j.source_ref,
-                'source_system',s.source_system,'month',j.month,'activity_date',j.activity_date) ORDER BY j.id) AS payload,
+            SELECT j.progress_id,jsonb_agg({journal_payload} ORDER BY j.id) AS payload,
                 sum(j.planned_hours) AS planned
             FROM "Learner".learner_journal_rows j
             JOIN canonical p ON j.progress_id=p.id AND j.canonical_learner_id=p.learner_id
@@ -288,9 +285,16 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
     journal_enabled = journal_sources.enabled()
     loaded = []
     for record in records:
-        item = {**decoded(record['payload'], {}), **{
+        facts = decoded(record['payload'], {})
+        if catalogue_summary:
+            facts = restore_fact(facts, PROGRESS_FIELDS)
+        item = {**facts, **{
             field: decoded(record.get(field), [])
             for field in ('ksbs', 'segments', 'sources', 'journal_routes', 'historical_components')}}
+        if catalogue_summary:
+            for field, schema in (('sources', SOURCE_FIELDS), ('journal_routes', JOURNAL_FIELDS),
+                                  ('historical_components', HISTORICAL_FIELDS)):
+                item[field] = [restore_fact(value, [name for name, _ in schema]) for value in item[field]]
         if journal_enabled and record.get('journal_planned_hours') is not None:
             item['expected_otjh'] = float(record['journal_planned_hours'])
             item['journal_planned_hours'] = float(record['journal_planned_hours'])
@@ -522,6 +526,21 @@ def input_activity_date(entry):
     return value if parsed.strftime('%Y-%m-%d') == value and value[:7] == entry.get('reporting_month') else None
 
 
+def assignment_activity_date(entry):
+    """Use the saved assignment date for display without moving its hours."""
+    category = str(entry.get('component_type') or entry.get('kind') or '').strip().casefold()
+    if category != 'assignment':
+        return None
+    value = source_payload_metadata(entry.get('source_payload')).get('activity_date')
+    if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
+        return None
+    try:
+        datetime.strptime(value, '%Y-%m-%d')
+    except ValueError:
+        return None
+    return value
+
+
 def rows_for(owner, records=None):
     records = list(records if records is not None else entries_for(owner))
     recovered_titles = {}
@@ -557,6 +576,9 @@ def rows_for(owner, records=None):
             item['activity_date'] = declared_date
         if entry.get('completion_reporting_date'):
             item['activity_date'] = entry['completion_reporting_date']
+        saved_assignment_date = assignment_activity_date(entry)
+        if saved_assignment_date:
+            item['activity_date'] = saved_assignment_date
         # Translate the historical system label for display without rewriting the ledger.
         if timestamp_label == '\u062a\u0642\u062f\u064a\u0631\u064a \u2014 \u064a\u062d\u062a\u0627\u062c \u0627\u0639\u062a\u0645\u0627\u062f':
             timestamp_label = 'Estimated — approval required'
@@ -1332,7 +1354,8 @@ def metrics_from_records(records, monthly_targets, *, include_ksb_points=False):
     # A configured review allowance contributes hours, not a taught activity
     # or a KSB achievement. Keep programme completion denominators unchanged.
     records = list(records)
-    counted = [item for item in records if item.get('kind') != 'migrated_review' and not item.get('hours_only')]
+    counted = [item for item in records if item.get('kind') not in {'migrated_review', 'native_review'}
+               and not item.get('hours_only')]
     accepted = [item for item in records if item.get('accepted') is True]
     completed = [item for item in counted if counts_as_completed(
         item, include_source_evidence='completed' in item)]

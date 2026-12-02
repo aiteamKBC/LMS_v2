@@ -1,6 +1,7 @@
 """Pure/fully mocked tests: never create a test database or change stored data."""
 import io
 import json
+from datetime import date
 from copy import deepcopy
 from inspect import unwrap
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ from django.core import signing
 from django.test import RequestFactory, SimpleTestCase, override_settings
 from pptx import Presentation
 
-from .monthly_assignment import assignment_checks, coaching_booking_bounds, booked_coaching, export_presentation, month_bounds, presentation_fingerprint, valid_presentation
+from .monthly_assignment import assignment_checks, coaching_booking_bounds, booked_coaching, export_presentation, month_bounds, presentation_fingerprint, valid_answer_file, valid_presentation
 
 
 @override_settings(SECRET_KEY="monthly-assignment-test-key")
@@ -34,7 +35,7 @@ class MonthlyAssignmentTests(SimpleTestCase):
         return payload
 
     def checks(self, payload, **kwargs):
-        return {c["key"]: c["passed"] for c in assignment_checks(payload, evidence_ids=kwargs.get("evidence_ids", {"file-1"}), meeting_booked=kwargs.get("meeting_booked", True), allowed_ksbs={"K1"}, claimed_hours=kwargs.get("claimed_hours", {}))}
+        return {c["key"]: c["passed"] for c in assignment_checks(payload, evidence_ids=kwargs.get("evidence_ids", {"file-1"}), meeting_booked=kwargs.get("meeting_booked", True), allowed_ksbs={"K1"}, claimed_hours=kwargs.get("claimed_hours", {}), today=kwargs.get("today"), answer_file_valid=kwargs.get("answer_file_valid"))}
 
     def test_complete_submission_has_thirteen_passing_checks_and_no_six_hour_cap(self):
         checks = self.checks(self.payload())
@@ -46,21 +47,53 @@ class MonthlyAssignmentTests(SimpleTestCase):
         self.assertTrue(checks.pop("evidence"))
         self.assertFalse(any(checks.values()))
 
-    def test_topic_time_must_match_total_and_stay_in_submission_month(self):
+    def test_scanned_answer_file_replaces_text_but_not_learning_statements(self):
+        payload = self.payload()
+        payload['assignmentAnswer'] = ''
+        payload['monthlyAssignment']['answerFile'] = {'id': 'answer-1', 'name': 'Work.docx'}
+        self.assertTrue(self.checks(payload, answer_file_valid=True)['answer'])
+        payload['whatYouLearned'] = ''
+        checks = self.checks(payload, answer_file_valid=True)
+        self.assertTrue(checks['answer'])
+        self.assertFalse(checks['learning'])
+        self.assertFalse(self.checks(payload, answer_file_valid=False)['answer'])
+
+    def test_selected_answer_file_must_belong_to_this_assignment_and_be_a_document(self):
+        from unittest.mock import MagicMock, patch
+        payload = self.payload()
+        payload['monthlyAssignment']['answerFile'] = {'id': 'answer-1', 'name': 'actual.docx'}
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = ('actual.docx',)
+        with patch('learner_api.monthly_assignment.connections', {'enrolment': connection}):
+            self.assertTrue(valid_answer_file(payload))
+            sql, params = cursor.execute.call_args.args
+            self.assertIn("status = 'approved'", sql)
+            self.assertIn('section_ref = %s', sql)
+            self.assertEqual(params[:4], ['answer-1', 'commercial', '1', 'COMP-1'])
+            payload['monthlyAssignment']['answerFile']['name'] = 'Forged.pdf'
+            self.assertFalse(valid_answer_file(payload))
+            payload['monthlyAssignment']['answerFile']['name'] = 'actual.docx'
+            cursor.fetchone.return_value = ('video.mp4',)
+            self.assertFalse(valid_answer_file(payload))
+            cursor.fetchone.return_value = None
+            self.assertFalse(valid_answer_file(payload))
+
+    def test_topic_time_must_match_total_and_stay_on_or_before_today(self):
         payload = self.payload()
         payload['actualTimeHours'] = '3.75'
         rows = [dict(topic='Research', hours='1.5', date='2026-09-01'),
-                dict(topic='Writing', hours='2.25', date='2026-09-30')]
+                dict(topic='Writing', hours='2.25', date='2026-10-01')]
         payload['monthlyAssignment']['timeEntries'] = rows
-        self.assertTrue(self.checks(payload)['hours'])
-        for invalid in [dict(date='2026-10-01'), dict(date='2026-09-31'), dict(date='2026-09-05'), dict(date='2026-09-06'),
+        self.assertTrue(self.checks(payload, today=date(2026, 11, 23))['hours'])
+        for invalid in [dict(date='2026-12-01'), dict(date='2026-09-31'), dict(date='2026-09-05'), dict(date='2026-09-06'),
                         dict(topic=' '), dict(hours='-1'), dict(hours='NaN')]:
             with self.subTest(invalid=invalid):
                 changed = deepcopy(payload)
                 changed['monthlyAssignment']['timeEntries'][0].update(invalid)
-                self.assertFalse(self.checks(changed)['hours'])
+                self.assertFalse(self.checks(changed, today=date(2026, 11, 23))['hours'])
         payload['actualTimeHours'] = '4'
-        self.assertFalse(self.checks(payload)['hours'])
+        self.assertFalse(self.checks(payload, today=date(2026, 11, 23))['hours'])
         payload['monthlyAssignment']['timeEntries'] = []
         self.assertFalse(self.checks(payload)['hours'])
 
@@ -68,12 +101,12 @@ class MonthlyAssignmentTests(SimpleTestCase):
         payload = self.payload()
         payload['monthlyAssignment']['month'] = '2026-12'
         payload['monthlyAssignment']['timeEntries'] = [dict(topic='Research', hours='8', date='2026-12-25')]
-        self.assertFalse(self.checks(payload)['hours'])
+        self.assertFalse(self.checks(payload, today=date(2026, 12, 31))['hours'])
         payload['monthlyAssignment']['timeEntries'][0]['date'] = '2026-12-28'
-        self.assertFalse(self.checks(payload)['hours'])
+        self.assertFalse(self.checks(payload, today=date(2026, 12, 31))['hours'])
         payload['monthlyAssignment']['month'] = '2025-12'
         payload['monthlyAssignment']['timeEntries'][0]['date'] = '2025-12-24'
-        self.assertTrue(self.checks(payload)['hours'])
+        self.assertTrue(self.checks(payload, today=date(2026, 12, 31))['hours'])
 
     def test_eight_hour_limit_is_per_working_day_not_per_assignment(self):
         payload = self.payload()

@@ -1,182 +1,271 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FeedbackDashboardFilters, FeedbackDashboardReport } from '@/api/feedback';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { feedbackApi, type FeedbackQualityTicket } from '@/api/feedback';
 import FeedbacksPage from './FeedbacksPage';
 
-const mocks = vi.hoisted(() => ({ insightsDashboard: vi.fn(), response: vi.fn() }));
-vi.mock('@/api/feedback', () => ({ feedbackApi: mocks }));
-vi.mock('@/features/feedback/FormRenderer', () => ({ FormRenderer: () => <div>Saved answers</div> }));
+vi.mock('@/api/feedback', () => ({ feedbackApi: {
+  insightsDashboard: vi.fn(), qualityTickets: vi.fn(), qualityTicketDetail: vi.fn(), updateQualityTicket: vi.fn(),
+  response: vi.fn(), createQualityTicket: vi.fn(),
+} }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: { id: 7 } } }) }));
 
-const responses = [
-  { responseId: 1, formId: 48, formTitle: 'Synthetic session feedback', formType: 'post_lecture', version: 1, respondent: 'Synthetic one', score: 30, classification: 'negative', scoredQuestions: 2, submittedAt: '2026-10-20T10:00:00Z', contextTitle: 'Session one', groupName: 'Group A' },
-  { responseId: 2, formId: 50, formTitle: 'Second session feedback', formType: 'post_lecture', version: 2, respondent: 'Synthetic two', score: 65, classification: 'neutral', scoredQuestions: 2, submittedAt: '2026-10-21T10:00:00Z', contextTitle: 'Session two', groupName: 'Group A' },
-  { responseId: 3, formId: 50, formTitle: 'Second session feedback', formType: 'post_lecture', version: 2, respondent: 'Synthetic three', score: 90, classification: 'positive', scoredQuestions: 2, submittedAt: '2026-10-22T10:00:00Z', contextTitle: 'Session three', groupName: 'Group A' },
-  { responseId: 4, formId: 50, formTitle: 'Second session feedback', formType: 'post_lecture', version: 2, respondent: 'Synthetic four', score: null, classification: 'unscored', scoredQuestions: 0, submittedAt: '2026-10-23T10:00:00Z', contextTitle: 'Session four', groupName: 'Group A' },
-  { responseId: 5, formId: 60, formTitle: 'Monthly Coaching Meeting Feedback Form', formType: 'post_mcm_review', version: 1, respondent: 'Synthetic five', score: 85, classification: 'positive', scoredQuestions: 2, submittedAt: '2026-10-24T10:00:00Z', contextTitle: 'MCM response', groupName: 'Group A' },
-  { responseId: 6, formId: 61, formTitle: 'Progress Review Feedback Form', formType: 'post_progress_review', version: 1, respondent: 'Synthetic six', score: 20, classification: 'negative', scoredQuestions: 2, submittedAt: '2026-10-25T10:00:00Z', contextTitle: 'PR response', groupName: 'Group A' },
-  { responseId: 7, formId: 71, formTitle: 'Learner Pulse', formType: 'custom_pulse', version: 1, respondent: 'Synthetic seven', score: 90, classification: 'positive', scoredQuestions: 2, submittedAt: '2026-10-26T10:00:00Z', contextTitle: 'Pulse response', groupName: 'Group A' },
-] as const;
+const summary = (id: number, status: string): FeedbackQualityTicket => ({
+  id: 'ticket-' + id, publicId: 'KBC-' + id, status, assignedTo: 'Quality Reviewer', assignedAccountId: 8,
+  notesCount: 0, lastUpdate: '2026-11-29T09:00:00Z', version: 'a'.repeat(64), syncPending: false, notes: [],
+});
+const ticketMap: Record<string, FeedbackQualityTicket> = { '1': summary(1, 'Open'), '2': summary(2, 'Closed') };
+const rows = [
+  { responseId: 1, respondent: 'Synthetic Learner One', classification: 'negative', score: 20 },
+  { responseId: 2, respondent: 'Synthetic Employer Two', classification: 'neutral', score: 60 },
+  { responseId: 3, respondent: 'Synthetic Learner Three', classification: 'positive', score: 95 },
+].map(row => ({ ...row, formId: 10, formTitle: 'Session Feedback', formType: 'post_lecture', version: 1,
+  scoredQuestions: 2, submittedAt: '2026-11-28T10:00:00Z', contextTitle: 'Synthetic Session', groupName: 'Group A' }));
+const report = { forms: [{ id: 10, title: 'Session Feedback', formType: 'post_lecture' }], groups: [{ id: 'g1', name: 'Group A' }],
+  insights: { classification: { total: 3, positive: 1, neutral: 1, negative: 1, unscored: 0, responses: rows } } };
 
-function report(filters: FeedbackDashboardFilters = {}): FeedbackDashboardReport {
-  const selected = responses.filter(row => (!filters.classification || row.classification === filters.classification) && (!filters.formId || row.formId === filters.formId) && (!filters.formType || row.formType === filters.formType));
-  return {
-    forms: [
-      { id: 47, title: 'Live session learner (T)', formType: 'post_lecture' },
-      { id: 49, title: 'End-of-Module Learner (T)', formType: 'end_module' },
-      { id: 48, title: 'Synthetic session feedback', formType: 'post_lecture' },
-      { id: 50, title: 'Second session feedback', formType: 'post_lecture' },
-      { id: 60, title: 'Monthly Coaching Meeting Feedback Form', formType: 'post_mcm_review' },
-      { id: 61, title: 'Progress Review Feedback Form', formType: 'post_progress_review' },
-      { id: 70, title: 'Wellbeing Form', formType: 'mid_module' },
-      { id: 71, title: 'Learner Pulse', formType: 'custom_pulse' },
-    ],
-    groups: [{ id: 'group-a', name: 'Group A' }], modules: [{ id: 'module-a', name: 'Module A' }],
-    insights: { classification: {
-      total: selected.length, positive: selected.filter(row => row.classification === 'positive').length,
-      neutral: selected.filter(row => row.classification === 'neutral').length,
-      negative: selected.filter(row => row.classification === 'negative').length,
-      unscored: selected.filter(row => row.classification === 'unscored').length,
-      byType: [], trend: [], responses: selected.map(row => ({ ...row })),
-    } },
-  } as unknown as FeedbackDashboardReport;
+function show(url = '/curriculum/quality-demo?view=feedbacks') {
+  return render(<MemoryRouter initialEntries={[url]}><FeedbacksPage /></MemoryRouter>);
+}
+async function loaded() { await screen.findByText('KBC-1'); }
+async function openTicket() {
+  fireEvent.click(screen.getByRole('button', { name: 'View feedback response 1' }));
+  return screen.findByRole('region', { name: 'Quality ticket management' });
 }
 
 beforeEach(() => {
-  mocks.insightsDashboard.mockReset();
-  mocks.response.mockReset();
-  mocks.insightsDashboard.mockImplementation(async (filters: FeedbackDashboardFilters) => ({ analytics: report(filters) }));
-  mocks.response.mockResolvedValue({ response: { id: 1, sections: [] } });
+  vi.clearAllMocks();
+  vi.mocked(feedbackApi.insightsDashboard).mockResolvedValue({ analytics: report } as never);
+  vi.mocked(feedbackApi.qualityTickets).mockImplementation(async () => ({ tickets: structuredClone(ticketMap), automationReady: true }));
+  vi.mocked(feedbackApi.qualityTicketDetail).mockResolvedValue({ ticket: summary(1, 'Open'), assignees: [{ id: 8, name: 'Quality Reviewer' }, { id: 9, name: 'Other Reviewer' }] });
+  vi.mocked(feedbackApi.response).mockResolvedValue({ response: { id: 1, formTitle: 'Session Feedback', submittedAt: '2026-11-28T10:00:00Z', sections: [] } } as never);
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
-describe('Quality Feedbacks', () => {
-  it('shows saved classifications from current and historical forms with follow-up labels', async () => {
-    render(<MemoryRouter><FeedbacksPage /></MemoryRouter>);
-    expect(await screen.findByText('Session one')).toBeInTheDocument();
-    const region = screen.getByRole('region', { name: 'Quality feedback' });
-    expect(within(region).getAllByText('v1', { exact: false })).toHaveLength(4);
-    expect(within(region).getByText('Completed responses in report')).toBeInTheDocument();
-    expect(within(region).getByText('Negative responses')).toBeInTheDocument();
-    expect(within(region).getByText('Neutral responses')).toBeInTheDocument();
-    expect(within(region).getByText('Positive responses')).toBeInTheDocument();
-    expect(within(region).getAllByText('Unscored')).toHaveLength(1);
-    expect(within(region).getAllByText('No action needed', { exact: false })).toHaveLength(3);
-    expect(within(region).queryByText('Assessed')).not.toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Wellbeing' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'MCM Feedback' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Progress Review Feedback' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'custom pulse' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Monthly Coaching Meeting Feedback Form' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Progress Review Feedback Form' })).toBeInTheDocument();
-    expect(screen.getByText('MCM response')).toBeInTheDocument();
-    expect(screen.getByText('PR response')).toBeInTheDocument();
-    expect(screen.getByText('Pulse response')).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: /\(T\)/ })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Quality feedback date range')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Quality feedback group')).not.toBeInTheDocument();
-    expect(mocks.insightsDashboard).toHaveBeenCalledWith({ includeForms: true });
+describe('Feedbacks workspace', () => {
+  it('counts and shows only positive responses without tickets while preserving all responses in All', async () => {
+    const responses = [
+      ...rows,
+      { ...rows[2], responseId: 4, respondent: 'Synthetic positive with ticket' },
+      { ...rows[2], responseId: 5, respondent: 'Synthetic unscored', classification: 'unscored', score: null },
+    ];
+    vi.mocked(feedbackApi.insightsDashboard).mockResolvedValue({ analytics: {
+      ...report, insights: { classification: { ...report.insights.classification, total: 5, positive: 2, unscored: 1, responses } },
+    } } as never);
+    vi.mocked(feedbackApi.qualityTickets).mockResolvedValue({ tickets: { '4': summary(4, 'Open') }, automationReady: true });
+    show(); await screen.findByText('KBC-4');
+    const without = screen.getByRole('button', { name: /^Without a ticket 1$/ });
+    fireEvent.click(without);
+    expect(screen.getByText('Synthetic Learner Three')).toBeInTheDocument();
+    for (const name of ['Synthetic Learner One', 'Synthetic Employer Two', 'Synthetic positive with ticket', 'Synthetic unscored']) {
+      expect(screen.queryByText(name)).not.toBeInTheDocument();
+    }
+    expect(screen.getAllByRole('button', { name: /^View feedback response / })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: /^All responses 5$/ }));
+    expect(screen.getAllByRole('button', { name: /^View feedback response / })).toHaveLength(5);
+    expect(feedbackApi.createQualityTicket).not.toHaveBeenCalled();
+    expect(feedbackApi.updateQualityTicket).not.toHaveBeenCalled();
   });
 
-  it('filters report cards and responses by feedback type and form, then reads answers', async () => {
-    const user = userEvent.setup();
-    render(<MemoryRouter><FeedbacksPage /></MemoryRouter>);
-    await screen.findByText('Session one');
-    await user.selectOptions(screen.getByLabelText('Quality feedback type'), 'post_lecture');
-    await waitFor(() => expect(mocks.insightsDashboard).toHaveBeenLastCalledWith({ includeForms: true, formType: 'post_lecture' }));
-    expect(screen.queryByRole('option', { name: 'End-of-Module Learner' })).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText('Quality feedback form'), '48');
-    await waitFor(() => expect(mocks.insightsDashboard).toHaveBeenLastCalledWith({ includeForms: true, formType: 'post_lecture', formId: 48 }));
-    await screen.findByText('Session one');
-    expect(screen.queryByText('Session two')).not.toBeInTheDocument();
-    expect(screen.getByText('1 of 1 responses shown', { exact: false })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'View answers' }));
-    expect(await screen.findByText('Saved answers')).toBeInTheDocument();
-    expect(mocks.response).toHaveBeenCalledWith(1);
+  it('assigns directly from the correct row without opening View or loading feedback answers', async () => {
+    const updated = { ...summary(2, 'Closed'), assignedAccountId: 9, assignedTo: 'Other Reviewer' };
+    vi.mocked(feedbackApi.qualityTicketDetail).mockResolvedValue({ ticket: summary(2, 'Closed'), assignees: [{ id: 8, name: 'Quality Reviewer' }, { id: 9, name: 'Other Reviewer' }] });
+    vi.mocked(feedbackApi.updateQualityTicket).mockImplementation(async () => {
+      vi.mocked(feedbackApi.qualityTickets).mockResolvedValue({ tickets: { ...ticketMap, '2': updated }, automationReady: true });
+      return { ticket: updated };
+    });
+    show(); await loaded();
+    fireEvent.click(screen.getByRole('button', { name: 'Change assignment for feedback response 2' }));
+    const editor = screen.getByRole('form', { name: 'Assign feedback response 2' });
+    fireEvent.change(await within(editor).findByLabelText('Assigned staff member'), { target: { value: '9' } });
+    fireEvent.click(within(editor).getByRole('button', { name: 'Save assignment' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Change assignment for feedback response 2' })).toHaveTextContent('Other Reviewer'));
+    expect(screen.getByRole('button', { name: 'Change assignment for feedback response 1' })).toHaveTextContent('Quality Reviewer');
+    expect(feedbackApi.updateQualityTicket).toHaveBeenCalledWith(2, expect.objectContaining({ action: 'assign', accountId: 9 }));
+    expect(feedbackApi.response).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('uses newly returned feedback types and forms without adding a code list entry', async () => {
-    const user = userEvent.setup();
-    render(<MemoryRouter><FeedbacksPage /></MemoryRouter>);
-    expect(await screen.findByRole('option', { name: 'custom pulse' })).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText('Quality feedback type'), 'custom_pulse');
-    await waitFor(() => expect(mocks.insightsDashboard).toHaveBeenLastCalledWith({ includeForms: true, formType: 'custom_pulse' }));
-    expect(await screen.findByText('Pulse response')).toBeInTheDocument();
-    expect(screen.queryByText('MCM response')).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText('Quality feedback form'), '71');
-    await waitFor(() => expect(mocks.insightsDashboard).toHaveBeenLastCalledWith({ includeForms: true, formType: 'custom_pulse', formId: 71 }));
+  it('keeps actual ticket states and filters available before automation setup', async () => {
+    vi.mocked(feedbackApi.qualityTickets).mockResolvedValue({ tickets: structuredClone(ticketMap), automationReady: false });
+    show(); await loaded();
+    expect(screen.getByText(/Automatic Quality ticket creation is awaiting database setup/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Open tickets/ })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: /Closed tickets/ }));
+    expect(screen.getByText('Synthetic Employer Two')).toBeInTheDocument();
+    expect(screen.queryByText('Synthetic Learner One')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^All 3$/ }));
+    expect(screen.getByText('Synthetic Learner One')).toBeInTheDocument();
+    expect(screen.getByText('Synthetic Employer Two')).toBeInTheDocument();
+    expect(screen.getByText('Synthetic Learner Three')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(feedbackApi.createQualityTicket).not.toHaveBeenCalled();
   });
 
-  it('filters the response list by clickable classification cards without changing the totals', async () => {
-    const user = userEvent.setup();
-    render(<MemoryRouter><FeedbacksPage /></MemoryRouter>);
-    expect(await screen.findByText('Pulse response')).toBeInTheDocument();
-    const positive = screen.getByRole('button', { name: /Positive responses/ });
-    const neutral = screen.getByRole('button', { name: /Neutral responses/ });
-    const negative = screen.getByRole('button', { name: /Negative responses/ });
-    const all = screen.getByRole('button', { name: /Completed responses in report/ });
-    expect(all).toHaveAttribute('aria-pressed', 'true');
-    await user.click(positive);
-    expect(positive).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText('Pulse response')).toBeInTheDocument();
-    expect(screen.queryByText('PR response')).not.toBeInTheDocument();
-    expect(screen.getByText('3 of 7 responses shown', { exact: false })).toBeInTheDocument();
-    await user.click(neutral);
-    expect(screen.getByText('Session two')).toBeInTheDocument();
-    expect(screen.queryByText('Pulse response')).not.toBeInTheDocument();
-    negative.focus();
-    await user.keyboard('{Enter}');
-    expect(negative).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText('PR response')).toBeInTheDocument();
-    await user.click(negative);
-    expect(all).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText('Pulse response')).toBeInTheDocument();
-    expect(mocks.insightsDashboard).toHaveBeenCalledTimes(1);
+  it('refreshes external closure in the table and idle detail panel', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    show(); await loaded(); const panel = await openTicket();
+    await within(panel).findByLabelText('Ticket status');
+    vi.mocked(feedbackApi.qualityTickets).mockResolvedValue({ tickets: { ...ticketMap, '1': summary(1, 'Closed') }, automationReady: true });
+    vi.mocked(feedbackApi.qualityTicketDetail).mockResolvedValue({ ticket: summary(1, 'Closed'), assignees: [] });
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    expect(within(panel).getByLabelText('Ticket status')).toHaveValue('Closed');
+    fireEvent.click(screen.getByRole('button', { name: /Closed tickets/ }));
+    expect(screen.getByText('Synthetic Learner One')).toBeInTheDocument();
+    expect(screen.getByText('Synthetic Employer Two')).toBeInTheDocument();
+    expect(feedbackApi.createQualityTicket).not.toHaveBeenCalled();
   });
 
-  it('shows a recoverable error instead of sample feedback', async () => {
-    mocks.insightsDashboard.mockRejectedValueOnce(new Error('Feedback service unavailable'));
-    render(<MemoryRouter><FeedbacksPage /></MemoryRouter>);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Feedback service unavailable');
-    expect(screen.queryByText('Session one')).not.toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByText('Session one')).toBeInTheDocument();
+  it('keeps unsaved notes and assignment while external ticket polling runs', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    show(); await loaded(); const panel = await openTicket();
+    fireEvent.change(await within(panel).findByLabelText('New internal note'), { target: { value: 'Preserve draft' } });
+    fireEvent.change(within(panel).getByLabelText('Assigned staff member'), { target: { value: '9' } });
+    const detailCalls = vi.mocked(feedbackApi.qualityTicketDetail).mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    expect(feedbackApi.qualityTicketDetail).toHaveBeenCalledTimes(detailCalls);
+    expect(within(panel).getByLabelText('New internal note')).toHaveValue('Preserve draft');
+    expect(within(panel).getByLabelText('Assigned staff member')).toHaveValue('9');
   });
 
-  it('opens the Critical feedback link with Negative selected', async () => {
-    render(<MemoryRouter initialEntries={['/curriculum/quality-demo?view=feedbacks&classification=negative']}><FeedbacksPage /></MemoryRouter>);
-    expect(await screen.findByText('Session one')).toBeInTheDocument();
-    expect(screen.getByText('Showing negative responses.', { exact: false })).toBeInTheDocument();
-    expect(screen.queryByText('Session two')).not.toBeInTheDocument();
-    expect(mocks.insightsDashboard).toHaveBeenCalledWith({ includeForms: true });
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Show all responses' }));
-    expect(await screen.findByText('Session two')).toBeInTheDocument();
+  it('shows pending automatic creation distinctly and permits its synchronization retry', async () => {
+    const pending = { ...summary(1, 'Pending synchronization'), publicId: '', syncPending: true,
+      automationPending: true, automationError: 'General Quality ticket synchronization is pending.' };
+    vi.mocked(feedbackApi.qualityTickets).mockResolvedValue({ tickets: { '1': pending }, automationReady: true });
+    vi.mocked(feedbackApi.qualityTicketDetail).mockResolvedValue({ ticket: pending, assignees: [] });
+    vi.mocked(feedbackApi.updateQualityTicket).mockResolvedValue({ ticket: summary(1, 'Open') });
+    show(); await screen.findByText('Pending synchronization'); const panel = await openTicket();
+    expect(await within(panel).findByText('General Quality ticket synchronization is pending.')).toBeInTheDocument();
+    expect(within(panel).getByLabelText('Ticket status')).toBeDisabled();
+    expect(within(panel).getByLabelText('New internal note')).toBeDisabled();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Retry synchronization' }));
+    await waitFor(() => expect(feedbackApi.updateQualityTicket).toHaveBeenCalledWith(1, expect.objectContaining({ action: 'sync' })));
+    await waitFor(() => expect(within(panel).getByLabelText('Ticket status')).toBeEnabled());
   });
 
-  it('opens Feedback to review with neutral and negative responses together', async () => {
-    render(<MemoryRouter initialEntries={['/curriculum/quality-demo?view=feedbacks&classification=review']}><FeedbacksPage /></MemoryRouter>);
-    expect(await screen.findByText('Session one')).toBeInTheDocument();
-    expect(screen.getByText('Showing neutral and negative responses that need a quality review.', { exact: false })).toBeInTheDocument();
-    expect(screen.getByText('Session two')).toBeInTheDocument();
-    expect(screen.getByText('PR response')).toBeInTheDocument();
-    expect(screen.queryByText('Pulse response')).not.toBeInTheDocument();
-    expect(screen.queryByText('Session four')).not.toBeInTheDocument();
-    expect(screen.getByText(/^3 of \d+ responses shown/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Positive responses/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Completed responses in report/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Neutral responses/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Negative responses/ })).toBeInTheDocument();
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: /Negative responses/ }));
-    expect(screen.queryByRole('button', { name: /Positive responses/ })).not.toBeInTheDocument();
-    expect(screen.queryByText('Session two')).not.toBeInTheDocument();
-    expect(screen.getByText('PR response')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Negative responses/ }));
-    expect(screen.getByText('Session two')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Show all responses' }));
-    expect(screen.getByRole('button', { name: /Positive responses/ })).toBeInTheDocument();
-    expect(screen.getByText('Pulse response')).toBeInTheDocument();
-    expect(mocks.insightsDashboard).toHaveBeenCalledTimes(1);
+  it('shows responses beyond the former page boundary without pagination controls', async () => {
+    const responses = Array.from({ length: 30 }, (_, index) => ({ ...rows[0], responseId: index + 100, respondent: 'Synthetic response ' + (index + 1) }));
+    vi.mocked(feedbackApi.insightsDashboard).mockResolvedValue({ analytics: {
+      ...report, insights: { classification: { ...report.insights.classification, total: 30, negative: 30, neutral: 0, positive: 0, responses } },
+    } } as never);
+    vi.mocked(feedbackApi.qualityTickets).mockResolvedValue({ tickets: {}, automationReady: null });
+    show();
+    await screen.findByText('Synthetic response 30');
+    expect(screen.getAllByRole('button', { name: /^View feedback response / })).toHaveLength(30);
+    expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Previous' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Synthetic response 30' } });
+    expect(screen.getAllByRole('button', { name: /^View feedback response / })).toHaveLength(1);
+    expect(screen.getByText('Synthetic response 30')).toBeInTheDocument();
+  });
+
+  it('shows all feedback and actual ticket states without creating tickets', async () => {
+    show(); await loaded();
+    expect(screen.getByText('Synthetic Learner One')).toBeInTheDocument();
+    expect(screen.getByText('Synthetic Employer Two')).toBeInTheDocument();
+    expect(screen.getByText('Synthetic Learner Three')).toBeInTheDocument();
+    expect(screen.getByText('No ticket')).toBeInTheDocument();
+    expect(feedbackApi.createQualityTicket).not.toHaveBeenCalled();
+  });
+
+  it('combines ticket scope, classification and search, and clears the filters', async () => {
+    show(); await loaded();
+    fireEvent.click(screen.getByRole('button', { name: /Open tickets/ }));
+    expect(screen.queryByText('Synthetic Employer Two')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'KBC-1' } });
+    expect(screen.getByText('Synthetic Learner One')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Without a ticket/ }));
+    expect(screen.queryByText('Synthetic Learner One')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByText('Synthetic Employer Two')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Closed tickets/ }));
+    expect(screen.getByText('Synthetic Employer Two')).toBeInTheDocument();
+    expect(screen.queryByText('Synthetic Learner One')).not.toBeInTheDocument();
+  });
+
+  it('preserves old classification links and lets users choose other classifications', async () => {
+    show('/curriculum/quality-demo?view=feedbacks&classification=review'); await loaded();
+    expect(screen.queryByText('Synthetic Learner Three')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Positive 1$/ }));
+    expect(screen.getByText('Synthetic Learner Three')).toBeInTheDocument();
+    expect(screen.queryByText('Synthetic Learner One')).not.toBeInTheDocument();
+  });
+
+  it('passes date, group and form filters to the existing reporting API', async () => {
+    show(); await loaded(); fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    fireEvent.change(screen.getByLabelText('Feedback group'), { target: { value: 'g1' } });
+    fireEvent.change(screen.getByLabelText('Submitted from (UK)'), { target: { value: '2026-11-01' } });
+    fireEvent.change(screen.getByLabelText('Submitted to (UK)'), { target: { value: '2026-11-29' } });
+    fireEvent.change(screen.getByLabelText('Quality feedback form'), { target: { value: '10' } });
+    await waitFor(() => expect(feedbackApi.insightsDashboard).toHaveBeenLastCalledWith(expect.objectContaining({ formId: 10, groupId: 'g1', submittedFrom: '2026-11-01', submittedTo: '2026-11-29' })));
+  });
+
+  it('keeps responses visible and never labels a failed ticket read as no ticket', async () => {
+    vi.mocked(feedbackApi.qualityTickets).mockRejectedValue(new Error('Ticket store offline'));
+    show(); await screen.findByText(/Ticket store offline/);
+    expect(screen.getByText('Synthetic Learner One')).toBeInTheDocument();
+    expect(screen.queryByText('No ticket')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Without a ticket/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^All responses 3$/ })).toBeEnabled();
+  });
+
+  it('manages assignment and internal notes from the response dialog', async () => {
+    vi.mocked(feedbackApi.updateQualityTicket).mockImplementation(async (_, action) => ({ ticket: {
+      ...summary(1, 'Open'), ...(action.action === 'assign' ? { assignedAccountId: 9, assignedTo: 'Other Reviewer' } : {}),
+      ...(action.action === 'note' ? { notesCount: 1, notes: [{ id: 'note-1', body: action.body, author: 'Quality Reviewer', createdAt: '2026-11-29T10:00:00Z' }] } : {}),
+    } }));
+    show(); await loaded(); const panel = await openTicket();
+    await within(panel).findByLabelText('Assigned staff member');
+    fireEvent.change(within(panel).getByLabelText('Assigned staff member'), { target: { value: '9' } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Save assignment' }));
+    await waitFor(() => expect(feedbackApi.updateQualityTicket).toHaveBeenCalledWith(1, expect.objectContaining({ action: 'assign', accountId: 9, expectedVersion: 'a'.repeat(64) })));
+    await waitFor(() => expect(within(panel).getByRole('button', { name: 'Add internal note' })).not.toHaveTextContent('Saving'));
+    fireEvent.change(within(panel).getByLabelText('New internal note'), { target: { value: 'Synthetic internal follow-up' } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Add internal note' }));
+    await within(panel).findByText('Synthetic internal follow-up');
+    expect(feedbackApi.updateQualityTicket).toHaveBeenLastCalledWith(1, expect.objectContaining({ action: 'note', body: 'Synthetic internal follow-up' }));
+  });
+
+  it('retains a failed note and reuses its request ID when retrying', async () => {
+    vi.mocked(feedbackApi.updateQualityTicket).mockRejectedValue(new Error('Network timeout'));
+    show(); await loaded(); const panel = await openTicket();
+    const note = await within(panel).findByLabelText('New internal note');
+    fireEvent.change(note, { target: { value: 'Keep this note' } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Add internal note' }));
+    await within(panel).findByText(/Network timeout/);
+    expect(note).toHaveValue('Keep this note');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Add internal note' }));
+    await waitFor(() => expect(feedbackApi.updateQualityTicket).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(feedbackApi.updateQualityTicket).mock.calls[0][1].requestId).toBe(vi.mocked(feedbackApi.updateQualityTicket).mock.calls[1][1].requestId);
+  });
+
+  it('warns before discarding an internal note when closing the dialog', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    show(); await loaded(); const panel = await openTicket();
+    fireEvent.change(await within(panel).findByLabelText('New internal note'), { target: { value: 'Unsaved note' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Close Feedback response' }));
+    expect(confirm).toHaveBeenCalled(); expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('keeps unsaved-note protection when retrying the independent answers request', async () => {
+    vi.mocked(feedbackApi.response).mockRejectedValue(new Error('Synthetic answers unavailable'));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    show(); await loaded(); const panel = await openTicket();
+    fireEvent.change(await within(panel).findByLabelText('New internal note'), { target: { value: 'Keep this draft' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry answers' }));
+    await waitFor(() => expect(feedbackApi.response).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Close Feedback response' }));
+    expect(confirm).toHaveBeenCalled();
+    expect(within(panel).getByLabelText('New internal note')).toHaveValue('Keep this draft');
+  });
+
+  it('exposes pending synchronization and recovers it explicitly', async () => {
+    vi.mocked(feedbackApi.qualityTicketDetail).mockResolvedValue({ ticket: { ...summary(1, 'Closed'), syncPending: true }, assignees: [] });
+    vi.mocked(feedbackApi.updateQualityTicket).mockResolvedValue({ ticket: summary(1, 'Closed') });
+    show(); await loaded(); const panel = await openTicket();
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Retry synchronization' }));
+    await waitFor(() => expect(feedbackApi.updateQualityTicket).toHaveBeenCalledWith(1, expect.objectContaining({ action: 'sync' })));
   });
 });

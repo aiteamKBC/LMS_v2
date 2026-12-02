@@ -23,6 +23,8 @@ import logging
 from pathlib import Path
 import uuid
 
+from azure.core.exceptions import ClientAuthenticationError
+from botocore.exceptions import CredentialRetrievalError, NoCredentialsError, PartialCredentialsError
 from django.conf import settings
 from django.db import DatabaseError, connections, transaction
 from django.http import JsonResponse
@@ -259,6 +261,9 @@ def upload_evidence(request, kind, pk):
 
     try:
         upload_to_quarantine(f, blob_name, f.content_type)
+    except (ClientAuthenticationError, NoCredentialsError, PartialCredentialsError, CredentialRetrievalError):
+        logger.warning("Evidence storage authentication failed during upload")
+        return _error("Evidence storage credentials are unavailable. Contact an administrator.", 503)
     except Exception as exc:  # SDK / network / duplicate-blob errors
         logger.warning("Evidence upload to quarantine failed: %s", exc)
         return _error("Upload to storage failed.", 502)

@@ -1,59 +1,83 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
-import type { DeepDiveRecord } from '@/api/deepDive';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fetchDeepDiveSummaries, type DeepDiveRecord } from '@/api/deepDive';
+import { fetchEnrolmentUsers } from '@/api/enrolmentUsers';
+import type { UserListRow } from '@/pages/users/types';
 import DeepDivePage from './DeepDivePage';
 
-const mocks = vi.hoisted(() => ({
-  directory: vi.fn(), board: vi.fn(), summaries: vi.fn(), detail: vi.fn(), ilr: vi.fn(),
-}));
-vi.mock('@/api/enrolmentUsers', () => ({
-  fetchEnrolmentUsers: mocks.directory, fetchEnrolmentBoard: mocks.board,
-}));
-vi.mock('@/api/deepDive', () => ({
-  fetchDeepDiveSummaries: mocks.summaries, fetchDeepDiveRecord: mocks.detail,
-  fetchDeepDiveIlrContact: mocks.ilr, importDeepDiveWorkbook: vi.fn(),
-  markDeepDiveRecordReviewed: vi.fn(), sha256File: vi.fn(),
-  syncDeepDiveFromCreatedUsers: vi.fn(), updateDeepDiveRecord: vi.fn(), workbookToDeepDiveRows: vi.fn(),
-}));
+vi.mock('@/api/deepDive', () => ({ fetchDeepDiveSummaries: vi.fn() }));
+vi.mock('@/api/enrolmentUsers', () => ({ fetchEnrolmentUsers: vi.fn() }));
 
-const summary = {
-  id: '00000000-0000-4000-8000-000000000001', identityKey: 'lms:42',
-  sourceFileName: '', sourceFileHash: '', sourceSheet: 'Created_users', sourceRow: 42,
-  lmsLearnerId: '42', firstName: 'Synthetic', surname: 'Learner', fullName: 'Synthetic Learner',
-  dateOfBirth: '', uln: '', qualification: '', level: '', startDate: '', practicalEndDate: '',
-  apprenticeshipEndDate: '', plannedGatewayDate: '', plannedEpaDate: '', observer: '',
-  reviewedBy: '', notes: '', operational: {}, raw: { email: 'learner@example.test', programme: 'Programme' },
-  version: 1, updatedBy: '', reviewedAt: null, createdAt: null, updatedAt: null,
-} satisfies DeepDiveRecord;
+function record(id: string, fullName: string, status: string, reviewedBy = '') {
+  return {
+    id,
+    identityKey: id,
+    sourceFileName: 'test.xlsx',
+    sourceFileHash: 'test',
+    sourceSheet: 'Learners',
+    sourceRow: 1,
+    fullName,
+    lmsLearnerId: id === 'linked' ? '42' : null,
+    firstName: fullName.split(' ')[0],
+    surname: 'Learner',
+    dateOfBirth: '',
+    uln: '',
+    qualification: '',
+    level: '',
+    startDate: '',
+    practicalEndDate: '',
+    apprenticeshipEndDate: '',
+    plannedGatewayDate: '',
+    plannedEpaDate: '',
+    observer: '',
+    raw: { programmeStatus: status },
+    reviewedBy,
+    notes: '',
+    operational: {},
+    version: 1,
+    updatedBy: '',
+    reviewedAt: null,
+    createdAt: null,
+    updatedAt: null,
+  } satisfies DeepDiveRecord;
+}
 
-afterEach(() => { cleanup(); Object.values(mocks).forEach((value) => value.mockReset()); });
+describe('Deep Dive learner scope', () => {
+  beforeEach(() => {
+    vi.mocked(fetchDeepDiveSummaries).mockResolvedValue({ count: 6, records: [
+      record('active', 'Active Learner', ' Active ', 'Reviewer'),
+      record('delivery', 'Delivery Learner', 'Delivery'),
+      record('withdrawn', 'Withdrawn Learner', 'Withdrawn', 'Reviewer'),
+      record('epa', 'EPA Learner', 'Entered EPA'),
+      record('break', 'Break Learner', 'On break'),
+      record('linked', 'Linked Learner', 'Active'),
+    ] });
+    vi.mocked(fetchEnrolmentUsers).mockResolvedValue([
+      { id: '42', name: 'Linked Learner', programmeStatus: 'Withdrawn' } as UserListRow,
+    ]);
+  });
 
-it('shows the learner table before the directory resolves and loads full details on selection', async () => {
-  mocks.directory.mockReturnValue(new Promise(() => {}));
-  mocks.summaries.mockResolvedValue({ count: 1, records: [summary] });
-  mocks.board.mockResolvedValue(null);
-  mocks.ilr.mockResolvedValue({ uln: '1000000001', postcode: 'CT1 1AA' });
-  let resolveDetail!: (record: DeepDiveRecord) => void;
-  mocks.detail.mockReturnValue(new Promise<DeepDiveRecord>((resolve) => { resolveDetail = resolve; }));
+  it('shows only Active and Delivery learners in the table and review totals', async () => {
+    const user = userEvent.setup();
+    render(<DeepDivePage />);
 
-  render(<DeepDivePage />);
-  expect(await screen.findByRole('button', { name: 'View details →' })).toBeVisible();
-  expect(mocks.directory).toHaveBeenCalledTimes(1);
-  expect(mocks.detail).not.toHaveBeenCalled();
+    const table = await screen.findByRole('table', { name: 'Learner journey' });
+    await waitFor(() => expect(within(table).getByText('Delivery Learner')).toBeInTheDocument());
+    await waitFor(() => expect(within(table).queryByText('Linked Learner')).not.toBeInTheDocument());
+    expect(within(table).getByText('Active Learner')).toBeInTheDocument();
+    for (const name of ['Withdrawn Learner', 'EPA Learner', 'Break Learner', 'Linked Learner']) {
+      expect(within(table).queryByText(name)).not.toBeInTheDocument();
+    }
 
-  fireEvent.click(screen.getByRole('button', { name: 'View details →' }));
-  await waitFor(() => expect(mocks.detail).toHaveBeenCalledWith(summary.id));
-  expect(screen.getByText('Loading Deep Dive details…')).toBeVisible();
-  await act(async () => { resolveDetail({ ...summary, operational: { mcm: { last: 'Recorded', next: '', lastCompleted: '', dates: [] } } }); });
-  expect(screen.getByRole('button', { name: /Operational snapshot/ })).toBeVisible();
-});
+    const summary = screen.getByRole('region', { name: 'Deep Dive summary' });
+    expect(within(summary).getByText('Learners in scope').parentElement).toHaveTextContent('2');
+    expect(within(summary).getByRole('button', { name: /Learners reviewed/ })).toHaveTextContent('1');
+    expect(within(summary).getByRole('button', { name: /Awaiting review/ })).toHaveTextContent('1');
 
-it('keeps Deep Dive records visible when the separate learner directory fails', async () => {
-  mocks.directory.mockRejectedValue(new Error('Directory unavailable'));
-  mocks.summaries.mockResolvedValue({ count: 1, records: [summary] });
-
-  render(<DeepDivePage />);
-
-  expect(await screen.findByRole('button', { name: 'View details →' })).toBeVisible();
-  expect(screen.getByRole('alert')).toHaveTextContent('Learner directory: Directory unavailable');
+    await user.click(within(summary).getByRole('button', { name: /Learners reviewed/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Learners reviewed' });
+    expect(within(dialog).getByText('Active Learner')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Withdrawn Learner')).not.toBeInTheDocument();
+  });
 });

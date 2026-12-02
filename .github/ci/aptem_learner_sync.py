@@ -74,7 +74,7 @@ def run_cycle(environment, execute=subprocess.run, connect=None):
     })
     try:
         process = execute(
-            [sys.executable, "manage.py", "sync_aptem_learner_details", "--apply", "--all"],
+            [sys.executable, "manage.py", "sync_aptem_learner_details", "--apply", "--all", "--status-only"],
             cwd=Path(__file__).resolve().parents[2] / "backend", env=runtime,
             text=True, capture_output=True, timeout=600,
         )
@@ -106,8 +106,9 @@ def main():
             f"Unchanged: {counts.get('unchanged', 0)}.\n\n"
             f"Missing source records requiring review: **{missing}**. "
             f"No trusted Aptem identity: {counts.get('without_trusted_aptem_id', 0)}.\n\n"
-            "Only existing LMS learners are reconciled. Missing source data does not infer "
-            "withdrawal or clear dates. LMS activation rules remain authoritative.\n",
+            "Only the programme statuses of existing linked LMS learners are mirrored from Aptem. "
+            "Names, dates, plans, accounts and invitations are not changed. "
+            "Missing source data does not infer withdrawal.\n",
             encoding="utf-8",
         )
     return 0

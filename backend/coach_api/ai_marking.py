@@ -32,7 +32,7 @@ The three inputs
    designed to evidence, and a coach reading a plausible claim has no easy way
    to see that the activity does not carry that KSB at all.
 
-3. The prompt. Loaded from AI_marking_prompt.MD at the repository root rather
+3. The prompt. Loaded from coach_api/prompts/AI_marking_prompt.MD rather
    than pasted in here, because it is the document the training team edits.
    Keeping one copy means their next revision takes effect without a code
    change, and there is no second version to drift out of date.
@@ -65,9 +65,15 @@ from .auth import authenticated_coach_email, coach_access_required, read_only_vi
 
 logger = logging.getLogger(__name__)
 
-#: The assignment marking policy, maintained by the training team. Repository
-#: root, so a revision takes effect without a code change.
-PROMPT_PATH = Path(settings.BASE_DIR).parent / "AI_marking_prompt.MD"
+#: The training team's prompt documents. Kept inside the backend package so
+#: they ship in the backend image: the image is built from ``backend/`` alone,
+#: so a file at the repository root never reached the deployed container and
+#: every draft ran with no saved prompt.
+PROMPT_DIR = Path(__file__).resolve().parent / "prompts"
+
+#: The assignment marking policy, maintained by the training team. Read from
+#: disk, so a revision takes effect without a code change.
+PROMPT_PATH = PROMPT_DIR / "AI_marking_prompt.MD"
 
 #: The reflection-validation policy. A separate document because it is a
 #: different job: an assignment is a work product assessed against the EPA plan
@@ -75,7 +81,7 @@ PROMPT_PATH = Path(settings.BASE_DIR).parent / "AI_marking_prompt.MD"
 #: about one activity, judged mainly on whether it genuinely engages with that
 #: activity. Running the assignment policy over a reflection produced a
 #: thousand words of portfolio assessment about a fifteen-minute video.
-REFLECTION_PROMPT_PATH = Path(settings.BASE_DIR).parent / "AI_reflection_prompt.MD"
+REFLECTION_PROMPT_PATH = PROMPT_DIR / "AI_reflection_prompt.MD"
 
 #: A reflection draft is 90-130 words, which is ~200 tokens of prose. The
 #: ceiling is well above that because this model spends completion tokens on
@@ -704,7 +710,58 @@ def _render_prompt(document, values):
     return N8N_PLACEHOLDER.sub(substitute, document)
 
 
-def build_messages(submission, evidence_text, ksb_text, epa_text="", document=None):
+def load_employer_context(learner_kind, learner_id):
+    """Read only the organisation/employer linked to this authorised submission.
+
+    The submission's learner ID is a Created_users ID, not a LearnerProfile ID.
+    Employer groups can contain several organisations; use the learner's saved
+    organisation name to disambiguate, or a single linked group when absent.
+    Never discover an employer by name or treat their contact name as a company.
+    """
+    from learner_api.models import CommercialUser, Employer, EnrolmentUser, Organisation
+
+    model = {"apprenticeship": EnrolmentUser, "commercial": CommercialUser}.get(learner_kind)
+    if model is None or not _s(learner_id).isdigit():
+        return {}
+
+    try:
+        learner = model.objects.filter(pk=int(learner_id)).values(
+            "organization", "employer", "employer_id",
+        ).first()
+        if learner is None:
+            return {}
+        context = {
+            "company_name": _s(learner["organization"]),
+            "employer_name": _s(learner["employer"]),
+        }
+        employer = None
+        if learner["employer_id"]:
+            employer = Employer.objects.filter(pk=learner["employer_id"]).values(
+                "first_name", "surname", "employer_group_ids",
+            ).first()
+        if employer is not None:
+            context["employer_name"] = " ".join(
+                name for name in (_s(employer["first_name"]), _s(employer["surname"])) if name
+            ) or context["employer_name"]
+            group_ids = sorted({
+                int(value) for value in (employer["employer_group_ids"] or [])
+                if _s(value).isdigit()
+            })
+            if group_ids and (context["company_name"] or len(group_ids) == 1):
+                organisations = Organisation.objects.filter(pk__in=group_ids)
+                if context["company_name"]:
+                    organisations = organisations.filter(name__iexact=context["company_name"])
+                matches = list(organisations.values("name", "website")[:2])
+                if len(matches) == 1:
+                    context["company_name"] = _s(matches[0]["name"]) or context["company_name"]
+                    context["company_website"] = _s(matches[0]["website"])
+        return {key: value for key, value in context.items() if value}
+    except DatabaseError as exc:
+        # A failed lookup is not evidence that the learner has no employer.
+        raise RuntimeError("The learner's organisation and employer context could not be loaded.") from exc
+
+
+def build_messages(submission, evidence_text, ksb_text, epa_text="", document=None, employer_context=None):
     """The system and user messages for the marking call.
 
     The prompt document holds both halves, marked "(System Message)" and
@@ -720,6 +777,7 @@ def build_messages(submission, evidence_text, ksb_text, epa_text="", document=No
     # never written back -- see coach_marking_ai_prompt.
     document = load_prompt_document() if document is None else document
     learner_name = _s(submission.get("learner"))
+    employer_context = employer_context or {}
     rendered = _render_prompt(document, {
         "student_name": learner_name,
         "evidence_name": _s(submission.get("activityTitle")),
@@ -728,7 +786,9 @@ def build_messages(submission, evidence_text, ksb_text, epa_text="", document=No
         "inputData.text": evidence_text,
         "evidence_url": "not provided",
         "job_title": "not provided",
-        "company_name": "not provided",
+        "company_name": employer_context.get("company_name"),
+        "employer_name": employer_context.get("employer_name"),
+        "company_website": employer_context.get("company_website"),
         "company_industry": "not provided",
         "description": "not provided",
         # The prompt reads the EPA plan from this node, so the plan is
@@ -757,8 +817,16 @@ def build_messages(submission, evidence_text, ksb_text, epa_text="", document=No
             "No end-point assessment plan was available for this programme, so "
             "do not name an EPA or IFaTE standard.\n"
         )
-        + "Employer context fields and an approved reference set were not "
-        "supplied, so follow the prompt's instruction to omit what is not "
+        + (
+            "Organisation and employer context is supplied in the user message from "
+            "the learner's LMS record. Use it to tailor feedback, not as evidence "
+            "of the learner's achievements. The employer contact is separate from "
+            "the company name. Do not infer missing company details. "
+            "An approved reference set was not "
+            if employer_context else
+            "Employer context fields and an approved reference set were not "
+        )
+        + "supplied, so follow the prompt's instruction to omit what is not "
         "provided rather than inferring it."
     )
 
@@ -768,7 +836,14 @@ def build_messages(submission, evidence_text, ksb_text, epa_text="", document=No
         f"Evidence Name: {_s(submission.get('activityTitle')) or 'not provided'}\n"
         f"Evidence ID: {_s(submission.get('activityId')) or 'not provided'}\n"
         f"Submission type hint: {_s(submission.get('activityType')) or 'not provided'}\n\n"
-        f"Student Document Content as text:\n{evidence_text or '(no written content was submitted)'}\n\n"
+        + (
+            "Organisation and employer context (from the learner's LMS record):\n"
+            f"company_name: {_s(employer_context.get('company_name')) or 'not provided'}\n"
+            f"employer_name: {_s(employer_context.get('employer_name')) or 'not provided'}\n"
+            f"company_website: {_s(employer_context.get('company_website')) or 'not provided'}\n\n"
+            if employer_context else ""
+        )
+        + f"Student Document Content as text:\n{evidence_text or '(no written content was submitted)'}\n\n"
         f"KSB Framework (authoritative, and limited to this activity):\n"
         f"{ksb_text or '(no KSBs are assigned to this activity, so no KSB mapping can be verified)'}"
     )
@@ -832,7 +907,10 @@ def generate_marking_feedback(submission, prompt=None):
     if prompt is None and not load_prompt_document().strip():
         raise RuntimeError("The marking prompt could not be loaded on the server.")
 
-    system, user = build_messages(submission, evidence_text, ksb_text, epa_text, document=prompt)
+    employer_context = load_employer_context(submission.get("learnerKind"), submission.get("learnerId"))
+    system, user = build_messages(
+        submission, evidence_text, ksb_text, epa_text, document=prompt, employer_context=employer_context,
+    )
 
     client = _openai_client()
     if client is None:
@@ -868,6 +946,93 @@ def generate_marking_feedback(submission, prompt=None):
             for f in evidence_files
         ],
         "evidenceChars": len(evidence_text),
+    }
+
+
+def _complete(system, user, max_tokens):
+    """One model call. Raises RuntimeError with a coach-readable message."""
+    client = _openai_client()
+    if client is None:
+        raise RuntimeError("The OpenAI client library is not installed on the server.")
+    try:
+        response = client.chat.completions.create(
+            model=settings.OPENAI_MODEL,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            max_completion_tokens=max_tokens,
+        )
+    except Exception as exc:  # noqa: BLE001 - surfaced to the coach as one message
+        logger.exception("AI marking generation failed")
+        raise RuntimeError(f"The AI service could not be reached: {exc}") from exc
+    text = _s(response.choices[0].message.content if response.choices else "")
+    if not text:
+        raise RuntimeError("The AI service returned an empty response. Try again.")
+    return text
+
+
+def generate_monthly_feedback(submission, prompt=None, activities=None):
+    """Draft a monthly report's feedback in two sections. Returns ``(html, meta)``.
+
+    First the Assignment feedback on steps 2-4. Then the Reflection and monthly
+    activities feedback on steps 5-8 and the month's activity table, with the
+    assignment feedback passed in so the second section builds on the first.
+    Both follow the same marking policy (the authored file, or the coach's edit
+    of it), with a note saying which section is being written.
+
+    ``activities`` are the step 5 table rows from the coach page, or ``None``
+    when the page could not load them.
+    """
+    from .marking_parts import (
+        ASSIGNMENT_STAGE_NOTE,
+        REFLECTION_STAGE_NOTE,
+        activities_text,
+        combined_feedback_html,
+        sections_text,
+    )
+
+    if prompt is None and not load_prompt_document().strip():
+        raise RuntimeError("The marking prompt could not be loaded on the server.")
+
+    sections = submission["monthlySections"]
+    evidence_files = collect_evidence_files(
+        submission.get("learnerKind"), submission.get("learnerId"), submission.get("activityId"),
+    )
+    ksb_text, ksb_count = load_component_ksbs(submission.get("activityId"))
+    epa_text, epa_file = load_epa_plan(submission.get("programme"))
+    employer_context = load_employer_context(submission.get("learnerKind"), submission.get("learnerId"))
+
+    assignment_evidence = "\n\n".join(part for part in (
+        sections_text(sections.get("assignment") or []),
+        build_uploaded_evidence_text(evidence_files),
+    ) if part)[:MAX_EVIDENCE_CHARS]
+    system, user = build_messages(
+        submission, assignment_evidence, ksb_text, epa_text, document=prompt, employer_context=employer_context,
+    )
+    assignment_feedback = _complete(system + ASSIGNMENT_STAGE_NOTE, user, MAX_OUTPUT_TOKENS)
+
+    reflection_evidence = (
+        sections_text(sections.get("reflection") or [])
+        + "\n\nThis month's completed activities (the full month reflection table in step 5):\n"
+        + activities_text(activities)
+    )[:MAX_EVIDENCE_CHARS]
+    system, user = build_messages(
+        submission, reflection_evidence, ksb_text, epa_text, document=prompt, employer_context=employer_context,
+    )
+    user += (
+        "\n\nAssignment feedback already written for steps 2 to 4 "
+        "(take it into account; do not repeat it):\n" + assignment_feedback
+    )
+    reflection_feedback = _complete(system + REFLECTION_STAGE_NOTE, user, MAX_OUTPUT_TOKENS)
+
+    return combined_feedback_html(assignment_feedback, reflection_feedback), {
+        "model": settings.OPENAI_MODEL,
+        "promptSource": "custom" if prompt is not None else "default",
+        "ksbCount": ksb_count,
+        "epaFile": epa_file,
+        "activityCount": None if activities is None else len(activities),
+        "evidenceFiles": [
+            {"filename": f["filename"], "readable": bool(_s(f.get("text")))}
+            for f in evidence_files
+        ],
     }
 
 
@@ -924,7 +1089,16 @@ def _load_scoped_submission(request, submission_id):
     if not value:
         return None, _error("That submission could not be found.", 404, "not_found")
 
-    return serialize_marking_submission(dict(zip(columns, value))), None
+    row = dict(zip(columns, value))
+    submission = serialize_marking_submission(row)
+    # A monthly report's answers live in its nine-step payload, not the generic
+    # reflection columns; carry them so the draft can be written from them.
+    from .marking_parts import monthly_sections
+
+    sections = monthly_sections(row)
+    if sections is not None:
+        submission["monthlySections"] = sections
+    return submission, None
 
 
 def _is_assignment(submission):
@@ -1059,7 +1233,7 @@ def coach_marking_ai_feedback(request, submission_id):
     uploaded_prompt_name = ""
     uploaded_prompt = ""
     if request.content_type and request.content_type.startswith("multipart/form-data"):
-        payload = {"prompt": request.POST.get("prompt", "")}
+        payload = {"prompt": request.POST.get("prompt", ""), "activities": request.POST.get("activities")}
         prompt_file = request.FILES.get("promptFile")
         if prompt_file is not None:
             try:
@@ -1106,9 +1280,18 @@ def coach_marking_ai_feedback(request, submission_id):
     # _is_assignment, from the same list the prompt endpoint uses, so the text
     # the coach was shown is the text that marks their submission.
     from .ai_reflection import generate_reflection_feedback
+    from .marking_parts import parse_activities
 
     try:
-        if _is_assignment(submission):
+        if submission.get("monthlySections"):
+            # A monthly report is drafted in two sections: the assignment
+            # (steps 2-4) first, then the reflection and monthly activities
+            # (steps 5-8) written with that assignment feedback in view.
+            text, meta = generate_monthly_feedback(
+                submission, prompt=prompt,
+                activities=parse_activities(payload.get("activities") if isinstance(payload, dict) else None),
+            )
+        elif _is_assignment(submission):
             text, meta = generate_marking_feedback(submission, prompt=prompt)
         else:
             text, meta = generate_reflection_feedback(submission, prompt=prompt)

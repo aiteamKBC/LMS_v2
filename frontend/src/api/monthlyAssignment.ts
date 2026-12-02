@@ -7,6 +7,8 @@ export interface MonthlyAssignment {
   step: number;
   understood: string;
   gainedSkills: string;
+  /** Scanned file used instead of a written assignment answer. */
+  answerFile?: { id: string; name: string };
   evidence: Array<{ id: string; name: string; url?: string; points: string }>;
   claims: Array<{ code: string; explanation: string; evidenceIds: string[] }>;
   plannedReviewed: boolean;

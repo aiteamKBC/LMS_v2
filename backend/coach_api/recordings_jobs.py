@@ -12,13 +12,14 @@ from types import SimpleNamespace
 from django.conf import settings
 from django.core.cache import cache
 from django.db import close_old_connections, transaction, router, connections
-from django.db.models import Q, F, Case, When, Value, IntegerField, Count, Max
+from django.db.models import Q, F, Case, When, Value, IntegerField, DateTimeField, Count, Max
 from django.utils import timezone
 
 from .models import CoachingRecordingJob
 from .recordings_calendar import _instant
 from .recordings_calendar_media import calendar_key, calendar_record, event_context, attendance_rows
-from .recordings_errors import calendar_failure
+from .recordings_errors import calendar_failure, evidence_failure
+from curriculum_api.recording_backoff import retry_delay
 
 log = logging.getLogger(__name__)
 _lock = threading.Lock()
@@ -104,6 +105,15 @@ def cached_results(rows, field):
     return {row['key']: saved.get(keys.get(row['key']), {} if field == 'media' else []) for row in rows}
 
 
+def evict_media(row):
+    namespace = sha256(json.dumps(settings.DATABASES, sort_keys=True, default=str).encode()).hexdigest()[:24]
+    if row.last_success_at:
+        try:
+            cache.delete(f'coach-snapshot:v2:{namespace}:media:{row.key}:{row.last_success_at.isoformat()}')
+        except Exception:
+            log.warning('Coaching media cache invalidation failed; the durable result remains saved.')
+
+
 def calendar_snapshots(coaches, start, end, *, refresh=False):
     # A saved month also serves its day/week views, without another Graph scan.
     covering = {}
@@ -138,7 +148,9 @@ def calendar_snapshots(coaches, start, end, *, refresh=False):
     for kind, context in items:
         job = jobs[job_key(kind, context)]
         pending = job.state in ('queued', 'running') or bool(job.next_run_at and job.next_run_at <= timezone.now())
-        result.append({'events': events[job.key] if job.last_success_at else None,
+        from .recordings_retained import retained_events
+        visible = retained_events(job.owner_email, start, end, events[job.key]) if job.last_success_at else None
+        result.append({'events': visible,
             'pending': pending, 'error': {'code': job.error_code, 'retryable': job.retryable} if job.error_code else None,
             'syncedAt': job.last_success_at.isoformat() if job.last_success_at else None})
     return result
@@ -158,7 +170,7 @@ def evidence_jobs(contexts):
 
 
 def source_summary(job):
-    """Microsoft is the only playback source for the coaching workspace."""
+    """Retain historical Microsoft playback and project new verified Bunny media."""
     files = {}
     for artifact in (job.result.get('artifacts', []) if job else []):
         if artifact.get('artifact_type', 'recording') != 'recording':
@@ -167,12 +179,19 @@ def source_summary(job):
         available = artifact.get('sourceAvailable') is True
         files[identity] = {'id': identity, 'startsAt': artifact.get('created_datetime'), 'endsAt': artifact.get('end_datetime'),
             'state': 'ready' if available else 'unavailable', 'source': 'microsoft'}
+        saved = artifact.get('lmsBunnyRecording')
+        if saved:
+            files[identity].update(state=saved.get('state', 'pending'), source='bunny')
     rows = list(files.values())
     ready = sum(row['state'] == 'ready' for row in rows)
-    state = 'ready' if ready else 'unavailable' if rows or (job and job.error_code) else 'pending'
+    state = ('ready' if ready else 'pending' if any(row['state'] == 'pending' for row in rows)
+             else 'failed' if any(row['state'] == 'failed' for row in rows)
+             else 'unavailable' if rows or (job and job.error_code) else 'pending')
     checked = getattr(job, 'last_success_at', None)
     check = {'state': 'failed' if job and job.error_code else 'complete' if checked else 'pending',
              'checkedAt': checked.isoformat() if checked else None}
+    if check['state'] == 'failed':
+        check['errorCode'] = job.error_code
     if check['state'] == 'complete' and not rows:
         # An empty successful provider response is not an unfinished discovery,
         # nor proof that no recording was ever made. Keep the playback contract.
@@ -206,14 +225,21 @@ def queue_attendance(record):
     return next(iter(ensure_jobs([('attendance', context)]).values()))
 
 
-def claim_job(kinds, *, owner=None):
+def claim_job(kinds, *, owner=None, prefer_overdue=False, not_before=None):
     # Old archive rows are retained for history but can never be claimed again.
     kinds = tuple(kind for kind in kinds if kind in ('calendar', 'evidence', 'attendance'))
     if not kinds:
         return None
     now = timezone.now()
+    scope = Q(owner_email=owner) if owner else Q()
+    if not_before is not None:
+        boundary = _instant(not_before)
+        if boundary is None:
+            raise ValueError('An aware recording discovery boundary is required.')
+        scope &= (Q(kind='calendar', context__end__gt=boundary.isoformat())
+                  | Q(kind__in=('evidence','attendance'), context__start__gte=boundary.isoformat()))
     due = Q(next_run_at__lte=now) & (~Q(state='running') | Q(lease_until__lte=now))
-    if not CoachingRecordingJob.objects.filter(due, kind__in=kinds).exists():
+    if not CoachingRecordingJob.objects.filter(due, scope, kind__in=kinds).exists():
         return None
     database = router.db_for_write(CoachingRecordingJob) or 'default'
     with transaction.atomic(using=database):
@@ -230,11 +256,26 @@ def claim_job(kinds, *, owner=None):
         allowed = [kind for kind in kinds if metadata < 3 and counts.get(kind, 0) < caps[kind]]
         if not allowed:
             return None
-        rows = CoachingRecordingJob.objects.select_for_update(skip_locked=True).filter(due, kind__in=allowed)
-        if owner:
-            rows = rows.filter(owner_email=owner)
+        rows = CoachingRecordingJob.objects.select_for_update(skip_locked=True).filter(due, scope, kind__in=allowed)
         priority = Case(When(kind='calendar', then=Value(0)), When(kind='attendance', then=Value(1)), default=Value(2), output_field=IntegerField())
-        row = rows.order_by(priority, '-updated_at', 'next_run_at', 'key').first()
+        # Recover an interrupted lease promptly, then serve explicit navigation
+        # and new occurrences before routine recent/historical refreshes. Within
+        # maintenance, oldest due wins instead of continually refreshing hot rows.
+        interrupted = Q(state='running', lease_until__lte=now)
+        foreground = Q(state='queued') | Q(state='idle', updated_at__gt=F('last_success_at'))
+        recent = Q(context__end__gte=(now-timedelta(days=2)).isoformat())
+        cohort = Case(When(interrupted, then=Value(0)), When(foreground, then=Value(1)),
+                      When(recent, then=Value(2)), default=Value(3), output_field=IntegerField())
+        requested = Case(When(foreground, then=F('updated_at')), output_field=DateTimeField())
+        ordering = [cohort, priority, requested.desc(nulls_last=True), 'next_run_at', 'key']
+        if prefer_overdue:
+            # One in five claims is reserved for aging retries. Giving *every*
+            # old row priority could strand a new lecture behind years of scans.
+            overdue = Q(next_run_at__lte=now-timedelta(hours=1))
+            age = Case(When(overdue, then=Value(0)), default=Value(1), output_field=IntegerField())
+            oldest_due = Case(When(overdue, then=F('next_run_at')), output_field=DateTimeField())
+            ordering = [age, oldest_due, *ordering]
+        row = rows.order_by(*ordering).first()
         if row is None:
             return None
         row.claim = uuid.uuid4()
@@ -250,6 +291,23 @@ def complete(row, result, *, seconds=None):
     now = timezone.now()
     database = router.db_for_write(CoachingRecordingJob) or 'default'
     with transaction.atomic(using=database):
+        if row.kind == 'evidence':
+            current = CoachingRecordingJob.objects.using(database).select_for_update().filter(pk=row.pk, claim=row.claim).first()
+            if current is None:
+                return 0
+            saved = {item['graph_artifact_id']: item.get('lmsBunnyRecording')
+                     for item in current.result.get('artifacts', [])}
+            files = []
+            for artifact in result.get('artifacts', []):
+                before = saved.get(artifact['graph_artifact_id']) or {}
+                incoming = artifact.get('lmsBunnyRecording') or {}
+                previous_time, incoming_time = _instant(before.get('updatedAt')), _instant(incoming.get('updatedAt'))
+                if (before.get('importId') and before.get('importId') == incoming.get('importId')
+                        and previous_time and incoming_time and previous_time > incoming_time):
+                    artifact = {**artifact, 'lmsBunnyRecording': before}
+                files.append(artifact)
+            if 'artifacts' in result:
+                result = {**result, 'artifacts': files}
         changed = CoachingRecordingJob.objects.using(database).filter(pk=row.pk, claim=row.claim).update(
             result=result, state='idle', claim=None, lease_until=None, last_success_at=now,
             next_run_at=now + timedelta(seconds=seconds) if seconds else None,
@@ -272,7 +330,7 @@ def execute_job(row):
     from .recordings_calendar_sync import fetch_recordings, fetch_attendance, CalendarMeetingWithoutTeams
     from .recordings_transport import recording_accessible
     from .views import persist_coach_meeting_snapshots
-    if row.owner_email not in {coach['email'] for coach in _coaches()}:
+    if row.owner_email not in {coach['email'] for coach in _coaches(active_only=True)}:
         raise PermissionError('Coach access was revoked.')
     context = row.context
     if context['owner'] != row.owner_email:
@@ -299,6 +357,8 @@ def execute_job(row):
         except CalendarMeetingWithoutTeams:
             complete(row, {'event': event, 'artifacts': [], 'reports': [], 'noTeams': True}, seconds=86400)
             return
+        from .recordings_bunny import retain_ready
+        artifacts = retain_ready(row, artifacts)
         previous = {item['graph_artifact_id']: item for item in row.result.get('artifacts', [])}
         for artifact in artifacts:
             try:
@@ -313,6 +373,9 @@ def execute_job(row):
                 artifact['sourceAvailable'] = False
         age = timezone.now() - _instant(context['end'])
         delay = 300 if age < timedelta(days=2) else 3600 if age < timedelta(days=7) else 86400
+        from .recordings_bunny import enqueue_evidence
+        row.result = {**row.result, 'base': base, 'organizer': organizer}
+        artifacts = enqueue_evidence(row, artifacts)
         complete(row, {**row.result, 'event': event, 'base': base, 'organizer': organizer, 'artifacts': artifacts}, seconds=delay)
         return
     if row.kind == 'attendance':
@@ -335,8 +398,13 @@ def execute_job(row):
     raise ValueError('Unknown recording job kind.')
 
 
-def run_one(kinds=('calendar', 'evidence', 'attendance'), *, owner=None):
-    row = claim_job(kinds, owner=owner)
+def run_one(kinds=('calendar', 'evidence', 'attendance'), *, owner=None, prefer_overdue=False, not_before=None):
+    options = {'owner': owner}
+    if prefer_overdue:
+        options['prefer_overdue'] = True
+    if not_before is not None:
+        options['not_before'] = not_before
+    row = claim_job(kinds, **options)
     if row is None:
         return None
     status = 'complete'
@@ -344,9 +412,11 @@ def run_one(kinds=('calendar', 'evidence', 'attendance'), *, owner=None):
         execute_job(row)
     except Exception as error:
         status = 'failed'
-        failure = calendar_failure(error)
-        code = failure['code'] if row.kind == 'calendar' else 'access_revoked' if isinstance(error, PermissionError) else f'{row.kind}_unavailable'
-        delay = min(3600, 30 * 2 ** min(row.attempts, 6)) if failure['retryable'] else 86400
+        failure = (evidence_failure(error) if row.kind == 'evidence'
+                   else {'code': 'access_revoked', 'retryable': False} if isinstance(error, PermissionError)
+                   else calendar_failure(error))
+        code = failure['code'] if row.kind in ('calendar', 'evidence') else 'access_revoked' if isinstance(error, PermissionError) else f'{row.kind}_unavailable'
+        delay = retry_delay(row.attempts + 1, identity=row.key, minimum=30, failure=error) if failure['retryable'] else 86400
         now = timezone.now()
         deadline = now + timedelta(seconds=delay)
         database = router.db_for_write(CoachingRecordingJob) or 'default'
@@ -368,9 +438,12 @@ def run_one(kinds=('calendar', 'evidence', 'attendance'), *, owner=None):
 
 
 def _loop(kinds):
+    processed = 0
     while not _stop.is_set():
         try:
-            worked = run_one(kinds)
+            worked = run_one(kinds, prefer_overdue=True) if processed % 5 == 4 else run_one(kinds)
+            if worked:
+                processed += 1
         except Exception as error:
             log.warning('Coaching recording worker unavailable (%s).', type(error).__name__)
             worked = False
@@ -383,6 +456,10 @@ def _loop(kinds):
 def start_workers():
     """Start only for an explicit coaching request, never on import or in tests."""
     if (getattr(settings, 'COACH_TEST_MODE', False) or any(arg in ('test', 'pytest') for arg in sys.argv)
+            # Single-pass CLI workers drain the queue synchronously. Daemon
+            # threads would be killed at command exit, leaving ten-minute
+            # leases behind and repeatedly delaying otherwise healthy work.
+            or any(arg in ('process_session_results', 'process_coaching_recordings') for arg in sys.argv)
             or 'PYTEST_CURRENT_TEST' in os.environ
             or os.environ.get('COACH_RECORDINGS_AUTOMATIC', 'true').lower() in ('false', '0', 'off')):
         return False

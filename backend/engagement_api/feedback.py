@@ -42,6 +42,9 @@ QUALITY_DASHBOARD_HIDDEN_FORM_TITLE_PATTERN = r'\(\s*t\s*\)'
 from .module_feedback import MODULE_FORM_TYPES, assigned_active_module_ids, module_delivery_accessible, sync_module_feedback
 from .review_feedback import ALL_REVIEW_FORM_TYPES, EMPLOYER_REVIEW_FORM_TYPE, sync_review_feedback
 from .quality_tickets import quality_ticket_id as _quality_ticket_id
+from .quality_tickets import is_test_form as _quality_is_test_form, respondent_is_learner as _quality_respondent_is_learner
+from learner_api.constants import ACCESS_CURRICULUM as _ACCESS_CURRICULUM
+from login.permissions import require_access as _require_access
 from .form_reporting import form_report_counts
 from .models import (
     FeedbackAnswer, FeedbackAssignment, FeedbackDelivery, FeedbackDeliveryRecipient,
@@ -1012,33 +1015,47 @@ def _feedback_response_score(response):
     return sum(score * importance for score, importance in weighted) / weight if weight else None
 
 
-def ensure_quality_ticket_for_response(response, *, actor='Feedback automation'):
-    """Open one idempotent Quality Team ticket when a response is negative."""
-    if not isinstance(response, FeedbackResponse):
+def quality_ticket_classification(response):
+    """Score band of a completed response, or None for drafts."""
+    if not isinstance(response, FeedbackResponse) or response.status != 'completed':
         return None
-    if response.status != 'completed' or score_classification(_feedback_response_score(response)) != 'negative':
+    return score_classification(_feedback_response_score(response))
+
+
+def ensure_quality_ticket_for_response(response, *, actor='Feedback automation'):
+    """Open one idempotent Quality Team ticket for submitted Neutral/Negative feedback."""
+    if not isinstance(response, FeedbackResponse) or _quality_is_test_form(response.form):
+        return None
+    classification = quality_ticket_classification(response)
+    if classification not in {'negative', 'neutral'}:
         return None
     if 'assistant_conversations' not in connections.databases:
         raise support_tickets.TicketError('The technicalsupport database connection is not configured.', 503)
-    try:
-        learner_id = int(str(response.learner_id))
-    except (TypeError, ValueError):
-        raise support_tickets.TicketError('This response is not linked to a learner account.', 409) from None
-    learner_account = account_for_subject('learner', learner_id)
-    context = getattr(response.delivery, 'session_title', '') or getattr(response.delivery, 'module_name', '') or response.form.title
+    anonymous = bool(response.form.anonymous_responses)
+    # Employer reviews are linked to the apprentice's learner_id; they must never
+    # become a ticket the apprentice owns and can read.
+    general = (anonymous or not str(response.learner_id or '').isdecimal()
+               or not _quality_respondent_is_learner(response))
+    learner_account = None if general else account_for_subject('learner', int(str(response.learner_id)))
+    general = general or learner_account is None
+    context = (response.form.title if anonymous else
+               getattr(response.delivery, 'session_title', '') or getattr(response.delivery, 'module_name', '') or response.form.title)
     ticket_id = _quality_ticket_id(response.id)
     ticket = {
         'title': f'Quality review: {context}'[:200],
         'description': (
-            f'Negative feedback response #{response.id} requires Quality Team review.\n\n'
+            f'{classification.title()} feedback response #{response.id} requires Quality Team review.\n\n'
             f'Feedback form: {response.form.title}\n'
-            f'Learner: {response.learner_name or "Learner"}\n'
+            f'Respondent: {"Anonymous respondent" if anonymous else response.learner_name or "Respondent"}\n'
             f'Context: {context}\n'
             f'Response submitted: {response.submitted_at.isoformat() if response.submitted_at else "Unknown"}'
         ),
         'category': 'Learning Support',
         'priority': 'high',
     }
+    if general:
+        from .quality_ticket_automation import create_general_ticket
+        return create_general_ticket(response, ticket={'id': str(ticket_id), **ticket}, actor=actor)
     return support_tickets.create_staff_ticket(
         learner_account=learner_account,
         ticket={'id': str(ticket_id), **ticket},
@@ -1046,9 +1063,13 @@ def ensure_quality_ticket_for_response(response, *, actor='Feedback automation')
     )
 
 
-@require_staff
+@_require_access(_ACCESS_CURRICULUM)
 def response_quality_ticket(request, pk):
-    """Create or retrieve the Quality Team ticket for a negative response."""
+    """Create or retrieve the Quality Team ticket for Neutral/Negative feedback.
+
+    Explicit, Quality-only escalation. Dashboards read ticket states through the
+    batched quality-ticket collection and never call this to create tickets.
+    """
     if request.method not in {'GET', 'POST'}:
         return json_error('Method not allowed.', status=405)
     try:
@@ -1069,12 +1090,17 @@ def response_quality_ticket(request, pk):
             'assignedTeam': 'Quality Team',
             'status': current_status,
         }})
+    if _quality_is_test_form(response.form):
+        return json_error('Test forms do not create Quality tickets.', status=409)
     try:
         saved = ensure_quality_ticket_for_response(response, actor=actor_name(request) or 'Quality reviewer')
     except support_tickets.TicketError as exc:
         return json_error(str(exc), status=exc.status)
+    except DatabaseError:
+        logger.warning('Quality ticket escalation unavailable for feedback response %s.', response.id)
+        return json_error('Quality tickets are unavailable. Please retry.', status=503)
     if saved is None:
-        return json_error('Only negative completed feedback can be escalated.', status=409)
+        return json_error('Only Neutral or Negative completed feedback can be escalated.', status=409)
     current_status = None
     try:
         current_status = support_tickets.assistant_conversations.ticket_status(ticket_id=saved['id'])
@@ -1668,6 +1694,42 @@ def form_recipients(request, pk):
         form = FeedbackForm.objects.get(pk=pk)
     except FeedbackForm.DoesNotExist:
         return json_error('Feedback form not found.', status=404)
+    grouping = request.GET.get('groupBy')
+    if grouping in {'coach', 'day'}:
+        if form.form_type != 'post_mcm_review':
+            return json_error('This grouping is available for Monthly Coaching Meeting feedback only.')
+        try:
+            page = max(int(request.GET.get('page', 1)), 1)
+            page_size = min(max(int(request.GET.get('pageSize', 25)), 1), 100)
+        except (TypeError, ValueError):
+            return json_error('Page values must be integers.')
+        if grouping == 'day':
+            from .recipient_daily import assignment_range, daily_mcm_recipients, report_date
+            try:
+                start, end = assignment_range(request.GET)
+                day = _clean(request.GET.get('day'))
+                if day:
+                    report_date(day)
+                day_page = max(int(request.GET.get('dayPage', 1)), 1)
+            except (TypeError, ValueError) as exc:
+                return json_error(str(exc))
+        rows = _form_recipient_rows(form)
+        # One scoped scalar lookup, including both learner types. No ownership,
+        # review history, assignment or response records are changed by this view.
+        learner_ids = {row['learnerId'] for row in rows}
+        coaches = {str(learner['id']): learner for learner in
+                   EnrolmentUser.all_learners.filter(id__in=learner_ids).values('id', 'coach_name', 'coach_email')}
+        if grouping == 'day':
+            return JsonResponse(daily_mcm_recipients(
+                rows, coaches, start=start, end=end, search=_clean(request.GET.get('search')),
+                coach_key=_clean(request.GET.get('coach')), day=day, day_page=day_page,
+                page=page, page_size=page_size,
+            ))
+        from .recipient_coaches import group_mcm_recipients
+        return JsonResponse(group_mcm_recipients(
+            rows, coaches, search=_clean(request.GET.get('search')),
+            coach_key=_clean(request.GET.get('coach')), page=page, page_size=page_size,
+        ))
     if form.form_type in MODULE_FORM_TYPES:
         sync_module_feedback()
     rows = _form_recipient_rows(form)
@@ -1999,11 +2061,8 @@ def save_owned_response(request, *, learner_id, learner_name, form, delivery, re
             response.save(update_fields=['status', 'submitted_at', 'updated_at'])
         else:
             response.save(update_fields=['updated_at'])
-    if submit:
-        try:
-            ensure_quality_ticket_for_response(response)
-        except support_tickets.TicketError as exc:
-            logger.warning('Could not open Quality Team ticket for feedback response %s: %s', response.id, exc)
+    # The completion signal captures a durable job in this transaction and runs
+    # it after commit for every submission entry point, including guests/RSVP.
     return JsonResponse({'response': {
         'id': response.id, 'status': response.status,
         'submittedAt': _iso(response.submitted_at), 'updatedAt': _iso(response.updated_at),

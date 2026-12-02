@@ -1,4 +1,5 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
+import { saveAssignmentDraft, waitForAssignmentDraft } from './assignmentDraftWrites';
 import type { ComponentProps } from 'react';
 import { presentTopic, type AssignmentResourceLink, type AssignmentTopic } from '@/lib/assignmentTopics';
 import { TopicAssignment } from './TopicAssignment';
@@ -8,7 +9,6 @@ import DOMPurify from 'dompurify';
 import type { ComponentKsbMapping, LearnerKind } from '@/api/learnerDetail';
 import {
   loadLearningReflectionSubmission,
-  saveLearningReflectionSubmission,
   type LearningReflectionSubmissionInput,
   type HistoricalAssignmentContent,
 } from '@/api/reflectionSubmission';
@@ -26,6 +26,7 @@ import { AssignmentAiCheckContext } from './AssignmentAiCheckContext';
 import { useAssignmentStepCheck } from './useAssignmentStepCheck';
 import { MonthlyAnswerField, MonthlyAssignmentSteps } from './MonthlyAssignmentSteps';
 import { AssignmentAttachment } from '../monthly-submission/AssignmentAttachment';
+import { AssignmentAnswerUpload } from './AssignmentAnswerUpload';
 import { readingFiles } from './readingDownloads';
 import { assignmentTimeHours } from "./AssignmentTimeEntries.helpers";
 import { HistoricalAssignmentCards } from './HistoricalAssignmentCards';
@@ -159,6 +160,9 @@ export function AssignmentSubmissionForm({
   }, [step, qualityTarget]);
   const [savedTopicQuestion, setSavedTopicQuestion] = useState<string | null>(null);
   const [answers, setAnswers] = useState<AssignmentAnswers>(EMPTY_ANSWERS);
+  // Set only when the new file may fill the answer: there was nothing to lose,
+  // or the learner agreed to replace their answer and statements.
+  const [autoGenerate, setAutoGenerate] = useState<{ fileId: string; replace: boolean } | null>(null);
   // The Training Plan month seeds a new assignment; a saved draft always wins.
   const [defaultMonth] = useState(() => initialMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(initialMonth) ? initialMonth : londonDate().slice(0, 7));
   const [monthly, setMonthly] = useState<MonthlyAssignment>(() => emptyMonthlyAssignment(ksbMappings.map(m => m.code), defaultMonth));
@@ -182,7 +186,6 @@ export function AssignmentSubmissionForm({
   const loadedRef = useRef(false);
   const saveVersionRef = useRef(0);
   const submittingRef = useRef(false);
-  const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
   const latestDraftRef = useRef<LearningReflectionSubmissionInput | null>(null);
   const lockedRef = useRef(false);
   const mountedRef = useRef(true);
@@ -203,7 +206,7 @@ export function AssignmentSubmissionForm({
   const learningConfirmed = monthly.plannedReviewed === true && monthly.newKnowledge === true
     && monthly.newSkills === true && monthly.sharingConsent === true;
   const learningGeneration = useLearningStatements(
-    answers.assignmentAnswer, learnerId, kind, componentId, !readOnly && !loading && step === 0,
+    answers.assignmentAnswer, learnerId, kind, componentId, !readOnly && !loading,
     { whatYouLearned: answers.whatYouLearned, understood: monthly.understood, gainedSkills: monthly.gainedSkills },
     result => {
       if (!Object.keys(result).length || submittingRef.current) return;
@@ -215,9 +218,39 @@ export function AssignmentSubmissionForm({
         presentationReviewed: false, presentationToken: '',
       }));
     },
+    personalStudy ? undefined : monthly.answerFile,
+    (text, previousAnswer) => {
+      if (submittingRef.current) return;
+      setAnswers(current => current.assignmentAnswer === previousAnswer ? { ...current, assignmentAnswer: text } : current);
+      setChecks([]);
+      setMonthly(current => ({ ...current, presentationReviewed: false, presentationToken: '' }));
+    },
   );
+  const regenerateLearningStatements = () => {
+    if (!(answers.whatYouLearned || monthly.understood || monthly.gainedSkills)
+      || window.confirm('Replace the three learning statements with new drafts from your answer?')) {
+      void learningGeneration.generate();
+    }
+  };
+  useEffect(() => {
+    if (!autoGenerate || monthly.answerFile?.id !== autoGenerate.fileId || !learningGeneration.canGenerate) return;
+    setAutoGenerate(null);
+    void learningGeneration.generate(true, autoGenerate.replace);
+  }, [autoGenerate, monthly.answerFile?.id, learningGeneration]);
+  const selectAnswerFile = (file?: MonthlyAssignment['answerFile']) => {
+    changeMonthly(current => ({ ...current, answerFile: file }));
+    if (!file) { setAutoGenerate(null); return; }
+    const hasWork = Boolean(answers.assignmentAnswer.trim() || answers.whatYouLearned.trim()
+      || monthly.understood.trim() || monthly.gainedSkills.trim());
+    if (!hasWork) { setAutoGenerate({ fileId: file.id, replace: false }); return; }
+    const replace = window.confirm(
+      'Use this file for your answer?\n\n'
+      + 'OK: replace your current answer and learning statements with the file’s text and new drafts.\n'
+      + 'Cancel: keep what you have written. The file stays attached to your answer.');
+    setAutoGenerate(replace ? { fileId: file.id, replace: true } : null);
+  };
   lockedRef.current = locked;
-  const evidenceNames = [...new Set([...monthly.evidence.filter(item => !item.url).map(item => item.name), ...(monthly.uploadedPresentation ? [monthly.uploadedPresentation.name] : [])])];
+  const evidenceNames = [...new Set([...monthly.evidence.filter(item => !item.url).map(item => item.name), ...(monthly.answerFile ? [monthly.answerFile.name] : []), ...(monthly.uploadedPresentation ? [monthly.uploadedPresentation.name] : [])])];
   const cleanQuestionHtml = useMemo(
     () => {
       // Older briefs can contain rich text in the plain-text API field.
@@ -286,10 +319,10 @@ export function AssignmentSubmissionForm({
       // typing. Queue it after earlier writes so it cannot be overwritten.
       if (loadedRef.current && !lockedRef.current && !submittingRef.current && latestDraftRef.current) {
         const snapshot = latestDraftRef.current;
-        saveQueueRef.current = saveQueueRef.current.catch(() => undefined).then(() => saveLearningReflectionSubmission(snapshot)).catch(() => undefined);
+        void saveAssignmentDraft(recoveryKey, snapshot).catch(() => undefined);
       }
     };
-  }, []);
+  }, [recoveryKey]);
 
   useEffect(() => {
     let active = true;
@@ -297,13 +330,13 @@ export function AssignmentSubmissionForm({
     setLoadFailed(false);
     setLoading(true);
     setChecks([]);
-    loadLearningReflectionSubmission({
+    waitForAssignmentDraft(recoveryKey).then(() => active ? loadLearningReflectionSubmission({
       learnerKind: kind,
       learnerId,
       activityType: 'assignment',
       activityId: componentId,
       ...(assignmentTopicId ? { assignmentTopicId } : {}),
-    })
+    }, { revalidate: true }) : null)
       .then(submission => {
         if (!active) return;
         loadedRef.current = true;
@@ -362,14 +395,13 @@ export function AssignmentSubmissionForm({
     setSaveError('');
     try {
       // Queue writes, not just responses: old drafts must never arrive last.
-      const request = saveQueueRef.current.catch(() => undefined).then(() => saveLearningReflectionSubmission(snapshot));
-      saveQueueRef.current = request;
-      const result = await request;
+      const result = await saveAssignmentDraft(recoveryKey, snapshot);
       if (version !== saveVersionRef.current || !mountedRef.current) return true;
       setStatus(result.status || 'draft');
       if (result.submissionAttempts) setSubmissionAttempts(result.submissionAttempts);
-      setDraftSaved(true);
-      setRecoveredDraft(false);
+      const currentSaved = JSON.stringify(latestDraftRef.current) === JSON.stringify(snapshot);
+      setDraftSaved(currentSaved);
+      if (currentSaved) setRecoveredDraft(false);
       try {
         const local = JSON.parse(sessionStorage.getItem(recoveryKey) || 'null');
         if (JSON.stringify(local?.payload) === JSON.stringify(snapshot)) sessionStorage.removeItem(recoveryKey);
@@ -391,9 +423,10 @@ export function AssignmentSubmissionForm({
     try { sessionStorage.setItem(recoveryKey, JSON.stringify({ at: Date.now(), payload: latestDraftRef.current })); } catch { /* Draft still saves to the server. */ }
     const timeout = window.setTimeout(() => { void saveDraft(false); }, 900);
     return () => window.clearTimeout(timeout);
-    // The identifying fields are stable for the lifetime of this wizard.
+    // Save edits and navigation, not timer ticks. The latest time is included
+    // in these saves and the navigation flush without recurring API writes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [answers, monthly, step, evidenceFiles, Math.floor((timeSeconds || 0) / 30), Math.floor((elapsedSeconds || 0) / 30), locked]);
+  }, [answers, monthly, step, evidenceFiles, locked]);
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -461,10 +494,9 @@ export function AssignmentSubmissionForm({
     setSavingDraft(true);
     setSaveError('');
     try {
-      await saveQueueRef.current.catch(() => undefined);
       // The completion endpoint saves progress and submits this saved draft
       // atomically. Never use a second POST that could fail after completion.
-      await saveLearningReflectionSubmission(payload('draft'));
+      await saveAssignmentDraft(recoveryKey, payload('draft'));
       if (!await runChecks()) {
         setStep(7);
         setSaveError('Your draft is saved. Complete the outstanding checks before submitting.');
@@ -584,8 +616,8 @@ export function AssignmentSubmissionForm({
             </div>
           )}
 
-          {/* The question stays in view on every step; learners can fold it away. */}
-          {!historicalContent && <details open className="mb-5 rounded-xl border border-background-200 bg-white p-4">
+          {/* Keep the KSBs and hours step focused on claims and time entries. */}
+          {!historicalContent && step !== 2 && !(onShowInstructions && step === 0) && <details className="mb-5 rounded-xl border border-background-200 bg-white p-4">
             <summary className={`cursor-pointer ${briefLabelClass}`}>Assignment brief & instructions</summary>
             <div className="mt-3 space-y-4">
               <section aria-label="Assignment question">
@@ -604,20 +636,13 @@ export function AssignmentSubmissionForm({
 
           {historicalContent ? <HistoricalAssignmentCards content={orderedHistoricalContent!} step={step} files={evidenceFiles} onPreviewFile={file => { setPreviewOpen(true); void openEvidence(file); }} /> : step === 0 && (
             <div className="space-y-5">
-              {questionAttachments.map(file => <AssignmentAttachment key={file.url} url={file.url} fileName={file.fileName} title={file.label || title} defaultExpanded pdfTools />)}
-              <MonthlyAnswerField qualityTarget="answer" title={title} label="Your answer (at least 120 words; one point per line)" value={answers.assignmentAnswer} onChange={value => setAnswer('assignmentAnswer', value)} disabled={readOnly || submittingRef.current} rows={10} minimumWords={120} onePointPerLine generation={{ enabled: learningGeneration.canGenerate, busy: learningGeneration.generating, onGenerate: () => { if (!(answers.whatYouLearned || monthly.understood || monthly.gainedSkills) || window.confirm('Replace the three learning statements with new drafts from your answer?')) void learningGeneration.generate(); } }} />
-              <p className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-6 text-blue-900">Write at least 120 words, then click Generate learning statements to draft the three fields below. Review and edit the generated text before submitting.</p>
-              {learningGeneration.status && <div
-                className={`mt-4 flex items-start gap-3 rounded-xl border p-4 sm:p-5 ${learningGeneration.phase === 'error' ? 'border-amber-300 bg-amber-50 text-amber-950' : learningGeneration.phase === 'success' ? 'border-emerald-300 bg-emerald-50 text-emerald-950' : 'border-blue-300 bg-blue-50 text-blue-950'}`}
-                role={learningGeneration.phase === 'error' ? 'alert' : 'status'}
-                aria-live="polite"
-              >
-                <AppIcon className={`mt-0.5 shrink-0 text-xl ${learningGeneration.phase === 'loading' ? 'ri-loader-4-line animate-spin' : learningGeneration.phase === 'success' ? 'ri-checkbox-circle-line' : 'ri-error-warning-line'}`} />
-                <div className="min-w-0">
-                  <p className="text-sm font-bold sm:text-base">{learningGeneration.phase === 'loading' ? 'Preparing your learning statements' : learningGeneration.phase === 'success' ? 'Your learning statements have been updated' : 'Learning statements could not be generated'}</p>
-                  <p className="mt-1 text-sm leading-relaxed">{learningGeneration.status}</p>
-                </div>
-              </div>}
+              {!onShowInstructions && questionAttachments.map(file => <AssignmentAttachment key={file.url} url={file.url} fileName={file.fileName} title={file.label || title} defaultExpanded pdfTools />)}
+              {!personalStudy && <AssignmentAnswerUpload kind={kind} learnerId={learnerId} componentId={componentId} details={evidenceDetails}
+                selected={monthly.answerFile} disabled={readOnly || submittingRef.current}
+                onSelected={selectAnswerFile}
+                onEvidenceChanged={onEvidenceChanged} />}
+              <MonthlyAnswerField qualityTarget="answer" title={title} label="Your answer (at least 120 words; one point per line)" value={answers.assignmentAnswer} onChange={value => setAnswer('assignmentAnswer', value)} disabled={readOnly || submittingRef.current} rows={10} minimumWords={120} onePointPerLine generation={{ enabled: learningGeneration.canGenerate, busy: learningGeneration.generating, onGenerate: regenerateLearningStatements }} />
+              <p className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-6 text-blue-900">{personalStudy ? 'Write at least 120 words, then click Generate learning statements to draft the three fields below. Review and edit the generated text before submitting.' : 'After upload, readable file text appears in your answer and learning statements are drafted automatically when the file has at least 120 readable words. You can continue to Evidence while they generate. Review and edit every statement before final submission.'}</p>
             </div>
           )}
 
@@ -628,6 +653,7 @@ export function AssignmentSubmissionForm({
               evidenceUploader={historicalReadOnly ? <button type="button" className="text-sm font-semibold text-primary-700" onClick={() => setPreviewOpen(true)}>View original files and assessment reports in Preview</button> : <AssignmentEvidence kind={kind} learnerId={learnerId} componentId={componentId} trainingPlanDetails={evidenceDetails} onUploaded={onEvidenceChanged} readOnly={readOnly}
                 onRemoved={fileId => changeMonthly(current => ({ ...current,
                   evidence: current.evidence.filter(item => item.id !== fileId),
+                  ...(current.answerFile?.id === fileId ? { answerFile: undefined } : {}),
                   claims: current.claims.map(claim => ({ ...claim, evidenceIds: claim.evidenceIds.filter(id => id !== fileId) })),
                   ...(current.uploadedPresentation?.id === fileId ? {
                     uploadedPresentation: undefined, presentationReviewed: false, presentationToken: '',
@@ -636,6 +662,8 @@ export function AssignmentSubmissionForm({
               payload={() => payload('draft')} checks={checks} checking={checking} onCheck={runChecks} onSave={saveDraft}
               revisingRejected={status === 'rejected' || (status === 'draft' && submissionAttempts.at(-1)?.status === 'rejected')}
               onNavigateToCheck={(nextStep, target) => { setQualityTarget(target); setStep(nextStep); }}
+              learningGeneration={{ enabled: learningGeneration.canGenerate, busy: learningGeneration.generating,
+                phase: learningGeneration.phase, status: learningGeneration.status, onGenerate: regenerateLearningStatements }}
             />}
           </div>}
 
@@ -734,7 +762,10 @@ export function AssignmentSubmissionForm({
               </div>
             ) : (
               <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 sm:p-6">
-                {historicalContent ? <HistoricalAssignmentCards content={orderedHistoricalContent!} files={evidenceFiles} onPreviewFile={file => void openEvidence(file)} /> : <>{[
+                {historicalContent ? <HistoricalAssignmentCards content={orderedHistoricalContent!} files={evidenceFiles} onPreviewFile={file => void openEvidence(file)} /> : <>{monthly.answerFile && <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm">
+                  <strong>Assignment answer file: {monthly.answerFile.name}</strong>
+                  <button type="button" className="font-semibold text-primary-700 underline" onClick={() => void openEvidence(evidenceFiles.find(file => file.id === monthly.answerFile?.id) || { id: monthly.answerFile!.id, filename: monthly.answerFile!.name, contentType: '', sizeBytes: 0, status: 'approved', scanResult: null, sectionRef: componentId, uploadedAt: null, trainingPlanDetails: null })}>Preview answer file</button>
+                </section>}{[
                   ['1. Assignment answer', answers.assignmentAnswer],
                   ['2. What You Learned / Achieved KSBs', answers.whatYouLearned],
                   ['3. Business Impact', answers.businessImpact],
@@ -802,6 +833,6 @@ export function AssignmentSubmissionWizard(props: ComponentProps<typeof Assignme
     return <TopicAssignment key={`${props.kind}:${props.learnerId}:${props.componentId}`} {...props} topics={props.topics} />;
   }
   const only = props.topics?.length === 1 ? presentTopic(props.topics[0]) : null;
-  return <AssignmentSubmissionForm {...props} instructionsHtml={props.instructionsHtml ?? only?.instructions}
+  return <AssignmentSubmissionForm key={`${props.kind}:${props.learnerId}:${props.componentId}:${props.assignmentTopicId || ''}`} {...props} instructionsHtml={props.instructionsHtml ?? only?.instructions}
     resourceLinks={props.resourceLinks ?? only?.links} />;
 }

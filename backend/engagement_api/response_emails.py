@@ -18,7 +18,7 @@ from login.sessions import authenticate_request
 from .helpers import json_body, json_error
 from .models import FeedbackResponse, FeedbackResponseEmail
 from .permissions import require_staff
-from .quality_tickets import close_response_ticket
+from .quality_tickets import NOT_REQUESTED_NOTE, close_response_ticket
 
 
 QUALITY_MAILBOX = 'Quality.Support@kentbusinesscollege.com'
@@ -121,8 +121,7 @@ def complete_ticket_close(entry, response):
         if entry.status != 'sent' or entry.ticket_close_status not in {'pending', 'failed'}:
             return entry
         try:
-            entry.ticket_close_status = close_response_ticket(response, actor_name=entry.actor_name)
-            entry.ticket_close_error = ''
+            entry.ticket_close_status, entry.ticket_close_error = close_response_ticket(response, actor_name=entry.actor_name)
         except Exception as exc:
             logger.warning('Feedback email ticket closure failed for request %s (%s).', entry.id, type(exc).__name__)
             entry.ticket_close_status = 'failed'
@@ -132,8 +131,11 @@ def complete_ticket_close(entry, response):
 
 
 def send_response_email(response, account, payload):
-    if not isinstance(payload, dict) or set(payload) - {'requestId', 'subject', 'body', 'expectedRecipient'}:
+    if not isinstance(payload, dict) or set(payload) - {'requestId', 'subject', 'body', 'expectedRecipient', 'closeTicket'}:
         return json_error('Unsupported email fields. The recipient is set by the server.')
+    close_ticket = payload.get('closeTicket', True)
+    if not isinstance(close_ticket, bool):
+        return json_error('Choose whether to close the Quality ticket after sending.')
     subject, body = payload.get('subject'), payload.get('body')
     if (not isinstance(subject, str) or not subject.strip() or len(subject.strip()) > 255
             or '\r' in subject or '\n' in subject):
@@ -176,14 +178,17 @@ def send_response_email(response, account, payload):
         sent, detail = False, 'unknown'
     if sent:
         entry.status, entry.sent_at, entry.error = 'sent', timezone.now(), ''
-        entry.ticket_close_status = 'pending'
+        if close_ticket:
+            entry.ticket_close_status = 'pending'
+        else:
+            entry.ticket_close_status, entry.ticket_close_error = 'not_required', NOT_REQUESTED_NOTE
     elif str(detail).startswith('not-configured'):
         entry.status, entry.error = 'failed', 'Email is not configured. Contact your administrator.'
     elif str(detail).startswith('graph '):
         entry.status, entry.error = 'failed', 'The mail service rejected this message. Check access to the Quality Support mailbox.'
     else:
         entry.status, entry.error = 'unknown', 'Sending could not be confirmed. Check the Quality Support Sent Items before sending again.'
-    entry.save(update_fields=['status', 'error', 'sent_at', 'ticket_close_status'])
+    entry.save(update_fields=['status', 'error', 'sent_at', 'ticket_close_status', 'ticket_close_error'])
     entry = complete_ticket_close(entry, response)
     return JsonResponse({'email': email_dict(entry)}, status=201)
 
