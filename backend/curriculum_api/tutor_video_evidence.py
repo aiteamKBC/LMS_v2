@@ -1,12 +1,93 @@
 """Read recording-scoped Teams evidence; never infer a tutor from LMS assignment."""
 from urllib.parse import quote, unquote, urlsplit
 import re
+import uuid
 
 from .bunny_stream import VideoImportError
 from .session_graph import collection
 from .session_media_policy import artifact_metadata, recording_transcript_links
-from .tutor_video_policy import instant
+from .tutor_video_policy import ELIGIBLE_ROLES, binding, instant, name_key
 from .tutor_video_vision import PrivacyReview
+
+APPROVAL_KIND = 'tutor_guest_ok'
+
+
+def guest_approval_id(owner):
+    return uuid.uuid5(uuid.NAMESPACE_URL, 'lms:tutor-video-guest-approval:v1:' + str(owner.pk))
+
+
+def confirmed_guest_ids(owner, people, staff, addresses, approval):
+    """An owner's confirmation applies only to this verified recording."""
+    from .tutor_video_rebuild import processed_source
+    receipt = (owner.scope or {}).get('tutor_video_receipt') or {}
+    if (not isinstance(approval, dict) or approval.get('version') != 1 or staff is None
+            or type(approval.get('staff_id')) is not int or not processed_source(owner)
+            or approval.get('binding') != binding(owner)
+            or approval.get('source_sha256') != receipt.get('source_sha256')
+            or approval.get('video_id') != owner.video_id
+            or approval.get('staff_id') != staff.id
+            or approval.get('staff_email') != str(staff.email or '').strip().casefold()
+            or approval.get('staff_email') not in addresses
+            or instant(approval.get('approved_at')) is None):
+        return set()
+    matches = [person for person in people if person.get('id') == approval.get('participant_id')]
+    if len(matches) != 1:
+        return set()
+    person = matches[0]
+    expected = name_key(approval.get('participant_name'))
+    if (not expected or name_key(person.get('name')) != expected or person.get('email')
+            or person.get('service_account') or person.get('role') != approval.get('role')
+            or person.get('role') not in ELIGIBLE_ROLES
+            or sum(name_key(row.get('name')) == expected for row in people) != 1):
+        return set()
+    return {person['id']}
+
+
+def approved_guest_ids(asset, people, addresses):
+    """Follow only verified replacement links; no approval crosses recordings."""
+    from learner_api.models import StaffUser
+    from .models import CurriculumVideoImport
+    from .live_recording_migration import PREVIOUS, checked_previous
+    from .tutor_video_rebuild import processed_source
+    owner = asset
+    seen = set()
+    for _ in range(8):
+        if str(owner.pk) in seen:
+            return set()
+        seen.add(str(owner.pk))
+        journal = (CurriculumVideoImport.objects.filter(pk=guest_approval_id(owner)).first()
+                   if processed_source(owner) else None)
+        if journal is not None:
+            if (journal.target_kind != APPROVAL_KIND or journal.status != 'reserved'
+                    or journal.target_id != str(owner.pk) or journal.component_id != owner.component_id):
+                return set()
+            approval = journal.scope
+            if not isinstance(approval, dict):
+                return set()
+            identifier = approval.get('staff_id')
+            if type(identifier) is not int or identifier <= 0:
+                return set()
+            staff = StaffUser.objects.using('enrolment').filter(pk=identifier).only('id', 'email').first()
+            return confirmed_guest_ids(owner, people, staff, addresses, approval)
+        if not (owner.scope or {}).get(PREVIOUS):
+            return set()
+        owner = checked_previous(owner)
+    return set()
+
+
+def has_new_guest_confirmation(asset):
+    """Only a grant written after this ready render can justify another render."""
+    from .models import CurriculumVideoImport
+    journal = CurriculumVideoImport.objects.filter(pk=guest_approval_id(asset)).first()
+    if (journal is None or journal.target_kind != APPROVAL_KIND or journal.status != 'reserved'
+            or journal.target_id != str(asset.pk) or journal.component_id != asset.component_id
+            or not isinstance(journal.scope, dict)):
+        return False
+    # evidence() revalidates the immutable journal, source, current staff grant
+    # and exact unsigned participant. An inherited grant alone is not new work.
+    people = evidence(asset, current_recording(asset))['people']
+    return any(person.get('id') == journal.scope.get('participant_id')
+               and not person.get('email') and person.get('trusted_staff') is True for person in people)
 
 
 def current_recording(asset):
@@ -110,7 +191,8 @@ def evidence(asset, recording):
         roster, reason = [], 'attendance_unavailable'
     from .tutor_video_staff import trusted_teaching_addresses
     addresses, staff_reason = trusted_teaching_addresses()
+    approved = approved_guest_ids(asset, roster, addresses) if not staff_reason else set()
     for person in roster:
-        person['trusted_staff'] = bool(person.get('email') and person['email'] in addresses)
+        person['trusted_staff'] = bool(person.get('email') and person['email'] in addresses) or person['id'] in approved
     return {'people': roster, 'cues': cues, 'reason': reason or staff_reason,
             'staff_verified': not staff_reason}
