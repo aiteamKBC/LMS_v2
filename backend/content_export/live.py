@@ -423,6 +423,7 @@ def learner_assets(values, kind):
 def outline(config, module_id):
     allowed(config, module_id)
     from . import legacy
+    from .reflection_policy import engine as reflection_engine
 
     if module_id.startswith(legacy.PREFIX):
         with source_connection() as conn:
@@ -472,6 +473,7 @@ def outline(config, module_id):
             "module": module,
             "weeks": weeks,
             "components": rows,
+            "reflection_engine": reflection_engine(),
             "quizzes": [],
             "sessions": sessions,
             "occurrences": occurrences,
