@@ -37,7 +37,7 @@ class WeeklyJsonNullTests(SimpleTestCase):
                      'title': f'Week {i}', 'holiday_note_enabled': False} for row in modules for i in (1, 2)]
         source = SimpleNamespace(pk=101, email='synthetic@example.test',
                                  _canonical_profile={'id': 248, 'enrolment_id': 101},
-                                 _canonical_training_plan=[])
+                                 _canonical_training_plan=[{'moduleId': 'CURRENT'}])
         profile = MagicMock(enrolment_id=101)
         profile.progress_entries.filter.return_value.filter.return_value.values.return_value = []
         for requested, expected in ((None, 'CURRENT'), ('OLD', 'OLD')):
@@ -45,7 +45,6 @@ class WeeklyJsonNullTests(SimpleTestCase):
                  patch('coach_api.weekly_learning.datetime', wraps=datetime) as clock, \
                  patch('coach_api.weekly_learning.connections'), \
                  patch('coach_api.weekly_learning.read_weekly_live_evidence', return_value=([], [])), \
-                 patch('learner_api.learning_plan._effective_plan_ids', return_value=['CURRENT']), \
                  patch('learner_api.canonical_learning.curriculum_module_ids_for', return_value=['OLD']), \
                  patch('learner_api.canonical_learning.weekly_hour_records', return_value=[]), \
                  patch('learner_api.training_plan_dashboard.rows', side_effect=[modules, authored, [], [], []]), \
@@ -134,7 +133,7 @@ class WeeklyJsonNullTests(SimpleTestCase):
                      'title': f'Week {i}', 'holiday_note_enabled': False} for mid in ids for i in (1, 2)]
         source = SimpleNamespace(pk=101, email='synthetic@example.test',
                                  _canonical_profile={'id': 248, 'enrolment_id': 101},
-                                 _canonical_training_plan=[])
+                                 _canonical_training_plan=[{'moduleId': mid} for mid in ids])
         profile = MagicMock(enrolment_id=101)
         profile.progress_entries.filter.return_value.filter.return_value.values.return_value = []
         context = SimpleNamespace(source=source, profile=profile)
@@ -142,7 +141,6 @@ class WeeklyJsonNullTests(SimpleTestCase):
             with self.subTest(module=mid), \
                  patch('coach_api.weekly_learning.connections'), \
                  patch('coach_api.weekly_learning.read_weekly_live_evidence', return_value=([], [])), \
-                 patch('learner_api.learning_plan._effective_plan_ids', return_value=ids), \
                  patch('learner_api.canonical_learning.curriculum_module_ids_for', return_value=[]), \
                  patch('learner_api.canonical_learning.weekly_hour_records', return_value=[]), \
                  patch('learner_api.training_plan_dashboard.rows', side_effect=[modules, authored, [], [], []]), \

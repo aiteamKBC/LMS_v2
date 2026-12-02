@@ -9,7 +9,8 @@ from . import microsoft_sso as sso
 
 
 class StudentEntryRoutingTests(SimpleTestCase):
-    def callback(self, role, requested, download=None, staff_allowed=False, intent=None):
+    def callback(self, role, requested, download=None, staff_allowed=False, intent=None,
+                 owner=True):
         nonce = "test-browser-nonce"
         state = signing.dumps(
             {"next": requested, "n": sso.hash_token(nonce), "download": download, "intent": intent}, salt=sso.STATE_SALT,
@@ -18,13 +19,17 @@ class StudentEntryRoutingTests(SimpleTestCase):
             "code": "test-code", "state": state,
         })
         request.COOKIES[sso.NONCE_COOKIE] = nonce
-        account = SimpleNamespace(id=42, role=role)
+        account = SimpleNamespace(
+            id=42, role=role, subject_type='learner' if role == 'learner' else 'staff',
+            subject_id=123,
+        )
         with (
             patch.object(sso, "config", return_value={}),
             patch.object(sso, "missing_settings", return_value=[]),
             patch.object(sso, "_exchange_code", return_value="test-token"),
             patch.object(sso, "_graph_email", return_value="learner@example.test"),
             patch.object(sso.identity, "account_for_email", return_value=account),
+            patch.object(sso.identity, "fetch_subject", return_value=object() if owner else None),
             patch.object(sso, "is_locked", return_value=False),
             patch.object(sso, "register_success"),
             patch.object(sso, "issue_session", return_value=("test-session", None, 3600)),
@@ -33,6 +38,11 @@ class StudentEntryRoutingTests(SimpleTestCase):
             patch.object(sso, "staff_download_allowed", return_value=staff_allowed),
         ):
             return sso.callback(request)
+
+    def test_account_without_owner_cannot_issue_a_session(self):
+        response = self.callback('learner', '', owner=False)
+        self.assertNotIn('kbc_session', response.cookies)
+        self.assertIn('error=', response['Location'])
 
     def test_learners_start_at_home_even_with_a_saved_destination(self):
         for requested in ("", "/workspace/learner", "/learner/my-learning", "/old-otjh/months"):

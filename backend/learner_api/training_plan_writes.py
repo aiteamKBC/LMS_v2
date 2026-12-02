@@ -398,7 +398,37 @@ def _index_unique(rows, key_name: str, *, entity: str):
     return indexed
 
 
-def _validate_curriculum(requested: tuple[_RequestedModule, ...], *, using: str) -> None:
+def _existing_component_placements(modules, weeks, components) -> dict[str, tuple[str, str]]:
+    modules_by_id = {module.id: module for module in modules}
+    weeks_by_id = {week.id: week for week in weeks}
+    placements = {}
+    for component in components:
+        week = weeks_by_id.get(component.plan_week_id)
+        module = modules_by_id.get(week.plan_module_id) if week is not None else None
+        if week is not None and module is not None:
+            placements[component.curriculum_component_id] = (
+                week.curriculum_week_id,
+                module.curriculum_module_id,
+            )
+    return placements
+
+
+def _existing_week_placements(modules, weeks) -> dict[str, str]:
+    modules_by_id = {module.id: module for module in modules}
+    return {
+        week.curriculum_week_id: modules_by_id[week.plan_module_id].curriculum_module_id
+        for week in weeks
+        if week.plan_module_id in modules_by_id
+    }
+
+
+def _validate_curriculum(
+    requested: tuple[_RequestedModule, ...],
+    *,
+    existing_week_placements: Mapping[str, str] | None = None,
+    existing_component_placements: Mapping[str, tuple[str, str]] | None = None,
+    using: str,
+) -> None:
     module_ids = {module.curriculum_id for module in requested}
     week_ids = {week.curriculum_id for module in requested for week in module.weeks}
     component_ids = {
@@ -413,8 +443,16 @@ def _validate_curriculum(requested: tuple[_RequestedModule, ...], *, using: str)
     components = ModuleAuthoringComponent.objects.using(using).in_bulk(component_ids)
 
     missing_modules = sorted(module_ids.difference(modules))
-    missing_weeks = sorted(week_ids.difference(weeks))
-    missing_components = sorted(component_ids.difference(components))
+    retained_weeks = existing_week_placements or {}
+    missing_weeks = sorted(
+        week_id for week_id in week_ids.difference(weeks) if week_id not in retained_weeks
+    )
+    retained_placements = existing_component_placements or {}
+    missing_components = sorted(
+        component_id
+        for component_id in component_ids.difference(components)
+        if component_id not in retained_placements
+    )
     if missing_modules or missing_weeks or missing_components:
         raise TrainingPlanValidationError(
             "unknown_curriculum_assignment",
@@ -429,8 +467,13 @@ def _validate_curriculum(requested: tuple[_RequestedModule, ...], *, using: str)
     hierarchy_errors = []
     for module in requested:
         for week in module.weeks:
-            canonical_week = weeks[week.curriculum_id]
-            if canonical_week.module_catalogue_id != module.curriculum_id:
+            canonical_week = weeks.get(week.curriculum_id)
+            retained_week = retained_weeks.get(week.curriculum_id)
+            if (
+                retained_week != module.curriculum_id
+                and canonical_week is not None
+                and canonical_week.module_catalogue_id != module.curriculum_id
+            ):
                 hierarchy_errors.append(
                     {
                         "entity": "week",
@@ -440,7 +483,15 @@ def _validate_curriculum(requested: tuple[_RequestedModule, ...], *, using: str)
                     }
                 )
             for component in week.components:
-                canonical_component = components[component.curriculum_id]
+                canonical_component = components.get(component.curriculum_id)
+                retained = retained_placements.get(component.curriculum_id)
+                if retained == (week.curriculum_id, module.curriculum_id):
+                    # Curriculum authors can retire or move catalogue content
+                    # after it was assigned. Keeping the exact stored placement
+                    # is a historical no-op, not an implicit re-parenting.
+                    continue
+                if canonical_component is None:
+                    continue
                 if (
                     canonical_component.week_id != week.curriculum_id
                     or canonical_component.module_catalogue_id != module.curriculum_id
@@ -528,10 +579,32 @@ def _historical_reparenting_conflicts(
     return conflicts
 
 
-def _reject_implicit_reparenting(modules, weeks, components, *, using: str) -> None:
+def _reject_implicit_reparenting(
+    modules,
+    weeks,
+    components,
+    requested: tuple[_RequestedModule, ...],
+    *,
+    using: str,
+) -> None:
     conflicts = _historical_reparenting_conflicts(
         modules, weeks, components, using=using
     )
+    requested_placements = {
+        component.curriculum_id: (week.curriculum_id, module.curriculum_id)
+        for module in requested
+        for week in module.weeks
+        for component in week.components
+    }
+    conflicts = [
+        conflict
+        for conflict in conflicts
+        if conflict["curriculumComponentId"] in requested_placements
+        and requested_placements[conflict["curriculumComponentId"]] != (
+            conflict["assignedWeekId"],
+            conflict["assignedModuleId"],
+        )
+    ]
     if not conflicts:
         return
     raise TrainingPlanReparentingConflict(
@@ -725,9 +798,19 @@ def reconcile_training_plan(
             current_modules,
             current_weeks,
             current_components,
+            requested,
             using=using,
         )
-        _validate_curriculum(requested, using=using)
+        _validate_curriculum(
+            requested,
+            existing_week_placements=_existing_week_placements(
+                current_modules, current_weeks
+            ),
+            existing_component_placements=_existing_component_placements(
+                current_modules, current_weeks, current_components
+            ),
+            using=using,
+        )
 
         weeks_by_module: dict[int, list[Any]] = defaultdict(list)
         components_by_week: dict[int, list[Any]] = defaultdict(list)

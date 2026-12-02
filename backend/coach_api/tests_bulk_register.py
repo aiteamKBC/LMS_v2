@@ -53,7 +53,7 @@ class BulkRegisterTests(SimpleTestCase):
 
     def correction(self, **overrides):
         return SimpleNamespace(
-            **{'learner_id': 1, 'source': 'microsoft-teams', 'source_id': 'occ-1',
+            **{'learner_profile_id': 1, 'source': 'microsoft-teams', 'source_id': 'occ-1',
                'status': 'absent', 'is_deleted': False, 'session_date': None,
                'module_name': '', 'session_title': '', 'updated_at': self.now, **overrides})
 

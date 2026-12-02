@@ -381,6 +381,10 @@ class FreeCourseQuizSubmissionTests(SimpleTestCase):
         self.enterContext(patch('learner_api.free_course_ksbs.project_configured_evidence'))
         from .test_free_course_attempts_no_db import empty_attempt_storage
         self.enterContext(empty_attempt_storage())
+        self.enterContext(patch(
+            'learner_api.free_course_ksbs.project_configured_evidence',
+            return_value=None,
+        ))
         self.factory = RequestFactory()
         self.enterContext(patch.object(free_courses_view.free_course_attempts, "history", return_value=[]))
         self.enterContext(patch.dict("os.environ", {"LEARNER_API_REQUIRE_AUTH": "1"}))
@@ -617,6 +621,7 @@ class WithdrawnFreeCourseAccessTests(SimpleTestCase):
              patch.object(free_courses_view, '_scoped_rows', return_value=catalogue_rows()), \
              patch.object(free_courses_view, '_completed_refs', return_value={('FREE-1','C-1')}), \
              patch.object(free_courses_view, '_activity_states', return_value={}), \
+             patch.object(free_courses_view, 'achievements_by_course', return_value={}), \
              patch.object(free_courses_view, 'accepted_activity_seconds', return_value={('FREE-1','C-1'):3600}), \
              patch.object(free_courses_view, 'achievements_by_course', return_value={}), \
              patch.object(free_courses_view.free_course_attempts, 'activity_times', return_value={}):

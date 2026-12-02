@@ -33,7 +33,7 @@ current_aptem_identity AS (
            l.target_hours,
            l.completed_hours,
            organisation."Levy_payer" AS levy_status,
-           NULL::json AS components_json,
+           NULL::jsonb AS components_json,
            'current'::text AS source_kind
     FROM "Learner".learners l
     LEFT JOIN curriculum.programmes programme
@@ -55,11 +55,13 @@ current_aptem_identity AS (
 
 HISTORICAL_APTEM_IDENTITY_CTE = r'''
 historical_aptem_identity AS (
-    SELECT history.aptem_id,
+    SELECT COALESCE(non_active."ID", reporting.aptem_id) AS aptem_id,
            NULL::bigint AS learner_id,
            NULL::bigint AS enrolment_id,
-           history.full_name,
-           history.email,
+           COALESCE(NULLIF(btrim(non_active."FullName"), ''),
+                    NULLIF(btrim(reporting.full_name), '')) AS full_name,
+           COALESCE(NULLIF(btrim(non_active."Email"), ''),
+                    NULLIF(btrim(reporting.email), '')) AS email,
            COALESCE(NULLIF(btrim(non_active."Program-Status"), ''),
                     NULLIF(btrim(reporting.programme_status), '')) AS programme_status,
            NULL::text AS lifecycle_status,
@@ -87,14 +89,12 @@ historical_aptem_identity AS (
            NULLIF(btrim(non_active."Levy or Not"), '') AS levy_status,
            non_active.components_json,
            'historical'::text AS source_kind
-    FROM "Learner".aptem_historical_identities history
-    LEFT JOIN "LMS".non_active_users non_active
-      ON non_active."ID" = history.aptem_id
-    LEFT JOIN kbc_quality_reporting.aptem_reporting_legacy_attributes reporting
-      ON reporting.aptem_id = history.aptem_id
+    FROM "LMS".non_active_users non_active
+    FULL OUTER JOIN kbc_quality_reporting.aptem_reporting_legacy_attributes reporting
+      ON reporting.aptem_id = non_active."ID"
     WHERE NOT EXISTS (
         SELECT 1 FROM current_aptem_identity current
-        WHERE current.aptem_id = history.aptem_id
+        WHERE current.aptem_id = COALESCE(non_active."ID", reporting.aptem_id)
     )
 )
 '''

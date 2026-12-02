@@ -11,7 +11,8 @@ from unittest.mock import Mock, patch
 
 from django.test import RequestFactory, SimpleTestCase
 
-from .learning_plan import learning_plan
+from .learning_plan import canonical_learning_plan
+from .training_plan_writes import TrainingPlanValidationError
 
 CATALOGUE = [
     {
@@ -44,7 +45,6 @@ class PlanSaveAdvancesLearnerTests(SimpleTestCase):
     def setUp(self):
         self.enterContext(patch('learner_api.free_course_catalogue.builder_free_courses', return_value=[]))
         self.enterContext(patch('login.permissions.authenticate_request', return_value=SimpleNamespace(role='admin')))
-        self.enterContext(patch('learner_api.learning_plan.sync_learning_plan_mirror'))
 
     def _patch(self, learner, body):
         request = RequestFactory().patch(
@@ -52,20 +52,34 @@ class PlanSaveAdvancesLearnerTests(SimpleTestCase):
             data=json.dumps(body),
             content_type="application/json",
         )
+        request.login_account = SimpleNamespace(role="admin")
+        view = canonical_learning_plan
+        while hasattr(view, "__wrapped__"):
+            view = view.__wrapped__
+        profile = SimpleNamespace(id=901)
+        result = SimpleNamespace(plan=(), plan_version="v2")
+        reconcile = (
+            TrainingPlanValidationError("unknown_curriculum_assignment", "Unknown module")
+            if any(item.get("moduleId") == "MOD-ELSEWHERE" for item in body.get("modules", []))
+            else (profile, result, [])
+        )
         with patch("learner_api.learning_plan.advance_learner") as advance, \
                 patch("learner_api.learning_plan.EnrolmentUser") as model, \
-                patch("learner_api.learning_plan._programme_modules", return_value=CATALOGUE), \
-                patch("learner_api.learning_plan._all_modules", return_value=CATALOGUE), \
-                patch("learner_api.learning_plan._group_module_ids", return_value=[]), \
+                patch("learner_api.learning_plan._canonical_profile_for", return_value=profile), \
+                patch("learner_api.learning_plan.reconcile_canonical_module_selection", side_effect=(
+                    reconcile if isinstance(reconcile, Exception) else None
+                ), return_value=(None if isinstance(reconcile, Exception) else reconcile)), \
                 patch("learner_api.learning_plan._serialize", return_value={}):
-            model.all_learners.get.return_value = learner
-            response = learning_plan(request, 101)
+            model.all_learners.using.return_value.get.return_value = learner
+            response = view(request, 101)
         return response, advance
 
     def test_saving_a_plan_re_runs_progression(self):
         learner = _learner()
 
-        response, advance = self._patch(learner, {"modules": [{"moduleId": "MOD-1"}]})
+        response, advance = self._patch(learner, {
+            "modules": [{"moduleId": "MOD-1"}], "expectedPlanVersion": "v1",
+        })
 
         self.assertEqual(response.status_code, 200)
         advance.assert_called_once_with(learner)
@@ -73,7 +87,9 @@ class PlanSaveAdvancesLearnerTests(SimpleTestCase):
     def test_a_rejected_save_does_not_advance_anyone(self):
         learner = _learner()
 
-        response, advance = self._patch(learner, {"modules": [{"moduleId": "MOD-ELSEWHERE"}]})
+        response, advance = self._patch(learner, {
+            "modules": [{"moduleId": "MOD-ELSEWHERE"}], "expectedPlanVersion": "v1",
+        })
 
         self.assertEqual(response.status_code, 400)
         advance.assert_not_called()
@@ -82,13 +98,15 @@ class PlanSaveAdvancesLearnerTests(SimpleTestCase):
         # A GET is not a change; progression runs on writes.
         learner = _learner()
         request = RequestFactory().get("/learner_api/learning-plan/101/")
+        request.login_account = SimpleNamespace(role="admin")
+        view = canonical_learning_plan
+        while hasattr(view, "__wrapped__"):
+            view = view.__wrapped__
         with patch("learner_api.learning_plan.advance_learner") as advance, \
                 patch("learner_api.learning_plan.EnrolmentUser") as model, \
-                patch("learner_api.learning_plan._programme_modules", return_value=CATALOGUE), \
-                patch("learner_api.learning_plan._all_modules", return_value=CATALOGUE), \
-                patch("learner_api.learning_plan._group_module_ids", return_value=[]), \
+                patch("learner_api.learning_plan._canonical_profile_for", return_value=None), \
                 patch("learner_api.learning_plan._serialize", return_value={}):
-            model.all_learners.get.return_value = learner
-            learning_plan(request, 101)
+            model.all_learners.using.return_value.get.return_value = learner
+            view(request, 101)
 
         advance.assert_not_called()

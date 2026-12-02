@@ -132,22 +132,18 @@ def _claim(scope_ids):
 def build_payload(profile_id, *, as_of):
     from .dashboard_activity_plan import plan_activity_counts
     from .activity_plan_reconcile import fingerprints
-    from learner_api.learning_plan import _effective_plan_ids, request_preset_cache
-    from learner_api.mappers import stored_training_plan
-    from learner_api.placement_links import placement_ids
+    from learner_api.learning_plan import install_canonical_training_plan_modules
     revision = fingerprints([profile_id]).get(profile_id)
     profile = LearnerProfile.objects.using(ALIAS).get(pk=profile_id)
     source = EnrolmentUser.all_learners.using(ALIAS).get(pk=profile.enrolment_id)
+    canonical_plan = install_canonical_training_plan_modules(source, profile)
     plan = plan_activity_counts(source, profile, as_of=as_of, include_record_counts=True)
     records = plan.pop('completedRecords')
     if not revision or fingerprints([profile_id]).get(profile_id) != revision:
         raise ValueError('Source changed while calculating activity counts')
-    saved = stored_training_plan(source)
-    inherits_group = not hasattr(source, '_canonical_training_plan') and (
-        saved is None or bool(saved) and not any(p.get('assignmentMode') == 'explicit' for p in saved))
     return {'enrolmentId': source.pk, 'activityPlan': plan, 'completedRecords': records,
-            'activityModuleIds': list(_effective_plan_ids(source, request_preset_cache(source))),
-            'activityInheritedGroupId': placement_ids(source)['group_id'] if inherits_group else None,
+            'activityModuleIds': [entry['moduleId'] for entry in canonical_plan if entry.get('moduleId')],
+            'activityInheritedGroupId': None,
             'calculatedAt': as_of.isoformat(), 'sourceFingerprint': revision}
 
 

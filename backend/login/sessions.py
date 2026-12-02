@@ -430,6 +430,18 @@ def authenticate_request(request):
     token = request.COOKIES.get(COOKIE_NAME)
     session = resolve_session(token)
 
+    if session is not None:
+        # An account row is not sufficient ownership. Enrolment, staff and
+        # employer records remain authoritative, so a deleted owner invalidates
+        # an already-issued session on its next request as well as blocking new
+        # sign-ins. Import lazily to keep the session module's model imports
+        # acyclic.
+        from .identity import fetch_subject
+
+        if fetch_subject(session.account.subject_type, session.account.subject_id) is None:
+            _event("session.rejected", session, reason="missing_subject")
+            session = None
+
     request.login_session = session
     request.login_account = session.account if session else None
     setattr(request, RENEWED_UNTIL_ATTR, None)

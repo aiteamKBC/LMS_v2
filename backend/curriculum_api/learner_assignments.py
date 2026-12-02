@@ -5,17 +5,17 @@ import logging
 from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.http import JsonResponse
-from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.csrf import ensure_csrf_cookie
 
 from login.permissions import staff_only
 from learner_api import learning_plan as plans
 
 from learner_api.placement_links import with_placements, placement_ids, placement_profile, RELATIONS, CACHE
-from learner_api.active_users import hydrate_training_plan
-from learner_api.mappers import get_training_plan, stored_training_plan, training_plan_field
 from learner_api.models import EnrolmentUser, LearnerProfile
-
-from . import module_plan_rows
+from learner_api.training_plan_writes import (
+    TrainingPlanAuthorization,
+    training_plan_snapshot,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -115,12 +115,6 @@ def _module_assigned_payload(target):
     return implementation(target, module_member_enrolment_ids=module_member_enrolment_ids, read_sources=read, _row=_row)
 
 
-def _save_legacy_plan(learner, plan):
-    field = training_plan_field(learner)
-    setattr(learner, field, plan)
-    learner.save(update_fields=[field])
-
-
 def _module_members(target, cache):
     """The drawer's assigned set, read once per save and shared by every learner in it."""
     if '_moduleMembers' not in cache:
@@ -129,74 +123,47 @@ def _module_members(target, cache):
     return cache['_moduleMembers']
 
 
-def _assign_module(learner, target, catalogue, cache):
-    """Add one module to both plan stores without wiping rows the JSON lacks.
+def _canonical_plan_ids(learner):
+    profile = plans._canonical_profile_for(learner)
+    if profile is None:
+        raise ValueError('Exactly one linked canonical learner is required.')
+    snapshot = training_plan_snapshot(profile.id, using=plans.TRAINING_PLAN_DATABASE)
+    return [row['moduleId'] for row in snapshot.plan]
 
-    "Already assigned" means what the drawer shows: membership by the card's
-    rule. The JSON plan gets the module if it lacks it. A learner with plan rows
-    gets just this module's rows; one with none is written out in full from the
-    JSON, which loses nothing.
-    """
+
+def _write_canonical_selection(learner, module_ids, *, reason):
+    _profile, result, _projection = plans.reconcile_canonical_module_selection(
+        learner,
+        module_ids,
+        authorization=TrainingPlanAuthorization.for_staff(),
+        reorder=False,
+        reason=reason,
+    )
+    return result.changed
+
+
+def _assign_module(learner, target, catalogue, cache):
     module_id = target['moduleIds'][0]
     if str(learner.pk) in _module_members(target, cache):
         return False
-    profile = module_plan_rows.profile_for(learner)
-    targeted = module_plan_rows.has_plan_rows(profile)
-    legacy_has = module_id in set(plans._effective_plan_ids(learner, cache))
-    if '_assignmentModules' not in cache:
-        additions = hydrate_training_plan([catalogue[mid] for mid in target['moduleIds']], strict=True)
-        cache['_assignmentModules'] = {entry['moduleId']: entry for entry in additions}
-    hydrated = cache['_assignmentModules']
-    # An unsaved plan that holds the module only through the group preset is
-    # written out too, or the rows built from it below would not carry the module.
-    write_legacy = not legacy_has or stored_training_plan(learner) is None
-    if write_legacy:
-        saved = stored_training_plan(learner)
-        existing = list(saved if saved is not None else get_training_plan(learner) or [])
-        existing_ids = {plans._s(entry.get('moduleId')) for entry in existing}
-        for mid in [*plans._effective_plan_ids(learner, cache), module_id]:
-            if mid and mid not in existing_ids:
-                existing.append(dict(catalogue.get(mid) or {'moduleId': mid}))
-                existing_ids.add(mid)
-        existing = [dict(entry, assignmentMode='explicit') for entry in existing]
-        _save_legacy_plan(learner, [{**entry, **hydrated.get(entry.get('moduleId'), {})} for entry in existing])
-    if targeted:
-        if write_legacy:
-            module_plan_rows.refresh_title_columns(learner)
-        module_plan_rows.add_module_row(profile, hydrated.get(module_id) or catalogue[module_id])
-    else:
-        # No plan rows yet, so a full rebuild from the JSON loses nothing.
-        plans.sync_learning_plan_mirror(learner, strict=True)
-    return True
+    current = _canonical_plan_ids(learner)
+    if module_id in current:
+        return False
+    return _write_canonical_selection(
+        learner, [*current, module_id], reason='curriculum-module-assignment'
+    )
 
 
 def _unassign_module(learner, target, cache):
-    """Remove one module from both plan stores without wiping rows the JSON lacks."""
     module_id = target['moduleIds'][0]
     if str(learner.pk) not in _module_members(target, cache):
         return False
-    profile = module_plan_rows.profile_for(learner)
-    targeted = module_plan_rows.has_plan_rows(profile)
-    legacy_has = module_id in set(plans._effective_plan_ids(learner, cache))
-    if legacy_has:
-        saved = stored_training_plan(learner)
-        existing = list(saved if saved is not None else get_training_plan(learner) or [])
-        # Frozen as explicit, so a group preset does not put the module straight back.
-        _save_legacy_plan(learner, [dict(entry, assignmentMode='explicit') for entry in existing
-                                    if plans._s(entry.get('moduleId')) != module_id])
-    if targeted:
-        if legacy_has:
-            module_plan_rows.refresh_title_columns(learner)
-        module_plan_rows.remove_module_rows(profile, module_id)
-    else:
-        # No plan rows: the learner held the module through placement. Writing the
-        # remaining JSON plan out as rows makes their selection explicit, without
-        # the module. A learner whose plan would be empty has no row to carry
-        # that, so the removal is reported as failed rather than claimed.
-        plans.sync_learning_plan_mirror(learner, strict=True)
-        if not module_plan_rows.has_plan_rows(module_plan_rows.profile_for(learner)):
-            raise ValueError('This learner has no other modules, so the removal cannot be recorded.')
-    return True
+    current = _canonical_plan_ids(learner)
+    return _write_canonical_selection(
+        learner,
+        [value for value in current if value != module_id],
+        reason='curriculum-module-removal',
+    )
 
 
 def _assign(learner, target, catalogue, cache):
@@ -204,85 +171,45 @@ def _assign(learner, target, catalogue, cache):
         return _assign_module(learner, target, catalogue, cache)
     if _assigned(learner, target, cache):
         return False
-    # Preserve detailed and retired entries, as well as the modules this learner
-    # already inherits. Only the target contributes new modules.
-    saved = stored_training_plan(learner)
-    existing = list(saved if saved is not None else get_training_plan(learner) or [])
-    existing_ids = {plans._s(entry.get('moduleId')) for entry in existing}
-    for module_id in [*plans._effective_plan_ids(learner, cache), *target['moduleIds']]:
-        if module_id and module_id not in existing_ids:
-            existing.append(dict(catalogue.get(module_id) or {'moduleId': module_id}))
-            existing_ids.add(module_id)
-    # Freeze this explicitly selected set. A later plan read must not turn one
-    # module added to an empty plan into the learner's entire group preset.
-    existing = [dict(entry, assignmentMode='explicit') for entry in existing]
-    # Expand the target's content once for the entire bulk operation.
-    if '_assignmentModules' not in cache:
-        additions = hydrate_training_plan([catalogue[module_id] for module_id in target['moduleIds']], strict=True)
-        cache['_assignmentModules'] = {entry['moduleId']: entry for entry in additions}
-    hydrated = cache['_assignmentModules']
-    plan = [{**entry, **hydrated.get(entry.get('moduleId'), {})} for entry in existing]
-    field = training_plan_field(learner)
-    setattr(learner, field, plan)
-    fields = [field]
-    if target['scope'] == 'cohort':
-        keep_group = _same_cohort(learner, target) and placement_ids(learner)['group_id'] in target['groupIds']
-        # Only an explicit assignment changes placement; enrolment remains registration data.
-        profile_updates = {'programme_id': target['programmeId'] or None, 'cohort_id': target['id']}
-        if not keep_group:
-            profile_updates['group_id'] = None
-        updated = (LearnerProfile.objects.using(learner._state.db or 'default')
-                   .filter(enrolment_id=learner.pk).update(**profile_updates))
-        if updated != 1:
-            raise ValueError('Exactly one linked learner is required for cohort assignment.')
-        learner.__dict__.pop(CACHE, None)
-        learner.__dict__.pop('_placement_names', None)
-    learner.save(update_fields=fields)
-    profile = module_plan_rows.profile_for(learner)
-    if module_plan_rows.has_plan_rows(profile):
-        # Add only the cohort's modules. A full rebuild from the JSON would
-        # delete the rows the JSON lacks (modules assigned in Module Builder).
-        module_plan_rows.refresh_title_columns(learner)
-        for module_id in target['moduleIds']:
-            module_plan_rows.add_module_row(profile, hydrated.get(module_id) or catalogue[module_id])
-    else:
-        # No plan rows yet, so a full rebuild from the JSON loses nothing.
-        plans.sync_learning_plan_mirror(learner, strict=True)
-    return True
+    current = _canonical_plan_ids(learner)
+    desired = [*current, *(value for value in target['moduleIds'] if value not in current)]
+    keep_group = (
+        _same_cohort(learner, target)
+        and placement_ids(learner)['group_id'] in target['groupIds']
+    )
+    profile_updates = {
+        'programme_id': target['programmeId'] or None,
+        'cohort_id': target['id'],
+    }
+    if not keep_group:
+        profile_updates['group_id'] = None
+    updated = (
+        LearnerProfile.objects.using(plans.TRAINING_PLAN_DATABASE)
+        .filter(enrolment_id=learner.pk)
+        .update(**profile_updates)
+    )
+    if updated != 1:
+        raise ValueError('Exactly one linked learner is required for cohort assignment.')
+    learner.__dict__.pop(CACHE, None)
+    learner.__dict__.pop('_placement_names', None)
+    changed = _write_canonical_selection(
+        learner, desired, reason='curriculum-cohort-assignment'
+    )
+    return bool(changed or updated)
 
 
 def _unassign(learner, target, catalogue, cache):
-    # `catalogue` is unused here, but _handle dispatches to this and _assign
-    # through the same call, so the two signatures have to match.
     if target['scope'] == 'module':
         return _unassign_module(learner, target, cache)
     if not _assigned(learner, target, cache):
         return False
-    saved = stored_training_plan(learner)
-    existing = list(saved if saved is not None else get_training_plan(learner) or [])
     remove_ids = set(target['moduleIds'])
-    remaining = [entry for entry in existing if plans._s(entry.get('moduleId')) not in remove_ids]
-    # Freeze what is left as explicit, the same as an assignment does, so a later
-    # plan read does not put the removed module straight back from a group/cohort
-    # preset the learner still inherits from.
-    remaining = [dict(entry, assignmentMode='explicit') for entry in remaining]
-    field = training_plan_field(learner)
-    setattr(learner, field, remaining)
-    learner.save(update_fields=[field])
-    profile = module_plan_rows.profile_for(learner)
-    if module_plan_rows.has_plan_rows(profile):
-        # Remove only the cohort's modules; other saved rows stay.
-        module_plan_rows.refresh_title_columns(learner)
-        for module_id in remove_ids:
-            module_plan_rows.remove_module_rows(profile, module_id)
-    else:
-        # No plan rows: the modules were held through placement. Writing the
-        # remaining JSON plan out as rows makes the selection explicit without
-        # them; with nothing left there is no row to record it, so say so.
-        plans.sync_learning_plan_mirror(learner, strict=True)
-        if not module_plan_rows.has_plan_rows(module_plan_rows.profile_for(learner)):
-            raise ValueError('This learner has no other modules, so the removal cannot be recorded.')
-    return True
+    current = _canonical_plan_ids(learner)
+    return _write_canonical_selection(
+        learner,
+        [value for value in current if value not in remove_ids],
+        reason='curriculum-cohort-removal',
+    )
 
 
 def _handle(request, scope, identifier):
@@ -314,8 +241,9 @@ def _handle(request, scope, identifier):
         catalogue = {module['moduleId']: module for module in plans._all_modules()}
         if set(target['moduleIds']) - catalogue.keys():
             return JsonResponse({'error': 'The module list changed. Reload and try again.'}, status=409)
-        alias = EnrolmentUser.all_learners.db
-        if EnrolmentUser.all_learners.filter(pk__in=ids).count() != len(ids):
+        alias = plans.TRAINING_PLAN_DATABASE
+        sources = EnrolmentUser.all_learners.using(alias)
+        if sources.filter(pk__in=ids).count() != len(ids):
             return JsonResponse({'error': 'One or more selected learners no longer exist.'}, status=400)
         changed = 0
         failed = []
@@ -329,7 +257,7 @@ def _handle(request, scope, identifier):
         for learner_id in ids:
             try:
                 with transaction.atomic(using=alias):
-                    learner = (EnrolmentUser.all_learners.select_for_update()
+                    learner = (sources.select_for_update()
                                .filter(pk=learner_id).first())
                     if learner is None:
                         failed.append(str(learner_id))
@@ -365,13 +293,13 @@ def _handle(request, scope, identifier):
         return JsonResponse({'error': 'Unable to save learner assignments. Please try again.'}, status=500)
 
 
-@csrf_exempt
+@ensure_csrf_cookie
 @staff_only()
 def cohort_learner_assignments(request, identifier):
     return _handle(request, 'cohort', identifier)
 
 
-@csrf_exempt
+@ensure_csrf_cookie
 @staff_only()
 def module_learner_assignments(request, identifier):
     return _handle(request, 'module', identifier)

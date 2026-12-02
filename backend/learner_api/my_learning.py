@@ -1107,6 +1107,7 @@ def read_module(source, kind, owner, subject_id):
         if mid else subject_id.startswith('unlinked:') and not entry.get('moduleId') and entry.get('moduleTitle')==subject_id[9:])]
     selected.training_plan = chosen_plan
     selected.learning_plan = chosen_plan
+    selected._canonical_training_plan = chosen_plan
     progress = tuple(native.get(bucket,[]) for bucket in ('quizAttempts','videoProgress','componentProgress'))
     detail = build_learning_content_summary(selected,source.pk,learning_summary=True,assigned_modules=chosen_plan,
         progress=progress,strict=True,include_component_details=True,

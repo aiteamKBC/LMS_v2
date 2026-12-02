@@ -56,12 +56,14 @@ def read_native_progress(source, profile, *, as_of=None, compact_content=False):
     # Reuse its authored component and retained-quiz projections directly.
     from .learner_detail import (_resolve_from_master, _append_week_quizzes,
                                  _apply_programme_assignment_template)
-    from .learning_plan import effective_training_plan
+    from .learning_plan import effective_training_plan, install_canonical_training_plan_progress
     from .mappers import flatten_training_plan, get_training_plan
     from .retained_quiz_progress import retain_quiz_progress
     from .student_activity import _effective_current_subjects, _builder_subject_metadata
     from django.db import connections
 
+    if not hasattr(source, '_canonical_training_plan'):
+        install_canonical_training_plan_progress(source, profile)
     assigned = effective_training_plan(source)
     modules, weeks, components = flatten_training_plan(get_training_plan(source))
     canonical_plan = hasattr(source, '_canonical_training_plan')
@@ -218,7 +220,7 @@ def _reusable_register(source, components, register, register_module_ids):
 
 
 def canonical_module_facts(source, profile, *, read_projection=None, as_of=None,
-                           register=None, register_module_ids=None):
+                           register=None, register_module_ids=None, owner=None):
     """The shared calculation plus private metadata needed by Review targets.
 
     ``register`` is an already-built ``lecture_register`` for this ``source``,
@@ -230,7 +232,7 @@ def canonical_module_facts(source, profile, *, read_projection=None, as_of=None,
     from .student_activity_access import student_activity_available
     from .student_activity_data import summarize_activities
 
-    owner = canonical_learning.require_profile(source.pk)
+    owner = canonical_learning.require_profile(source.pk) if owner is None else owner
     if owner['id'] != profile.pk or profile.enrolment_id != source.pk:
         raise ServiceError('The consolidated learner identity needs review.', 'identity_review_required', 409)
     # Module progress always uses the Student journal perspective. Restore the
@@ -279,11 +281,11 @@ def canonical_module_facts(source, profile, *, read_projection=None, as_of=None,
 
 
 def canonical_module_progress(source, profile, *, read_projection=None,
-                              register=None, register_module_ids=None):
+                              register=None, register_module_ids=None, owner=None):
     """Keep the existing Dashboard/Coach response and counting rule unchanged."""
     return canonical_module_facts(
         source, profile, read_projection=read_projection,
-        register=register, register_module_ids=register_module_ids,
+        register=register, register_module_ids=register_module_ids, owner=owner,
     )['modules']
 
 

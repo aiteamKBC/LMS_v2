@@ -91,7 +91,6 @@ from learner_api.models import (
     CommercialUser,
     Employer,
     EnrolmentUser,
-    LearnerAbsence,
     LearnerProgressEntry,
     LearnerProfile,
     StaffUser,
@@ -108,7 +107,7 @@ from learner_api.submission_audit import (
     SUBMISSION_AUDIT_SQL,
     record_submission_row,
 )
-from learner_api.active_users import components_target_to_date, completed_hours_value_from_progress, current_curriculum_ksb_items_for_learner, current_week_label, dedupe_otjh_progress_records, hydrate_training_plan, refresh_learner_ksb_snapshot
+from learner_api.active_users import components_target_to_date, completed_hours_value_from_progress, current_curriculum_ksb_items_for_learner, current_week_label, dedupe_otjh_progress_records, refresh_learner_ksb_snapshot
 from learner_api.calendar_connections import (
     booking_conflicts as personal_calendar_booking_conflicts,
 )
@@ -402,12 +401,6 @@ ASSIGNMENT_ACTIVITY_TYPES = ("assignment", "extra_activity")
 MARKING_KINDS = ("assignment", "reflection")
 TIMETABLE_SCHEDULE_SLOTS = (9, 10, 11, 13, 14, 15, 16)
 ENV_FILE_NAME = ".env"
-LEARNER_ABSENCE_RELATION_CANDIDATES = (
-    '"Learner"."Absence"',
-    '"Learner"."absence"',
-    '"learner"."Absence"',
-    '"learner"."absence"',
-)
 LEARNER_EVIDENCE_FILES_RELATION_CANDIDATES = (
     '"Learner"."evidence_files"',
     '"learner"."evidence_files"',
@@ -1844,10 +1837,6 @@ def find_existing_relation(connection, relation_candidates: tuple[str, ...]) -> 
     return None
 
 
-def find_learner_absence_relation(connection) -> str | None:
-    return find_existing_relation(connection, LEARNER_ABSENCE_RELATION_CANDIDATES)
-
-
 def relation_schema_and_table(relation: str) -> tuple[str, str]:
     parts = [part.strip('"') for part in relation.split(".")]
     if len(parts) != 2:
@@ -1879,10 +1868,6 @@ def first_existing_column(columns: dict[str, str], *candidates: str) -> str | No
         if match:
             return match
     return None
-
-
-def find_learner_absence_relation(connection) -> str | None:
-    return find_existing_relation(connection, LEARNER_ABSENCE_RELATION_CANDIDATES)
 
 
 def attach_caseload_source_rows(rows) -> None:
@@ -1927,6 +1912,7 @@ def attach_caseload_source_rows(rows) -> None:
         # schedule fallbacks remain valid.
         logger.warning("Could not load caseload training-plan contracts: %s", exc)
         contracts = {}
+    source_profiles = []
     for row in rows:
         source = resolve_caseload_source_row(
             row,
@@ -1934,11 +1920,18 @@ def attach_caseload_source_rows(rows) -> None:
             enrolment_rows=enrolment_rows,
         )
         setattr(row, "_caseload_source", source)
+        if source is not None:
+            source_profiles.append((source, row))
         # The normalized schema has no approved Coach-RAG persistence. Preserve
         # the response field without fabricating a duplicate learner column.
         setattr(row, "coach_rag", None)
         aptem_id = row_aptem_id(row, source)
         setattr(row, "_caseload_contract", contracts.get(aptem_id) if aptem_id else None)
+    # Current module/week and target counters consume the compact normalized
+    # hierarchy from the source object. One query serves the whole caseload or
+    # page; an empty canonical plan remains explicitly empty.
+    from learner_api.learning_plan import install_canonical_training_plan_modules_bulk
+    install_canonical_training_plan_modules_bulk(source_profiles)
 
 
 def fetch_caseload_learner_profiles(owner_email: str) -> list[LearnerProfile | SimpleNamespace]:
@@ -4014,34 +4007,9 @@ def training_plan_component_count(training_plan) -> int:
 
 
 def monthly_target_training_plan(row: LearnerProfile | SimpleNamespace):
-    source = getattr(row, "_caseload_source", None)
-    plan = [] if source is not None else getattr(row, "training_plan", None)
-    if source is None:
-        return plan
-
-    try:
-        # Monthly reporting is read-only: resolve the latest curriculum tree in
-        # memory and never mutate the learner's stored enrolment snapshot.
-        source_plan = getattr(source, "training_plan", None) or getattr(source, "learning_plan", None)
-        hydrated = hydrate_training_plan(source_plan)
-    except Exception as exc:
-        logger.warning(
-            "Could not hydrate monthly target training plan for learner %s: %s",
-            getattr(row, "id", None),
-            exc,
-        )
-        return plan
-
-    # Active_users can carry an old, partial snapshot. Do not accept it merely
-    # because it contains one component: prefer the live curriculum hydration
-    # whenever it contains more of the learner's authored plan.
-    if training_plan_component_count(hydrated) > training_plan_component_count(plan):
-        try:
-            setattr(row, "training_plan", hydrated)
-        except Exception:
-            pass
-        return hydrated
-    return plan
+    # Caseload profiles prefetch the normalized module/week/component tree.
+    # Never compare it with or replace it from enrolment-side compatibility JSON.
+    return getattr(row, "training_plan", None) or []
 
 
 def training_plan_component_id(component: dict) -> str:
@@ -5280,103 +5248,13 @@ def fetch_attendance_data(email_keys: list[str]) -> dict:
 
 
 def fetch_learner_absence_data(email_keys: list[str]) -> dict:
-    """Read fallback attendance summary rows when the legacy absence table exists."""
-    """Read the optional legacy summary table when it still exists."""
-    unique_email_keys = sorted({normalize_email(email) for email in email_keys if email})
-    empty = {"metrics": {}, "records": {}, "trends": {"week": [], "month": [], "year": []}}
-    if not unique_email_keys:
-        return empty
-
-    connection = connections[router.db_for_read(LearnerAbsence) or "default"]
-    relation = find_learner_absence_relation(connection)
-    if not relation:
-        return empty
-
-    columns = relation_columns(connection, relation)
-    email_column = first_existing_column(columns, "learner_email", "email")
-    sessions_column = first_existing_column(columns, "sessions")
-    present_column = first_existing_column(columns, "present")
-    absent_column = first_existing_column(columns, "absent")
-    catchup_column = first_existing_column(columns, "catchup")
-    if not all([email_column, sessions_column, present_column, absent_column, catchup_column]):
-        return empty
-
-    late_column = first_existing_column(columns, "late")
-    risk_column = first_existing_column(columns, "risk")
-    last_session_date_column = first_existing_column(columns, "last_session_date")
-    consecutive_missed_column = first_existing_column(columns, "consecutive_missed")
-
-    selected_aliases: dict[str, str | None] = {
-        "learner_email": email_column,
-        "sessions": sessions_column,
-        "present": present_column,
-        "absent": absent_column,
-        "catchup": catchup_column,
-        "late": late_column,
-        "risk": risk_column,
-        "last_session_date": last_session_date_column,
-        "consecutive_missed": consecutive_missed_column,
+    """Compatibility adapter over the canonical attendance register."""
+    data = fetch_attendance_detail_summary_data([], email_keys)
+    return {
+        "metrics": data["metrics"],
+        "records": {},
+        "trends": data["trends"],
     }
-    select_columns = [
-        f"{quote_sql_identifier(column)} as {quote_sql_identifier(alias)}" if column else f"null as {quote_sql_identifier(alias)}"
-        for alias, column in selected_aliases.items()
-    ]
-    query = f"""
-        select {", ".join(select_columns)}
-        from {relation}
-        where lower(trim({quote_sql_identifier(email_column)}::text)) = any(%s)
-    """
-
-    with connection.cursor() as cursor:
-        cursor.execute(query, [unique_email_keys])
-        result_columns = [column[0] for column in cursor.description]
-        rows = [dict(zip(result_columns, row)) for row in cursor.fetchall()]
-
-    metrics: dict[str, dict] = {}
-    for row in rows:
-        email_key = normalize_email(row["learner_email"])
-        metrics[email_key] = {
-            "sessions": to_int(row["sessions"]),
-            "present": to_int(row["present"]),
-            "absent": to_int(row["absent"]),
-            "late": to_int(row.get("late")),
-            "catchup": to_int(row["catchup"]),
-            "risk": clean_text(row.get("risk")) or None,
-            "lastSessionDate": format_iso_date(row.get("last_session_date")),
-            "lastSession": format_date(row.get("last_session_date")),
-            "consecutiveMissed": to_int(row.get("consecutive_missed")),
-        }
-
-    trends: dict[str, list[dict]] = {"week": [], "month": [], "year": []}
-    trend_groups: dict[str, dict[tuple, dict]] = {"week": {}, "month": {}, "year": {}}
-    for row in rows:
-        session_date = row.get("last_session_date")
-        if not session_date:
-            continue
-        week_start = session_date - timedelta(days=session_date.weekday())
-        group_keys = {
-            "week": ((week_start.year, week_start.isocalendar().week), week_start, f"W{week_start.isocalendar().week:02d}"),
-            "month": ((session_date.year, session_date.month), session_date.replace(day=1), session_date.strftime("%b %Y")),
-            "year": ((session_date.year,), session_date.replace(month=1, day=1), str(session_date.year)),
-        }
-        for view, (key, period, label) in group_keys.items():
-            group = trend_groups[view].setdefault(key, {"period": period, "label": label, "attended": 0, "absent": 0})
-            group["attended"] += to_int(row["present"])
-            group["absent"] += to_int(row["absent"])
-
-    for view, groups in trend_groups.items():
-        for group in sorted(groups.values(), key=lambda item: item["period"]):
-            total = group["attended"] + group["absent"]
-            trends[view].append({
-                "label": group["label"],
-                "value": percentage(group["absent"], total),
-                "sessionDate": format_iso_date(group["period"]),
-                "attended": group["attended"],
-                "absent": group["absent"],
-                "onBreak": 0,
-            })
-
-    return {"metrics": metrics, "records": {}, "trends": trends}
 
 
 def is_truthy_value(value) -> bool:
@@ -11106,8 +10984,8 @@ def find_learner_calendar_conflict(
     identity = Q(learner_profile_id=learner_id)
     normalized_email = normalize_email(learner_email)
     if normalized_email:
-        # Email keeps the check effective when an Active_users mirror is
-        # recreated and the same learner receives a new numeric id.
+        # Email keeps the check effective when a historical source used a
+        # different numeric identity from the canonical learner profile.
         identity |= Q(learner_email__iexact=normalized_email)
 
     candidates = CoachCalendarEvent.objects.filter(
@@ -14513,33 +14391,6 @@ def fetch_absence_report_attendance_rates(learner_ids: list[int], learner_emails
         if email_key:
             by_email[email_key] = percentage(present, recorded_sessions) if recorded_sessions else None
 
-    missing_ids = [int(learner_id) for learner_id in learner_ids if learner_id and int(learner_id) not in by_id]
-    missing_emails = [
-        normalize_email(email)
-        for email in learner_emails
-        if normalize_email(email) and normalize_email(email) not in by_email
-    ]
-    connection = connections[router.db_for_read(LearnerAbsence) or "default"]
-    legacy_summary_exists = find_existing_relation(connection, ('"Learner"."Absence"',))
-    if legacy_summary_exists and (missing_ids or missing_emails):
-        query = Q()
-        if missing_ids:
-            query |= Q(learner_profile_id__in=missing_ids)
-        if missing_emails:
-            query |= Q(learner_email__in=missing_emails)
-        rows = LearnerAbsence.objects.filter(query).values("learner_profile_id", "learner_email", "present", "absent")
-        for row in rows:
-            present = to_int(row["present"])
-            absent = to_int(row["absent"])
-            recorded_sessions = present + absent
-            attendance_rate = percentage(present, recorded_sessions) if recorded_sessions else None
-            learner_id = to_int(row["learner_profile_id"])
-            email_key = normalize_email(row["learner_email"])
-            if learner_id and learner_id not in by_id:
-                by_id[learner_id] = attendance_rate
-            if email_key and email_key not in by_email:
-                by_email[email_key] = attendance_rate
-
     return {"by_id": by_id, "by_email": by_email}
 
 
@@ -14573,33 +14424,6 @@ def fetch_absence_report_attendance_data(profiles, reports) -> dict:
         if email_key:
             by_email[email_key] = rate
         history_by_id[int(profile.id)] = contract.get("history", [])
-
-    missing_ids = relevant_ids - by_id.keys()
-    missing_emails = {
-        normalize_email(report.learner_email)
-        for report in reports
-        if normalize_email(report.learner_email)
-        and normalize_email(report.learner_email) not in by_email
-    }
-    connection = connections[router.db_for_read(LearnerAbsence) or "default"]
-    if find_existing_relation(connection, ('"Learner"."Absence"',)) and (missing_ids or missing_emails):
-        query = Q()
-        if missing_ids:
-            query |= Q(learner_profile_id__in=missing_ids)
-        if missing_emails:
-            query |= Q(learner_email__in=missing_emails)
-        for row in LearnerAbsence.objects.filter(query).values(
-            "learner_profile_id", "learner_email", "present", "absent"
-        ):
-            present, absent = to_int(row["present"]), to_int(row["absent"])
-            total = present + absent
-            rate = percentage(present, total) if total else None
-            learner_id = to_int(row["learner_profile_id"])
-            email_key = normalize_email(row["learner_email"])
-            if learner_id and learner_id not in by_id:
-                by_id[learner_id] = rate
-            if email_key and email_key not in by_email:
-                by_email[email_key] = rate
 
     return {"by_id": by_id, "by_email": by_email, "history_by_id": history_by_id}
 

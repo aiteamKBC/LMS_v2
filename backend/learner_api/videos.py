@@ -3,7 +3,7 @@ with the post-watch reflection (KSBs, feedback, self-reported time).
 
     POST /learner_api/videos/<component_id>/complete/?learnerId=<id>&kind=<commercial|apprenticeship>
         -> appends a "kind": "video" record to
-           "Learner"."Active_users"."Training_plan_progress"
+           "Learner".learner_progress_entries
 
 The record mirrors the quiz-attempt shape (learner_api.quizzes) so the unified
 progress log stays consistent; there is no grading — a video is either watched

@@ -5,8 +5,8 @@ import type { LearnerAccessGate, LearnerLearningAccess } from '@/utils/learnerAc
 // ============================================================================
 // Learner-detail API client.
 // Talks to the Django backend at /learner_api (proxied to :8000 by Vite in dev).
-// Combines a CommercialUser/EnrolmentUser row with its "Learner"."Active_users"
-// mirror (present only while the learner is Active) into one read-only shape.
+// Combines a CommercialUser/EnrolmentUser row with its canonical
+// Learner.learners profile into one read-only shape.
 // ============================================================================
 
 const BASE = '/learner_api/learner-detail';
@@ -263,8 +263,8 @@ export interface LearnerDetail {
   componentMarkingStatus?: Record<string, ComponentMarking>;
   activityFeed?: LearnerActivityEntry[];   // newest first
   totalExpectedOtjh: number;
-  plannedHours?: string;      // planned OTJ hours (also stored in Active_users.planned_hours)
-  completedHours?: string;    // completed OTJ hours, all activities (Active_users.Completed_hours)
+  plannedHours?: string;      // canonical planned OTJ hours
+  completedHours?: string;    // canonical completed OTJ hours, all activities
   targetHours?: string;       // cumulative planned hours up to the current week (Target_hours)
   progressHours?: string;     // completed - target (Progress_Hours)
   progressVariance?: string;  // (completed - target) / target, decimal (Progress_variance); '' if target=0

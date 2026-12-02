@@ -94,12 +94,10 @@ class ReaderExclusionTests(SimpleTestCase):
     def test_evidenced_counts_keep_the_learner_but_drop_registered_codes(self):
         cursor = MagicMock()
         cursor.db = SimpleNamespace(alias='default')
-        cursor.fetchall.return_value = []
+        cursor.fetchall.side_effect = [[(123, 7)], [(7, 99)], [(7, 'K1')]]
         read_evidenced_ksb_counts_bulk(cursor, [123])
-        sql = cursor.execute.call_args.args[0]
-        from learner_api.ksb_domain import official_progress_relation
-        self.assertIn('LEFT JOIN ' + official_progress_relation() + ' k ON', sql)
+        sql = cursor.execute.call_args_list[-1].args[0]
+        self.assertIn('JOIN "Learner".ksb_learner_progress k ON k.progress_id=entry.id', sql)
         self.assertIn('k.is_excluded=false', sql)
-        self.assertIn('WHERE l.aptem_id', sql)
-        self.assertIn('p.free_course_ref IS NULL', sql)
-        self.assertIn('p.free_component_ref IS NULL', sql)
+        self.assertIn('entry.free_course_ref IS NULL', sql)
+        self.assertIn('entry.free_component_ref IS NULL', sql)

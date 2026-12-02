@@ -145,18 +145,15 @@ class PlatformAdminReadTests(LoginTestBase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json()["code"], "unknown_metric")
 
-    def test_report_drill_reports_a_missing_table_rather_than_zero_rows(self):
-        """An absent table is not an empty one — the same stance as `overview`.
-
-        Delivery reads "Learner"."Active_users", which is not provisioned on
-        every database; when it is missing the drill must say so instead of
-        returning an empty result that would read as "no records".
-        """
+    def test_delivery_drill_uses_the_canonical_learner_relation(self):
         drill = self.get("/login_api/admin/report-drill/?metric=delivery.activeLearners")
-        if not drill["available"]:
-            self.assertIn("error", drill)
-            # The query is still shown, so the reader can see what was attempted.
-            self.assertIn("Active_users", drill["rowsSql"])
+        self.assertIn('"Learner".learners', drill["rowsSql"])
+        self.assertNotIn("Active_users", drill["rowsSql"])
+        self.assertIn("lifecycle_status", drill["rowsSql"])
+        self.assertIn("programme_status", drill["rowsSql"])
+        if drill["available"]:
+            overview = self.get("/login_api/admin/overview/")
+            self.assertEqual(drill["total"], overview["delivery"]["activeLearners"])
 
     def test_every_drill_metric_has_a_runnable_query(self):
         """Guards the registry against a typo'd column or predicate.

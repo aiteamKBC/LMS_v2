@@ -1,8 +1,8 @@
 """Small, Created_users-owned projection for the Users directory."""
 
-from django.db.models import BooleanField, Case, Q, Value, When
+from django.db.models import Exists, OuterRef
 
-from .models import EnrolmentUser
+from .models import EnrolmentUser, LearnerTrainingPlanModule
 from .mappers import to_list_row
 
 
@@ -20,22 +20,12 @@ DIRECTORY_FIELDS = (
 )
 
 
-def _has_plan(field):
-    # Match bool() in to_list_row for all JSON types, including SQL NULL and
-    # JSON null. Cast/transfer neither plan to Python just to check its presence.
-    return (
-        Q(**{f"{field}__isnull": False})
-        & ~Q(**{field: None})
-        & ~Q(**{f"{field}__in": [[], {}, "", False, 0]})
-    )
-
-
 def learner_directory_queryset(learner_type=""):
     queryset = EnrolmentUser.all_learners.only(*DIRECTORY_FIELDS).annotate(
-        _directory_has_learning_plan=Case(
-            When(_has_plan("learning_plan") | _has_plan("training_plan"), then=Value(True)),
-            default=Value(False),
-            output_field=BooleanField(),
+        _directory_has_learning_plan=Exists(
+            LearnerTrainingPlanModule.objects.filter(
+                learner__enrolment_id=OuterRef("pk")
+            )
         ),
     )
     if learner_type == "commercial":

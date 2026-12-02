@@ -225,7 +225,7 @@ export default function QuizTakePage() {
     return () => { cancelled = true; };
   }, [kind, id, quizId, quizComponentId, detailError, detailLoading, loadAttempt]);
 
-  // Load the learner's KSBs (from their Active_users row) for the reflection window.
+  // Load the learner's canonical KSBs for the reflection window.
   useEffect(() => {
     if (kind !== 'commercial' && kind !== 'apprenticeship') return;
     if (!id) return;

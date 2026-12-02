@@ -392,6 +392,8 @@ def default_password_setup(email, *, ip=None, user_agent=None):
     if (account.subject_type != SUBJECT_LEARNER or account.has_password
             or not account.is_active or is_locked(account)):
         return None
+    if fetch_subject(account.subject_type, account.subject_id) is None:
+        return None
     _invitation, token = _delivered_invitation(
         account, invited_by="default-password sign-in",
         reason="set-password link issued at sign-in with the default password",
