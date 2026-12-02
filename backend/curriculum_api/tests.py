@@ -377,13 +377,16 @@ class CurriculumGroupModuleMatchingTests(SimpleTestCase):
         self.assertEqual([module['moduleCatalogueId'] for module in filtered], ['MOD-KEEP', 'MOD-STALE'])
 
 
-#: The stored holidays the cohort fixture below ticks two of. Christmas 27 closes
-#: the Saturdays of 19 and 26 December, which is what pushes that module into the
-#: new year.
+# Official England dates replace the retired multi-week manual closure fixture.
+# Saturday sessions keep their dates; only weeks containing these official
+# dates close to new Live components.
 CURRICULUM_HOLIDAY_ROWS = [
-    {'id': 1080, 'label': 'Christmas 27', 'start_date': date(2026, 12, 19), 'end_date': date(2027, 1, 1), 'type': 'bank-holidays'},
-    {'id': 1082, 'label': 'Easter 27', 'start_date': date(2027, 3, 21), 'end_date': date(2027, 3, 29), 'type': 'bank-holidays'},
-    {'id': 1083, 'label': 'June 27', 'start_date': date(2027, 5, 30), 'end_date': date(2027, 6, 5), 'type': 'workshop'},
+    {'id': f'england-and-wales:{day}', 'title': title, 'holiday_date': day, 'division': 'england-and-wales'}
+    for day, title in [
+        ('2026-12-25', 'Christmas Day'), ('2026-12-28', 'Boxing Day'),
+        ('2027-01-01', "New Year's Day"), ('2027-03-26', 'Good Friday'),
+        ('2027-03-29', 'Easter Monday'), ('2027-05-31', 'Spring bank holiday'),
+    ]
 ]
 
 
@@ -649,6 +652,100 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
         })
         organizer_env.start()
         self.addCleanup(organizer_env.stop)
+
+    def assert_people_save_preserves_recurrence_padding(self, *, weekday=False):
+        from copy import deepcopy
+        from coach_api.tests_support.graph_calendar import GraphCalendar
+
+        module_id, live_id = 'MOD-SILENT-PADDING', 'LIVE-SILENT-PADDING'
+        starts = ['2027-03-02T09:00:00Z', '2027-03-16T09:00:00Z']
+        calendar = GraphCalendar(event_id='event-padding', meeting_id='meeting-padding', join_suffix='padding',
+                                 starts=[starts[0], '2027-03-09T09:00:00Z', starts[1]],
+                                 attendees=['learner@example.invalid'])
+        for instance in calendar.instances:
+            instance.update(type='occurrence', seriesMasterId='event-padding')
+        link = calendar.event['onlineMeeting']['joinUrl']
+        views.authoring_upsert(views.AUTHORING_MODULES_TABLE, ['module_catalogue_id'], {
+            'module_catalogue_id': module_id, 'programme_id': 'PROG-RESTORE', 'title': 'Padding regression',
+            'sessions_number': 2, 'weeks_number': 3, 'week_boundary_mode': 'calendar',
+            'start_date': '2027-03-02', 'end_date': '2027-03-16',
+        })
+        views.authoring_upsert(views.LIVE_SESSIONS_TABLE, ['id'], {
+            'id': live_id, 'module_catalogue_id': module_id, 'module_title': 'Padding regression',
+            'organizer_email': 'tutor@example.com', 'graph_event_id': 'event-padding',
+            'online_meeting_id': 'meeting-padding', 'join_url': link, 'status': 'active',
+            'start_datetime': starts[0], 'duration_minutes': 60, 'repeat_pattern': 'weekly',
+            'repeat_occurrences': 2, 'timezone': 'GMT Standard Time',
+            'attendees': views.json_db_value(['learner@example.invalid']),
+            'presenters': views.json_db_value([]), 'co_organizers': views.json_db_value([]),
+            'lobby_bypass': 'invited', 'recording': 'none', 'spoken_language': 'en-GB',
+            'calendar_series': views.json_db_value([{
+                'day': 'Tuesday', 'eventId': 'event-padding', 'joinUrl': link,
+                'onlineMeetingId': 'meeting-padding', 'sessionNumbers': [1, 2],
+            }] if weekday else []),
+        })
+        for number, index in enumerate((0, 2), 1):
+            instance = calendar.instances[index]
+            views.authoring_upsert(views.LIVE_SESSION_OCCURRENCES_TABLE, ['id'], {
+                'id': f'OCC-SILENT-PADDING-{number}', 'live_session_id': live_id, 'session_number': number,
+                'scheduled_start': instance['start']['dateTime'], 'scheduled_end': instance['end']['dateTime'],
+                'graph_event_id': 'event-padding', 'join_url': link, 'status': 'scheduled',
+            })
+        previous_rows = views.authoring_fetch_all(views.LIVE_SESSION_OCCURRENCES_TABLE,
+                                                  'live_session_id = %s', [live_id], 'session_number asc')
+        previous_calendar = deepcopy(calendar.event)
+        payload = {
+            'title': 'Padding regression', 'eventId': 'event-padding', 'peopleOnly': True, 'invitationsOnly': True,
+            'localStartDateTime': '2027-03-02T09:00', 'startDateTimeUtc': starts[0],
+            'durationMinutes': 60, 'repeat': 'weekly', 'repeatOccurrences': 2,
+            'scheduledOccurrences': [{'sessionNumber': index + 1, 'startDateTimeUtc': start,
+                                      'durationMinutes': 60} for index, start in enumerate(starts)],
+        }
+        with patch('coach_api.views.has_graph_credentials', return_value=True), \
+                patch('coach_api.views.get_graph_settings', return_value={'timezone': 'GMT Standard Time'}), \
+                patch('coach_api.views.microsoft_graph_request', side_effect=calendar) as graph, \
+                patch.object(views, 'apply_teams_meeting_options', return_value=(True, {}, [])) as options, \
+                patch.object(views, 'prune_study_week_fillers', wraps=views.prune_study_week_fillers) as cleanup, \
+                patch('curriculum_api.study_week_teams.datetime') as clock:
+            clock.now.return_value = datetime(2026, 12, 1, tzinfo=timezone.utc)
+            for edits, group, column in (
+                ({'coOrganizers': ['co@example.invalid']}, 'roles', 'co_organizers'),
+                ({'presenters': ['presenter@example.invalid']}, 'roles', 'presenters'),
+                ({'lobbyBypass': 'organizer'}, 'settings', 'lobby_bypass'),
+            ):
+                with self.subTest(weekday=weekday, edits=edits):
+                    graph.reset_mock()
+                    payload.update(edits)
+                    response = self.client.patch(
+                        f'/curriculum_api/curriculum/teams-meetings/{live_id}/schedule/',
+                        data=json.dumps(payload), content_type='application/json',
+                    )
+                    self.assertEqual(response.status_code, 200, response.content)
+                    self.assertTrue(response.json()['optionsApplied'])
+                    self.assertEqual(response.json()['optionGroupsSent'], [group])
+                    self.assertEqual(options.call_args.kwargs['groups'], {group})
+                    cleanup.assert_not_called()
+                    saved = views.authoring_fetch_all(views.LIVE_SESSIONS_TABLE, 'id = %s', [live_id])[0]
+                    expected = next(iter(edits.values()))
+                    actual = views.as_json_value(saved[column], []) if isinstance(expected, list) else saved[column]
+                    self.assertEqual(actual, expected)
+                    self.assertEqual((saved['graph_event_id'], saved['join_url']), ('event-padding', link))
+                    self.assertEqual(views.authoring_fetch_all(views.LIVE_SESSION_OCCURRENCES_TABLE,
+                        'live_session_id = %s', [live_id], 'session_number asc'), previous_rows)
+                    self.assertEqual(len(calendar.instances), 3)  # The extra meeting is still present.
+                    for field in ('start', 'end', 'recurrence', 'onlineMeeting'):
+                        self.assertEqual(calendar.event.get(field), previous_calendar.get(field))
+                    for call in graph.call_args_list:
+                        self.assertNotIn(call.args[0], {'POST', 'DELETE'})
+                        if call.args[0] == 'PATCH':
+                            self.assertEqual(call.kwargs.get('extra_headers'), views.GRAPH_SILENT_INVITE_HEADERS)
+                            self.assertLessEqual(set(call.kwargs['payload']), {'attendees', 'hideAttendees'})
+
+    def test_shared_calendar_people_save_preserves_unrelated_recurrence_padding(self):
+        self.assert_people_save_preserves_recurrence_padding()
+
+    def test_weekday_calendar_people_save_preserves_unrelated_recurrence_padding(self):
+        self.assert_people_save_preserves_recurrence_padding(weekday=True)
 
     @patch('coach_api.views.microsoft_graph_request')
     @patch('coach_api.views.has_graph_credentials', return_value=True)
@@ -1681,8 +1778,9 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
         )
         self.assertEqual(response.status_code, 200, response.content)
         result = response.json()
-        # Week 1 has Live; weeks 2-4 close for Christmas and New Year holidays.
-        self.assertEqual(result['createdComponents'], 2)
+        # Week 1 has Live; weeks 3-4 contain official Christmas/New Year dates.
+        # The retired manual break cannot also close week 2 (19 December).
+        self.assertEqual(result['createdComponents'], 3)
         self.assertEqual(result['updatedComponents'], 1)
 
         weeks = result['module']['weekStructure']
@@ -1690,11 +1788,11 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
             [component for component in week['components'] if component['type'] == 'live-session']
             for week in weeks
         ]
-        self.assertEqual([len(items) for items in live_sessions], [1, 0, 0, 0, 1, 1])
+        self.assertEqual([len(items) for items in live_sessions], [1, 1, 0, 0, 1, 1])
         # Later sessions retain their own dates; no compensation or extension.
         self.assertEqual(
             [items[0]['settings']['sessionDate'] for items in live_sessions if items],
-            ['2026-12-12', '2027-01-09', '2027-01-16'],
+            ['2026-12-12', '2026-12-19', '2027-01-09', '2027-01-16'],
         )
         # Every one of them can be joined, and the created ones say when they
         # start and how long they run.
@@ -1737,9 +1835,10 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
         self.assertEqual([week['sessionDate'] for week in stored_weeks], expected_dates[:6])
         self.assertTrue(all(session['day'] == 'Saturday' for session in plan['sessions']))
         self.assertEqual(plan['finalEndDate'], expected_dates[-1])
-        # A holiday annotates its authored date; it cannot manufacture a move.
-        self.assertEqual(plan['sessions'][1]['skippedHolidays'], ['2026-12-19'])
-        self.assertEqual(plan['sessions'][2]['skippedHolidays'], ['2026-12-26'])
+        # Neither Saturday is an official England bank holiday.
+        # Retired manual closures cannot annotate or move these dates.
+        self.assertEqual(plan['sessions'][1]['skippedHolidays'], [])
+        self.assertEqual(plan['sessions'][2]['skippedHolidays'], [])
         self.assertEqual(plan['sessions'][0]['skippedHolidays'], [])
         self.assertFalse(any(session.get('rescheduled') or session.get('originalDate') for session in plan['sessions']))
         self.assertEqual(views.get_authoring_structure_payload('MOD-WEEKS')['weekStructure'], stored_weeks)
@@ -1747,10 +1846,8 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
 
     @patch('curriculum_api.views.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
     def test_session_plan_keeps_an_added_week_on_its_own_saturday(self, _holidays):
-        # An added week runs on its own delivery day, ticked holiday or not: the
-        # fourteenth Saturday of this module is 13 March 2027, which is nowhere
-        # near the Easter the cohort ticked -- Christmas is what touches this
-        # run, on the second Saturday, which still delivers and simply names it.
+        # An added week keeps its own Saturday. The retired manual Christmas
+        # break cannot close 19 December or move the fourteenth slot in March.
         self._module_with_six_saturday_weeks()
 
         response = self.client.get(
@@ -1763,7 +1860,7 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
         self.assertEqual(plan['sessions'][-1]['date'], '2027-03-13')
         self.assertEqual(plan['sessions'][-1]['skippedHolidays'], [])
         self.assertEqual(plan['sessions'][1]['date'], '2026-12-19')
-        self.assertEqual(plan['sessions'][1]['skippedHolidays'], ['2026-12-19'])
+        self.assertEqual(plan['sessions'][1]['skippedHolidays'], [])
         self.assertEqual(plan['finalEndDate'], '2027-03-13')
 
     @patch('curriculum_api.views.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
@@ -1785,9 +1882,10 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
         self.assertEqual([week['sessionDate'] for week in stored_weeks], expected_dates[:6])
         self.assertTrue(all(session['day'] == 'Saturday' for session in plan['sessions']))
         self.assertEqual(plan['finalEndDate'], expected_dates[-1])
-        # A holiday annotates its authored date; it cannot manufacture a move.
-        self.assertEqual(plan['sessions'][1]['skippedHolidays'], ['2026-12-19'])
-        self.assertEqual(plan['sessions'][2]['skippedHolidays'], ['2026-12-26'])
+        # Neither Saturday is an official England bank holiday.
+        # Retired manual closures cannot annotate or move these dates.
+        self.assertEqual(plan['sessions'][1]['skippedHolidays'], [])
+        self.assertEqual(plan['sessions'][2]['skippedHolidays'], [])
         self.assertEqual(plan['sessions'][0]['skippedHolidays'], [])
         self.assertFalse(any(session.get('rescheduled') or session.get('originalDate') for session in plan['sessions']))
         self.assertEqual(views.get_authoring_structure_payload('MOD-WEEKS')['weekStructure'], stored_weeks)
@@ -2082,10 +2180,10 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         self._cohort('COHORT-SYNC-5', holiday_ids=['1080'])
         module = self._module(
             'MOD-SYNC-5', cohort_id='COHORT-SYNC-5', sessions_number=2,
-            start_date='2026-12-14', session_week_day='Monday',
+            start_date='2026-12-21', session_week_day='Monday',
         )
         verdict = views.teams_calendar_sync_verdict(
-            module, self._occurrence_rows('2026-12-14T09:00:00Z', '2026-12-21T09:00:00Z'),
+            module, self._occurrence_rows('2026-12-21T09:00:00Z', '2026-12-28T09:00:00Z'),
         )
         self.assertEqual(verdict['syncState'], 'in-sync')
 
@@ -2094,8 +2192,8 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         self.assertEqual(verdict['differingOccurrences'], 0)
         self.assertEqual(verdict['syncReasons'], [])
         plan = views.module_session_plan_for_count(module, 2)
-        self.assertEqual([session['date'] for session in plan['sessions']], ['2026-12-14', '2026-12-21'])
-        self.assertEqual(plan['sessions'][1]['skippedHolidays'], ['2026-12-21'])
+        self.assertEqual([session['date'] for session in plan['sessions']], ['2026-12-21', '2026-12-28'])
+        self.assertEqual(plan['sessions'][1]['skippedHolidays'], ['2026-12-28'])
         self.assertFalse(any(session.get('rescheduled') for session in plan['sessions']))
         self.assertFalse(views.session_overrides(module))
 
@@ -2104,11 +2202,11 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         self._cohort('COHORT-SYNC-6', holiday_ids=['1080'])
         module = self._module(
             'MOD-SYNC-6', cohort_id='COHORT-SYNC-6', sessions_number=2,
-            start_date='2026-12-14', session_week_day='Monday',
+            start_date='2026-12-21', session_week_day='Monday',
         )
         before = views.module_session_plan_for_count(module, 2)
-        self.assertEqual([session['date'] for session in before['sessions']], ['2026-12-14', '2026-12-21'])
-        self.assertEqual(before['sessions'][1]['skippedHolidays'], ['2026-12-21'])
+        self.assertEqual([session['date'] for session in before['sessions']], ['2026-12-21', '2026-12-28'])
+        self.assertEqual(before['sessions'][1]['skippedHolidays'], ['2026-12-28'])
         # An actual persisted exception, rather than holiday selection, moves session 2.
         views.update_authoring_rows(views.AUTHORING_MODULES_TABLE, 'module_catalogue_id = %s', ['MOD-SYNC-6'], {
             'session_overrides': views.json_db_value({'2': {
@@ -2117,13 +2215,13 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         })
         module = views.authoring_fetch_all(views.AUTHORING_MODULES_TABLE, 'module_catalogue_id = %s', ['MOD-SYNC-6'])[0]
         plan = views.module_session_plan_for_count(module, 2)
-        self.assertEqual([session['date'] for session in plan['sessions']], ['2026-12-14', '2027-01-04'])
+        self.assertEqual([session['date'] for session in plan['sessions']], ['2026-12-21', '2027-01-04'])
         self.assertTrue(plan['sessions'][1]['rescheduled'])
-        self.assertEqual(plan['sessions'][1]['originalDate'], '2026-12-21')
+        self.assertEqual(plan['sessions'][1]['originalDate'], '2026-12-28')
         self.assertEqual(plan['sessions'][0], before['sessions'][0])
         # Case B: Teams agrees with the explicit effective schedule.
         matched = views.teams_calendar_sync_verdict(
-            module, self._occurrence_rows('2026-12-14T09:00:00Z', '2027-01-04T09:00:00Z'),
+            module, self._occurrence_rows('2026-12-21T09:00:00Z', '2027-01-04T09:00:00Z'),
         )
         self.assertEqual(matched['syncState'], 'in-sync')
         self.assertEqual(matched['expectedOccurrenceCount'], 2)
@@ -2132,13 +2230,13 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         self.assertEqual(matched['syncReasons'], [])
         # Case C: retaining the old date after that move is a real disagreement.
         verdict = views.teams_calendar_sync_verdict(
-            module, self._occurrence_rows('2026-12-14T09:00:00Z', '2026-12-21T09:00:00Z'),
+            module, self._occurrence_rows('2026-12-21T09:00:00Z', '2026-12-28T09:00:00Z'),
         )
         self.assertEqual(verdict['syncState'], 'out-of-sync')
         self.assertCountEqual(verdict['syncReasons'], ['extra_in_teams', 'missing_from_teams'])
         self.assertEqual(verdict['differingOccurrences'], 1)
         self.assertEqual(verdict['missingFromTeams'], ['2027-01-04T09:00:00Z'])
-        self.assertEqual(verdict['extraInTeams'], ['2026-12-21T09:00:00Z'])
+        self.assertEqual(verdict['extraInTeams'], ['2026-12-28T09:00:00Z'])
 
     @patch('curriculum_api.views.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
     def test_changed_start_date_is_out_of_sync(self, _holidays):
@@ -2161,10 +2259,10 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         for suffix in ('A', 'B', 'C'):
             self._module(
                 f'MOD-SYNC-8{suffix}', cohort_id='COHORT-SYNC-8', sessions_number=2,
-                start_date='2026-12-14', session_week_day='Monday',
+                start_date='2026-12-21', session_week_day='Monday',
             )
         occurrences_by_module = {
-            f'MOD-SYNC-8{suffix}': self._occurrence_rows('2026-12-14T09:00:00Z', '2026-12-21T09:00:00Z')
+            f'MOD-SYNC-8{suffix}': self._occurrence_rows('2026-12-21T09:00:00Z', '2026-12-28T09:00:00Z')
             for suffix in ('A', 'B', 'C')
         }
 
@@ -2197,8 +2295,8 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
             self.assertEqual(verdict['differingOccurrences'], 0)
         for call in compare.call_args_list:
             plan = views.module_session_plan_for_count(call.args[0], 2, holidays=shared_holidays)
-            self.assertEqual([session['date'] for session in plan['sessions']], ['2026-12-14', '2026-12-21'])
-            self.assertEqual(plan['sessions'][1]['skippedHolidays'], ['2026-12-21'])
+            self.assertEqual([session['date'] for session in plan['sessions']], ['2026-12-21', '2026-12-28'])
+            self.assertEqual(plan['sessions'][1]['skippedHolidays'], ['2026-12-28'])
             self.assertFalse(any(session.get('rescheduled') for session in plan['sessions']))
 
     def test_missing_verification_data_is_not_reported_as_in_sync(self):

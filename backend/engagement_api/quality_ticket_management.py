@@ -112,6 +112,21 @@ def _jobs(**filters):
     return FeedbackQualityTicket.objects.filter(**filters)
 
 
+def _pending_creation(job, response):
+    """Queue membership alone does not imply that this response needs a ticket.
+
+    Completion queues every score band for durable worker processing. Until the
+    worker runs, only Neutral/Negative responses can have a pending new ticket.
+    Keep retries visible for an actual stored ticket even if its score changed.
+    """
+    if job is None or job.state not in {'pending', 'failed'}:
+        return False
+    if job.ticket_data:
+        return True
+    from .feedback import quality_ticket_classification
+    return quality_ticket_classification(response) in {'negative', 'neutral'}
+
+
 def summaries(records, *, automation_ready=None):
     """Batch-read only the response IDs already admitted by the quality report.
 
@@ -122,7 +137,7 @@ def summaries(records, *, automation_ready=None):
         return {}
     responses = {str(quality_ticket_id(row.pk)): row for row in FeedbackResponse.objects.filter(
         pk__in=[row['responseId'] for row in records], status='completed',
-    ).only('id', 'learner_id')}
+    ).only('id', 'learner_id', 'status')}
     with connections['enrolment'].cursor() as cursor:
         cursor.execute(f'SELECT data,enrolment_id FROM {support.TABLE} WHERE id=ANY(%s::uuid[])', [list(responses)])
         tickets = [(support.unpack(row), row[1]) for row in cursor.fetchall()]
@@ -151,8 +166,9 @@ def summaries(records, *, automation_ready=None):
         else:
             result[str(response.pk)] = {**_summary(ticket, portal.get(ticket['id'])),
                                         'responseNowPositive': _now_positive(ticket, job)}
-    for identity, job in jobs.items():
-        if str(job.response_id) not in result and job.state in {'pending', 'failed'}:
+    for job in jobs.values():
+        response = responses[str(quality_ticket_id(job.response_id))]
+        if str(job.response_id) not in result and _pending_creation(job, response):
             result[str(job.response_id)] = pending_summary(job)
     return result
 
@@ -279,8 +295,8 @@ def update(response, body, actor):
     if not isinstance(body['expectedVersion'], str) or len(body['expectedVersion']) != 64:
         raise support.TicketError('Refresh the ticket before updating it.')
     request_hash = _hash([response.pk, actor.pk, {k: v for k, v in body.items() if k != 'expectedVersion'}])
-    if action == 'status' and body['status'] not in {'Open', 'Closed'}:
-        raise support.TicketError('Select Open or Closed.')
+    if action == 'status' and body['status'] not in {'Open', 'Pending', 'Closed'}:
+        raise support.TicketError('Select Open, Pending or Closed.')
     if action == 'note' and (not isinstance(body['body'], str) or not body['body'].strip() or len(body['body']) > 4000):
         raise support.TicketError('Enter an internal note of at most 4000 characters.')
     assignee = None
@@ -335,6 +351,11 @@ def update(response, body, actor):
         if body['expectedVersion'] != current['version']:
             raise support.TicketError('The ticket changed. Refresh before saving. Your note has been kept.', 409)
         if action == 'sync':
+            # A direct portal closure has no LMS retry marker. The explicit
+            # reconcile action must persist it too, even before the worker runs.
+            from .quality_ticket_automation import _merge_remote
+            if _merge_remote(ticket, portal):
+                _save_local(ticket)
             return _result(ticket, portal)
         now = timezone.now().isoformat()
         if action == 'status':
@@ -391,7 +412,8 @@ def detail(request, pk):
             ticket = _read_local(response)
             job = _jobs(response_id=response.pk).first()
             portal = _portal_rows([ticket['id']]).get(ticket['id']) if ticket else None
-            pending = job if job is not None and job.state in {'pending', 'failed'} else None
+            pending = (job if job is not None and job.state in {'pending', 'failed'}
+                       and (ticket is not None or _pending_creation(job, response)) else None)
             result = (pending_summary(pending) if pending and not portal
                       else None if ticket is None else _result(ticket, portal, job))
             payload = {'ticket': result, 'assignees': [{'id': account.pk, 'name': account.display_name or account.email}

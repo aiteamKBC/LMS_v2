@@ -564,7 +564,7 @@ def _attach_learner_otjh_progress(cards, learners):
     profiles_by_learner = {}
     duplicate_profiles = set()
     profiles = LearnerProfile.objects.filter(enrolment_id__in=learner_ids).values(
-        'id', 'enrolment_id', 'start_date', 'end_date',
+        'id', 'enrolment_id', 'start_date', 'end_date', 'email', 'aptem_id', 'otjh_status',
     )
     for profile in profiles:
         enrolment_id = profile['enrolment_id']
@@ -580,8 +580,33 @@ def _attach_learner_otjh_progress(cards, learners):
     cards_by_learner = {int(card['id']): card for card in cards}
     for learner in learners:
         learner._plan_preset_cache = preset_cache
+        owner = profiles_by_learner.get(learner.pk)
+        if owner is not None:
+            canonical_learning._validated_profile({
+                **owner, 'account_record_id': learner.pk,
+                'account_email': learner.email, 'account_aptem_id': learner.aptem_id,
+            })
         metric = metrics_by_learner.get(learner.pk)
         otjh = (metric or {}).get('otjh')
+        if owner is not None and (otjh is None or otjh.get('planned') is None
+                                  or otjh.get('completed_actual', otjh.get('actual')) is None):
+            # Match dashboard summary reads when the bulk projection is incomplete.
+            # Read Student Home's canonical values, never legacy hour snapshots.
+            try:
+                # This reader closes its connections; keep it off the request thread.
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    home_progress = executor.submit(_read_employer_home_progress, learner).result()
+                home_otjh = (home_progress or {}).get('otjh')
+                if otjh is None:
+                    otjh = home_otjh
+                elif home_otjh is not None:
+                    otjh = dict(otjh)
+                    if otjh.get('completed_actual', otjh.get('actual')) is None:
+                        otjh['completed_actual'] = home_otjh.get('completed_actual', home_otjh.get('actual'))
+                    if otjh.get('planned') is None:
+                        otjh['planned'] = home_otjh.get('planned')
+            except Exception:
+                logger.exception('employer list OTJ fallback unavailable for learner %s', learner.pk)
         progress = None
         if otjh is not None:
             actual = (otjh.get('completed_actual') if 'completed_actual' in otjh
@@ -608,6 +633,7 @@ def _attach_learner_otjh_progress(cards, learners):
         card = cards_by_learner.get(int(learner.pk))
         if card is not None:
             card['otjhProgress'] = progress
+            card['otjhRisk'] = _dashboard_otjh_risk(owner.get('otjh_status')) if owner is not None else 'unavailable'
 
 
 def _recording_absence_notification(report, employer_id):
@@ -1485,6 +1511,8 @@ def employer_portal_mcm_timeline(request, employer_id, kind, learner_id):
     if err is not None:
         return err
     from .calendar import _calendar_profile, coaching_events_for_learner
+    from .attendance_confirmation import read_confirmations
+    from .meeting_attendance import ledger_id
 
     try:
         profile = _calendar_profile(learner, learner.pk)
@@ -1499,6 +1527,17 @@ def employer_portal_mcm_timeline(request, employer_id, kind, learner_id):
                 and not any(_s(event.get(field)).lower().replace("_", "-").replace(" ", "-")
                             in {"cancelled", "deleted", "superseded"}
                             for field in ("status", "bookingStatus"))]
+        confirmations = read_confirmations(learner.pk) if rows else {}
+        events_by_key = {event['eventKey']: event for event in events}
+        for row in rows:
+            event = events_by_key[row['eventKey']]
+            # Use the same ledger identity as meeting_records; an imported
+            # occurrence's attendance belongs to its review, not its booking key.
+            meeting_id = (f"imported-review:{event['reviewId']}"
+                          if event.get('reviewSource') == 'aptem'
+                          else event.get('id') or event['eventKey'])
+            row['reviewAttendance'] = ('attended' if confirmations.get(
+                ledger_id(learner, {'id': meeting_id})) else None)
     except DatabaseError:
         logger.exception("employer_portal_mcm_timeline: dates unavailable for %s", learner.pk)
         return _error("Could not load monthly coaching meetings. Please try again.", 503)

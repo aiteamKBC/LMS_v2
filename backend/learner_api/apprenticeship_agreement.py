@@ -180,7 +180,8 @@ def derive_particulars(learner):
     """Everything the agreement states, derived from the learner's records."""
     start, end, dates_from = _group_dates(learner)
     modules = _plan_modules(learner)
-    hours = round(sum(float(m.get("hours") or 0) for m in modules), 2)
+    from .legacy_planned_hours import total_hours
+    hours = total_hours(m.get('hours') for m in modules)
 
     return {
         "apprenticeName": _s(learner.username),

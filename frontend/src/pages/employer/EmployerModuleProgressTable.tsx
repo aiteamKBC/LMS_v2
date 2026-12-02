@@ -3,7 +3,8 @@ import { Link, useLocation } from 'react-router-dom';
 import { Check, Search } from 'lucide-react';
 import type { EmployerLearnerCard } from '@/api/employerPortal';
 import { learnerHref, learnerKey } from './employerDashboardData';
-import { employerModuleGroups, employerModuleSelection } from './employerModuleGroups';
+import { combinedModuleFacts, employerModuleGroups, employerModuleSelection } from './employerModuleGroups';
+import { journeyHoursProgress } from './employerJourneyTimelineData';
 import type { EmployerLearningRecords } from './useEmployerLearningSummary';
 import styles from './EmployerModuleProgressTable.module.css';
 
@@ -15,8 +16,14 @@ type Props = {
   onRetry: () => void;
 };
 const percentLabel = (value: number) => `${new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 }).format(value)}%`;
+const validHours = (value: number | null | undefined): value is number => value != null && Number.isFinite(value) && value >= 0;
+const hoursNumber = (value: number | null | undefined) => validHours(value)
+  ? new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 }).format(value) : '—';
+type HoursProgress = { percent: number | null; actual: number | null; planned: number | null };
+const hoursLabel = ({ actual, planned }: HoursProgress) => actual == null && planned == null
+  ? 'Hours unavailable' : `${hoursNumber(actual)} / ${hoursNumber(planned)} hours`;
 
-/** Same-name modules share a column and add their programme percentages per learner. */
+/** Same-name modules share a column and compare combined recorded and planned hours. */
 export function EmployerModuleProgressTable({ employerId, learners, records, moduleId, onRetry }: Props) {
   const location = useLocation();
   const headingId = useId();
@@ -26,20 +33,24 @@ export function EmployerModuleProgressTable({ employerId, learners, records, mod
   const selectedKey = employerModuleSelection(records, moduleId);
   const rows = learners.map(learner => {
     const resource = records[learnerKey(learner)];
-    const progress = new Map<string, number | null>();
+    const progress = new Map<string, HoursProgress>();
     if (resource?.status === 'ready') {
       for (const module of employerModuleGroups(resource.data)) {
         const key = module.id;
         if (selectedKey && key !== selectedKey) continue;
-        const { percent, start } = module;
-        const started = module.facts.some(fact => (fact.attendance?.attended || 0) > 0) || (percent || 0) > 0;
+        const { start } = module;
+        const hours = combinedModuleFacts(module)?.hoursProgress;
+        const actual = validHours(hours?.actual) ? hours.actual : null;
+        const planned = validHours(hours?.planned) ? hours.planned : null;
+        const { percent } = journeyHoursProgress({ actual, planned });
+        const started = module.facts.some(fact => (fact.attendance?.attended || 0) > 0) || (actual || 0) > 0;
         const column = modules.get(key) || { id: key, title: module.title.trim().replace(/\s+/g, ' '), start: '', started: false };
         // A shared column uses the earliest study date among learners who started it.
         if (started && !column.started) column.start = start;
         else if (started === column.started && start && (!column.start || start < column.start)) column.start = start;
         column.started ||= started;
         modules.set(key, column);
-        progress.set(key, percent);
+        progress.set(key, { percent, actual, planned });
       }
     }
     return { learner, resource, progress };
@@ -66,7 +77,7 @@ export function EmployerModuleProgressTable({ employerId, learners, records, mod
       : visible.length === 0 ? <div className={styles.empty}><p>No learners match your search.</p><button type="button" onClick={() => setQuery('')}>Clear learner search</button></div>
       : <div className={styles.scroll} role="region" aria-label="Learner module progress table" aria-describedby={helpId} tabIndex={0}>
         <table className={styles.table}>
-          <caption className="sr-only">Module progress for {visible.length} learners. Same-name modules appear once, with their percentages added per learner up to 100%.</caption>
+          <caption className="sr-only">Module progress for {visible.length} learners. Each cell shows recorded / planned hours and their percentage, capped at 100%. Same-name modules combine their hours before calculating progress.</caption>
           <thead><tr><th scope="col">Learner</th>{columns.length ? columns.map(module => <th scope="col" key={module.id} title={module.title}>{module.title}</th>) : <th scope="col">Module progress</th>}</tr></thead>
           <tbody>{visible.map(({ learner, resource, progress }) => {
             const pending = !resource || resource.status === 'loading';
@@ -77,16 +88,20 @@ export function EmployerModuleProgressTable({ employerId, learners, records, mod
               </div></div></th>
               {pending || unavailable || !columns.length ? <td className={styles.rowStatus} colSpan={Math.max(1, columns.length)}>{pending ? 'Loading…' : unavailable ? 'Unavailable' : 'No assigned modules'}</td>
                 : columns.map(module => {
-                  const enrolled = progress.has(module.id);
-                  const percent = progress.get(module.id);
+                  const hours = progress.get(module.id);
+                  const percent = hours?.percent;
                   const label = `${learner.name} · ${module.title}`;
-                  if (!enrolled) return <td key={module.id} title={`${label}: not enrolled`}><span className={styles.notEnrolled} aria-hidden="true">—</span><span className="sr-only">Not enrolled</span></td>;
-                  if (percent == null) return <td key={module.id}><span className={styles.missing} title={`${label}: progress unavailable`}><span aria-hidden="true">N/A</span><span className="sr-only">Progress unavailable</span></span></td>;
+                  if (!hours) return <td key={module.id} title={`${label}: not enrolled`}><span className={styles.notEnrolled} aria-hidden="true">—</span><span className="sr-only">Not enrolled</span></td>;
+                  if (percent == null) return <td key={module.id}><span className={styles.missing} title={`${label}: hours progress unavailable. ${hoursLabel(hours)}`}>
+                    <span><span aria-hidden="true">N/A</span><span className="sr-only">Hours progress unavailable</span></span>
+                    <small className={styles.hours}>{hoursLabel(hours)}</small>
+                  </span></td>;
                   // Discrete shades keep the text contrast readable across the full scale.
                   const tone = percent === 100 ? 'complete' : percent >= 80 ? 'high' : percent >= 50 ? 'medium' : percent >= 20 ? 'low' : 'start';
                   return <td key={module.id}><Link className={styles.cell} data-tone={tone} to={learnerHref(employerId, learner, 'plan')} state={location.state}
-                    aria-label={`${label}: ${percentLabel(percent)}. Open training plan`} title={`${label}: ${percentLabel(percent)}`}>
+                    aria-label={`${label}: ${percentLabel(percent)} hours progress. ${hoursLabel(hours)} (recorded / planned). Open training plan`} title={`${label}: ${percentLabel(percent)} hours progress. ${hoursLabel(hours)} (recorded / planned)`}>
                     <span className={styles.value}>{percent === 100 && <Check size={14} aria-hidden="true" />}{percentLabel(percent)}</span>
+                    <small className={styles.hours}>{hoursLabel(hours)}</small>
                   </Link></td>;
                 })}
             </tr>;
@@ -95,8 +110,12 @@ export function EmployerModuleProgressTable({ employerId, learners, records, mod
       </div>}
     <footer className={styles.footer} id={helpId}>
       <p className="sr-only">Select a percentage to open the learner’s training plan.</p>
-      <div className={styles.scale} aria-label="Progress colour scale from 0 to 100 percent"><span>0%</span><span className={styles.swatches} aria-hidden="true"><i title="0–19%" /><i title="20–49%" /><i title="50–79%" /><i title="80–99%" /><i title="100% complete" /></span><span>100%</span></div>
-      <p><span>—</span> Not enrolled <span className={styles.footerDivider}>·</span> N/A Progress unavailable</p>
+      <div className={styles.scale} aria-label="Hours progress colour scale from 0 to 100 percent"><span>Hours progress</span><span>0%</span><span className={styles.swatches} aria-hidden="true"><i title="0–19%" /><i title="20–49%" /><i title="50–79%" /><i title="80–99%" /><i title="100% complete" /></span><span>100%</span></div>
+      <div className={styles.legend} aria-label="Hours and module status guide">
+        <span>Recorded / planned hours</span>
+        <span><b>—</b> Not enrolled</span>
+        <span><b>N/A</b> Hours progress unavailable</span>
+      </div>
     </footer>
   </section>;
 }

@@ -24,6 +24,38 @@ def catalogue_connection(rows=()):
     return SimpleNamespace(cursor=lambda: cursor)
 
 
+class EmployerModuleHoursTests(SimpleTestCase):
+    def test_imported_card_uses_exact_curriculum_target_without_changing_actual_hours(self):
+        from .employer_performance import module_learning_metrics
+        module = {'id': 'legacy:8', 'moduleId': 'M1', 'detail': {'total_otjh': 10}}
+        card = {'id': 'legacy:8', 'moduleId': 'M1', 'actualHours': 12, 'planModule': None}
+        before = deepcopy(card)
+        with patch('learner_api.my_learning.read_catalogue', return_value={'modules': [card]}):
+            result = module_learning_metrics(SimpleNamespace(), 'commercial', {'id': 17}, [module])
+        self.assertEqual(result['legacy:8']['hoursProgress'], {'actual': 12, 'planned': 10})
+        self.assertEqual(card, before)
+
+    def test_existing_card_target_including_zero_is_preserved(self):
+        from .employer_performance import module_learning_metrics
+        for planned in (0, 20):
+            with self.subTest(planned=planned):
+                card = {'id': 'current:M1', 'actualHours': 5, 'planModule': {'total_otjh': planned}}
+                module = {'id': 'current:M1', 'detail': {'total_otjh': 10}}
+                with patch('learner_api.my_learning.read_catalogue', return_value={'modules': [card]}):
+                    result = module_learning_metrics(SimpleNamespace(), 'apprenticeship', {}, [module])
+                self.assertEqual(result['current:M1']['hoursProgress'], {'actual': 5, 'planned': planned})
+
+    def test_missing_values_stay_unknown_and_another_modules_card_cannot_supply_hours(self):
+        from .employer_performance import module_learning_metrics
+        modules = [{'id': 'legacy:8', 'moduleId': 'M1', 'detail': {}},
+                   {'id': 'current:M2', 'moduleId': 'M2', 'detail': {'total_otjh': 10}}]
+        card = {'id': 'legacy:8', 'moduleId': 'M1', 'actualHours': None, 'planModule': None}
+        with patch('learner_api.my_learning.read_catalogue', return_value={'modules': [card]}):
+            result = module_learning_metrics(SimpleNamespace(), 'commercial', {}, modules)
+        self.assertEqual(result['legacy:8']['hoursProgress'], {'actual': None, 'planned': None})
+        self.assertIsNone(result['current:M2']['hoursProgress'])
+
+
 class EmployerLearningParityTests(SimpleTestCase):
     @contextmanager
     def fixture(self, plan=None, planned=None, today=date(2026, 10, 15), imported=False):
@@ -63,6 +95,8 @@ class EmployerLearningParityTests(SimpleTestCase):
         cursor = MagicMock()
         cursor.__enter__.return_value = cursor
         cursor.fetchone.return_value = (100,)
+        cursor.description = [(name,) for name in ('id', 'total_otjh', 'weeks_number', 'source_type')]
+        cursor.fetchall.return_value = [('M1', 40, None, ''), ('M2', 60, None, '')]
         connection = SimpleNamespace(cursor=lambda: cursor, vendor='sqlite')
         with ExitStack() as stack:
             for target, value in (

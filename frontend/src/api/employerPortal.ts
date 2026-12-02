@@ -45,7 +45,9 @@ export type EmployerProgressReviews = {
 };
 
 export type EmployerMcmTimelineEvent = Pick<LearnerCalendarEvent,
-  'eventKey' | 'sequence' | 'occurrenceNumber' | 'status' | 'bookingStatus' | 'date' | 'targetDate' | 'scheduledDate'>;
+  'eventKey' | 'sequence' | 'occurrenceNumber' | 'status' | 'bookingStatus' | 'date' | 'targetDate' | 'scheduledDate'> & {
+    reviewAttendance?: 'attended' | null;
+  };
 
 export function fetchEmployerMcmTimeline(employerId: string, kind: LearnerKind, learnerId: string, signal?: AbortSignal) {
   return request<{ events: EmployerMcmTimelineEvent[] }>(
@@ -119,6 +121,8 @@ export interface EmployerLearnerCard {
   learnerEndDate?: string;
   /** On programme — their card leads with performance rather than paperwork. */
   isActive: boolean;
+  /** Saved OTJ status from the validated profile, available before metric requests finish. */
+  otjhRisk?: EmployerDashboardMetrics['learners'][string]['risk'];
   /** Documents this employer can sign right now but hasn't. */
   outstandingCount: number;
   documentsTotal: number;

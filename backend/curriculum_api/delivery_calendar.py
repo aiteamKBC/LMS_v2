@@ -1,17 +1,15 @@
 """Opt-in delivery policies around, rather than replacing, the England path."""
-from .calendar_policy import apply_holiday_choices, merge_policy, read_policy
+from .calendar_policy import apply_holiday_choices, england_holiday_rows, merge_policy, read_policy
 from .country_calendars import holidays_for_period
 
 
 def policy_holidays(policy, start, end, legacy_rows):
     if policy is None:
-        return list(legacy_rows or [])
+        return england_holiday_rows(legacy_rows)
     if policy['country'] == 'GB':
         rows = legacy_rows
-    elif policy['observePublicHolidays']:
-        rows = holidays_for_period(policy['country'], start, end)
     else:
-        rows = []
+        rows = holidays_for_period(policy['country'], start, end)
     return apply_holiday_choices(policy, rows)
 
 
@@ -30,11 +28,11 @@ def module_holidays(module, inherited):
     from . import views as v
     policy = module_policy(module)
     if policy is None:
-        return list(inherited or [])
+        return england_holiday_rows(inherited)
     own = read_policy(module)
     # A cohort policy's selections already apply to the supplied slice.
     if own is None and inherited is not None:
-        return list(inherited)
+        return england_holiday_rows(inherited)
     start = module.get('start_date') or module.get('startDate')
     end = module.get('end_date') or module.get('endDate') or start
     return policy_holidays(policy, start, end, v.get_holiday_rows_safe())

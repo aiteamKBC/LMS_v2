@@ -34,12 +34,16 @@ def validate_policy(value):
         except (TypeError, AttributeError, ValueError):
             raise ValueError('A verified recording identity needs review.') from None
         user = str(uuid.UUID(item['user_id']))
-        address = normal(item['email'])
-        if user in users or address in addresses:
+        extra = item.get('attendance_emails', [])
+        if (not isinstance(extra, list) or any(not isinstance(address, str)
+                or not ADDRESS.fullmatch(normal(address)) for address in extra)):
+            raise ValueError('A recording attendance alias needs review.')
+        selected = [normal(item['email']), *(normal(address) for address in extra)]
+        if user in users or len(set(selected)) != len(selected) or addresses.intersection(selected):
             raise ValueError('A Microsoft recording identity cannot belong to two staff records.')
         seen.add(item['staff_id'])
         users.add(user)
-        addresses.add(address)
+        addresses.update(selected)
     return value
 
 
@@ -89,7 +93,8 @@ def teaching_aliases(staff, value):
     people = {person.id: person for person in staff}
     tenant = normal(os.environ.get('MICROSOFT_GRAPH_TENANT_ID')
                     or os.environ.get('MICROSOFT_TENANT_ID') or os.environ.get('TENANTID'))
-    return [{'subject_id': item['staff_id'], 'email': normal(item['email']), 'is_active': True}
+    return [{'subject_id': item['staff_id'], 'email': normal(address), 'is_active': True}
             for item in value.get('microsoft_identities', [])
             if item['staff_id'] in people and normal(item['staff_email']) == normal(people[item['staff_id']].email)
-            and normal(item['tenant_id']) == tenant]
+            and normal(item['tenant_id']) == tenant
+            for address in [item['email'], *item.get('attendance_emails', [])]]

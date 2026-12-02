@@ -1,18 +1,23 @@
 import { useQuery } from '@tanstack/react-query';
-import { CalendarDays, Check, Circle, CircleAlert, Clock3, Signature, Users } from 'lucide-react';
+import { CalendarDays, Check, Circle, CircleAlert, Clock3, Signature, Users, X } from 'lucide-react';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { fetchEmployerMcmTimeline, type EmployerLearnerCard, type EmployerMcmTimelineEvent } from '@/api/employerPortal';
 import { formatReviewDate } from './employerDashboardData';
+import { completedReviewTimelineStatus } from '@/pages/learner/reviews/reviewTimelineStatus';
 import styles from './EmployerReviewJourneys.module.css';
 
-const normalise = (value?: string) => (value || '').trim().toLowerCase().replace(/[ _]+/g, '-');
+const presentations = {
+  attended: { label: 'Attended', Icon: Check },
+  missed: { label: 'Missed', Icon: X },
+  'awaiting-attendance': { label: 'Awaiting attendance', Icon: Clock3 },
+  'awaiting-signature': { label: 'Awaiting signatures', Icon: Signature },
+  'in-progress': { label: 'In progress', Icon: Clock3 },
+  scheduled: { label: 'Scheduled', Icon: CalendarDays },
+  planned: { label: 'Planned', Icon: Circle },
+};
 function presentation(event: EmployerMcmTimelineEvent) {
-  const states = [event.status, event.bookingStatus].map(normalise);
-  if (states.includes('completed')) return { tone: 'attended', label: 'Completed', Icon: Check };
-  if (states.includes('awaiting-signature')) return { tone: 'awaiting-signature', label: 'Awaiting signatures', Icon: Signature };
-  if (states.includes('in-progress')) return { tone: 'in-progress', label: 'In progress', Icon: Clock3 };
-  if (event.scheduledDate && states.includes('scheduled')) return { tone: 'scheduled', label: 'Scheduled', Icon: CalendarDays };
-  return { tone: 'planned', label: 'Planned', Icon: Circle };
+  const tone = completedReviewTimelineStatus(event);
+  return { tone, ...presentations[tone] };
 }
 
 export function EmployerMcmTimeline({ employerId, learner }: { employerId: string; learner: EmployerLearnerCard }) {

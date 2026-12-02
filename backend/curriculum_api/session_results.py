@@ -396,13 +396,18 @@ def result_rows(series, *, session_number=None, email=None, identity=False, modu
             for (kind, value), rule in visible_rules.items():
                 sources = [row for row in attendance_by_id[item['id']]
                            if (identity_key(row) if kind != 'record' else record_key(row)) == (kind, value)]
+                source_ids = {str(row['id']) for row in sources}
+                resolved_emails = {str(row.get('email') or '').strip().casefold()
+                                   for row in reviewed_records if str(row['id']) in source_ids
+                                   and not row.get('identityReviewRequired')}
+                resolved_email = next(iter(resolved_emails)) if len(resolved_emails) == 1 else rule['canonical_email']
                 linked_identities.append({
                     'identityKind': kind, 'identityValue': value, 'revision': rule.get('revision', 0),
                     'name': rule.get('display_name') or (attendance_display_name(sources[0]) if sources else value),
                     'aliasEmail': value if kind == 'email' else '',
                     'sourceRecordIds': [str(row['id']) for row in sources],
                     'learnerProfileId': rule['learner_profile_id'],
-                    'learnerName': (learner_by_email.get(rule['canonical_email']) or {}).get('learner_name') or rule['canonical_email'],
+                    'learnerName': (learner_by_email.get(resolved_email) or {}).get('learner_name') or rule['canonical_email'],
                     'scope': 'session' if kind == 'record' else 'module',
                     'automatic': bool(rule.get('automatic')),
                 })
@@ -428,8 +433,13 @@ def result_rows(series, *, session_number=None, email=None, identity=False, modu
                     finalOutcome=status,
                 )
         runs = session_runs(item, attendance_by_id[item['id']])
+        # A saved link may point at an email no longer on this module's roster.
+        # Classify using the reviewed identity, but present the original Teams
+        # identity for correction. A mapped email is not source-report evidence.
         unmatched_records = [] if email is not None else [
-            row for row in reviewed_records
+            {**source, 'identityReviewRequired': row.get('identityReviewRequired', False),
+             'identityAmbiguous': row.get('identityAmbiguous', False)}
+            for source, row in zip(attendance_by_id[item['id']], reviewed_records)
             if (str(row.get('email') or '').strip().casefold() not in expected or row.get('identityReviewRequired'))
             and (str(row.get('email') or '').strip().casefold() in expected or not attendance_bot(row))
             and (str(row.get('email') or '').strip().casefold() not in known_emails

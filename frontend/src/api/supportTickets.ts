@@ -8,7 +8,7 @@ export interface TicketReply {
 export interface SupportTicket {
   id: string; title: string; description: string; category: string;
   priority: 'low' | 'medium' | 'high' | 'urgent';
-  status: 'open' | 'in-progress' | 'resolved' | 'closed';
+  status: 'open' | 'pending' | 'in-progress' | 'resolved' | 'closed';
   requester: string; submitted: string; lastUpdate: string; assignedTo: string; assignedTeam: string;
   messages: number; timeline: { event: string; timestamp: string; detail?: string }[];
   replies: TicketReply[]; feedback?: { rating: number; comment: string };

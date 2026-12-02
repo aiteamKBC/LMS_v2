@@ -37,6 +37,7 @@ from .feedback_delivery import QR_SCHEDULE_SOURCE, ensure_delivery_questions, le
 from .feedback_analytics import lecture_analytics_options, question_analytics
 from .feedback_scoring import IMPORTANCE_WEIGHTS, analytics_settings, answer_score, score_classification, validate_analytics_settings
 from .feedback_question_overrides import effective_question_ids
+from .feedback_question_links import validate_question_link
 
 QUALITY_DASHBOARD_HIDDEN_FORM_TITLE_PATTERN = r'\(\s*t\s*\)'
 from .module_feedback import MODULE_FORM_TYPES, assigned_active_module_ids, module_delivery_accessible, sync_module_feedback
@@ -58,13 +59,13 @@ from .permissions import (
 )
 
 QUESTION_TYPES = {
-    'short_text', 'long_text', 'yes_no', 'single_choice', 'multiple_choice',
+    'short_text', 'long_text', 'yes_no', 'yes_no_link', 'single_choice', 'multiple_choice',
     'dropdown', 'rating', 'likert', 'number', 'date',
     'name', 'email', 'photo_upload',
 }
 CHOICE_TYPES = {'single_choice', 'multiple_choice', 'dropdown', 'likert'}
 VERSIONED_FORM_TYPES = {'post_lecture', *ALL_REVIEW_FORM_TYPES, *MODULE_FORM_TYPES}
-FORM_TYPES = {'general', 'post_lecture', 'post_event', 'event_rsvp', *ALL_REVIEW_FORM_TYPES, *MODULE_FORM_TYPES}
+FORM_TYPES = {'general', 'attendee_feedback', 'post_lecture', 'post_event', 'event_rsvp', *ALL_REVIEW_FORM_TYPES, *MODULE_FORM_TYPES}
 SECTION_ICONS = {
     'ri-file-list-3-line', 'ri-user-line', 'ri-book-open-line',
     'ri-star-line', 'ri-chat-3-line', 'ri-lightbulb-line',
@@ -142,6 +143,8 @@ def _section_dict(section):
 
 
 def _assigned_count(form):
+    if form.form_type == 'attendee_feedback':
+        return form.attendee_recipients.filter(revoked_at__isnull=True).count()
     if form.form_type == 'post_event':
         return FeedbackEventRecipient.objects.filter(
             event__feedback_campaigns__form=form,
@@ -240,6 +243,7 @@ def _forms_queryset(*, current_only=False, prefetch=True):
 def _form_has_history(form):
     return (
         form.responses.exists() or form.deliveries.exists()
+        or (form.form_type == 'attendee_feedback' and form.attendee_recipients.exists())
         or FeedbackReviewDelivery.objects.filter(form=form).exists()
         or (form.form_type == EMPLOYER_REVIEW_FORM_TYPE and FeedbackEmployerReviewDelivery.objects.filter(form=form).exists())
     )
@@ -363,7 +367,7 @@ def _apply_curriculum_scope(form, payload):
     if requested_type not in FORM_TYPES:
         raise ValueError('Unsupported feedback form type.')
     form.form_type = requested_type
-    if requested_type in {'general', 'post_event', 'event_rsvp', *ALL_REVIEW_FORM_TYPES}:
+    if requested_type in {'general', 'attendee_feedback', 'post_event', 'event_rsvp', *ALL_REVIEW_FORM_TYPES}:
         form.delivery_scope = 'manual'
         for field in (
             'programme_id', 'programme_name', 'cohort_id', 'cohort_name',
@@ -446,10 +450,14 @@ def _validated_sections(raw_sections, *, form_type=None, require_scores=False):
             config = raw_question.get('config') or {}
             if kind not in QUESTION_TYPES:
                 raise ValueError(f'Question {question_index + 1} has an unsupported type.')
+            if form_type == 'attendee_feedback' and kind == 'photo_upload':
+                raise ValueError('Online Event Feedback does not support photo uploads. Choose another question type.')
             if not text:
                 raise ValueError(f'Question {question_index + 1} in {title} needs text.')
             if not isinstance(config, dict):
                 raise ValueError(f'Question {question_index + 1} has invalid configuration.')
+            if kind == 'yes_no_link':
+                config = validate_question_link(config)
             if kind in CHOICE_TYPES:
                 options = config.get('options')
                 if not isinstance(options, list) or len([x for x in options if str(x).strip()]) < 2:
@@ -500,6 +508,10 @@ def _replace_structure(form, raw_sections):
 
 def _validate_published_scoring(form):
     for question in FeedbackQuestion.objects.filter(section__form=form):
+        if question.question_type == 'yes_no_link':
+            validate_question_link(question.config or {})
+        if form.form_type == 'attendee_feedback' and question.question_type == 'photo_upload':
+            raise ValueError('Online Event Feedback does not support photo uploads. Choose another question type.')
         try:
             validate_analytics_settings(question.question_type, question.config or {}, require_complete=True)
         except ValueError as exc:
@@ -584,6 +596,9 @@ def form_detail(request, pk):
         return json_error('Invalid JSON body.')
     if not form.is_current:
         return json_error('Historical form versions are read-only. Edit the current version instead.', status=409)
+    if (form.form_type == 'attendee_feedback' and form.attendee_recipients.exists()
+            and payload.get('formType', form.form_type) != form.form_type):
+        return json_error('An Online Event Feedback form with an imported roster cannot change type.', status=409)
     if form.form_type in VERSIONED_FORM_TYPES and _form_has_history(form) and payload.get('formType', form.form_type) != form.form_type:
         return json_error('A used versioned feedback template cannot be changed to another form type.', status=409)
     if form.form_type not in VERSIONED_FORM_TYPES and 'sections' in payload and form.responses.exists():
@@ -839,6 +854,8 @@ def _response_activity(response, review_coaches=None):
     """List-only context from the response's own delivery/recipient, without syncing."""
     kind = response.form.form_type
     activity = {'kind': 'general', 'title': 'General feedback', 'date': None, 'tutorName': ''}
+    if kind == 'attendee_feedback':
+        activity.update(title=response.form.title)
     delivery = response.delivery if response.delivery_id else None
     if kind == 'post_lecture':
         activity.update(kind='lecture', title=(getattr(delivery, 'session_title', '') or 'Lecture details not recorded'),
@@ -872,6 +889,8 @@ def _response_activity(response, review_coaches=None):
 def _response_assigned_at(response):
     """Recorded assignment time, independent of activity/response dates."""
     kind = response.form.form_type
+    if kind == 'attendee_feedback' and response.event_recipient_id:
+        return response.event_recipient.created_at
     if response.delivery_id:
         recipients = response.delivery.response_assignment_recipients
         return next((item.assigned_at for item in recipients
@@ -1430,6 +1449,22 @@ def learner_forms(request):
             })
     # These sources are queried independently. Keep newly assigned work at the
     # top instead of appending a new event below an older feedback backlog.
+    attendee_recipients = FeedbackEventRecipient.objects.select_related('form').filter(
+        learner_id=learner_id, revoked_at__isnull=True, form__form_type='attendee_feedback',
+        form__status='published', form__is_current=True,
+    ).filter(Q(form__start_date__isnull=True) | Q(form__start_date__lte=now))
+    attendee_responses = {row.event_recipient_id: row for row in FeedbackResponse.objects.filter(
+        learner_id=learner_id, form__form_type='attendee_feedback', event_recipient__isnull=False,
+    )}
+    for recipient in attendee_recipients:
+        form, response = recipient.form, attendee_responses.get(recipient.id)
+        items.append({
+            'id': form.id, 'deliveryId': None, 'eventRecipientId': recipient.id,
+            'formType': form.form_type, 'moduleName': '', 'title': form.title, 'description': form.description,
+            'sessionTitle': '', 'sessionStartsAt': None, 'assignedAt': _iso(recipient.created_at),
+            'dueDate': _iso(form.due_date), 'status': response.status if response else 'not_started',
+            'responseId': response.id if response else None,
+        })
     items.sort(key=lambda item: item.get('assignedAt') or '', reverse=True)
     return JsonResponse({'forms': items})
 
@@ -1459,6 +1494,8 @@ def _form_recipient_rows(form):
             event__feedback_campaigns__status='open',
             revoked_at__isnull=True,
         ).distinct().order_by('-invitation_sent_at', '-updated_at', '-id'))
+    elif form.form_type == 'attendee_feedback':
+        event_recipients = list(form.attendee_recipients.filter(revoked_at__isnull=True).order_by('-created_at', '-id'))
     review_deliveries = []
     if form.form_type in ALL_REVIEW_FORM_TYPES:
         review_model = FeedbackEmployerReviewDelivery if form.form_type == EMPLOYER_REVIEW_FORM_TYPE else FeedbackReviewDelivery
@@ -1570,22 +1607,22 @@ def _form_recipient_rows(form):
         learner = learners.get(learner_id)
         event = recipient.event
         rows.append({
-            'key': f'event-{event.id}-{recipient.id}',
+            'key': f'event-{event.id}-{recipient.id}' if event else f'attendee-{recipient.id}',
             'deliveryId': None, 'occurrenceKey': '',
             'learnerId': learner_id,
             'learnerName': recipient.attendee_name,
             'email': recipient.attendee_email,
             'programme': getattr(learner, 'programme', '') or '',
             'source': 'event_attendance',
-            'sourceKey': f'event:{event.id}',
+            'sourceKey': f'event:{event.id}' if event else 'attendee_import',
             'sourceType': 'event',
-            'sourceLabel': 'Event attendance',
-            'sourceTitle': event.title,
-            'sourceSubtitle': event.location,
-            'sourceStartsAt': _iso(event.event_date),
+            'sourceLabel': 'Event attendance' if event else 'Imported attendees',
+            'sourceTitle': event.title if event else form.title,
+            'sourceSubtitle': event.location if event else recipient.organization,
+            'sourceStartsAt': _iso(event.event_date) if event else None,
             # Legacy lecture fields remain present while callers migrate to
             # the neutral source fields above.
-            'sessionTitle': event.title, 'sessionStartsAt': None, 'moduleName': '',
+            'sessionTitle': event.title if event else '', 'sessionStartsAt': None, 'moduleName': '',
             'assignedAt': _iso(recipient.invitation_sent_at or recipient.updated_at),
             'dueDate': _iso(form.due_date),
             'responseStatus': event_status.get((form.id, recipient.id), 'not_started'),
@@ -1783,6 +1820,14 @@ def _learner_feedback_context(
             return None, None, None
         return form, None, review_delivery
     if event_recipient_id is not None:
+        independent = FeedbackEventRecipient.objects.select_related('form').filter(
+            pk=event_recipient_id, learner_id=learner_id, revoked_at__isnull=True,
+            form_id=form_id, form__form_type='attendee_feedback', form__status='published', form__is_current=True,
+        ).first()
+        if independent is not None:
+            if independent.form.start_date and independent.form.start_date > now:
+                return None, None, None
+            return independent.form, None, independent
         try:
             recipient = FeedbackEventRecipient.objects.select_related('event').get(
                 pk=event_recipient_id, learner_id=learner_id,
@@ -1928,6 +1973,8 @@ def _valid_answer(question, value):
         return isinstance(value, dict) and isinstance(value.get('uploadId'), str)
     if question.question_type == 'yes_no':
         return value in (True, False, 'yes', 'no')
+    if question.question_type == 'yes_no_link':
+        return type(value) is bool or (isinstance(value, str) and value in ('yes', 'no'))
     if question.question_type in {'single_choice', 'dropdown', 'likert'}:
         return isinstance(value, str) and value in config.get('options', [])
     if question.question_type == 'multiple_choice':

@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from . import quality_ticket_management as api
 from .quality_tickets import quality_ticket_id
-from .models import FeedbackQualityTicket
+from .models import FeedbackQualityTicket, FeedbackResponse
 
 
 class QualityManagementTests(unittest.TestCase):
@@ -116,6 +116,22 @@ class QualityManagementTests(unittest.TestCase):
         self.assertEqual(self.ticket['status'], 'closed')
         self.assertFalse(result['syncPending'])
         self.assertEqual(self.ticket['timeline'][0]['event'], 'Closed')
+
+    def test_pending_status_updates_both_copies_without_changing_notes_or_assignment(self):
+        self.portal['status'] = 'Closed'
+        self.ticket.update(status='closed', assignedTo='Synthetic reviewer', _qualityManagement={'notes': [{'body': 'Keep'}]})
+        previous = deepcopy(self.ticket)
+        result = api.update(self.response, self.body(action='status', status='Pending'), self.actor)
+        self.assertEqual(self.portal['status'], 'Pending')
+        self.assertEqual(self.ticket['status'], 'pending')
+        self.assertFalse(result['syncPending'])
+        self.assertEqual(self.ticket['assignedTo'], previous['assignedTo'])
+        self.assertEqual(self.ticket[api.PRIVATE_KEY]['notes'], previous[api.PRIVATE_KEY]['notes'])
+
+    def test_status_rejects_values_outside_the_three_supported_portal_states(self):
+        with self.assertRaises(api.support.TicketError):
+            api.update(self.response, self.body(action='status', status='Resolved'), self.actor)
+        self.assertEqual(self.saved, [])
 
     def test_remote_failure_never_reports_success_or_changes_local(self):
         self.cursor.execute.side_effect = DatabaseError('Synthetic remote failure')
@@ -221,6 +237,23 @@ class QualityManagementTests(unittest.TestCase):
         self.portal['status'] = 'Pending'
         self.assertEqual(api._summary(self.ticket, self.portal)['status'], 'Pending')
 
+    def test_explicit_reconcile_persists_a_portal_closure_without_a_retry_marker(self):
+        self.portal['status'] = 'Closed'
+        self.ticket['assignedTo'] = 'Synthetic reviewer'
+        self.ticket[api.PRIVATE_KEY] = {'notes': [{'body': 'Keep private note'}]}
+        before = deepcopy(self.ticket)
+        result = api.update(self.response, self.body(action='sync'), self.actor)
+        self.assertEqual(result['status'], 'Closed')
+        self.assertEqual(result['localStatus'], 'closed')
+        self.assertFalse(result['statusMismatch'])
+        for key in ('assignedTo', 'replies'):
+            self.assertEqual(self.ticket[key], before[key])
+        self.assertEqual(self.ticket[api.PRIVATE_KEY]['notes'], before[api.PRIVATE_KEY]['notes'])
+        self.assertEqual(len(self.saved), 1)
+        api.update(self.response, self.body(action='sync'), self.actor)
+        self.assertEqual(len(self.saved), 1)
+        self.assertEqual(len(self.ticket['timeline']), 1)
+
 
 class QualityEndpointSecurityTests(unittest.TestCase):
     def setUp(self):
@@ -292,7 +325,7 @@ class GeneralManagementTests(unittest.TestCase):
     def setUp(self):
         FeedbackQualityTicket.objects.all().delete()
         self.addCleanup(lambda: FeedbackQualityTicket.objects.all().delete())
-        self.response = SimpleNamespace(pk=12, learner_id='')
+        self.response = FeedbackResponse(id=12, learner_id='', status='completed')
         self.ticket = dict(id=str(quality_ticket_id(12)), feedbackStorage='feedback', feedbackResponseId=12,
                            assignedTeam='Quality Team', status='open', timeline=[], replies=[],
                            lastUpdate='2026-11-29T09:00:00Z')
@@ -344,12 +377,71 @@ class GeneralManagementTests(unittest.TestCase):
         connection = MagicMock()
         connection.cursor.return_value = cursor
         with patch.object(api, 'connections', {'enrolment': connection}), \
-                patch.object(api.FeedbackResponse.objects, 'filter') as responses, patch.object(api, '_portal_rows', return_value={}):
+                patch.object(api.FeedbackResponse.objects, 'filter') as responses, patch.object(api, '_portal_rows', return_value={}), \
+                patch('engagement_api.feedback._feedback_response_score', return_value=60):
             responses.return_value.only.return_value = [self.response]
             result = api.summaries([{'responseId': 12}])
         self.assertTrue(result['12']['automationPending'])
         self.assertEqual(result['12']['status'], 'Pending synchronization')
         self.assertEqual(result['12']['automationError'], 'Provider unavailable')
+
+    def pending_batch(self):
+        cursor = MagicMock()
+        cursor.__enter__.return_value = cursor
+        cursor.fetchall.return_value = []
+        connection = MagicMock()
+        connection.cursor.return_value = cursor
+        with patch.object(api, 'connections', {'enrolment': connection}), \
+                patch.object(api.FeedbackResponse.objects, 'filter') as responses, \
+                patch.object(api, '_portal_rows', return_value={}):
+            responses.return_value.only.return_value = [self.response]
+            return api.summaries([{'responseId': 12}])
+
+    def test_queued_positive_and_unscored_responses_are_not_pending_tickets(self):
+        job = self.job(ticket_data={})
+        for state in ('pending', 'failed'):
+            job.state = state
+            job.save()
+            for score in (75, 90, 100, None):
+                with self.subTest(state=state, score=score), \
+                        patch('engagement_api.feedback._feedback_response_score', return_value=score):
+                    self.assertEqual(self.pending_batch(), {})
+        job.refresh_from_db()
+        self.assertEqual(job.state, 'failed')  # Reads never consume or rewrite the job.
+        self.assertEqual(job.attempts, 0)
+
+    def test_queued_neutral_and_negative_responses_remain_pending_tickets(self):
+        job = self.job(ticket_data={})
+        for state in ('pending', 'failed'):
+            job.state = state
+            job.save()
+            for score in (0, 49.99, 50, 74.99):
+                with self.subTest(state=state, score=score), \
+                        patch('engagement_api.feedback._feedback_response_score', return_value=score):
+                    self.assertTrue(self.pending_batch()['12']['automationPending'])
+
+    def test_pending_detail_uses_the_same_classification_rule_as_the_batch(self):
+        self.job(state='pending', ticket_data={})
+        actor = SimpleNamespace(role='staff', is_active=True)
+        for score, requires_ticket in ((90, False), (None, False), (60, True), (40, True)):
+            with self.subTest(score=score), \
+                    patch('login.permissions.authenticate_request', return_value=actor), \
+                    patch('login.permissions._accesses_of', return_value=frozenset({'curriculum'})), \
+                    patch.object(api.FeedbackResponse.objects, 'filter') as responses, \
+                    patch.object(api, '_read_local', return_value=None), \
+                    patch.object(api, '_eligible_assignees', return_value=[]), \
+                    patch('engagement_api.feedback._feedback_response_score', return_value=score):
+                responses.return_value.exclude.return_value.first.return_value = self.response
+                result = api.detail(RequestFactory().get('/quality-tickets/12/'), 12)
+                self.assertEqual(result.status_code, 200)
+                ticket = json.loads(result.content)['ticket']
+                self.assertEqual(ticket is not None, requires_ticket)
+
+    def test_existing_ticket_is_retained_when_response_becomes_positive_during_sync(self):
+        self.job(state='failed', ticket_data={**self.ticket, '_responseClassification': 'positive'})
+        with patch('engagement_api.feedback._feedback_response_score', return_value=90):
+            result = self.pending_batch()
+        self.assertTrue(result['12']['automationPending'])
 
     def test_pending_version_is_invalidated_by_another_attempt(self):
         job = self.job(state='failed', ticket_data={})

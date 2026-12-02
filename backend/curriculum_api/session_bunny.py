@@ -356,8 +356,10 @@ def publish_outcome(asset):
     elif asset.scope.get('live_replacement_import_id'):
         asset = replacement_import(asset, include_pending=False)
     from .bunny_stream import live_library_id
+    from .tutor_video_rebuild import is_visual_upgrade
     if asset.status == 'ready' and (is_reference(asset) or (
-            asset.library_id == live_library_id() and asset.library_id != os.environ.get('BUNNY_STREAM_LIBRARY_ID', '798153'))):
+            asset.library_id == live_library_id() and asset.library_id != os.environ.get('BUNNY_STREAM_LIBRARY_ID', '798153'))
+            or is_visual_upgrade(asset)):
         if (asset.scope.get('live_playback_verified_video_id') != asset.video_id or
                 asset.scope.get('live_playback_verified_library_id') != asset.library_id):
             raise VideoImportError('LiveSessions playback must be verified before changing the saved player reference.')

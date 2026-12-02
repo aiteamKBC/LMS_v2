@@ -180,3 +180,13 @@ def lecturer_plan(people, cues, duration):
             segments.append({'start': start, 'end': end, 'speaker_id': speaker})
     return {'version': VERSION, 'primary_id': primary, 'reason': reason,
             'segments': segments, 'scores': overall, 'windows': windows}
+
+
+def sample_lecturer_plan(plan, offset, duration):
+    """Keep the full recording's teaching identities in an operator's test clip."""
+    segments = [{'start': max(0, row['start']-offset),
+                 'end': min(duration, row['end']-offset), 'speaker_id': row['speaker_id']}
+                for row in plan['segments'] if row['end'] > offset and row['start'] < offset+duration]
+    if not segments or segments[0]['start'] != 0 or segments[-1]['end'] != duration:
+        raise ValueError('The test clip falls outside the full lecturer plan.')
+    return {**plan, 'segments': segments}
