@@ -64,6 +64,7 @@ BODY_KEYS = frozenset(
         "transcript",
         "speakerNotes",
         "assignmentBrief",
+        "assignmentContent",
         "reflectionPrompt",
         "postWatchTask",
         "_component_description",
@@ -80,6 +81,7 @@ LEARNER_KEYS = CONTENT_KEYS | frozenset(
         "completionFeedback",
         "podcastReflectionQuestion",
         "learnerInstruction",
+        "assignmentContent",
     }
 )
 
@@ -210,7 +212,7 @@ def module_row(conn, module_id):
     row = conn.execute(
         """SELECT module_catalogue_id AS id,title,description,programme_id,
         programme_name,cohort_id,group_id,start_date,end_date,schedule_mode,
-        teams_shared_source_module_id,calendar_policy FROM curriculum.modules m
+        teams_shared_source_module_id,calendar_policy,ksb_profile_source_id FROM curriculum.modules m
         WHERE module_catalogue_id=%s AND deleted_at IS NULL AND is_programme_deleted IS NOT TRUE
         AND NOT EXISTS (SELECT 1 FROM curriculum.programmes p WHERE p.programme_id=m.programme_id
             AND (p.deleted_at IS NOT NULL OR p.is_archived IS TRUE))""",
@@ -227,7 +229,8 @@ def components(conn, module_id, component_id=None):
     rows = list(
         conn.execute(
             """SELECT c.id,c.module_catalogue_id,c.week_id,c.type,c.title,c.description,
-        c.display_order,c.reflection_required,c.workplace_evidence_required,c.tutor_validation_required,
+        c.display_order,c.reflection_required,c."Reflection_Question" AS reflection_question,c.ksb_mappings,
+        c.workplace_evidence_required,c.tutor_validation_required,
         c.coach_validation_required,c.expected_otjh,
         c.settings_json,c.updated_at FROM curriculum.components c JOIN curriculum.weeks w
         ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
@@ -315,6 +318,8 @@ def render_component(row, *, outline=False):
         for key, value in values.items()
         if key in (POLICY_KEYS if outline else LEARNER_KEYS)
     }
+    if not outline and row.get("reflection_question"):
+        row["settings"]["reflectionPrompt"] = row["reflection_question"]
     row["assets"] = learner_assets(
         {**values, "_component_description": row.get("description") or ""}, row["type"]
     )
@@ -326,6 +331,8 @@ def render_component(row, *, outline=False):
     )
     if outline:
         row.pop("description", None)
+        row.pop("reflection_question", None)
+        row.pop("ksb_mappings", None)
     return _json(row)
 
 
@@ -348,6 +355,15 @@ class EmbedSources(HTMLParser):
 
 def learner_assets(values, kind):
     expanded = dict(values)
+    if kind == "assignment":
+        from learner_api.assignment_topics import topics_from_settings
+
+        resources = [
+            resource
+            for topic in topics_from_settings(values)
+            for resource in topic["resources"]
+        ]
+        expanded["componentFiles"] = [*(values.get("componentFiles") or []), *resources]
     parser = EmbedSources()
     parser.feed(str(values.get("embedCode") or "")[:100000])
     for value in parser.urls[:10]:
@@ -509,11 +525,18 @@ def activity(config, module_id, component_id):
         # material service. Never keep the SQL transaction open during that GET.
         return envelope(config, module_id, _json(legacy.component(rows[0], module_id)))
     with source_connection() as conn:
-        module_row(conn, module_id)
+        module = module_row(conn, module_id)
         rows = components(conn, module_id, component_id)
         if not rows:
             raise ExportError("component_unavailable", 404)
+        authored_settings = rows[0].get("settings_json") or {}
         row = render_component(rows[0])
+        if row["type"] == "assignment":
+            from .work import requirements
+
+            row["work_requirements"] = _json(
+                requirements(conn, module, row, authored_settings=authored_settings)
+            )
         if row["type"] == "quiz":
             row["quiz"] = native_quiz(conn, row["settings"].get("linkedQuizId"))
             row["assets"] += quiz_image_assets(row["quiz"])
@@ -606,6 +629,7 @@ def export(request, operation, module_id=None, component_id=None):
             raise ExportError("not_found", 404)
         if operation == "capabilities":
             from .legacy import legacy_engine
+            from .work import engine as work_engine
 
             return response(
                 {
@@ -618,6 +642,7 @@ def export(request, operation, module_id=None, component_id=None):
                     "conditional_catalogue": True,
                     "legacy_courses": True,
                     "delivery_references": True,
+                    "work_engine": work_engine(),
                     "max_page_size": 100,
                     "writes": False,
                 }
