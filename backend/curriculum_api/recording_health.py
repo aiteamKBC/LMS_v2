@@ -244,6 +244,7 @@ def _verified_replacements(rows, projections):
     from .bunny_stream import VideoImportError
     from .live_recording_migration import replacement_import
     from .tutor_video_rebuild import is_visual_upgrade, processed_source
+    from .tutor_video_speaker import satisfies_visual_receipt
     ids=[row['pk'] for row in rows if row['target_kind']=='live_session' and row['status']=='ready'
          and row.get('scope__live_replacement_import_id')][:32]
     heads={}
@@ -257,6 +258,7 @@ def _verified_replacements(rows, projections):
             continue
         camera=receipt.get('camera_visible_seconds')
         if (head.pk!=parent.pk and is_visual_upgrade(head) and processed_source(head)
+                and satisfies_visual_receipt(head.scope.get('tutor_render_revision'),receipt)
                 and receipt.get('mode') in ('screen_and_tutor','tutor_only')
                 and type(camera) in (int,float) and math.isfinite(camera) and camera>0):
             heads[str(parent.pk)]=head

@@ -198,6 +198,7 @@ class RecordingHealthSQLTests(TestCase):
             row.scope['tutor_video_receipt']={'version':VERSION,'binding':binding(row),'decode_verified':True,
                 'video_id':row.video_id,'library_id':row.library_id,'collection_id':row.collection_id,
                 'source_sha256':'a'*64,'output_sha256':'b'*64,'mode':'screen_and_tutor','camera_visible_seconds':30}
+            row.scope['tutor_video_receipt']['visual_revision']=extra.get('tutor_render_revision','shared-and-verified-speaker-3')
             row.save(update_fields=['scope']);return row
         parent=asset({})
         head=asset({'previous_live_import_id':str(parent.pk),'tutor_render_revision':VISUAL_REVISION})
@@ -252,6 +253,23 @@ class RecordingHealthSQLTests(TestCase):
         with patch.object(health,'_live_projections') as read:
             projections={};health._verified_replacements([row],projections)
         self.assertEqual(projections,{});read.assert_not_called()
+
+    def test_successor_requires_a_supported_produced_revision_and_exact_forward_acknowledgement(self):
+        parent,head,row,proof=self.visual_chain()
+        for revision in (None,'unknown','shared-and-verified-speaker-3'):
+            head.scope['tutor_video_receipt']['visual_revision']=revision;head.save(update_fields=['scope'])
+            with self.subTest(revision=revision),patch.object(health,'_live_projections') as read:
+                projections={};health._verified_replacements([row],projections)
+                self.assertEqual(projections,{});read.assert_not_called()
+        head.scope['tutor_render_revision']='shared-and-verified-speaker-3'
+        head.scope['tutor_video_receipt']['visual_revision']='shared-and-verified-speaker-4'
+        for acknowledgement in (None,'shared-and-verified-speaker-4','shared-and-verified-speaker-3'):
+            head.scope['tutor_video_receipt']['requested_visual_revision']=acknowledgement
+            head.save(update_fields=['scope'])
+            with self.subTest(acknowledgement=acknowledgement),patch.object(health,'_live_projections',return_value={str(head.pk):proof}):
+                projections={};health._verified_replacements([row],projections)
+                self.assertEqual(projections.get(str(parent.pk),{}).get('verified_replacement',False),
+                                 acknowledgement=='shared-and-verified-speaker-3')
 
     def test_coach_projection_is_one_bounded_query_and_requires_the_exact_destination(self):
         if connection.vendor!='postgresql':
