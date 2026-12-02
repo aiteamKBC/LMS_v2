@@ -30,7 +30,7 @@ jobs:
       head: ${{ steps.context.outputs.head }}
       automatic: ${{ steps.context.outputs.automatic }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -71,12 +71,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           path: .control
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.context.outputs.head }}
           fetch-depth: 0
@@ -103,12 +103,12 @@ jobs:
     outputs:
       result: ${{ steps.review.outputs.final-message }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           path: .control
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.context.outputs.head }}
           fetch-depth: 0
@@ -133,7 +133,7 @@ jobs:
         run: python .control/.github/ci/video_worker_agents.py review --repository .candidate --journal .control/agent-session.json
       - name: Keep sanitized independent review receipt
         if: always() && steps.budget.outputs.allowed == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: video-worker-agent-review-${{ github.run_id }}-${{ github.run_attempt }}
           path: .control/agent-session.json
@@ -151,12 +151,12 @@ jobs:
       issues: write
       actions: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           path: .control
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.context.outputs.head }}
           fetch-depth: 0

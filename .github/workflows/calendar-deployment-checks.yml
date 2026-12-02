@@ -22,7 +22,7 @@ jobs:
     name: Candidate and schema guards (mock AWS)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Test out-of-order deployment protection without GitHub or AWS
         run: python3 -m unittest discover -s .github/ci -p 'test_deployment_freshness.py' -v
       - name: Test candidate, migration and rollback ordering without AWS
