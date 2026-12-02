@@ -168,19 +168,22 @@ class CameraTracker:
         if len(matches) != 1 or not name_key(speaker_name):
             return False
         refs = self.references.setdefault(speaker_id, [])
-        if refs and (len(refs) >= 3 or second - refs[0][0] > 60 or second - refs[-1][0] < 5):
+        if refs and (len(refs) >= 5 or second - refs[0][0] > 60 or second - refs[-1][0] < 5):
             return True
         patch, faces = self.faces(frame, matches[0])
         faces.sort(key=lambda face: face[2] * face[3], reverse=True)
         if not faces or (len(faces) > 1 and faces[0][2]*faces[0][3] < 2*faces[1][2]*faces[1][3]):
             return False
         feature = self.recognizer.feature(self.recognizer.alignCrop(patch, faces[0])).copy()
-        # Keep a small set of distinct, name-verified views rather than three
-        # near-identical frontal samples. A lecturer looking down can otherwise
-        # disappear while the name and camera identity remain unchanged.
-        if refs and max(float(self.recognizer.match(ref, feature, self.cv.FaceRecognizerSF_FR_COSINE))
-                        for _, ref in refs) >= .5:
-            return True
+        # A new pose must already match a trusted face. An unchanged name plate
+        # cannot authorize a face that failed identity verification.
+        if refs:
+            score = max(float(self.recognizer.match(ref, feature, self.cv.FaceRecognizerSF_FR_COSINE))
+                        for _, ref in refs)
+            if score < .5:
+                return False
+            if score >= .9:  # Avoid filling the bounded bank with near duplicates.
+                return True
         refs.append((second, feature))
         return bool(refs)
 
