@@ -90,7 +90,8 @@ def migrated_review_submit(request, review_id):
             check_answer_version(overlay, payload)
             if synchronize_definition_locked(overlay, definition):
                 return JsonResponse({"detail": "The review template changed. Reopen the review and check its latest questions before submitting. Your saved answers are unchanged.", "code": "template_sync_changed"}, status=409)
-            answers = payload.get("answers", active_answers(overlay.template_snapshot, overlay.answers))
+            answers = (payload["answers"] if "answers" in payload
+                       else active_answers(overlay.template_snapshot, overlay.answers))
             record_answer_edit(overlay, answers, actor=owner,
                                edited_fields=payload.get("editedFields") if isinstance(payload.get("editedFields"), list) else ())
             submit(overlay, answers)

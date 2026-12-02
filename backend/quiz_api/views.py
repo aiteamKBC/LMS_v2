@@ -590,7 +590,7 @@ def _extract_text_for_ai(uploaded_file):
 def _extract_pdf_text_with_vision(uploaded_file):
     try:
         import fitz
-        from openai import OpenAI
+        from openai import OpenAI, Timeout
     except ImportError:
         return ""
 
@@ -604,7 +604,8 @@ def _extract_pdf_text_with_vision(uploaded_file):
     if not document.page_count:
         return ""
 
-    client = OpenAI(api_key=settings.OPENAI_API_KEY)
+    # 75 s per attempt (library default: 10 minutes); connect keeps the library's 5 s
+    client = OpenAI(api_key=settings.OPENAI_API_KEY, timeout=Timeout(75, connect=5.0))
     extracted_pages = []
     total_pages = min(document.page_count, AI_GENERATION_MAX_OCR_PDF_PAGES)
 
@@ -3247,12 +3248,13 @@ Rules:
 """
 
     try:
-        from openai import OpenAI
+        from openai import OpenAI, Timeout
     except ImportError:
         return JsonResponse({"error": "OpenAI Python package is not installed. Run pip install -r requirements.txt."}, status=503)
 
     try:
-        client = OpenAI(api_key=settings.OPENAI_API_KEY)
+        # 75 s per attempt (library default: 10 minutes); connect keeps the library's 5 s
+        client = OpenAI(api_key=settings.OPENAI_API_KEY, timeout=Timeout(75, connect=5.0))
         response = client.responses.create(
             model=settings.OPENAI_MODEL,
             input=[
