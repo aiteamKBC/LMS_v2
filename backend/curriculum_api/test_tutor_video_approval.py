@@ -14,6 +14,10 @@ from django.test import TestCase
 from .models import CurriculumVideoImport
 from .tutor_video_evidence import APPROVAL_KIND, approved_guest_ids, confirmed_guest_ids, guest_approval_id
 from .tutor_video_policy import VERSION, binding
+from .tutor_video_jobs import POLICY_ID, POLICY_KIND
+from .tutor_video_rebuild import queue_visual_upgrade
+from .tutor_video_speaker import VISUAL_REVISION
+from .bunny_stream import VideoImportError
 
 VIDEO = '11111111-1111-4111-8111-111111111111'
 PARTICIPANT = '22222222-2222-4222-8222-222222222222'
@@ -72,6 +76,10 @@ class TutorGuestApprovalTests(unittest.TestCase):
         self.staff.email = 'other@example.invalid'
         self.assertEqual(self.check(), set())
 
+    def test_an_attendee_cannot_be_confirmed_as_a_teaching_presenter(self):
+        self.person['role'] = self.approval['role'] = 'attendee'
+        self.assertEqual(self.check(), set())
+
     def test_signed_email_conflicts_and_ambiguous_names_cannot_be_overridden(self):
         self.person['email'] = 'learner@example.invalid'
         self.assertEqual(self.check(), set())
@@ -111,7 +119,7 @@ class TutorGuestApprovalCommandTests(TestCase):
         self.staff = self.enterContext(patch('learner_api.models.StaffUser.objects'))
         self.staff.using.return_value.filter.return_value.only.return_value.first.return_value = SimpleNamespace(id=7, email=EMAIL)
         self.enterContext(patch('curriculum_api.tutor_video_evidence.current_recording', return_value={}))
-        self.enterContext(patch('curriculum_api.tutor_video_evidence.evidence', return_value={'people':[self.person]}))
+        self.evidence = self.enterContext(patch('curriculum_api.tutor_video_evidence.evidence', return_value={'people':[self.person]}))
         self.addresses = self.enterContext(patch('curriculum_api.tutor_video_staff.trusted_teaching_addresses', return_value=({EMAIL}, '')))
 
     def approve(self, **changes):
@@ -150,6 +158,8 @@ class TutorGuestApprovalCommandTests(TestCase):
         self.approve()
         journal = CurriculumVideoImport.objects.get(pk=guest_approval_id(self.asset))
         original_scope, original_update = deepcopy(journal.scope), journal.updated_at
+        self.asset.scope['live_replacement_import_id'] = str(uuid.uuid4())
+        self.asset.save(update_fields=['scope'])
         self.assertTrue(json.loads(self.approve())['unchanged'])
         journal.refresh_from_db()
         self.assertEqual(journal.scope, original_scope)
@@ -172,3 +182,51 @@ class TutorGuestApprovalCommandTests(TestCase):
         journal = CurriculumVideoImport.objects.get(pk=guest_approval_id(self.asset))
         self.assertEqual((journal.scope['staff_id'], journal.scope['staff_email']), (7, EMAIL))
         self.assertEqual(CurriculumVideoImport.objects.count(), 2)
+
+    def prepare_current_render(self):
+        self.task = 'arn:aws:ecs:eu-west-2:123456789012:task-definition/tutor-video:9'
+        CurriculumVideoImport.objects.create(pk=POLICY_ID, target_kind=POLICY_KIND, status='reserved',
+            fingerprint='consent-rebuild-policy', scope={'enabled':True, 'task_definition':self.task})
+        self.asset.scope['tutor_video_receipt']['visual_revision'] = VISUAL_REVISION
+        self.asset.save(update_fields=['scope'])
+        def evidence(asset, recording):
+            confirmed = approved_guest_ids(asset, [self.person], self.addresses.return_value[0])
+            return {'people':[{**self.person, 'trusted_staff':self.person['id'] in confirmed}]}
+        self.evidence.side_effect = evidence
+
+    def queue_current(self):
+        return queue_visual_upgrade(self.asset, expected_video_id=VIDEO,
+            source_sha256='a'*64, task_definition=self.task)
+
+    def test_new_consent_can_rebuild_current_revision_once_without_a_repeat_on_its_child(self):
+        self.prepare_current_render()
+        with self.assertRaises(VideoImportError): self.queue_current()
+        self.approve()
+        child = self.queue_current()
+        self.assertEqual(self.queue_current().pk, child.pk)
+        self.asset.refresh_from_db()
+        self.assertEqual((self.asset.status, self.asset.video_id), ('ready', VIDEO))
+        child.status, child.video_id = 'ready', '55555555-5555-4555-8555-555555555555'
+        child.scope.update(tutor_video_version=VERSION, tutor_video_receipt={
+            **self.asset.scope['tutor_video_receipt'], 'binding':binding(child), 'video_id':child.video_id})
+        child.save()
+        self.assertEqual(approved_guest_ids(child, [self.person], {EMAIL}), {PARTICIPANT})
+        with self.assertRaises(VideoImportError):
+            queue_visual_upgrade(child, expected_video_id=child.video_id,
+                source_sha256='a'*64, task_definition=self.task)
+        self.assertEqual(CurriculumVideoImport.objects.count(), 4)
+
+    def test_revoked_guest_grant_cannot_spend_a_current_revision_rebuild(self):
+        self.prepare_current_render()
+        self.approve()
+        self.addresses.return_value = (set(), '')
+        with self.assertRaises(VideoImportError): self.queue_current()
+        self.asset.refresh_from_db()
+        self.assertEqual((self.asset.status, self.asset.video_id), ('ready', VIDEO))
+        self.assertEqual(CurriculumVideoImport.objects.count(), 3)
+
+    def test_fresh_consent_must_target_the_current_head(self):
+        self.asset.scope['live_replacement_import_id'] = str(uuid.uuid4())
+        self.asset.save(update_fields=['scope'])
+        with self.assertRaises(CommandError): self.approve()
+        self.assertFalse(CurriculumVideoImport.objects.filter(target_kind=APPROVAL_KIND).exists())

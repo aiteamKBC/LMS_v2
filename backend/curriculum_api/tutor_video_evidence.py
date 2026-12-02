@@ -6,7 +6,7 @@ import uuid
 from .bunny_stream import VideoImportError
 from .session_graph import collection
 from .session_media_policy import artifact_metadata, recording_transcript_links
-from .tutor_video_policy import binding, instant, name_key
+from .tutor_video_policy import ELIGIBLE_ROLES, binding, instant, name_key
 from .tutor_video_vision import PrivacyReview
 
 APPROVAL_KIND = 'tutor_guest_ok'
@@ -37,6 +37,7 @@ def confirmed_guest_ids(owner, people, staff, addresses, approval):
     expected = name_key(approval.get('participant_name'))
     if (not expected or name_key(person.get('name')) != expected or person.get('email')
             or person.get('service_account') or person.get('role') != approval.get('role')
+            or person.get('role') not in ELIGIBLE_ROLES
             or sum(name_key(row.get('name')) == expected for row in people) != 1):
         return set()
     return {person['id']}
@@ -72,6 +73,21 @@ def approved_guest_ids(asset, people, addresses):
             return set()
         owner = checked_previous(owner)
     return set()
+
+
+def has_new_guest_confirmation(asset):
+    """Only a grant written after this ready render can justify another render."""
+    from .models import CurriculumVideoImport
+    journal = CurriculumVideoImport.objects.filter(pk=guest_approval_id(asset)).first()
+    if (journal is None or journal.target_kind != APPROVAL_KIND or journal.status != 'reserved'
+            or journal.target_id != str(asset.pk) or journal.component_id != asset.component_id
+            or not isinstance(journal.scope, dict)):
+        return False
+    # evidence() revalidates the immutable journal, source, current staff grant
+    # and exact unsigned participant. An inherited grant alone is not new work.
+    people = evidence(asset, current_recording(asset))['people']
+    return any(person.get('id') == journal.scope.get('participant_id')
+               and not person.get('email') and person.get('trusted_staff') is True for person in people)
 
 
 def current_recording(asset):

@@ -28,6 +28,7 @@ class Command(BaseCommand):
         from learner_api.models import StaffUser
         from curriculum_api.tutor_video_evidence import current_recording, evidence
         from curriculum_api.tutor_video_staff import trusted_teaching_addresses
+        from curriculum_api.live_recording_migration import REPLACEMENT
         try:
             uuid.UUID(options['import_id'])
             uuid.UUID(options['participant_id'])
@@ -60,6 +61,8 @@ class Command(BaseCommand):
                 identifier = guest_approval_id(locked)
                 journal = CurriculumVideoImport.objects.filter(pk=identifier).first()
                 unchanged = journal is not None
+                if journal is None and locked.scope.get(REPLACEMENT):
+                    raise ValueError()  # A fresh confirmation must target the current render head.
                 if journal is not None:
                     if (journal.target_kind != APPROVAL_KIND or journal.status != 'reserved'
                             or journal.target_id != str(locked.pk) or journal.component_id != locked.component_id
