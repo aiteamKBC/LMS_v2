@@ -1,5 +1,5 @@
 """Compact reporting parity on synthetic, isolated in-memory records."""
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import unittest
 from types import SimpleNamespace
@@ -111,6 +111,109 @@ class FeedbackReportingTests(unittest.TestCase):
         self.assertLess(len(compact), len(full))
         self.assertEqual(len(compact), 3)  # responses, questions and submitted answers
         self.assertTrue(all(row['sql'].lstrip().upper().startswith('SELECT') for row in compact))
+
+    def test_compact_report_does_not_transfer_form_instructions_or_assignment_metadata(self):
+        FeedbackForm.objects.filter(pk=self.form.pk).update(instructions='unused large text ' * 2000)
+        with CaptureQueriesContext(connection) as captured:
+            compact = question_analytics(classifications_only=True, **self.scope, **self.period)
+        self.assertEqual(len(captured), 3)
+        for query in captured:
+            projection = query['sql'].split(' FROM ', 1)[0]
+            self.assertNotIn('"instructions"', projection)
+            self.assertNotIn('"attendance_reference"', projection)
+        self.assertEqual(compact['insights']['classification'], self.reports())
+
+    def test_form_counters_match_existing_rules_without_join_multiplication(self):
+        from .models import (Event, FeedbackAssignment, FeedbackDelivery, FeedbackDeliveryRecipient,
+                             FeedbackReviewDelivery, FeedbackEmployerReviewDelivery, FeedbackEventCampaign,
+                             FeedbackEventRecipient)
+        from .form_reporting import form_report_counts
+        current = FeedbackForm.objects.get(template_key=self.form.template_key, is_current=True)
+        employer = FeedbackForm.objects.create(title='Employer', form_type='post_progress_review_employer', created_by='Staff')
+        event_form = FeedbackForm.objects.create(title='Event', form_type='post_event', created_by='Staff')
+        for form, target in ((self.form, 'same'), (current, 'same'), (current, 'second')):
+            FeedbackAssignment.objects.create(form=form, target_type='learner', target_id=target, assigned_by='Staff')
+        for index, form in enumerate((self.form, current)):
+            delivery = FeedbackDelivery.objects.create(form=form, occurrence_key=f'synthetic-{index}',
+                module_catalogue_id='module', available_at=datetime.now(timezone.utc))
+            for learner in ('active-a', 'active-b'):
+                FeedbackDeliveryRecipient.objects.create(delivery=delivery, learner_id=learner)
+            FeedbackDeliveryRecipient.objects.create(delivery=delivery, learner_id='revoked', revoked_at=datetime.now(timezone.utc))
+            FeedbackReviewDelivery.objects.create(form=form, source_review_id=index, learner_id='review',
+                review_type='PR', completed_at=datetime.now(timezone.utc))
+        FeedbackEmployerReviewDelivery.objects.create(form=employer, source_review_id=50, learner_id='employer',
+            review_type='PR', completed_at=datetime.now(timezone.utc))
+        FeedbackReviewDelivery.objects.create(form=employer, source_review_id=51, learner_id='ignored',
+            review_type='PR', completed_at=datetime.now(timezone.utc))
+        event = Event.objects.create(title='Synthetic event', description='', date='2 Dec 2026', time='',
+            location='Online', type='online', organizer='Staff')
+        for _ in range(2):
+            FeedbackEventCampaign.objects.create(event=event, form=event_form, created_by='Staff')
+        FeedbackEventRecipient.objects.create(event=event, attendee_name='Guest', attendee_email='guest@example.test')
+        FeedbackEventRecipient.objects.create(event=event, attendee_name='Revoked', attendee_email='revoked@example.test',
+            revoked_at=datetime.now(timezone.utc))
+        forms = [self.form, current, employer, event_form]
+        expected = {form.id: feedback.form_dict(form) for form in forms}
+        with CaptureQueriesContext(connection) as captured:
+            counts = form_report_counts(forms, versioned_types=feedback.VERSIONED_FORM_TYPES,
+                                        employer_type=feedback.EMPLOYER_REVIEW_FORM_TYPE)
+        self.assertEqual(len(captured), 3)
+        for form in forms:
+            self.assertEqual(counts[form.id]['assigned'], expected[form.id]['assignedCount'])
+            self.assertEqual(counts[form.id]['started'], expected[form.id]['startedCount'])
+            self.assertEqual(counts[form.id]['completed'], expected[form.id]['responseCount'])
+            if form.form_type in feedback.VERSIONED_FORM_TYPES:
+                self.assertEqual(counts[form.id]['history'], feedback._form_has_history(form))
+        self.assertEqual(counts[current.id]['assigned'], 8)
+        self.assertEqual(counts[employer.id]['assigned'], 1)
+        self.assertEqual(counts[event_form.id]['assigned'], 1)
+        self.add_response('new-completed', [], form=current)
+        refreshed = form_report_counts([current], versioned_types=feedback.VERSIONED_FORM_TYPES,
+                                       employer_type=feedback.EMPLOYER_REVIEW_FORM_TYPE)
+        self.assertEqual(refreshed[current.id]['completed'], counts[current.id]['completed'] + 1)
+
+    def test_form_detail_preserves_the_structure_and_counts_with_bounded_reads(self):
+        expected = feedback.form_dict(feedback._forms_queryset().get(pk=self.form.pk), include_structure=True)
+        with patch('engagement_api.permissions.authenticate_request', return_value=SimpleNamespace(role='staff')), \
+                CaptureQueriesContext(connection) as captured:
+            response = feedback.form_detail(RequestFactory().get('/'), self.form.pk)
+        self.assertEqual(json.loads(response.content)['form'], expected)
+        self.assertLessEqual(len(captured), 6)
+
+    def test_forms_collection_preserves_counts_and_sync_with_five_reads(self):
+        expected = [feedback.form_dict(form) for form in feedback._forms_queryset(current_only=True, prefetch=False)]
+        with patch('engagement_api.permissions.authenticate_request', return_value=SimpleNamespace(role='staff')), \
+                patch.object(feedback, 'sync_module_feedback') as synchronize, CaptureQueriesContext(connection) as captured:
+            response = feedback.forms_collection(RequestFactory().get('/'))
+        synchronize.assert_called_once_with()
+        self.assertEqual(json.loads(response.content)['forms'], expected)
+        self.assertEqual(len(captured), 5)
+
+    def test_response_list_keeps_all_metadata_without_loading_form_instructions(self):
+        with patch('engagement_api.permissions.authenticate_request', return_value=SimpleNamespace(role='staff')), \
+                CaptureQueriesContext(connection) as captured:
+            response = feedback.responses_collection(RequestFactory().get('/'))
+        rows = json.loads(response.content)['responses']
+        self.assertEqual(len(rows), FeedbackResponse.objects.count())
+        row = next(item for item in rows if item['id'] == self.negative.pk)
+        self.assertEqual((row['learnerName'], row['formTitle'], row['status']),
+                         (self.negative.learner_name, self.form.title, 'completed'))
+        self.assertEqual(row['activity'], {'kind': 'lecture', 'title': 'Lecture details not recorded', 'date': None, 'tutorName': ''})
+        self.assertIsNone(row['assignedAt'])
+        self.assertEqual(len(captured), 2)
+        self.assertNotIn('"instructions"', captured[0]['sql'].split(' FROM ', 1)[0])
+
+    def test_all_learner_assignment_is_counted_once_per_template_family(self):
+        from .models import FeedbackAssignment
+        from .form_reporting import form_report_counts
+        current = FeedbackForm.objects.get(template_key=self.form.template_key, is_current=True)
+        for form in (self.form, current):
+            FeedbackAssignment.objects.create(form=form, target_type='all_learners', assigned_by='Staff')
+        with patch('engagement_api.form_reporting.EnrolmentUser.all_learners.count', return_value=17) as count:
+            result = form_report_counts([current], versioned_types=feedback.VERSIONED_FORM_TYPES,
+                                        employer_type=feedback.EMPLOYER_REVIEW_FORM_TYPE)
+        count.assert_called_once_with()
+        self.assertEqual(result[current.id]['assigned'], 17)
 
     def test_compact_endpoint_skips_dashboard_directories_and_keeps_staff_gate(self):
         factory = RequestFactory()

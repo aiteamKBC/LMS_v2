@@ -45,6 +45,7 @@ def main():
                 editor.create_model(model)
         suite = unittest.defaultTestLoader.loadTestsFromNames([
             'engagement_api.test_feedback_reporting', 'engagement_api.test_attendee_feedback',
+            'engagement_api.test_module_feedback',
             'coach_api.test_quality_overview_paging_no_db',
         ])
         return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1

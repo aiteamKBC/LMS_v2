@@ -2,7 +2,7 @@ import { RecordingLink, RecordingButton } from '@/components/feature/RecordingCo
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, CalendarDays, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Info, Loader2, RefreshCw, Search, ShieldCheck, TriangleAlert, Users, Video } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
-import { loadCoachingCalendar, loadLinkedCoachingMeeting, COACHING_CALENDAR_REQUEST_TIMEOUT, type LinkedCoachingMeeting, type CoachingCalendar, type CoachingCalendarQuery } from '@/api/coachingRecordings';
+import { loadCoachingCalendar, loadLinkedCoachingMeeting, CoachingCoachNotFoundError, COACHING_CALENDAR_REQUEST_TIMEOUT, type LinkedCoachingMeeting, type CoachingCalendar, type CoachingCalendarQuery } from '@/api/coachingRecordings';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { SkeletonBlock } from '@/components/feature/Skeletons';
 import { DatePickerField } from '@/components/feature/DatePickerField';
@@ -51,8 +51,10 @@ export default function CoachingRecordingsPage({ workspace = 'curriculum' }: { w
   const setParamsRef = useRef(setParams); setParamsRef.current = setParams;
   const location = useMemo(() => readLocation(params), [params]);
   const { date, period, zone, coach, learner, phase, match, family, lectures: showLectures, meeting: linkedId, occurrenceDate, tab } = location;
+  const preferredCoach = useRef(coach ? '' : coachPreference());
   const locationRef = useRef(location); locationRef.current = location;
   const navigate = (patch: Partial<CoachingLocation>, closeMeeting = true) => {
+    if (patch.coach !== undefined) preferredCoach.current = '';
     const next = { ...locationRef.current, ...(closeMeeting ? { meeting: '', tab: 'recordings' as const } : {}), ...patch };
     locationRef.current = next;
     setParams(writeLocation(next));
@@ -94,6 +96,13 @@ export default function CoachingRecordingsPage({ workspace = 'curriculum' }: { w
   useEffect(() => {
     const controller = new AbortController();
     if (!coach) {
+      if (preferredCoach.current) {
+        // The calendar request checks this remembered choice against today's
+        // directory and grants, and returns the directory in the same reply.
+        const next = { ...locationRef.current, coach: preferredCoach.current, learner: '' };
+        locationRef.current = next; setParamsRef.current(writeLocation(next), { replace: true });
+        return () => controller.abort();
+      }
       setData(null); snapshot.current = undefined; lastRequest.current = '';
       setLoading(true); setRefreshing(false); setError(''); setSelectedSession(null);
       void loadCoachingCalendar({ start: requested.start, end: requested.end, timeZone: zone }, controller.signal, { directoryOnly: true })
@@ -132,6 +141,7 @@ export default function CoachingRecordingsPage({ workspace = 'curriculum' }: { w
     const query = { start: requested.start, end: requested.end, timeZone: zone, coachEmail: coach };
     const publish = (value: CoachingCalendar) => {
       if (active && !timedOut) {
+        preferredCoach.current = '';
         snapshot.current = { query, data: value }; setData(value); setDirectory(value);
         if (value.coaches.some(row => row.email === coach)) coachPreference(coach);
       }
@@ -155,6 +165,12 @@ export default function CoachingRecordingsPage({ workspace = 'curriculum' }: { w
       .then(publish)
       .catch(reason => {
         if (active) {
+          if (reason instanceof CoachingCoachNotFoundError && preferredCoach.current === coach) {
+            preferredCoach.current = '';
+            const next = { ...locationRef.current, coach: '', learner: '' };
+            locationRef.current = next; setParamsRef.current(writeLocation(next), { replace: true });
+            return;
+          }
           if (reason instanceof Error && reason.message.startsWith('You do not have access')) {
             snapshot.current = undefined; setData(null); setDirectory(null);
           }

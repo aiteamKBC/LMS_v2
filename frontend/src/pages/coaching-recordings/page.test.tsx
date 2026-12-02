@@ -1,13 +1,14 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import type { ReactNode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import type { CoachingCalendar, CoachingMeeting } from '@/api/coachingRecordings';
-import { loadCoachingCalendar } from '@/api/coachingRecordings';
+import { loadCoachingCalendar, CoachingCoachNotFoundError } from '@/api/coachingRecordings';
 import Page from './page';
 
 vi.mock('@/api/coachingRecordings', () => ({
   COACHING_CALENDAR_REQUEST_TIMEOUT: 90_000,
+  CoachingCoachNotFoundError: class extends Error {},
   loadCoachingCalendar: vi.fn(), loadLinkedCoachingMeeting: vi.fn(),
 }));
 vi.mock('@/components/feature/WorkspaceShell', () => ({ WorkspaceShell: ({ children }: { children: ReactNode }) => <>{children}</> }));
@@ -70,6 +71,62 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
 describe('Meeting summary actions', () => {
+  it('keeps another account\'s remembered coach out of the initial request', async () => {
+    window.localStorage.setItem('kbc_auth_email', 'viewer@example.test');
+    window.localStorage.setItem('coaching-calendar:coach:other@example.test', coach);
+    mount('');
+    await waitFor(() => expect(loadCoachingCalendar).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(loadCoachingCalendar).mock.calls[0]?.[2]?.directoryOnly).toBe(true);
+    expect(screen.getByLabelText('Current URL')).not.toHaveTextContent('coach=');
+  });
+
+  it('uses an explicit coach in the URL ahead of the saved preference', async () => {
+    window.localStorage.setItem('kbc_auth_email', 'viewer@example.test');
+    window.localStorage.setItem('coaching-calendar:coach:viewer@example.test', 'other@example.test');
+    mount();
+    await waitFor(() => expect(button('Meetings in this period')).toBeEnabled());
+    expect(loadCoachingCalendar).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(loadCoachingCalendar).mock.calls[0]?.[0].coachEmail).toBe(coach);
+  });
+
+  it('loads a remembered coach directly, including an effect remount', async () => {
+    window.localStorage.setItem('kbc_auth_email', 'viewer@example.test');
+    window.localStorage.setItem('coaching-calendar:coach:viewer@example.test', coach);
+    render(<StrictMode><MemoryRouter initialEntries={['/?date=2026-12-02&zone=Europe%2FLondon']}>
+      <Page /><Location />
+    </MemoryRouter></StrictMode>);
+    await waitFor(() => expect(button('Meetings in this period')).toBeEnabled());
+    expect(loadCoachingCalendar).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(loadCoachingCalendar).mock.calls[0]?.[0].coachEmail).toBe(coach);
+    expect(vi.mocked(loadCoachingCalendar).mock.calls[0]?.[2]?.background).toBe(true);
+    expect(screen.getByLabelText('Current URL')).toHaveTextContent(`coach=${encodeURIComponent(coach)}`);
+  });
+
+  it('returns to the current directory when a remembered coach is no longer available', async () => {
+    window.localStorage.setItem('kbc_auth_email', 'viewer@example.test');
+    window.localStorage.setItem('coaching-calendar:coach:viewer@example.test', 'removed@example.test');
+    vi.mocked(loadCoachingCalendar).mockImplementation(async (_query, _signal, options) => {
+      if (!options?.directoryOnly) throw new CoachingCoachNotFoundError('Unavailable coach');
+      return { ...data, meetings: [], coverage: { ...data.coverage, checkedCoachEmails: [] } };
+    });
+    mount('');
+    await waitFor(() => expect(loadCoachingCalendar).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(loadCoachingCalendar).mock.calls[1]?.[2]?.directoryOnly).toBe(true);
+    expect(screen.getByLabelText('Current URL')).not.toHaveTextContent('coach=');
+    expect(screen.getByLabelText('Coach')).toHaveTextContent('Alex Coach');
+    expect(button('Meetings in this period')).toBeDisabled();
+  });
+
+  it('keeps revoked access visible without retrying the directory for a remembered coach', async () => {
+    window.localStorage.setItem('kbc_auth_email', 'viewer@example.test');
+    window.localStorage.setItem('coaching-calendar:coach:viewer@example.test', coach);
+    vi.mocked(loadCoachingCalendar).mockRejectedValue(new Error('You do not have access to this coaching calendar.'));
+    mount('');
+    await screen.findByText('You do not have access to this coaching calendar.');
+    expect(loadCoachingCalendar).toHaveBeenCalledTimes(1);
+    expect(button('Meetings in this period')).toBeDisabled();
+  });
+
   it.each(['curriculum', 'coach'] as const)('shows unavailable totals and no selection before loading a coach in %s', async workspace => {
     mount('', workspace);
     await waitFor(() => expect(screen.queryByText('Loading coach list…')).not.toBeInTheDocument());
