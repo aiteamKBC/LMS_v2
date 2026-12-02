@@ -1,6 +1,7 @@
 """Read recording-scoped Teams evidence; never infer a tutor from LMS assignment."""
 from urllib.parse import quote, unquote, urlsplit
 import re
+import uuid
 
 from .bunny_stream import VideoImportError
 from .session_graph import collection
@@ -8,13 +9,16 @@ from .session_media_policy import artifact_metadata, recording_transcript_links
 from .tutor_video_policy import binding, instant, name_key
 from .tutor_video_vision import PrivacyReview
 
-APPROVAL = 'tutor_video_guest_approval'
+APPROVAL_KIND = 'tutor_guest_ok'
 
 
-def confirmed_guest_ids(owner, people, staff, addresses):
+def guest_approval_id(owner):
+    return uuid.uuid5(uuid.NAMESPACE_URL, 'lms:tutor-video-guest-approval:v1:' + str(owner.pk))
+
+
+def confirmed_guest_ids(owner, people, staff, addresses, approval):
     """An owner's confirmation applies only to this verified recording."""
     from .tutor_video_rebuild import processed_source
-    approval = (owner.scope or {}).get(APPROVAL)
     receipt = (owner.scope or {}).get('tutor_video_receipt') or {}
     if (not isinstance(approval, dict) or approval.get('version') != 1 or staff is None
             or type(approval.get('staff_id')) is not int or not processed_source(owner)
@@ -41,20 +45,29 @@ def confirmed_guest_ids(owner, people, staff, addresses):
 def approved_guest_ids(asset, people, addresses):
     """Follow only verified replacement links; no approval crosses recordings."""
     from learner_api.models import StaffUser
+    from .models import CurriculumVideoImport
     from .live_recording_migration import PREVIOUS, checked_previous
+    from .tutor_video_rebuild import processed_source
     owner = asset
     seen = set()
     for _ in range(8):
         if str(owner.pk) in seen:
             return set()
         seen.add(str(owner.pk))
-        approval = (owner.scope or {}).get(APPROVAL)
-        if isinstance(approval, dict):
+        journal = (CurriculumVideoImport.objects.filter(pk=guest_approval_id(owner)).first()
+                   if processed_source(owner) else None)
+        if journal is not None:
+            if (journal.target_kind != APPROVAL_KIND or journal.status != 'reserved'
+                    or journal.target_id != str(owner.pk) or journal.component_id != owner.component_id):
+                return set()
+            approval = journal.scope
+            if not isinstance(approval, dict):
+                return set()
             identifier = approval.get('staff_id')
             if type(identifier) is not int or identifier <= 0:
                 return set()
             staff = StaffUser.objects.using('enrolment').filter(pk=identifier).only('id', 'email').first()
-            return confirmed_guest_ids(owner, people, staff, addresses)
+            return confirmed_guest_ids(owner, people, staff, addresses, approval)
         if not (owner.scope or {}).get(PREVIOUS):
             return set()
         owner = checked_previous(owner)

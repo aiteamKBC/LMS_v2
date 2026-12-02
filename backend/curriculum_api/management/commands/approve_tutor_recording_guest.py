@@ -1,5 +1,6 @@
 """Explicit recording-owner confirmation; never a general guest-name grant."""
 import json
+import hashlib
 import uuid
 
 from django.core.management.base import BaseCommand, CommandError
@@ -7,7 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from curriculum_api.models import CurriculumVideoImport
-from curriculum_api.tutor_video_evidence import APPROVAL, confirmed_guest_ids
+from curriculum_api.tutor_video_evidence import APPROVAL_KIND, confirmed_guest_ids, guest_approval_id
 from curriculum_api.tutor_video_policy import binding, name_key
 from curriculum_api.tutor_video_rebuild import processed_source
 
@@ -56,11 +57,25 @@ class Command(BaseCommand):
                 if (binding(locked) != binding(asset) or locked.video_id != asset.video_id
                         or (locked.scope.get('tutor_video_receipt') or {}).get('source_sha256') != options['source_sha256']):
                     raise ValueError()
-                locked.scope = {**locked.scope, APPROVAL: approval}
-                if confirmed_guest_ids(locked, people, staff, addresses) != {matches[0]['id']}:
+                identifier = guest_approval_id(locked)
+                journal = CurriculumVideoImport.objects.filter(pk=identifier).first()
+                unchanged = journal is not None
+                if journal is not None:
+                    if (journal.target_kind != APPROVAL_KIND or journal.status != 'reserved'
+                            or journal.target_id != str(locked.pk) or journal.component_id != locked.component_id
+                            or not isinstance(journal.scope, dict)
+                            or {k:v for k,v in journal.scope.items() if k != 'approved_at'}
+                               != {k:v for k,v in approval.items() if k != 'approved_at'}):
+                        raise ValueError()
+                    approval = journal.scope  # Exact replay retains the first timestamp and audit record.
+                if confirmed_guest_ids(locked, people, staff, addresses, approval) != {matches[0]['id']}:
                     raise ValueError()
-                locked.save(update_fields=['scope', 'updated_at'])
+                if journal is None:
+                    CurriculumVideoImport.objects.create(id=identifier, target_kind=APPROVAL_KIND,
+                        target_id=str(locked.pk), component_id=locked.component_id, status='reserved',
+                        fingerprint=hashlib.sha256(str(identifier).encode()).hexdigest(),
+                        title='Recording-scoped teaching guest confirmation', scope=approval)
         except (ValueError, TypeError, CurriculumVideoImport.DoesNotExist):
             raise CommandError('The recording, active teaching identity or confirmed guest no longer matches.') from None
         self.stdout.write(json.dumps({'approved': True, 'recording_scoped': True,
-                                      'queued': False, 'media_operations': 0, 'login_changes': 0}))
+                                      'unchanged': unchanged, 'queued': False, 'media_operations': 0, 'login_changes': 0}))

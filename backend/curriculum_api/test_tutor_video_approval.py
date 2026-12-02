@@ -3,6 +3,7 @@ from copy import deepcopy
 from io import StringIO
 from types import SimpleNamespace
 import unittest
+import json
 import uuid
 from unittest.mock import patch
 
@@ -11,7 +12,7 @@ from django.core.management.base import CommandError
 from django.test import TestCase
 
 from .models import CurriculumVideoImport
-from .tutor_video_evidence import APPROVAL, approved_guest_ids, confirmed_guest_ids
+from .tutor_video_evidence import APPROVAL_KIND, approved_guest_ids, confirmed_guest_ids, guest_approval_id
 from .tutor_video_policy import VERSION, binding
 
 VIDEO = '11111111-1111-4111-8111-111111111111'
@@ -36,21 +37,21 @@ def guest():
     return {'id':PARTICIPANT, 'name':'Example Guest Tutor', 'email':'', 'role':'presenter', 'service_account':False}
 
 
-def approved(value):
-    value.scope[APPROVAL] = {'version':1, 'binding':binding(value), 'source_sha256':'a'*64,
+def approval(value):
+    return {'version':1, 'binding':binding(value), 'source_sha256':'a'*64,
         'video_id':VIDEO, 'participant_id':PARTICIPANT, 'participant_name':'Example Guest Tutor',
         'role':'presenter', 'staff_id':7, 'staff_email':EMAIL, 'approved_at':'2026-12-02T12:00:00Z'}
-    return value
 
 
 class TutorGuestApprovalTests(unittest.TestCase):
     def setUp(self):
-        self.asset, self.person = approved(owner()), guest()
+        self.asset, self.person = owner(), guest()
+        self.approval = approval(self.asset)
         self.staff = SimpleNamespace(id=7, email=EMAIL)
 
     def check(self, people=None, addresses=None):
         return confirmed_guest_ids(self.asset, [self.person] if people is None else people,
-                                   self.staff, {EMAIL} if addresses is None else addresses)
+                                   self.staff, {EMAIL} if addresses is None else addresses, self.approval)
 
     def test_owner_confirmation_authorizes_only_the_exact_guest(self):
         self.assertEqual(self.check(), {PARTICIPANT})
@@ -63,7 +64,7 @@ class TutorGuestApprovalTests(unittest.TestCase):
         original = deepcopy(self.asset)
         for field, value in [('source_sha256','c'*64), ('video_id','different')]:
             self.asset = deepcopy(original)
-            self.asset.scope[APPROVAL][field] = value
+            self.approval = {**approval(original), field:value}
             self.assertEqual(self.check(), set())
 
     def test_disabled_or_changed_staff_identity_removes_the_grant(self):
@@ -84,9 +85,15 @@ class TutorGuestApprovalTests(unittest.TestCase):
                 self.assertEqual(self.check(), set())
 
     def test_only_verified_replacement_lineage_can_inherit_confirmation(self):
-        child = SimpleNamespace(pk=uuid.uuid4(), scope={'previous_live_import_id':str(self.asset.pk)})
+        child = owner()
+        child.pk, child.status = uuid.uuid4(), 'queued'
+        child.scope = {'previous_live_import_id':str(self.asset.pk)}
+        journal = SimpleNamespace(target_kind=APPROVAL_KIND, status='reserved', target_id=str(self.asset.pk),
+                                  component_id=self.asset.component_id, scope=self.approval)
         with patch('curriculum_api.live_recording_migration.checked_previous', return_value=self.asset) as previous, \
+                patch('curriculum_api.models.CurriculumVideoImport.objects') as journals, \
                 patch('learner_api.models.StaffUser.objects') as staff:
+            journals.filter.return_value.first.return_value = journal
             staff.using.return_value.filter.return_value.only.return_value.first.return_value = self.staff
             self.assertEqual(approved_guest_ids(child, [self.person], {EMAIL}), {PARTICIPANT})
             previous.assert_called_once_with(child)
@@ -114,23 +121,54 @@ class TutorGuestApprovalCommandTests(TestCase):
         call_command('approve_tutor_recording_guest', stdout=output, **options)
         return output.getvalue()
 
-    def test_confirmation_changes_only_the_selected_scope_and_keeps_ready_playback(self):
+    def test_confirmation_creates_only_its_audit_journal_and_keeps_ready_playback(self):
+        original_scope = deepcopy(self.asset.scope)
         self.assertIn('"approved": true', self.approve())
         self.asset.refresh_from_db()
-        self.assertEqual(self.asset.scope[APPROVAL]['participant_id'], PARTICIPANT)
+        journal = CurriculumVideoImport.objects.get(pk=guest_approval_id(self.asset))
+        self.assertEqual(journal.scope['participant_id'], PARTICIPANT)
+        self.assertEqual(approved_guest_ids(self.asset, [self.person], {EMAIL}), {PARTICIPANT})
+        self.assertEqual(self.asset.scope, original_scope)
         self.assertEqual((self.asset.status, self.asset.video_id), ('ready', VIDEO))
-        self.assertEqual(CurriculumVideoImport.objects.count(), 1)
+        self.assertEqual(CurriculumVideoImport.objects.count(), 2)
         self.staff.update.assert_not_called()
 
     def test_missing_active_grant_rolls_back_without_an_approval(self):
         self.addresses.return_value = (set(), '')
         with self.assertRaises(CommandError): self.approve()
         self.asset.refresh_from_db()
-        self.assertNotIn(APPROVAL, self.asset.scope)
+        self.assertFalse(CurriculumVideoImport.objects.filter(target_kind=APPROVAL_KIND).exists())
 
     def test_stale_source_and_a_signed_student_address_are_not_confirmable(self):
         with self.assertRaises(CommandError): self.approve(source_sha256='c'*64)
         self.person['email'] = 'learner@example.invalid'
         with self.assertRaises(CommandError): self.approve()
         self.asset.refresh_from_db()
-        self.assertNotIn(APPROVAL, self.asset.scope)
+        self.assertFalse(CurriculumVideoImport.objects.filter(target_kind=APPROVAL_KIND).exists())
+
+    def test_exact_replay_retains_the_original_consent_timestamp_without_writing(self):
+        self.approve()
+        journal = CurriculumVideoImport.objects.get(pk=guest_approval_id(self.asset))
+        original_scope, original_update = deepcopy(journal.scope), journal.updated_at
+        self.assertTrue(json.loads(self.approve())['unchanged'])
+        journal.refresh_from_db()
+        self.assertEqual(journal.scope, original_scope)
+        self.assertEqual(journal.updated_at, original_update)
+        self.assertEqual(CurriculumVideoImport.objects.count(), 2)
+
+    def test_a_different_participant_cannot_replace_the_first_confirmation(self):
+        self.approve()
+        self.person['id'] = '44444444-4444-4444-8444-444444444444'
+        with self.assertRaises(CommandError): self.approve(participant_id=self.person['id'])
+        journal = CurriculumVideoImport.objects.get(pk=guest_approval_id(self.asset))
+        self.assertEqual(journal.scope['participant_id'], PARTICIPANT)
+        self.assertEqual(CurriculumVideoImport.objects.count(), 2)
+
+    def test_a_different_staff_identity_cannot_replace_the_first_confirmation(self):
+        self.approve()
+        self.staff.using.return_value.filter.return_value.only.return_value.first.return_value = SimpleNamespace(id=8, email='other@example.invalid')
+        self.addresses.return_value = ({'other@example.invalid'}, '')
+        with self.assertRaises(CommandError): self.approve(staff_id=8)
+        journal = CurriculumVideoImport.objects.get(pk=guest_approval_id(self.asset))
+        self.assertEqual((journal.scope['staff_id'], journal.scope['staff_email']), (7, EMAIL))
+        self.assertEqual(CurriculumVideoImport.objects.count(), 2)
