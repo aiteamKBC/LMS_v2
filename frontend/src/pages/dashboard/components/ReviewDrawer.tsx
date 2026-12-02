@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useEffect, useMemo, useState } from "react";
 import { FEEDBACK_CRITERIA, FORMS_CRITERIA, REVIEWER_NAME } from "@/pages/dashboard/constants";
 import type { AuditEntry, CheckStatus, CriterionState, Review } from "@/pages/dashboard/types";
@@ -55,7 +56,7 @@ function CriteriaList({
               <p className="min-w-0 flex-1 text-[12px] leading-snug text-foreground-800">{criterion.label}</p>
               <div className="inline-flex flex-none items-center gap-0.5 rounded-md bg-background-100 p-0.5">
                 {(["Pass", "Fail", "Needs Improvement"] as CriterionState[]).map((option) => (
-                  <button
+                  <RecordingButton variant="rating"
                     key={option}
                     type="button"
                     aria-pressed={state === option}
@@ -66,7 +67,7 @@ function CriteriaList({
                     )}
                   >
                     {STATE_LABEL[option]}
-                  </button>
+                  </RecordingButton>
                 ))}
               </div>
             </li>
@@ -165,9 +166,9 @@ export default function ReviewDrawer({ review, onClose, onUpdate, onPreview, onD
                 {review.formType} · {review.version}
               </p>
             </div>
-            <button type="button" onClick={onClose} className="grid size-8 flex-none place-items-center rounded-md border border-background-200 text-foreground-500 hover:bg-background-100" aria-label="Close review panel">
+            <RecordingButton variant="icon" type="button" onClick={onClose} className="grid size-8 flex-none place-items-center rounded-md border border-background-200 text-foreground-500 hover:bg-background-100" aria-label="Close review panel">
               <i className="ri-close-line text-[18px]" aria-hidden />
-            </button>
+            </RecordingButton>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <span className="text-[10px] font-semibold uppercase tracking-wide text-foreground-400">Forms</span>
@@ -181,30 +182,30 @@ export default function ReviewDrawer({ review, onClose, onUpdate, onPreview, onD
               <i className="ri-file-pdf-2-line text-[12px] text-foreground-400" aria-hidden />
               Saved PDF – version {review.version}
             </span>
-            <button
+            <RecordingButton
               type="button"
               onClick={onPreview}
               className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border border-background-300 bg-background-50 px-2.5 text-[11px] font-semibold text-foreground-800 transition-colors hover:border-primary-300 hover:bg-primary-50 hover:text-primary-700"
             >
               <i className="ri-eye-line text-[13px]" aria-hidden />
               Preview PDF
-            </button>
-            <button
+            </RecordingButton>
+            <RecordingButton variant="primary"
               type="button"
               onClick={onDownload}
               className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full bg-primary-500 px-2.5 text-[11px] font-semibold text-background-50 transition-colors hover:bg-primary-600"
             >
               <i className="ri-download-2-line text-[13px]" aria-hidden />
               Download PDF
-            </button>
-            <button
+            </RecordingButton>
+            <RecordingButton
               type="button"
               onClick={onOpenRecord}
               className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border border-primary-400 bg-background-50 px-2.5 text-[11px] font-semibold text-primary-700 transition-colors hover:bg-primary-100"
             >
               <i className="ri-clipboard-line text-[13px]" aria-hidden />
               Open review
-            </button>
+            </RecordingButton>
           </div>
         </header>
 
@@ -298,38 +299,38 @@ export default function ReviewDrawer({ review, onClose, onUpdate, onPreview, onD
 
         <footer className="flex-none border-t border-background-200 bg-background-50 px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
-            <button
+            <RecordingButton variant="primary"
               type="button"
               onClick={() => decide("Approved")}
               className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-primary-500 px-3 text-[12px] font-semibold text-background-50 hover:bg-primary-600"
             >
               <i className="ri-check-double-line text-[15px]" aria-hidden />
               Approve
-            </button>
-            <button
+            </RecordingButton>
+            <RecordingButton variant="danger"
               type="button"
               onClick={() => decide("Rejected")}
               className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-red-300 bg-red-50 px-3 text-[12px] font-semibold text-red-700 hover:bg-red-100"
             >
               <i className="ri-close-circle-line text-[15px]" aria-hidden />
               Reject
-            </button>
-            <button
+            </RecordingButton>
+            <RecordingButton variant="warning"
               type="button"
               onClick={() => decide("Needs Correction")}
               className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-orange-300 bg-orange-50 px-3 text-[12px] font-semibold text-orange-700 hover:bg-orange-100"
             >
               <i className="ri-loop-right-line text-[15px]" aria-hidden />
               Request correction
-            </button>
-            <button
+            </RecordingButton>
+            <RecordingButton
               type="button"
               onClick={saveDraft}
               className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-background-300 bg-background-50 px-3 text-[12px] font-semibold text-foreground-700 hover:bg-background-100"
             >
               <i className="ri-save-3-line text-[15px]" aria-hidden />
               Save draft
-            </button>
+            </RecordingButton>
           </div>
         </footer>
       </aside>

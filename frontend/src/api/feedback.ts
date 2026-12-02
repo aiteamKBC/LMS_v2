@@ -1,3 +1,6 @@
+import { createCachedResource } from './cachedRequest';
+import { withCallerSignal } from './learnerRead';
+
 export type FeedbackFormStatus = 'draft' | 'published' | 'closed';
 export type FeedbackFormType = 'general' | 'attendee_feedback' | 'post_lecture' | 'post_event' | 'event_rsvp' | 'post_mcm_review' | 'post_progress_review' | 'post_progress_review_employer' | 'post_epa_review' | 'mid_module' | 'end_module';
 export type FeedbackDeliveryScope = 'manual' | 'all_modules' | 'module';
@@ -357,6 +360,7 @@ async function request<T>(path: string, init?: globalThis.RequestInit, timeoutMs
     });
     const body = await response.json().catch(() => ({})) as { error?: string };
     if (!response.ok) throw Object.assign(new Error(body.error || `Request failed (${response.status})`), { status: response.status });
+    if (UNSAFE_METHODS.has(method)) reportingReads.invalidate();
     return body as T;
   } catch (error) {
     if (controller?.signal.aborted) throw new Error('Curriculum options took too long to load. Please try again.');
@@ -364,6 +368,23 @@ async function request<T>(path: string, init?: globalThis.RequestInit, timeoutMs
   } finally {
     if (timeout !== null) globalThis.clearTimeout(timeout);
   }
+}
+
+// Share only in-flight reads: explicit refreshes always read current saved data.
+// The registered resource is also cleared by the normal account-change cleanup.
+const reportingReads = createCachedResource<unknown>('feedback-reporting', path => request(path), 0, 16);
+function reportingRead<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return withCallerSignal(reportingReads.read(path) as Promise<T>, signal);
+}
+
+function dashboardParams(filters: FeedbackDashboardFilters) {
+  const params = new URLSearchParams();
+  if (filters.formId) params.set('formId', String(filters.formId));
+  if (filters.includeForms) params.set('includeForms', '1');
+  for (const key of ['formType', 'groupId', 'moduleId', 'classification', 'submittedFrom', 'submittedTo'] as const) {
+    if (filters[key]) params.set(key, filters[key]);
+  }
+  return params;
 }
 
 export const feedbackApi = {
@@ -399,8 +420,8 @@ export const feedbackApi = {
     return body.answer;
   },
   curriculumOptions: () => request<FeedbackCurriculumOptions>('/curriculum-options/', undefined, 15000),
-  listForms: () => request<{ forms: FeedbackForm[]; summary: { totalForms: number; publishedForms: number; draftForms: number; totalResponses: number } }>('/forms/'),
-  getForm: (id: number) => request<{ form: FeedbackForm }>(`/forms/${id}/`),
+  listForms: (signal?: AbortSignal) => reportingRead<{ forms: FeedbackForm[]; summary: { totalForms: number; publishedForms: number; draftForms: number; totalResponses: number } }>('/forms/', signal),
+  getForm: (id: number, signal?: AbortSignal) => reportingRead<{ form: FeedbackForm }>(`/forms/${id}/`, signal),
   versions: (id: number) => request<{ versions: FeedbackFormVersion[] }>(`/forms/${id}/versions/`),
   createForm: (input: FeedbackFormInput) => request<{ form: FeedbackForm }>('/forms/', { method: 'POST', body: JSON.stringify(input) }),
   updateForm: (id: number, input: Partial<FeedbackFormInput>) => request<{ form: FeedbackForm }>(`/forms/${id}/`, { method: 'PATCH', body: JSON.stringify(input) }),
@@ -423,14 +444,14 @@ export const feedbackApi = {
     Object.entries(filters).forEach(([key, value]) => params.set(key, String(value)));
     return request<FeedbackDailyRecipients>(`/forms/${id}/recipients/?${params}`);
   },
-  responses: (filters?: { formId?: number; status?: string; learner?: string; submittedFrom?: string; submittedTo?: string }) => {
+  responses: (filters?: { formId?: number; status?: string; learner?: string; submittedFrom?: string; submittedTo?: string }, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (filters?.formId) params.set('formId', String(filters.formId));
     if (filters?.status) params.set('status', filters.status);
     if (filters?.learner) params.set('learner', filters.learner);
     if (filters?.submittedFrom) params.set('submittedFrom', filters.submittedFrom);
     if (filters?.submittedTo) params.set('submittedTo', filters.submittedTo);
-    return request<{ responses: FeedbackResponse[] }>(`/responses/?${params}`);
+    return reportingRead<{ responses: FeedbackResponse[] }>(`/responses/?${params}`, signal);
   },
   response: (id: number) => request<{ response: FeedbackResponse }>(`/responses/${id}/`),
   responseEmails: (id: number) => request<FeedbackResponseEmailContext>(`/responses/${id}/emails/`),
@@ -471,13 +492,13 @@ export const feedbackApi = {
     return request<{ analytics: FeedbackQuestionReport }>(`/analytics/questions/?${params}`);
   },
   insightsDashboard: (filters: FeedbackDashboardFilters) => {
-    const params = new URLSearchParams();
-    if (filters.formId) params.set('formId', String(filters.formId));
-    if (filters.includeForms) params.set('includeForms', '1');
-    for (const key of ['formType', 'groupId', 'moduleId', 'classification', 'submittedFrom', 'submittedTo'] as const) {
-      if (filters[key]) params.set(key, filters[key]);
-    }
-    return request<{ analytics: FeedbackDashboardReport }>(`/analytics/insights/?${params}`);
+    return reportingRead<{ analytics: FeedbackDashboardReport }>(`/analytics/insights/?${dashboardParams(filters)}`);
+  },
+  scoreClassifications: async (filters: FeedbackDashboardFilters, signal?: AbortSignal) => {
+    const params = dashboardParams(filters);
+    params.set('classificationsOnly', '1');
+    const result = await reportingRead<{ analytics: { insights: { classification: FeedbackClassificationReport } } }>(`/analytics/insights/?${params}`, signal);
+    return result.analytics.insights.classification;
   },
   myForms: (learnerId?: string | number | null) => request<{ forms: LearnerFeedbackListItem[] }>(`/my-forms/${learnerPreviewQuery(learnerId)}`),
   myForm: (id: number, learnerId?: string | number | null) => request<{ form: FeedbackForm }>(`/my-forms/${id}/${learnerPreviewQuery(learnerId)}`),

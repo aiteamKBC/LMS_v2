@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CirclePlay, X } from 'lucide-react';
@@ -18,13 +19,13 @@ export function EnrolmentHelpLauncher({ title, onOpen, hintStorageKey = HINT_KEY
   // Keep the fixed launcher outside page-width rules and transformed layouts.
   return createPortal(<div className={styles.launcher}>
     {!hidden && <div className={styles.hint}>
-      <button type="button" className={styles.hintText} onClick={onOpen}>Need help on this page? Click here</button>
-      <button type="button" className={`${styles.hintClose} rounded-full`} onClick={hide} aria-label="Hide help message" title="Hide help message"><X size={14} aria-hidden="true" /></button>
+      <RecordingButton type="button" className={styles.hintText} onClick={onOpen}>Need help on this page? Click here</RecordingButton>
+      <RecordingButton variant="icon" type="button" className={`${styles.hintClose} rounded-full`} onClick={hide} aria-label="Hide help message" title="Hide help message"><X size={14} aria-hidden="true" /></RecordingButton>
     </div>}
-    <button type="button" className={`${styles.fab} rounded-full`} onClick={onOpen} aria-haspopup="dialog"
+    <RecordingButton variant="surface" type="button" className={`${styles.fab} rounded-full`} onClick={onOpen} aria-haspopup="dialog"
       aria-label={`Watch ${title} page guide`} title="Watch this page's guide (English)">
       <span className={styles.pulse} aria-hidden="true" />
       <CirclePlay size={26} aria-hidden="true" />
-    </button>
+    </RecordingButton>
   </div>, document.body);
 }

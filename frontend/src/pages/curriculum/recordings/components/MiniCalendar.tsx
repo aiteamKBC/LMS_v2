@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import {
   WEEKDAY_SHORT,
   formatMonthLabel,
@@ -5,7 +6,8 @@ import {
   parseIsoDate,
   todayIso,
 } from "@/pages/curriculum/recordings/utils";
-import { ChevronLeft, ChevronRight, Clock3 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Globe2, Info } from 'lucide-react';
+import pageStyles from '../Recordings.module.css';
 import styles from '@/components/feature/RecordingsMiniCalendar.module.css';
 
 interface MiniCalendarProps {
@@ -38,29 +40,29 @@ export default function MiniCalendar({
   const cells = getMonthMatrix(viewYear, viewMonth);
 
   return (
-    <div className={styles.root}>
+    <div className={`${styles.root} ${pageStyles.miniCalendar}`}>
       <div className={styles.card}>
       <div className={styles.header}>
         <p className={styles.heading}>
           {formatMonthLabel(viewYear, viewMonth)}
         </p>
         <div className={styles.monthNavigation}>
-          <button
+          <RecordingButton variant="icon"
             type="button"
             onClick={() => onMonthChange(-1)}
             aria-label="Previous month"
             className={styles.navigation}
           >
             <ChevronLeft size={16} aria-hidden="true" />
-          </button>
-          <button
+          </RecordingButton>
+          <RecordingButton variant="icon"
             type="button"
             onClick={() => onMonthChange(1)}
             aria-label="Next month"
             className={styles.navigation}
           >
             <ChevronRight size={16} aria-hidden="true" />
-          </button>
+          </RecordingButton>
         </div>
       </div>
 
@@ -84,7 +86,7 @@ export default function MiniCalendar({
           const hasLecture = lectureDates.has(iso);
 
           return (
-            <button
+            <RecordingButton variant="surface"
               key={iso}
               type="button"
               onClick={() => onSelectDate(iso)}
@@ -102,39 +104,39 @@ export default function MiniCalendar({
                   className={styles.dot}
                 ></span>
               ) : null}
-            </button>
+            </RecordingButton>
           );
         })}
       </div>
 
       {!compact && <div className={styles.dayNavigation}>
-        <button
+        <RecordingButton variant="icon"
           type="button"
           onClick={onPrevDay}
           aria-label="Previous day"
           className={styles.navigation}
         >
           <ChevronLeft size={16} aria-hidden="true" />
-        </button>
-        <button
+        </RecordingButton>
+        <RecordingButton
           type="button"
           onClick={onToday}
           className={styles.today}
         >
           Today
-        </button>
-        <button
+        </RecordingButton>
+        <RecordingButton variant="icon"
           type="button"
           onClick={onNextDay}
           aria-label="Next day"
           className={styles.navigation}
         >
           <ChevronRight size={16} aria-hidden="true" />
-        </button>
+        </RecordingButton>
       </div>}
       </div>
+      <p className={`${styles.note} ${pageStyles.calendarNote}`}><Info size={15} aria-hidden="true" />A purple dot marks a day with a lecture.</p>
       <div className={`${styles.card} ${styles.legend}`}>
-        <p className={styles.note}>A purple dot marks a day with a lecture.</p>
         <p className={styles.legendTitle}>
           Recording status
         </p>
@@ -156,7 +158,7 @@ export default function MiniCalendar({
           </li>
         </ul>
         <p className={styles.timeZone}>
-          <Clock3 size={13} aria-hidden="true" /><span>All times shown in {timeZone}</span>
+          <Globe2 size={14} aria-hidden="true" /><span>All times shown in {timeZone}</span>
         </p>
       </div>
     </div>

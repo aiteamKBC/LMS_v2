@@ -1,4 +1,5 @@
-import { Search, X, PlayCircle, Layers, Filter } from 'lucide-react';
+import { RecordingButton } from '@/components/feature/RecordingControls';
+import { Search, X, PlayCircle, Layers, Download } from 'lucide-react';
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Lecture, RecordingFilter } from "@/pages/curriculum/recordings/types";
 import { formatCompactDate, lectureStatusSummary } from "@/pages/curriculum/recordings/utils";
@@ -78,14 +79,14 @@ export default function SearchAndFilters({
             className="w-full rounded-md border border-background-200 bg-background-50 py-2.5 pl-10 pr-9 text-sm text-foreground-900 placeholder:text-foreground-400 focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-200"
           />
           {query.length > 0 ? (
-            <button
+            <RecordingButton variant="icon"
               type="button"
               onClick={() => onQueryChange("")}
               aria-label="Clear search"
               className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-foreground-500 transition-colors hover:bg-background-100 hover:text-foreground-800"
             >
               <X size={14} className="" aria-hidden="true" />
-            </button>
+            </RecordingButton>
           ) : null}
 
           {showResults ? (
@@ -97,7 +98,7 @@ export default function SearchAndFilters({
                 </p>
               ) : (
                 results.map((lecture, index) => (
-                  <button
+                  <RecordingButton variant="surface"
                     key={lecture.id}
                     type="button"
                     onMouseEnter={() => setActiveIndex(index)}
@@ -121,7 +122,7 @@ export default function SearchAndFilters({
                         {lecture.module} / {lecture.group}{lecture.week ? ` / Week ${lecture.week}` : ''} / {lectureStatusSummary(lecture)}
                       </span>
                     </span>
-                  </button>
+                  </RecordingButton>
                 ))
               )}
             </div>
@@ -131,7 +132,7 @@ export default function SearchAndFilters({
         <div className={styles.searchControls}>
           <FilterSelect ariaLabel="Filter by programme" value={programme} onChange={onProgrammeChange} icon={<Layers size={15} />}
             searchPlaceholder="Search programmes..." options={[{ value: 'all', label: 'All programmes' }, ...programmes.map(value => ({ value, label: value }))]} />
-          <FilterSelect ariaLabel="Filter by recording status" value={statusFilter} onChange={value => onStatusFilterChange(value as RecordingFilter)} icon={<Filter size={15} />}
+          <FilterSelect ariaLabel="Filter by recording status" value={statusFilter} onChange={value => onStatusFilterChange(value as RecordingFilter)} icon={<Download size={15} />}
             options={[{ value: 'all', label: 'All recordings' }, { value: 'ready', label: 'Ready to download' }, { value: 'attention', label: 'Needs attention' }]} />
           {actions}
         </div>
@@ -140,9 +141,9 @@ export default function SearchAndFilters({
       {programme !== "all" || statusFilter !== "all" ? (
         <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-foreground-600">
           <span>Active filters:</span>
-          {programme !== "all" ? <StatusChip label={programme} /> : null}
+          {programme !== "all" ? <StatusChip label={programme} onRemove={() => onProgrammeChange('all')} /> : null}
           {statusFilter !== "all" ? (
-            <StatusChip label={statusFilter === "ready" ? "Ready to download" : "Needs attention"} />
+            <StatusChip label={statusFilter === "ready" ? "Ready to download" : "Needs attention"} onRemove={() => onStatusFilterChange('all')} />
           ) : null}
         </div>
       ) : null}
@@ -150,10 +151,11 @@ export default function SearchAndFilters({
   );
 }
 
-function StatusChip({ label }: { label: string }) {
+function StatusChip({ label, onRemove }: { label: string; onRemove: () => void }) {
   return (
-    <span className="inline-flex items-center rounded-full bg-secondary-100 px-2.5 py-0.5 font-medium text-secondary-900">
+    <span className={styles.activeFilter}>
       {label}
+      <RecordingButton variant="icon" type="button" onClick={onRemove} aria-label={`Remove ${label} filter`}><X size={12} aria-hidden="true" /></RecordingButton>
     </span>
   );
 }

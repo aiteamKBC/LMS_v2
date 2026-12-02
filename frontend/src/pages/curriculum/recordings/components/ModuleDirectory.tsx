@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import type { RecordingsDelivery, RecordingsModule } from '@/api/sessionResults';
 import { ChevronRight } from 'lucide-react';
 import type { Lecture, RecordingFilter } from '../types';
@@ -65,11 +66,11 @@ export default function ModuleDirectory({ modules, deliveries, lectures, query, 
             <div className="border-t border-background-200 p-3">
               {sessions.length === 0 ? <p className="text-xs text-foreground-600">No dated lecture is saved for this module in the LMS. No Teams meeting or recording is assumed.</p>
                 : <div className="max-h-60 space-y-1.5 overflow-y-auto">
-                  {sessions.map(lecture => <button key={lecture.id} type="button" onClick={() => onOpenLecture(lecture)}
+                  {sessions.map(lecture => <RecordingButton variant="surface" key={lecture.id} type="button" onClick={() => onOpenLecture(lecture)}
                     className="flex w-full min-w-0 items-start justify-between gap-2 rounded-md bg-background-100 px-3 py-2 text-left hover:bg-primary-50">
                     <span className="min-w-0 break-words text-xs font-semibold text-foreground-900">{lecture.title}</span>
                     <span className="shrink-0 text-[11px] text-foreground-600">{formatFullDate(lecture.date)}</span>
-                  </button>)}
+                  </RecordingButton>)}
                 </div>}
             </div>
           </details>;
