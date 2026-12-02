@@ -67,7 +67,12 @@ class RecordingHealthTests(TestCase):
         self.assertEqual(health.public_row(row,{},self.now,visual_diagnostics=True)['review_reason'],
             'lecturer_camera_unconfirmed')
         row['scope__live_replacement_import_id']='replacement'
-        self.assertEqual(health.public_row(row,{},self.now,visual_diagnostics=True)['reason'],'none')
+        delivered={key:True for key in ('publication','playback','processed','component','transcript','captions')}
+        pending=health.public_row(row,delivered,self.now,visual_diagnostics=True)
+        self.assertEqual(pending['reason'],'privacy_review')
+        self.assertTrue(pending['published'])
+        proven=health.public_row(row,{**delivered,'verified_replacement':True},self.now,visual_diagnostics=True)
+        self.assertEqual((proven['status'],proven['review_reason']),('replaced','verified_render_replacement'))
         row.pop('scope__live_replacement_import_id')
         row['target_kind']='coach_recording'
         self.assertEqual(health.public_row(row,{},self.now,visual_diagnostics=True)['reason'],'none')
@@ -270,6 +275,44 @@ class RecordingHealthSQLTests(TestCase):
                 projections={};health._verified_replacements([row],projections)
                 self.assertEqual(projections.get(str(parent.pk),{}).get('verified_replacement',False),
                                  acknowledgement=='shared-and-verified-speaker-3')
+
+    def test_replacement_parent_survives_the_recent_window_and_current_heads_keep_priority(self):
+        parent,head,row,proof=self.visual_chain()
+        parent.scope['tutor_video_receipt'].update(mode='screen_only',camera_visible_seconds=0)
+        parent.save(update_fields=['scope'])
+        now=timezone.now()
+        CurriculumVideoImport.objects.filter(pk__in=[parent.pk,head.pk]).update(updated_at=now-timedelta(days=2))
+        def projections(rows):
+            return {str(item['pk']):proof if item['pk']==head.pk else {} for item in rows}
+        with patch.object(health,'_live_projections',side_effect=projections), \
+                patch.object(health,'_coach_projections',return_value={}), \
+                patch.object(health,'_discovery_health',return_value={'failed':0,'stale':0}):
+            result=health.snapshot(now,visual_diagnostics=True)
+        self.assertEqual([(item['id'],item['status']) for item in result['rows']],[(health.opaque(parent.pk),'replaced')])
+        # A broken old reference remains an explicit camera review.
+        parent.scope['live_replacement_import_id']='not-a-valid-id';parent.save(update_fields=['scope'])
+        CurriculumVideoImport.objects.filter(pk=parent.pk).update(updated_at=now-timedelta(days=2))
+        with patch.object(health,'_live_projections',side_effect=projections), \
+                patch.object(health,'_coach_projections',return_value={}), \
+                patch.object(health,'_discovery_health',return_value={'failed':0,'stale':0}):
+            result=health.snapshot(now,visual_diagnostics=True)
+        self.assertEqual(result['rows'][0]['reason'],'privacy_review')
+        # Historical parents cannot take a scarce row slot from current heads.
+        CurriculumVideoImport.objects.filter(pk=head.pk).update(updated_at=now)
+        with patch.object(health,'MAX_ROWS',1),patch.object(health,'_live_projections',side_effect=projections), \
+                patch.object(health,'_coach_projections',return_value={}), \
+                patch.object(health,'_discovery_health',return_value={'failed':0,'stale':0}):
+            result=health.snapshot(now,visual_diagnostics=True)
+        self.assertEqual(result['rows'][0]['id'],health.opaque(head.pk))
+        self.assertTrue(result['truncated'])
+
+    def test_every_selected_parent_can_receive_a_verified_acknowledgement(self):
+        chains=[self.visual_chain() for _ in range(33)]
+        ready={str(head.pk):proof for _,head,_,proof in chains}
+        with patch.object(health,'_live_projections',return_value=ready):
+            result={};health._verified_replacements([row for _,_,row,_ in chains],result)
+        self.assertEqual(set(result),{str(parent.pk) for parent,_,_,_ in chains})
+        self.assertTrue(all(value['verified_replacement'] for value in result.values()))
 
     def test_coach_projection_is_one_bounded_query_and_requires_the_exact_destination(self):
         if connection.vendor!='postgresql':

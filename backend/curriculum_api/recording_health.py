@@ -12,7 +12,7 @@ import socket
 import uuid
 
 from django.db import connections, router, transaction
-from django.db.models import Q
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils import timezone
 
 from .models import CurriculumVideoImport
@@ -101,7 +101,7 @@ def public_row(row, projection, now, *, visual_diagnostics=False):
     visual_reason = ''
     receipt = row.get('scope__tutor_video_receipt') or {}
     if (visual_diagnostics and row['target_kind']=='live_session' and status=='ready'
-            and not row.get('scope__live_replacement_import_id') and isinstance(receipt,dict)
+            and isinstance(receipt,dict)
             and receipt.get('decode_verified') is True and receipt.get('mode')=='screen_only'
             and type(receipt.get('camera_visible_seconds')) in (int,float)
             and receipt['camera_visible_seconds']==0):
@@ -246,7 +246,7 @@ def _verified_replacements(rows, projections):
     from .tutor_video_rebuild import is_visual_upgrade, processed_source
     from .tutor_video_speaker import satisfies_visual_receipt
     ids=[row['pk'] for row in rows if row['target_kind']=='live_session' and row['status']=='ready'
-         and row.get('scope__live_replacement_import_id')][:32]
+         and row.get('scope__live_replacement_import_id')][:MAX_ROWS]
     heads={}
     for parent in CurriculumVideoImport.objects.filter(pk__in=ids,target_kind='live_session'):
         try:
@@ -275,12 +275,17 @@ def _verified_replacements(rows, projections):
 def snapshot(now=None, *, visual_diagnostics=False):
     now=now or timezone.now()
     pending=Q(status__in=['queued','processing','uploading','failed'])
+    retained=Q(target_kind='live_session',status='ready',scope__live_replacement_import_id__isnull=False) & ~Q(scope__live_replacement_import_id='')
     if visual_diagnostics:
         pending |= Q(status='superseded', scope__tutor_part_exclusion__published=True,
                      updated_at__gte=now-timedelta(days=1))
+        # A slow successor must not make its original incident disappear before
+        # the current source-bound player can supply a terminal acknowledgement.
+        pending |= retained
     rows=CurriculumVideoImport.objects.filter(target_kind__in=['live_session','coach_recording']).filter(
         pending|Q(status='ready',updated_at__gte=now-timedelta(days=1)))
-    values=list(rows.order_by('status','updated_at','pk').values('pk','target_kind','status','created_at','updated_at',
+    rows=rows.alias(retained_priority=Case(When(retained,then=Value(1)),default=Value(0),output_field=IntegerField()))
+    values=list(rows.order_by('retained_priority','status','updated_at','pk').values('pk','target_kind','status','created_at','updated_at',
         'library_id','collection_id','video_id','scope__recording_failure','scope__recording_retry',
         'scope__evidence_job','scope__graph_artifact_id','scope__playback_verified_video_id','scope__captions_state',
         'scope__tutor_video_receipt','scope__live_replacement_import_id','error')[:MAX_ROWS+1])

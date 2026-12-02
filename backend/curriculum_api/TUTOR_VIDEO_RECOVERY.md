@@ -27,8 +27,13 @@ Retained earlier renders receive a separate terminal replacement acknowledgement
 only after the existing source/ownership/cycle guards identify a current visual
 successor with a valid receipt and positive camera coverage, and its actual
 publication, protected playback, component, transcript and captions all verify.
-The earlier file is never falsely marked published. Historical reference checks
-are capped at 32 rows per heartbeat; unresolved references remain visible.
+The earlier file is never falsely marked published. A queued replacement cannot
+clear the retained player's missing-camera diagnosis. Parents with replacement
+links remain reportable beyond the recent-ready window, so a delayed successor
+can still acknowledge its original incident. Current heads and active work take
+priority over retained parents within the report's existing row/byte limits.
+Every selected parent is checked; truncation remains explicit and never closes
+an incident by absence.
 
 A failed short part must not silently disappear from a lecture's denominator.
 `classify_tutor_prelecture_part` requires a review of the actual source, its
