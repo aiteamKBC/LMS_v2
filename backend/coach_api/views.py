@@ -8367,7 +8367,7 @@ def openai_meeting_summary(
     if not getattr(settings, "OPENAI_API_KEY", ""):
         raise RuntimeError("OPENAI_API_KEY is not configured.")
     try:
-        from openai import OpenAI
+        from openai import OpenAI, Timeout
     except ImportError as exc:
         raise RuntimeError("The OpenAI client library is not installed on the server.") from exc
 
@@ -8389,7 +8389,8 @@ def openai_meeting_summary(
         "Next steps: 2-4 clear steps. Support: include only if support needs were discussed.\n\n"
         f"Transcript:\n{meeting_summary_transcript_excerpt(transcript_text)[0]}"
     )
-    client = OpenAI(api_key=settings.OPENAI_API_KEY)
+    # 75 s per attempt (library default: 10 minutes); connect keeps the library's 5 s
+    client = OpenAI(api_key=settings.OPENAI_API_KEY, timeout=Timeout(75, connect=5.0))
     completion_options = {
         "model": COACH_MEETING_SUMMARY_MODEL,
         "messages": [
