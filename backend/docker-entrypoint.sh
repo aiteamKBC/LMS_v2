@@ -14,4 +14,15 @@ if [ -n "${YOUTUBE_COOKIES_B64:-}" ] && [ -z "${YOUTUBE_COOKIES_FILE:-}" ]; then
 fi
 unset YOUTUBE_COOKIES_B64
 
+# Web server only: once, in the background, log whether this release's
+# migrations are applied (PENDING_MIGRATIONS -> CloudWatch alarm). Read-only;
+# never delays start-up. MIGRATION_REPORT=off disables it.
+case "$*" in
+    *uvicorn*)
+        if [ "${MIGRATION_REPORT:-on}" != "off" ]; then
+            (sleep 20; python manage.py report_pending_migrations || true) &
+        fi
+        ;;
+esac
+
 exec "$@"
