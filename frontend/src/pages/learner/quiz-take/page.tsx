@@ -1,3 +1,6 @@
+import { resolveQuizResultSnapshot } from '@/lib/quizResultSnapshot';
+import { QuestionInput } from '@/components/feature/QuizQuestionInput';
+export { QuestionInput } from '@/components/feature/QuizQuestionInput';
 import { archiveTimingDraft, timingSessionExpired } from '@/lib/timingRecovery';
 import { useManualTimeConfirmation } from '@/hooks/useManualTimeConfirmation';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -19,7 +22,6 @@ import {
   type LearnerKsbItem,
   type LearnerKind,
   type LearnerQuizAttempt,
-  type LearnerQuizQuestionResult,
 } from '@/api/learnerDetail';
 import { completedComponentIds } from '@/utils/learnerJourney';
 import { PreviousLearningNotice } from '@/pages/learner/my-learning/PreviousLearningNotice';
@@ -64,32 +66,6 @@ function latestQuizAttempt(attempts: LearnerQuizAttempt[], quizId: string | unde
     })[0] || null;
 }
 
-function answerText(question: QuizQuestion, ids: number | number[] | null | undefined) {
-  if (ids == null) return null;
-  const answerIds = Array.isArray(ids) ? ids : [ids];
-  const labels = answerIds
-    .map((answerId) => question.answers.find((answer) => answer.id === answerId))
-    .map((answer) => answer?.text || answer?.left || answer?.label)
-    .filter((label): label is string => Boolean(label));
-  if (!answerIds.length) return null;
-  return labels.length === answerIds.length ? labels.join(question.type === 'ordering' ? ' -> ' : ', ') : 'Answer text unavailable for this historical attempt';
-}
-
-function historicalCorrectAnswer(question: QuizQuestion, stored: LearnerQuizQuestionResult) {
-  if ('correctText' in stored) return stored.correctText;
-  const byId = answerText(question, stored.correctAnswerId);
-  if (byId) return byId;
-  if (question.type === 'fill_gap' || question.type === 'keywords') {
-    const labels = question.answers.map((answer) => answer.text).filter((label): label is string => Boolean(label));
-    return labels.length ? labels.join(' / ') : null;
-  }
-  if (question.type === 'matching' || question.type === 'image_matching') {
-    const pairs = question.answers.map((answer) => answer.text).filter((label): label is string => Boolean(label));
-    return pairs.length ? pairs.join('; ') : null;
-  }
-  return null;
-}
-
 function durationSeconds(value: string | null | undefined) {
   const parts = String(value || '').split(':').map(Number);
   if (!parts.length || parts.some(part => !Number.isFinite(part) || part < 0)) return 0;
@@ -103,18 +79,7 @@ function resultFromStoredAttempt(quiz: Quiz, attempt: LearnerQuizAttempt): QuizA
   const breakdown = (attempt.questions || []).map((stored) => {
     const question = String(attempt.quizId) === String(quiz.id)
       ? quiz.questions.find(q => String(q.id) === String(stored.questionId)) : undefined;
-    return {
-      questionId: stored.questionId,
-      questionText: stored.questionText ?? question?.text ?? 'Question no longer available',
-      imageUrl: stored.imageUrl ?? question?.imageUrl,
-      type: (stored.type ?? question?.type ?? 'single_choice') as QuizQuestion['type'],
-      points: stored.possible ?? question?.points ?? 0,
-      earned: Number(stored.earned || 0),
-      possible: stored.possible ?? question?.points ?? 0,
-      correct: Boolean(stored.correct),
-      chosenAnswer: 'chosenText' in stored ? stored.chosenText ?? null : question ? answerText(question, stored.chosenAnswerId) : null,
-      correctAnswer: 'correctText' in stored ? stored.correctText ?? null : question ? historicalCorrectAnswer(question, stored) ?? null : null,
-    };
+    return resolveQuizResultSnapshot(stored, question);
   });
   const earned = breakdown.reduce((total, question) => total + question.earned, 0);
   const possible = breakdown.reduce((total, question) => total + question.possible, 0);
@@ -932,238 +897,6 @@ function isAnswered(value: QuizAnswerValue | undefined): boolean {
 /* ═══════════════════════════════════════════════════════
    QUESTION INPUT — dispatches by type
    ═══════════════════════════════════════════════════════ */
-export function QuestionInput({ question, value, onChange }: {
-  question: QuizQuestion;
-  value: QuizAnswerValue | undefined;
-  onChange: (v: QuizAnswerValue) => void;
-}) {
-  switch (question.type) {
-    case 'single_choice':
-    case 'true_false':
-      return <SingleChoiceInput question={question} value={value as number | undefined} onChange={onChange} />;
-    case 'multiple_choice':
-      return <MultipleChoiceInput question={question} value={value as number[] | undefined} onChange={onChange} />;
-    case 'fill_gap':
-      return <FillGapInput value={value as string | undefined} onChange={onChange} />;
-    case 'keywords':
-      return <KeywordsInput answerCount={question.answerCount || 1} value={value as string[] | undefined} onChange={onChange} />;
-    case 'ordering':
-      return <OrderingInput question={question} value={value as number[] | undefined} onChange={onChange} />;
-    case 'matching':
-    case 'image_matching':
-      return <MatchingInputRich question={question} value={value as Record<string, string> | undefined} onChange={onChange} />;
-    default:
-      return <p className="text-sm text-foreground-400 italic">This question type isn't supported yet — skip and continue.</p>;
-  }
-}
-
-function SingleChoiceInput({ question, value, onChange }: {
-  question: QuizQuestion; value: number | undefined; onChange: (v: QuizAnswerValue) => void;
-}) {
-  return (
-    <div className="space-y-2">
-      {question.answers.map((a, i) => (
-        <button
-          key={a.id}
-          onClick={() => onChange(a.id)}
-          className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl border text-left transition-colors cursor-pointer ${
-            value === a.id ? 'border-primary-400 bg-primary-50' : 'border-foreground-200 hover:bg-background-100'
-          }`}
-        >
-          <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
-            value === a.id ? 'bg-primary-600 text-white' : 'bg-background-100 text-foreground-500'
-          }`}>
-            {String.fromCharCode(65 + i)}
-          </span>
-          <span className="text-sm text-foreground-800">{a.text}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function MultipleChoiceInput({ question, value, onChange }: {
-  question: QuizQuestion; value: number[] | undefined; onChange: (v: QuizAnswerValue) => void;
-}) {
-  const selected = value || [];
-  const toggle = (id: number) => {
-    onChange(selected.includes(id) ? selected.filter((v) => v !== id) : [...selected, id]);
-  };
-  return (
-    <div className="space-y-2">
-      <p className="text-[11px] text-foreground-400 mb-1">Select all that apply</p>
-      {question.answers.map((a) => (
-        <button
-          key={a.id}
-          onClick={() => toggle(a.id)}
-          className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl border text-left transition-colors cursor-pointer ${
-            selected.includes(a.id) ? 'border-primary-400 bg-primary-50' : 'border-foreground-200 hover:bg-background-100'
-          }`}
-        >
-          <span className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border-2 ${
-            selected.includes(a.id) ? 'bg-primary-600 border-primary-600' : 'border-foreground-300'
-          }`}>
-            {selected.includes(a.id) && <AppIcon className="ri-check-line text-white text-xs" />}
-          </span>
-          <span className="text-sm text-foreground-800">{a.text}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function FillGapInput({ value, onChange }: { value: string | undefined; onChange: (v: QuizAnswerValue) => void }) {
-  return (
-    <input
-      type="text"
-      value={value || ''}
-      onChange={(e) => onChange(e.target.value)}
-      placeholder="Type your answer…"
-      className="w-full h-11 px-4 text-sm bg-background-50 border border-foreground-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-300 focus:border-primary-300 text-foreground-800"
-    />
-  );
-}
-
-function KeywordsInput({ answerCount, value, onChange }: {
-  answerCount: number; value: string[] | undefined; onChange: (v: QuizAnswerValue) => void;
-}) {
-  const words = value && value.length === answerCount ? value : Array.from({ length: answerCount }, (_, i) => (value || [])[i] || '');
-  const setWord = (i: number, w: string) => {
-    const next = [...words];
-    next[i] = w;
-    onChange(next);
-  };
-  return (
-    <div className="space-y-2">
-      <p className="text-[11px] text-foreground-400 mb-1">Give {answerCount} {answerCount === 1 ? 'answer' : 'answers'}</p>
-      {words.map((w, i) => (
-        <input
-          key={i}
-          type="text"
-          value={w}
-          onChange={(e) => setWord(i, e.target.value)}
-          placeholder={`Answer ${i + 1}…`}
-          className="w-full h-10 px-4 text-sm bg-background-50 border border-foreground-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-300 focus:border-primary-300 text-foreground-800"
-        />
-      ))}
-    </div>
-  );
-}
-
-function OrderingInput({ question, value, onChange }: {
-  question: QuizQuestion; value: number[] | undefined; onChange: (v: QuizAnswerValue) => void;
-}) {
-  const order = value && value.length === question.answers.length ? value : question.answers.map((a) => a.id);
-  const move = (index: number, dir: -1 | 1) => {
-    const target = index + dir;
-    if (target < 0 || target >= order.length) return;
-    const next = [...order];
-    [next[index], next[target]] = [next[target], next[index]];
-    onChange(next);
-  };
-  const byId = new Map(question.answers.map((a) => [a.id, a.text]));
-  return (
-    <div className="space-y-2">
-      <p className="text-[11px] text-foreground-400 mb-1">Arrange in the correct order</p>
-      {order.map((id, i) => (
-        <div key={id} className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-foreground-200 bg-background-50">
-          <span className="w-6 h-6 rounded-full bg-background-100 text-foreground-500 text-xs font-bold flex items-center justify-center shrink-0">{i + 1}</span>
-          <span className="flex-1 text-sm text-foreground-800">{byId.get(id)}</span>
-          <div className="flex items-center gap-1 shrink-0">
-            <button onClick={() => move(i, -1)} disabled={i === 0} className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-background-100 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed">
-              <AppIcon className="ri-arrow-up-line text-foreground-500 text-sm" />
-            </button>
-            <button onClick={() => move(i, 1)} disabled={i === order.length - 1} className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-background-100 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed">
-              <AppIcon className="ri-arrow-down-line text-foreground-500 text-sm" />
-            </button>
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function MatchingInput({ question, value, onChange }: {
-  question: QuizQuestion; value: Record<string, string> | undefined; onChange: (v: QuizAnswerValue) => void;
-}) {
-  const pairs = value || {};
-  const setMatch = (left: string, right: string) => {
-    onChange({ ...pairs, [left]: right });
-  };
-  const rightOptions = question.rightOptions || [];
-  return (
-    <div className="space-y-2">
-      <p className="text-[11px] text-foreground-400 mb-1">Match each item on the left with the correct option</p>
-      {question.answers.map((a) => (
-        <div key={a.id} className="flex items-center gap-3">
-          <span className="flex-1 text-sm text-foreground-800 px-3 py-2.5 rounded-lg bg-background-100">{a.left}</span>
-          <AppIcon className="ri-arrow-right-line text-foreground-300 shrink-0" />
-          <select
-            value={pairs[a.left || ''] || ''}
-            onChange={(e) => setMatch(a.left || '', e.target.value)}
-            className="flex-1 h-10 px-3 text-sm bg-background-50 border border-foreground-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-300 text-foreground-800"
-          >
-            <option value="">Select…</option>
-            {rightOptions.map((r) => (
-              <option key={r} value={r}>{r}</option>
-            ))}
-          </select>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function MatchingInputRich({ question, value, onChange }: {
-  question: QuizQuestion; value: Record<string, string> | undefined; onChange: (v: QuizAnswerValue) => void;
-}) {
-  const pairs = value || {};
-  const setMatch = (key: string, right: string) => {
-    onChange({ ...pairs, [key]: right });
-  };
-  const rightOptions = question.rightOptions || [];
-
-  return (
-    <div className="space-y-2">
-      <p className="text-[11px] text-foreground-400 mb-1">Match each item on the left with the correct option</p>
-      {question.answers.map((answer, index) => {
-        const answerKey = answer.leftKey || answer.left || String(answer.id);
-        const label = answer.label || answer.left || `Item ${index + 1}`;
-        const hasImage = Boolean(answer.imageUrl);
-
-        return (
-          <div key={answer.id} className="flex items-center gap-3">
-            <span className={`flex-1 rounded-lg bg-background-100 ${hasImage ? 'px-3 py-3' : 'px-3 py-2.5'} text-sm text-foreground-800`}>
-              {hasImage ? (
-                <span className="flex items-center gap-3">
-                  <img src={answer.imageUrl} alt={label} className="h-32 w-32 rounded-lg object-contain border border-foreground-200/60 bg-white shrink-0" />
-                  <span className="min-w-0">
-                    <span className="block text-[11px] font-bold uppercase tracking-wide text-foreground-400">Image {String.fromCharCode(65 + index)}</span>
-                    <span className="block break-words">{label}</span>
-                  </span>
-                </span>
-              ) : (
-                answer.left
-              )}
-            </span>
-            <AppIcon className="ri-arrow-right-line text-foreground-300 shrink-0" />
-            <select
-              value={pairs[answerKey] || ''}
-              onChange={(e) => setMatch(answerKey, e.target.value)}
-              className="flex-1 h-10 px-3 text-sm bg-background-50 border border-foreground-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-300 text-foreground-800"
-            >
-              <option value="">Select...</option>
-              {rightOptions.map((rightOption) => (
-                <option key={rightOption} value={rightOption}>{rightOption}</option>
-              ))}
-            </select>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 /* ═══════════════════════════════════════════════════════
    RESULTS
    ═══════════════════════════════════════════════════════ */

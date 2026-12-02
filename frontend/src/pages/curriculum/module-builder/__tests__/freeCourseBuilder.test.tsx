@@ -8,6 +8,8 @@ import { showCurriculumConfirm } from '@/components/feature/CurriculumSweetAlert
 import { coachFetch } from '@/lib/coachFetch';
 import FreeCourseBuilder from '../FreeCourseBuilder';
 import { freeCourseReturnTo, freeCourseSaveInput, newFreeCourseWeek } from '../freeCourseBuilderData';
+HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+vi.mock('../../quiz-xml/edit/QuizEditorPanel', () => ({ QuizEditorPanel: ({ quizId }: { quizId: number }) => <p>Editing quiz {quizId}</p> }));
 
 vi.mock('@/components/feature/WorkspaceShell', () => ({ WorkspaceShell: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock('@/components/feature/CurriculumSweetAlert', () => ({ showCurriculumConfirm: vi.fn(), showCurriculumAlert: vi.fn() }));
@@ -45,6 +47,24 @@ afterEach(() => vi.unstubAllGlobals());
 function open() { return render(<MemoryRouter initialEntries={['/curriculum/module-builder?freeCourse=FREE-1']}><FreeCourseBuilder courseId="FREE-1" /></MemoryRouter>); }
 
 describe('Free Course in Module Builder', () => {
+  it('links an existing quiz ID to the saved Free Course component', async () => {
+    const document = course();
+    document.weeks[0].components[0] = { ...document.weeks[0].components[0], type: 'quiz', title: 'Knowledge check', settings: {} };
+    vi.mocked(api.fetchFreeCourseAuthoringCourse).mockResolvedValue(document);
+    const linked = structuredClone(document);
+    linked.revision = 'fcv1:linked';
+    linked.weeks[0].components[0].settings = { linkedQuizId: 42 };
+    vi.mocked(api.createFreeCourseQuiz).mockResolvedValue({ quiz: { quiz: { id: 42 }, questions: [] }, course: linked } as Awaited<ReturnType<typeof api.createFreeCourseQuiz>>);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ results: [{ id: 42, title: 'Shared quiz' }] }) }));
+    open();
+    await userEvent.click(await screen.findByText('Knowledge check', {}, { timeout: 5000 }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Link existing quiz' }));
+    await screen.findByRole('option', { name: 'Shared quiz' });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Quiz' }), { target: { value: '42' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Link quiz' }));
+    expect(await screen.findByText('Editing quiz 42')).toBeInTheDocument();
+    expect(api.createFreeCourseQuiz).toHaveBeenCalledWith('FREE-1', expect.objectContaining({ quizId: 42, componentId: 'C-1', freeCourseWeekId: 'W-1', expectedRevision: 'fcv1:first' }));
+  });
   it('opens a direct Module Builder link using the Free Course ID without loading the module catalogue', async () => {
     const { default: ModuleBuilder } = await import('../page');
     render(<MemoryRouter initialEntries={['/curriculum/module-builder?freeCourse=FREE-1']}><ModuleBuilder /></MemoryRouter>);

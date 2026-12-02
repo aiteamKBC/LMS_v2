@@ -197,7 +197,7 @@ def visible_learner_attempts(detail):
             questions = []
         elif not rule['show_correct_answer']:
             questions = [{key: value for key, value in question.items()
-                          if key not in ('correctAnswer', 'correctAnswerId', 'correctText')}
+                          if key not in ('correctAnswer', 'correctAnswerId', 'correctText', 'answerOptions')}
                          for question in row.get('questions') or []]
         else:
             questions = row.get('questions') or []

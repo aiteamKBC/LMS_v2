@@ -145,6 +145,7 @@ export interface LearnerKsbItem {
 
 // New results include a text/key snapshot; older attempts may only have IDs.
 export interface LearnerQuizQuestionResult {
+  answerOptions?: { id: number; text?: string; left?: string; label?: string; imageUrl?: string; sortOrder?: number }[];
   questionId: number;
   questionText?: string;
   type?: string;

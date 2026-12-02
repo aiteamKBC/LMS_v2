@@ -31,7 +31,7 @@ class CanonicalHoursTests(SimpleTestCase):
             id,learner_id,kind,component_ref,component_title,component_type,quiz_ref,passed,reported_time,
             submitted_at,declared_completed_at,started_at,time_tracking_source,claimed_seconds,verified_seconds,
             component_link_source,source_system,actual_seconds,accepted,reporting_month,
-            actual_basis,source_payload,deleted_at)''')
+            actual_basis,source_payload,deleted_at,free_course_ref,free_component_ref)''')
         self.db.execute('CREATE TABLE Learner.learner_activity_reporting_segments(progress_id,learner_id)')
         self.db.execute('''CREATE TABLE Learner.learning_reflection_submissions(
             id,learner_id,learner_kind,component_ref,status,actual_time_hours,activity_type,submitted_at,
@@ -71,6 +71,18 @@ class CanonicalHoursTests(SimpleTestCase):
         columns = ','.join(saved)
         self.db.execute(f'INSERT INTO Learner.learner_progress_entries ({columns}) VALUES ({",".join("?" for _ in saved)})', list(saved.values()))
         return entry
+
+    def test_free_course_progress_does_not_enter_main_programme_hour_totals(self):
+        self.entry(1, component_type='quiz', quiz_ref='Q1', actual_seconds=3600)
+        self.entry(2, component_type='quiz', quiz_ref='Q1', actual_seconds=7200,
+                   free_course_ref='FREE-COURSE-1')
+        self.entry(3, component_type='quiz', quiz_ref='Q1', actual_seconds=14400,
+                   free_component_ref='FREE-COMPONENT-1')
+        before = self.db.total_changes
+        with patch.object(canonical, 'query', side_effect=self.read):
+            totals = read_hour_totals(self.owner)
+        self.assertEqual(sum(row['completed'] for row in totals), 1)
+        self.assertEqual(self.db.total_changes, before)
 
     def test_missing_125_minutes_match_learner_and_monthly_logs_without_writes(self):
         stored = self.entry(1, actual_seconds=697564, source_system='historical')
@@ -283,6 +295,7 @@ class CanonicalHoursTests(SimpleTestCase):
                    'unallocated_activities': None}]
                  if 'learner_progress_entries' in sql else []), \
              patch.object(monthly_logs.logs, 'attendance_rows', return_value=[]), \
+             patch.object(monthly_logs.logs.old_repo, 'query', return_value=[]), \
              patch.object(canonical, 'targets_for', return_value={'2026-10': 2}), \
              patch.object(monthly_logs.timezone, 'localdate', return_value=date(2026, 10, 26)):
             result = monthly_logs.project_year(learner, 2026)

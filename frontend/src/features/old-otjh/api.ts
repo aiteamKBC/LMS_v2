@@ -75,7 +75,7 @@ export type ActivityContent = { id: number; parts: { id: number; title: string; 
   content_type?: string | null;
   url: string | null; html: string | null; quiz: { state: string; attempt: QuizAttempt | null; answers_available?: boolean;
     definition?: { description: string | null; questions: { question_id: number; question_order: number;
-      question_text: string; answer_options: { option_text: string }[] }[] } | null } | null;
+      question_text: string; imageUrl?: string | null; answer_options: { option_text: string }[] }[] } | null } | null;
   document?: Activity['documents'][number] | null;
   available?: boolean; issue?: string | null }[] };
 export type ContentReview = { ready: boolean; snapshot_digest: string; issues: { id: number; title: string; category: string; reason: string }[] };

@@ -52,11 +52,11 @@ def quiz_detail(method, course_id, quiz_id, *, load_payload, storage, document,
                 preview, reply, save_questions, publication_check, clock):
     if method == "GET":
         quiz = storage._quiz_owner(quiz_id)
-        week_id = str(quiz.free_course_week_id or "")
-        if not week_id:
-            raise MutationError("quiz_owner_mismatch", "This is not a canonical Free Course quiz.", status=409)
-        if not storage.owns_week(week_id, course_id):
-            raise MutationError("quiz_owner_mismatch", "This quiz belongs to a different Free Course.", status=409)
+        if quiz.free_course_week_id:
+            if not storage.owns_week(quiz.free_course_week_id, course_id):
+                raise MutationError('quiz_owner_mismatch', 'This quiz belongs to a different Free Course.', status=409)
+        else:
+            storage.placement_week(quiz, course_id)
         return reply(preview(quiz, include_archived=True))
 
     payload = load_payload()
@@ -67,7 +67,7 @@ def quiz_detail(method, course_id, quiz_id, *, load_payload, storage, document,
         storage.require_canonical()
         checked_document(document(course_id), expected)
         quiz = storage._quiz_owner(quiz_id, lock=True)
-        week_id = str(quiz.free_course_week_id or "")
+        week_id = str(quiz.free_course_week_id or '') or storage.placement_week(quiz, course_id)
         assert_owner(quiz.free_course_week_id, quiz.week_id, week_id)
         component_id = str(payload.get("componentId") or "").strip()
         component = storage._owned_component(course_id, week_id, component_id, lock=True)
