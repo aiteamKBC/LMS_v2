@@ -29,6 +29,9 @@ class RequestThrottleMiddlewareTests(SimpleTestCase):
         self.assertEqual(rule_for("GET", "/learner_api/training-plan-dashboard/commercial/5/"), "heavy_read")
         self.assertEqual(rule_for("GET", "/coach_api/coach/dashboard/summary"), "heavy_read")
         self.assertEqual(rule_for("POST", "/learner_api/reflection/proofread/"), "ai")
+        # The submission wizard's rule checks are not AI and are called often
+        self.assertIsNone(rule_for("POST", "/learner_api/reflection/assignment/check/"))
+        self.assertEqual(rule_for("POST", "/learner_api/reflection/assignment/ai-check/"), "ai")
         self.assertIsNone(rule_for("POST", "/learner_api/training-plan-dashboard/commercial/5/"))
         self.assertIsNone(rule_for("GET", "/learner_api/reflection/proofread/"))
         self.assertIsNone(rule_for("GET", "/login_api/me/"))

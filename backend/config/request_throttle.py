@@ -40,7 +40,9 @@ RULES = {
         30, 600, "POST",
         re.compile(
             r"^/learner_api/reflection/"
-            r"(proofread|assignment/ai-check|assignment/check|learning-statements)/"
+            # assignment/check is NOT here: it runs the submission wizard's rule
+            # checks (no AI) and the wizard calls it on every step
+            r"(proofread|assignment/ai-check|learning-statements)/"
         ),
     ),
     "heavy_read": (
