@@ -494,7 +494,9 @@ it.each(['commercial', 'apprenticeship'] as const)('shares a booked MCM with eac
   const view = render(<AssignmentCoachingBooking {...props} kind={kind} assignmentId="COMP-TOPICS" topicId="2" />);
   expect(await screen.findByText('MCM already booked: 2026-09-22 at 09:00 with Coach.')).toBeInTheDocument();
   expect(loadAssignmentTopicStates).toHaveBeenCalledWith({ learnerKind: kind, learnerId: '1', activityId: 'COMP-TOPICS' });
-  expect(props.onSelect).toHaveBeenCalledWith(slot.eventKey);
+  // onSelect fires from an effect after the booked-meeting text renders; wait for it
+  // instead of asserting immediately (this was flaky in CI on 30 Nov 2026)
+  await waitFor(() => expect(props.onSelect).toHaveBeenCalledWith(slot.eventKey));
   expect(screen.queryByRole('button', { name: 'Book 60-minute MCM' })).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Use an existing coaching booking')).not.toBeInTheDocument();
   expect(await screen.findByText('Meeting Recording')).toBeInTheDocument();
