@@ -12,7 +12,7 @@ import { meetingBookingWarning } from '@/pages/learner/reviews/meetingBooking';
 import { presentReview } from '@/pages/learner/progress-reviews/reviewPresentation';
 import { meetingTimeRange } from '@/pages/learner/reviews/featuredSession';
 import { formatReviewDate, learnerHref, learnerReviewHref, learnerKey, nextReview, progressReviews, type DashboardReviews } from './employerDashboardData';
-import { matchPlannedReviewInvitations } from './employerMeetingInvitations';
+import { matchReviewInvitations } from './employerMeetingInvitations';
 import styles from './EmployerPortalPage.module.css';
 
 export function EmployerMeetings({ employerId, learners, reviews, today, returnState, onBooked }: {
@@ -51,8 +51,9 @@ export function EmployerMeetings({ employerId, learners, reviews, today, returnS
     catch { return ''; }
   };
   const teamsInvitations = currentTeams?.data?.meetings || [];
-  const plannedInvitations = matchPlannedReviewInvitations(reviewMeetings, teamsInvitations);
-  const combinedInvitations = new Set(meetings.map(meeting => plannedInvitations.get(meeting)).filter(Boolean));
+  const matchedInvitations = matchReviewInvitations(reviewMeetings, teamsInvitations);
+  const plannedInvitations = new Map([...matchedInvitations].filter(([meeting]) => !meeting.presentation.booked));
+  const combinedInvitations = new Set(meetings.map(meeting => matchedInvitations.get(meeting)).filter(Boolean));
   const invitations = teamsInvitations.filter(invitation => !combinedInvitations.has(invitation) && !meetings.some(({ learner, event, presentation }) =>
     invitation.learners.length === 1 && invitation.learners[0].id === learner.id && invitation.learners[0].kind === learner.kind &&
     presentation.joinUrl && normalUrl(presentation.joinUrl) === normalUrl(invitation.joinUrl)
