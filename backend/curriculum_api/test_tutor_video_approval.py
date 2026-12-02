@@ -1,0 +1,136 @@
+"""Recording-specific guest consent cannot authorize another participant or file."""
+from copy import deepcopy
+from io import StringIO
+from types import SimpleNamespace
+import unittest
+import uuid
+from unittest.mock import patch
+
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import TestCase
+
+from .models import CurriculumVideoImport
+from .tutor_video_evidence import APPROVAL, approved_guest_ids, confirmed_guest_ids
+from .tutor_video_policy import VERSION, binding
+
+VIDEO = '11111111-1111-4111-8111-111111111111'
+PARTICIPANT = '22222222-2222-4222-8222-222222222222'
+EMAIL = 'teacher@example.invalid'
+
+
+def owner():
+    value = SimpleNamespace(pk=uuid.UUID('33333333-3333-4333-8333-333333333333'),
+        target_kind='live_session', target_id='SERIES', component_id='ART', status='ready',
+        library_id='123', collection_id='COLLECTION', video_id=VIDEO,
+        source_url='https://graph.microsoft.com/v1.0/original/content',
+        source_at_start='https://graph.microsoft.com/v1.0/original/content',
+        scope={'module_id':'MODULE', 'series_id':'SERIES', 'occurrence_id':'OCC', 'tutor_video_version':VERSION})
+    value.scope['tutor_video_receipt'] = {'version':VERSION, 'binding':binding(value),
+        'source_sha256':'a'*64, 'output_sha256':'b'*64, 'decode_verified':True,
+        'video_id':VIDEO, 'library_id':'123', 'collection_id':'COLLECTION'}
+    return value
+
+
+def guest():
+    return {'id':PARTICIPANT, 'name':'Example Guest Tutor', 'email':'', 'role':'presenter', 'service_account':False}
+
+
+def approved(value):
+    value.scope[APPROVAL] = {'version':1, 'binding':binding(value), 'source_sha256':'a'*64,
+        'video_id':VIDEO, 'participant_id':PARTICIPANT, 'participant_name':'Example Guest Tutor',
+        'role':'presenter', 'staff_id':7, 'staff_email':EMAIL, 'approved_at':'2026-12-02T12:00:00Z'}
+    return value
+
+
+class TutorGuestApprovalTests(unittest.TestCase):
+    def setUp(self):
+        self.asset, self.person = approved(owner()), guest()
+        self.staff = SimpleNamespace(id=7, email=EMAIL)
+
+    def check(self, people=None, addresses=None):
+        return confirmed_guest_ids(self.asset, [self.person] if people is None else people,
+                                   self.staff, {EMAIL} if addresses is None else addresses)
+
+    def test_owner_confirmation_authorizes_only_the_exact_guest(self):
+        self.assertEqual(self.check(), {PARTICIPANT})
+
+    def test_same_name_in_another_recording_has_no_consent(self):
+        self.asset.pk = uuid.uuid4()
+        self.assertEqual(self.check(), set())
+
+    def test_changed_source_or_video_cannot_reuse_a_confirmation(self):
+        original = deepcopy(self.asset)
+        for field, value in [('source_sha256','c'*64), ('video_id','different')]:
+            self.asset = deepcopy(original)
+            self.asset.scope[APPROVAL][field] = value
+            self.assertEqual(self.check(), set())
+
+    def test_disabled_or_changed_staff_identity_removes_the_grant(self):
+        self.assertEqual(self.check(addresses=set()), set())
+        self.staff.email = 'other@example.invalid'
+        self.assertEqual(self.check(), set())
+
+    def test_signed_email_conflicts_and_ambiguous_names_cannot_be_overridden(self):
+        self.person['email'] = 'learner@example.invalid'
+        self.assertEqual(self.check(), set())
+        self.person['email'] = ''
+        self.assertEqual(self.check([self.person, {**self.person, 'id':'different'}]), set())
+
+    def test_changed_id_role_or_conflicting_identity_stays_hidden(self):
+        for field, value in [('id','different'), ('role','attendee'), ('service_account',True)]:
+            with self.subTest(field=field):
+                self.person = {**guest(), field:value}
+                self.assertEqual(self.check(), set())
+
+    def test_only_verified_replacement_lineage_can_inherit_confirmation(self):
+        child = SimpleNamespace(pk=uuid.uuid4(), scope={'previous_live_import_id':str(self.asset.pk)})
+        with patch('curriculum_api.live_recording_migration.checked_previous', return_value=self.asset) as previous, \
+                patch('learner_api.models.StaffUser.objects') as staff:
+            staff.using.return_value.filter.return_value.only.return_value.first.return_value = self.staff
+            self.assertEqual(approved_guest_ids(child, [self.person], {EMAIL}), {PARTICIPANT})
+            previous.assert_called_once_with(child)
+        with patch('curriculum_api.live_recording_migration.checked_previous', return_value=child):
+            self.assertEqual(approved_guest_ids(child, [self.person], {EMAIL}), set())
+
+
+class TutorGuestApprovalCommandTests(TestCase):
+    def setUp(self):
+        value = owner()
+        fields = {key:item for key,item in vars(value).items() if key != 'pk'}
+        self.asset = CurriculumVideoImport.objects.create(id=value.pk, fingerprint='confirmed-guest-source',
+                                                          title='Synthetic lesson', **fields)
+        self.person = guest()
+        self.staff = self.enterContext(patch('learner_api.models.StaffUser.objects'))
+        self.staff.using.return_value.filter.return_value.only.return_value.first.return_value = SimpleNamespace(id=7, email=EMAIL)
+        self.enterContext(patch('curriculum_api.tutor_video_evidence.current_recording', return_value={}))
+        self.enterContext(patch('curriculum_api.tutor_video_evidence.evidence', return_value={'people':[self.person]}))
+        self.addresses = self.enterContext(patch('curriculum_api.tutor_video_staff.trusted_teaching_addresses', return_value=({EMAIL}, '')))
+
+    def approve(self, **changes):
+        options = {'import_id':str(self.asset.pk), 'expected_video_id':VIDEO, 'source_sha256':'a'*64,
+                   'staff_id':7, 'participant_id':PARTICIPANT, 'participant_name':'Example Guest Tutor', **changes}
+        output = StringIO()
+        call_command('approve_tutor_recording_guest', stdout=output, **options)
+        return output.getvalue()
+
+    def test_confirmation_changes_only_the_selected_scope_and_keeps_ready_playback(self):
+        self.assertIn('"approved": true', self.approve())
+        self.asset.refresh_from_db()
+        self.assertEqual(self.asset.scope[APPROVAL]['participant_id'], PARTICIPANT)
+        self.assertEqual((self.asset.status, self.asset.video_id), ('ready', VIDEO))
+        self.assertEqual(CurriculumVideoImport.objects.count(), 1)
+        self.staff.update.assert_not_called()
+
+    def test_missing_active_grant_rolls_back_without_an_approval(self):
+        self.addresses.return_value = (set(), '')
+        with self.assertRaises(CommandError): self.approve()
+        self.asset.refresh_from_db()
+        self.assertNotIn(APPROVAL, self.asset.scope)
+
+    def test_stale_source_and_a_signed_student_address_are_not_confirmable(self):
+        with self.assertRaises(CommandError): self.approve(source_sha256='c'*64)
+        self.person['email'] = 'learner@example.invalid'
+        with self.assertRaises(CommandError): self.approve()
+        self.asset.refresh_from_db()
+        self.assertNotIn(APPROVAL, self.asset.scope)

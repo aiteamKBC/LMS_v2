@@ -5,8 +5,60 @@ import re
 from .bunny_stream import VideoImportError
 from .session_graph import collection
 from .session_media_policy import artifact_metadata, recording_transcript_links
-from .tutor_video_policy import instant
+from .tutor_video_policy import binding, instant, name_key
 from .tutor_video_vision import PrivacyReview
+
+APPROVAL = 'tutor_video_guest_approval'
+
+
+def confirmed_guest_ids(owner, people, staff, addresses):
+    """An owner's confirmation applies only to this verified recording."""
+    from .tutor_video_rebuild import processed_source
+    approval = (owner.scope or {}).get(APPROVAL)
+    receipt = (owner.scope or {}).get('tutor_video_receipt') or {}
+    if (not isinstance(approval, dict) or approval.get('version') != 1 or staff is None
+            or type(approval.get('staff_id')) is not int or not processed_source(owner)
+            or approval.get('binding') != binding(owner)
+            or approval.get('source_sha256') != receipt.get('source_sha256')
+            or approval.get('video_id') != owner.video_id
+            or approval.get('staff_id') != staff.id
+            or approval.get('staff_email') != str(staff.email or '').strip().casefold()
+            or approval.get('staff_email') not in addresses
+            or instant(approval.get('approved_at')) is None):
+        return set()
+    matches = [person for person in people if person.get('id') == approval.get('participant_id')]
+    if len(matches) != 1:
+        return set()
+    person = matches[0]
+    expected = name_key(approval.get('participant_name'))
+    if (not expected or name_key(person.get('name')) != expected or person.get('email')
+            or person.get('service_account') or person.get('role') != approval.get('role')
+            or sum(name_key(row.get('name')) == expected for row in people) != 1):
+        return set()
+    return {person['id']}
+
+
+def approved_guest_ids(asset, people, addresses):
+    """Follow only verified replacement links; no approval crosses recordings."""
+    from learner_api.models import StaffUser
+    from .live_recording_migration import PREVIOUS, checked_previous
+    owner = asset
+    seen = set()
+    for _ in range(8):
+        if str(owner.pk) in seen:
+            return set()
+        seen.add(str(owner.pk))
+        approval = (owner.scope or {}).get(APPROVAL)
+        if isinstance(approval, dict):
+            identifier = approval.get('staff_id')
+            if type(identifier) is not int or identifier <= 0:
+                return set()
+            staff = StaffUser.objects.using('enrolment').filter(pk=identifier).only('id', 'email').first()
+            return confirmed_guest_ids(owner, people, staff, addresses)
+        if not (owner.scope or {}).get(PREVIOUS):
+            return set()
+        owner = checked_previous(owner)
+    return set()
 
 
 def current_recording(asset):
@@ -110,7 +162,8 @@ def evidence(asset, recording):
         roster, reason = [], 'attendance_unavailable'
     from .tutor_video_staff import trusted_teaching_addresses
     addresses, staff_reason = trusted_teaching_addresses()
+    approved = approved_guest_ids(asset, roster, addresses) if not staff_reason else set()
     for person in roster:
-        person['trusted_staff'] = bool(person.get('email') and person['email'] in addresses)
+        person['trusted_staff'] = bool(person.get('email') and person['email'] in addresses) or person['id'] in approved
     return {'people': roster, 'cues': cues, 'reason': reason or staff_reason,
             'staff_verified': not staff_reason}

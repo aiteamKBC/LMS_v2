@@ -36,6 +36,26 @@ class TutorStaffTests(unittest.TestCase):
         self.assertEqual(teaching_addresses([person(1, 'same@example.invalid'),
             person(2, 'SAME@example.invalid', access='staff')], []), set())
 
+    def test_same_mailbox_tutor_and_coach_rows_keep_the_teaching_identity(self):
+        staff = [person(1, 'teacher@example.invalid', access='coach'),
+                 person(2, 'Teacher@Example.invalid', access='tutor')]
+        accounts = [{'subject_id': 1, 'email': 'teacher@example.invalid', 'is_active': True}]
+        self.assertEqual(teaching_addresses(staff, accounts), {'teacher@example.invalid'})
+
+    def test_duplicate_teacher_rows_do_not_override_disabled_or_excluded_owner(self):
+        staff = [person(1, 'same@example.invalid'), person(2, 'same@example.invalid', access='coach')]
+        self.assertEqual(teaching_addresses(staff, [
+            {'subject_id': 2, 'email': 'same@example.invalid', 'is_active': False}]), set())
+        self.assertEqual(teaching_addresses(staff, [], excluded_staff_ids={2}), set())
+        staff[1].status = 'archived'
+        self.assertEqual(teaching_addresses(staff, []), set())
+
+    def test_duplicate_teacher_alias_cannot_cross_another_primary_mailbox(self):
+        staff = [person(1, 'same@example.invalid'), person(2, 'same@example.invalid', access='coach'),
+                 person(3, 'other@example.invalid')]
+        accounts = [{'subject_id': 3, 'email': 'same@example.invalid', 'is_active': True}]
+        self.assertEqual(teaching_addresses(staff, accounts), {'other@example.invalid'})
+
     def test_staff_database_outage_reduces_evidence_without_printing_private_error(self):
         with patch('learner_api.models.StaffUser.objects.using', side_effect=DatabaseError('private database detail')):
             self.assertEqual(trusted_teaching_addresses(), (set(), 'teaching_identity_unavailable'))

@@ -7,7 +7,7 @@ import hashlib
 from itertools import product
 
 from .tutor_video_policy import name_key
-from .tutor_video_vision import CameraTracker, crop
+from .tutor_video_vision import CameraTracker, centered_camera, crop
 
 
 def gallery_profiles(width, height):
@@ -165,10 +165,4 @@ class GalleryTracker(CameraTracker):
             self.active = self.last_slot = self.last_signature = None
         if self.locate(frame, speaker_id, speaker_name, second) is None:
             return None
-        camera = crop(frame, slot['camera'])
-        factor = min(self.width/camera.shape[1], self.height/camera.shape[0])
-        w, h = min(self.width, round(camera.shape[1]*factor)), min(self.height, round(camera.shape[0]*factor))
-        canvas = self.background.copy()
-        x, y = (self.width-w)//2, (self.height-h)//2
-        canvas[y:y+h, x:x+w] = self.cv.resize(camera, (w, h), interpolation=self.cv.INTER_CUBIC)
-        return canvas
+        return centered_camera(self.cv, self.background, crop(frame, slot['camera']))

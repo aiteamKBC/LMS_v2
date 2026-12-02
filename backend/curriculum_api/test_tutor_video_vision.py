@@ -12,6 +12,37 @@ from .tutor_video_vision import (
 
 
 class TutorVideoVisionTests(unittest.TestCase):
+    def test_distinct_named_views_cover_head_movement_without_lowering_identity_checks(self):
+        tracker = CameraTracker.__new__(CameraTracker)
+        tracker.cv, tracker.np = cv2, np
+        tracker.names = {0: 'knownteacher'}
+        tracker.references = {}
+        tracker.faces = Mock(return_value=(np.zeros((30, 30, 3), np.uint8),
+                                          [np.array([0, 0, 20, 20])]))
+        tracker.recognizer = Mock()
+        tracker.recognizer.feature.return_value = np.ones((1, 8))
+        self.assertTrue(tracker.seed(None, 'teacher', 'Known Teacher', 0))
+        tracker.recognizer.match.return_value = .95
+        self.assertTrue(tracker.seed(None, 'teacher', 'Known Teacher', 5))
+        self.assertEqual(len(tracker.references['teacher']), 1)
+        tracker.recognizer.match.return_value = .4
+        self.assertTrue(tracker.seed(None, 'teacher', 'Known Teacher', 10))
+        self.assertTrue(tracker.seed(None, 'teacher', 'Known Teacher', 15))
+        self.assertEqual(len(tracker.references['teacher']), 3)
+        tracker.faces.reset_mock()
+        self.assertTrue(tracker.seed(None, 'teacher', 'Known Teacher', 20))
+        tracker.faces.assert_not_called()  # A full bank needs no extra inference.
+        tracker.names = {0: 'someoneelse'}
+        self.assertFalse(tracker.seed(None, 'teacher', 'Known Teacher', 25))
+
+    def test_named_reference_bootstrap_cannot_reopen_later_in_the_lecture(self):
+        tracker = CameraTracker.__new__(CameraTracker)
+        tracker.names = {0: 'knownteacher'}
+        tracker.references = {'teacher': [(0, np.ones((1, 8)))]}
+        tracker.faces = Mock()
+        self.assertTrue(tracker.seed(None, 'teacher', 'Known Teacher', 61))
+        tracker.faces.assert_not_called()
+
     def frame(self):
         frame = np.zeros((540, 960, 3), dtype=np.uint8)
         x, y, w, h = geometry(960, 540)['screen']
