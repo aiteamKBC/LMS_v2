@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sys
+import threading
 import unittest
 from unittest.mock import Mock
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -19,6 +20,10 @@ SOURCE = Path(__file__).with_name('recordings_library.py')
 
 
 class DatabaseUnavailable(Exception):
+    pass
+
+
+class DatabaseConnectionUnavailable(DatabaseUnavailable):
     pass
 
 
@@ -38,8 +43,10 @@ def library_namespace():
         'datetime': datetime, 'timedelta': timedelta, 'timezone': timezone,
         'ZoneInfo': ZoneInfo, 'ZoneInfoNotFoundError': ZoneInfoNotFoundError,
         'json': json, 'artifact_metadata': artifact_metadata, 'instant': instant,
+        'threading': threading,
         'TIMEZONE_ALIASES': {'GMT Standard Time': 'Europe/London'},
         'DatabaseError': DatabaseUnavailable, 'JsonResponse': Response,
+        'InterfaceError': DatabaseConnectionUnavailable, 'OperationalError': DatabaseConnectionUnavailable,
     }
     nodes = []
     for node in ast.parse(SOURCE.read_text(encoding='utf-8-sig')).body:
@@ -188,7 +195,7 @@ class RecordingsLibraryProjectionTests(unittest.TestCase):
 
     def test_calendar_read_failure_keeps_recordings_and_reports_partial_result(self):
         self.library['read'] = Mock(side_effect=[
-            [], [recording()], self.weeks, [], DatabaseUnavailable(),
+            DatabaseUnavailable(), [], [recording()], self.weeks, [], DatabaseUnavailable(),
         ])
         response = self.library['recordings_library'](None)
         self.assertEqual(response.payload['recordingCount'], 1)
@@ -223,6 +230,9 @@ class RecordingsLibraryProjectionTests(unittest.TestCase):
         self.assertEqual(expanded[0]['settings_json']['teamsSessionNumber'], 0)
         self.assertEqual(packed, original)
         self.assertNotIn('settings_values', expanded[0])
+        # The fallback query uses Django's raw JSONB text loader.
+        text_packed = {**packed, 'settings_values': json.dumps(packed['settings_values'])}
+        self.assertEqual(self.library['expand_component_settings']([text_packed]), expanded)
 
     def test_compact_projection_does_not_reinterpret_legacy_arrays_or_strings(self):
         for value in (["occurrence-1", "series-1"], json.dumps({'teamsOccurrenceId': 'occurrence-1'}),
@@ -278,11 +288,11 @@ class RecordingsLibraryProjectionTests(unittest.TestCase):
                       'scheduled_end': '2026-10-20T10:00:00Z',
                       'join_url': None, 'series_join_url': 'https://example.test/meeting'}
         read = self.library['read'] = Mock(side_effect=[
-            [module], [recording()], self.weeks, [card], [occurrence],
+            DatabaseUnavailable(), [module], [recording()], self.weeks, [card], [occurrence],
         ])
         response = self.library['recordings_library'](None)
-        self.assertEqual(read.call_count, 5)
-        self.assertEqual(read.call_args_list[3].args,
+        self.assertEqual(read.call_count, 6)
+        self.assertEqual(read.call_args_list[4].args,
                          (self.library['LIBRARY_COMPONENTS_SQL'], [['module-1']]))
         self.assertTrue(response.payload['calendarAvailable'])
         self.assertTrue(response.payload['attentionChecked'])
@@ -294,10 +304,10 @@ class RecordingsLibraryProjectionTests(unittest.TestCase):
 
     def test_shared_component_failure_falls_back_without_claiming_calendar_success(self):
         read = self.library['read'] = Mock(side_effect=[
-            [], [recording()], self.weeks, DatabaseUnavailable(), [],
+            DatabaseUnavailable(), [], [recording()], self.weeks, DatabaseUnavailable(), [],
         ])
         response = self.library['recordings_library'](None)
-        self.assertEqual(read.call_count, 5)
+        self.assertEqual(read.call_count, 6)
         self.assertEqual(read.call_args_list[-1].args,
                          (self.library['LIVE_COMPONENTS_SQL'], [['module-1']]))
         self.assertEqual(response.payload['recordingCount'], 1)
@@ -305,12 +315,179 @@ class RecordingsLibraryProjectionTests(unittest.TestCase):
         self.assertFalse(response.payload['attentionChecked'])
 
     def test_empty_library_skips_week_read_and_still_checks_calendar(self):
-        read = self.library['read'] = Mock(side_effect=[[], [], [], []])
+        read = self.library['read'] = Mock(side_effect=[DatabaseUnavailable(), [], [], [], []])
         payload = self.library['recordings_library'](None).payload
-        self.assertEqual(read.call_count, 4)
+        self.assertEqual(read.call_count, 5)
         self.assertEqual(payload['recordingCount'], 0)
         self.assertEqual(payload['sessions'], [])
         self.assertTrue(payload['calendarAvailable'])
+
+    def test_snapshot_matches_fallback_payload_with_one_database_read(self):
+        module = {'module_catalogue_id': 'module-1', 'title': 'Synthetic module',
+                  'programme_name': 'Programme', 'cohort_name': 'Cohort', 'group_name': 'Group',
+                  'programme_status': 'active'}
+        card = {**component(teamsOccurrenceId='occurrence-1'), 'recording_owner': True,
+                'attention_component': True, 'calendar_component': True,
+                'owner_order': 1, 'attention_order': 1}
+        occurrence = {'id': 'occurrence-1', 'module_catalogue_id': 'module-1',
+                      'live_session_id': 'series-1', 'session_number': 1,
+                      'scheduled_start': '2026-10-20T09:00:00Z',
+                      'scheduled_end': '2026-10-20T10:00:00Z',
+                      'status': 'completed', 'series_status': 'active', 'job_state': 'complete',
+                      'job_finished_at': '2026-10-21T10:00:00Z',
+                      'join_url': None, 'series_join_url': 'https://example.test/meeting'}
+        # Include every selected column, including SQL nulls and legacy JSON.
+        datasets = {'modules': [module], 'recordings': [recording()], 'weeks': self.weeks,
+                    'components': [card], 'occurrences': [occurrence]}
+        complete = {name: [{key: row.get(key) for key in spec[1]} for row in datasets[name]]
+                    for name, spec in self.library['LIBRARY_DATASETS'].items()}
+        packed = [{'source': name, 'version': 'version-' + name,
+                   'rows': [[row[key] for key in spec[1]] for row in complete[name]]}
+                  for name, spec in self.library['LIBRARY_DATASETS'].items()]
+        original = deepcopy(packed)
+        self.library['read'] = Mock(side_effect=[DatabaseUnavailable(), complete['modules'],
+            complete['recordings'], complete['weeks'], complete['components'], complete['occurrences']])
+        fallback = self.library['recordings_library'](None)
+        read = self.library['read'] = Mock(return_value=packed)
+        snapshot = self.library['recordings_library'](None)
+        read.assert_called_once_with(self.library['LIBRARY_VALIDATED_SNAPSHOT_SQL'], ['{}'])
+        self.assertEqual(snapshot.payload, fallback.payload)
+        self.assertEqual(snapshot.headers, fallback.headers)
+        self.assertEqual(packed, original)
+
+    def test_empty_snapshot_keeps_calendar_and_recording_checks_complete(self):
+        self.library['read'] = Mock(return_value=[{'source': name, 'version': 'empty', 'rows': []}
+                                                  for name in self.library['LIBRARY_DATASETS']])
+        response = self.library['recordings_library'](None)
+        self.assertEqual(response.payload['recordingCount'], 0)
+        self.assertEqual(response.payload['sessions'], [])
+        self.assertTrue(response.payload['calendarAvailable'])
+        self.assertTrue(response.payload['attentionChecked'])
+        self.assertEqual(self.library['read'].call_count, 1)
+
+    def test_connection_failure_does_not_repeat_the_database_timeout(self):
+        read = self.library['read'] = Mock(side_effect=DatabaseConnectionUnavailable())
+        failure = Response({'error': 'Saved results are unavailable.'})
+        self.library['unavailable'] = Mock(return_value=failure)
+        self.assertIs(self.library['recordings_library'](None), failure)
+        read.assert_called_once_with(self.library['LIBRARY_VALIDATED_SNAPSHOT_SQL'], ['{}'])
+
+    def snapshot_rows(self, datasets=None, versions=None):
+        datasets, versions = datasets or {}, versions or {}
+        return [{'source': name, 'version': versions.get(name, 'version-' + name),
+                 'rows': [[row.get(key) for key in spec[1]] for row in datasets.get(name, [])]}
+                for name, spec in self.library['LIBRARY_DATASETS'].items()]
+
+    def test_unchanged_data_requires_fresh_database_validation_and_keeps_payload(self):
+        rows = self.snapshot_rows({'recordings': [recording()], 'weeks': self.weeks})
+        read = self.library['read'] = Mock(return_value=rows)
+        first = self.library['recordings_library'](None)
+        read.return_value = [{**row, 'rows': None} for row in rows]
+        second = self.library['recordings_library'](None)
+        self.assertEqual(second.payload, first.payload)
+        self.assertEqual(second.headers, first.headers)
+        self.assertEqual(read.call_count, 2)
+        sent = json.loads(read.call_args.args[1][0])
+        self.assertEqual(sent, {row['source']: row['version'] for row in rows})
+
+    def test_changed_dataset_replaces_only_its_matching_content(self):
+        rows = self.snapshot_rows({'modules': [{'module_catalogue_id': 'module-1', 'title': 'Before'}],
+                                   'recordings': [recording()], 'weeks': self.weeks})
+        read = self.library['read'] = Mock(return_value=rows)
+        self.library['recordings_library'](None)
+        changed = self.snapshot_rows({'modules': [{'module_catalogue_id': 'module-1', 'title': 'After'}]},
+                                     {'modules': 'changed-module'})
+        read.return_value = [row if row['source'] == 'modules' else {**row, 'rows': None}
+                             for row in changed]
+        result = self.library['recordings_library'](None).payload
+        self.assertEqual(result['modules'][0]['title'], 'After')
+        self.assertEqual(result['recordingCount'], 1)
+        cached = self.library['_library_snapshot_cache']
+        self.assertEqual(cached['modules'][0], 'changed-module')
+        self.assertEqual(cached['recordings'][0], 'version-recordings')
+
+    def test_each_response_owns_nested_metadata_and_settings(self):
+        rows = self.snapshot_rows({'recordings': [recording(metadata={'nested': {'value': 'original'}})],
+                                   'components': [{'component_id': 'one', 'settings_values': [['original']]}]})
+        read = self.library['read'] = Mock(return_value=rows)
+        first = self.library['read_library_snapshot']()
+        first['recordings'][0]['metadata']['nested']['value'] = 'changed'
+        first['components'][0]['settings_values'][0].append('changed')
+        read.return_value = [{**row, 'rows': None} for row in rows]
+        second = self.library['read_library_snapshot']()
+        self.assertEqual(second['recordings'][0]['metadata']['nested']['value'], 'original')
+        self.assertEqual(second['components'][0]['settings_values'], [['original']])
+
+    def test_validated_rows_still_recompute_time_dependent_session_status(self):
+        occurrence = {'id': 'occurrence-1', 'module_catalogue_id': 'module-1',
+                      'live_session_id': 'series-1', 'session_number': 1,
+                      'scheduled_start': '2026-10-20T09:00:00Z',
+                      'scheduled_end': '2026-10-20T10:00:00Z', 'status': 'completed',
+                      'series_status': 'active', 'job_state': 'complete',
+                      'job_finished_at': '2026-10-20T12:01:00Z'}
+        rows = self.snapshot_rows({'occurrences': [occurrence]})
+        read = self.library['read'] = Mock(return_value=rows)
+        class Clock(datetime):
+            current = datetime(2026, 10, 20, 11, tzinfo=timezone.utc)
+            @classmethod
+            def now(cls, tz=None):
+                return cls.current
+        self.library['datetime'] = Clock
+        first = self.library['recordings_library'](None).payload
+        read.return_value = [{**row, 'rows': None} for row in rows]
+        Clock.current = datetime(2026, 10, 20, 13, tzinfo=timezone.utc)
+        second = self.library['recordings_library'](None).payload
+        self.assertIsNone(first['sessions'][0]['attentionStatus'])
+        self.assertEqual(second['sessions'][0]['attentionStatus'], 'notRecorded')
+
+    def test_concurrent_cache_replacement_does_not_mix_snapshots(self):
+        rows = self.snapshot_rows({'modules': [{'module_catalogue_id': 'module-1', 'title': 'Original'}]})
+        read = self.library['read'] = Mock(return_value=rows)
+        self.library['read_library_snapshot']()
+        def concurrent_request(*args):
+            # Another request publishes a newer snapshot during this DB read.
+            self.library['_library_snapshot_cache']['modules'] = ('newer', '[]')
+            return [{**row, 'rows': None} for row in rows]
+        read.side_effect = concurrent_request
+        result = self.library['read_library_snapshot']()
+        self.assertEqual(result['modules'][0]['title'], 'Original')
+
+    def test_warm_cache_is_not_served_when_the_database_is_unavailable(self):
+        read = self.library['read'] = Mock(return_value=self.snapshot_rows())
+        self.library['read_library_snapshot']()
+        read.side_effect = DatabaseConnectionUnavailable()
+        failure = Response({'error': 'Saved results are unavailable.'})
+        self.library['unavailable'] = Mock(return_value=failure)
+        self.assertIs(self.library['recordings_library'](None), failure)
+        self.assertEqual(read.call_count, 2)
+
+    def test_oversized_dataset_is_read_normally_and_not_retained(self):
+        self.library['SNAPSHOT_CACHE_DATASET_BYTES'] = 20
+        rows = self.snapshot_rows({'modules': [{'module_catalogue_id': 'module-1', 'title': 'Long title'}]})
+        read = self.library['read'] = Mock(return_value=rows)
+        self.assertEqual(self.library['read_library_snapshot']()['modules'][0]['title'], 'Long title')
+        self.assertNotIn('modules', self.library['_library_snapshot_cache'])
+        self.library['read_library_snapshot']()
+        self.assertNotIn('modules', json.loads(read.call_args.args[1][0]))
+
+    def test_unvalidated_or_incomplete_result_never_populates_cache(self):
+        for rows in ([{'source': 'modules', 'version': 'unknown', 'rows': None}],
+                     self.snapshot_rows()[:-1]):
+            with self.subTest(rows=len(rows)):
+                self.library['read'] = Mock(return_value=rows)
+                with self.assertRaises(DatabaseUnavailable):
+                    self.library['read_library_snapshot']()
+                self.assertEqual(self.library['_library_snapshot_cache'], {})
+
+    def test_snapshot_decoder_preserves_nulls_false_zero_and_row_order(self):
+        columns = self.library['LIBRARY_DATASETS']['components'][1]
+        rows = [{key: None for key in columns}, {key: None for key in columns}]
+        rows[0].update(component_id='b', settings_values=[0, False, '', None], recording_owner=False)
+        rows[1].update(component_id='a', settings_json='{"legacy":true}', week_title='Week')
+        packed = [{'source': 'components', 'rows': [[row[key] for key in columns] for row in rows]}]
+        self.assertEqual(self.library['library_snapshot'](packed)['components'], rows)
+        packed[0]['rows'] = json.dumps(packed[0]['rows'])
+        self.assertEqual(self.library['library_snapshot'](packed)['components'], rows)
 
 
 if __name__ == '__main__':

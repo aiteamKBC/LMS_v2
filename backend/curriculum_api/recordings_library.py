@@ -27,10 +27,11 @@ correlation id, same start and end; the saved files are byte-identical). Such
 copies are shown once, with ``duplicateCount`` saying how many more are stored.
 """
 import json
+import threading
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from django.db import DatabaseError
+from django.db import DatabaseError, InterfaceError, OperationalError
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 from login.permissions import require_role
@@ -153,6 +154,109 @@ OCCURRENCES_SQL = '''SELECT o.id, o.live_session_id, o.session_number, o.schedul
     LEFT JOIN curriculum.session_result_jobs j ON j.live_session_id=s.id
     WHERE o.scheduled_start IS NOT NULL AND s.status NOT IN ('deleted','superseded','failed')'''
 
+# Pack database rows positionally for one consistent read of the library. This
+# avoids five remote round trips and repeated JSON field names; the HTTP
+# payload is still assembled by the same projection functions below.
+LIBRARY_DATASETS = {
+    'modules': (MODULES_SQL, ('module_catalogue_id', 'title', 'programme_name', 'cohort_name',
+                            'group_name', 'deleted_at', 'is_programme_deleted', 'programme_status')),
+    'recordings': ('SELECT * FROM recording_rows', ('artifact_id', 'created_datetime', 'end_datetime',
+        'metadata', 'call_id', 'content_correlation_id', 'occurrence_id', 'series_id', 'session_number',
+        'scheduled_start', 'series_timezone', 'module_catalogue_id', 'archive_status')),
+    'weeks': (WEEKS_SQL, ('id', 'module_catalogue_id', 'week_number', 'title', 'display_order')),
+    'components': (LIBRARY_COMPONENTS_SQL, ('component_id', 'component_title', 'week_id', 'module_catalogue_id',
+        'settings_values', 'settings_json', 'week_number', 'week_title', 'week_module_catalogue_id',
+        'recording_owner', 'attention_component', 'calendar_component', 'owner_order', 'attention_order')),
+    'occurrences': (OCCURRENCES_SQL, ('id', 'live_session_id', 'session_number', 'scheduled_start', 'scheduled_end',
+        'status', 'actual_start', 'series_status', 'job_state', 'job_finished_at', 'module_catalogue_id',
+        'series_module_title', 'series_timezone', 'join_url', 'series_join_url')),
+}
+LIBRARY_DATASET_ORDER = {
+    'modules': 'x.programme_name, x.cohort_name, x.group_name, x.title, x.module_catalogue_id',
+    'recordings': 'x.scheduled_start, x.created_datetime, x.artifact_id',
+    'weeks': 'x.display_order, x.week_number, x.id',
+    'components': 'x.component_id',
+    'occurrences': 'x.live_session_id, x.id',
+}
+
+
+def library_snapshot_sql():
+    queries = []
+    for name, (sql, columns) in LIBRARY_DATASETS.items():
+        sql = sql.replace('%s', 'ARRAY(SELECT DISTINCT module_catalogue_id FROM recording_rows)')
+        fields = ', '.join('r.' + column for column in columns)
+        queries.append("SELECT '" + name + "' AS source, COALESCE(jsonb_agg(jsonb_build_array(" + fields
+            + ") ORDER BY r._position), '[]'::jsonb) AS rows FROM "
+            + '(SELECT row_number() OVER (ORDER BY ' + LIBRARY_DATASET_ORDER[name]
+            + ') AS _position, x.* FROM (' + sql + ') x) r')
+    return 'WITH recording_rows AS MATERIALIZED (' + RECORDINGS_SQL + ') ' + ' UNION ALL '.join(queries)
+
+
+LIBRARY_SNAPSHOT_SQL = library_snapshot_sql()
+
+# Verify every dataset against a fresh database snapshot on every request, but
+# only transfer its rows when their content changed. Hashing happens beside the
+# data, where the full query takes much less time than transferring its result.
+LIBRARY_VALIDATED_SNAPSHOT_SQL = '''WITH snapshot AS MATERIALIZED (''' + LIBRARY_SNAPSHOT_SQL + '''),
+    fingerprinted AS MATERIALIZED (
+        SELECT source, rows, encode(sha256(convert_to(rows::text, 'UTF8')), 'hex') AS version
+        FROM snapshot
+    )
+    SELECT source, version,
+        CASE WHEN version = (%s::jsonb ->> source) THEN NULL ELSE rows END AS rows
+    FROM fingerprinted'''
+
+_library_snapshot_cache = {}
+_library_snapshot_lock = threading.Lock()
+# At most five immutable JSON strings per process; oversized datasets simply
+# continue to transfer normally. This cache never replaces the database check.
+SNAPSHOT_CACHE_DATASET_BYTES = 2 * 1024 * 1024
+
+
+def read_library_snapshot():
+    with _library_snapshot_lock:
+        known = dict(_library_snapshot_cache)
+    versions = {name: entry[0] for name, entry in known.items()}
+    rows = read(LIBRARY_VALIDATED_SNAPSHOT_SQL, [json.dumps(versions)])
+    resolved, updates = [], {}
+    for row in rows:
+        name, version, values = row['source'], row['version'], row['rows']
+        if name not in LIBRARY_DATASETS or name in updates:
+            raise DatabaseError('Invalid library snapshot datasets.')
+        if values is None:
+            previous = known.get(name)
+            if previous is None or previous[0] != version:
+                raise DatabaseError('The library snapshot could not be validated.')
+            text = previous[1]
+        else:
+            text = values if isinstance(values, str) else json.dumps(values)
+        resolved.append({'source': name, 'rows': text})
+        updates[name] = (version, text) if len(text.encode('utf-8')) <= SNAPSHOT_CACHE_DATASET_BYTES else None
+    snapshot = library_snapshot(resolved)
+    if snapshot.keys() != LIBRARY_DATASETS.keys():
+        raise DatabaseError('Incomplete library snapshot datasets.')
+    # Decode before publishing cache entries. Each response owns its decoded
+    # rows, including nested metadata; projection functions can modify them.
+    with _library_snapshot_lock:
+        for name, entry in updates.items():
+            if entry is None:
+                _library_snapshot_cache.pop(name, None)
+            else:
+                _library_snapshot_cache[name] = entry
+    return snapshot
+
+
+def library_snapshot(rows):
+    datasets = {}
+    for row in rows:
+        name = row['source']
+        columns = LIBRARY_DATASETS[name][1]
+        # Django's Postgres adapter returns raw JSON text; direct psycopg
+        # readers can supply an already decoded list.
+        values = json.loads(row['rows']) if isinstance(row['rows'], str) else row['rows']
+        datasets[name] = [dict(zip(columns, value)) for value in values]
+    return datasets
+
 # Teams can take a while to publish a recording after a meeting ends. A session
 # is judged only after this, and only by a sync that finished after it.
 RECORDING_PROCESSING = timedelta(hours=2)
@@ -268,6 +372,8 @@ def expand_component_settings(rows):
     for row in rows:
         expanded = dict(row)
         values = expanded.pop('settings_values', None)
+        if isinstance(values, str):
+            values = json.loads(values)
         if values is not None:
             expanded['settings_json'] = {key: value for key, value in zip(COMPONENT_SETTING_KEYS, values)
                                          if value is not None}
@@ -645,15 +751,25 @@ def build_library(recordings, weeks, components, attention=None, placement_revie
 @require_role('admin', 'staff')
 def recordings_library(request):
     try:
-        module_rows = read(MODULES_SQL)
+        snapshot = read_library_snapshot()
+    except (InterfaceError, OperationalError):
+        # Do not pay another connection/statement timeout during an outage.
+        return unavailable()
+    except DatabaseError:
+        # Preserve the established partial-result paths if optional calendar
+        # storage is unavailable: the smaller reads still list saved files.
+        snapshot = None
+    try:
+        module_rows = snapshot['modules'] if snapshot is not None else read(MODULES_SQL)
         modules = module_index(module_rows)
         module_map = {row['module_catalogue_id']: row for row in module_rows}
-        recordings = module_details(read(RECORDINGS_SQL), module_map)
+        recordings = module_details(snapshot['recordings'] if snapshot is not None else read(RECORDINGS_SQL), module_map)
         module_ids = sorted({row['module_catalogue_id'] for row in recordings})
-        weeks = read(WEEKS_SQL, [module_ids]) if module_ids else []
+        weeks = snapshot['weeks'] if snapshot is not None else read(WEEKS_SQL, [module_ids]) if module_ids else []
         try:
             component_rows = module_details(
-                expand_component_settings(read(LIBRARY_COMPONENTS_SQL, [module_ids])), module_map)
+                expand_component_settings(snapshot['components'] if snapshot is not None
+                                          else read(LIBRARY_COMPONENTS_SQL, [module_ids])), module_map)
             components, schedule_components, calendar_components = component_views(component_rows)
         except DatabaseError:
             # A calendar/schema failure must still leave saved recordings
@@ -667,7 +783,8 @@ def recordings_library(request):
         now = datetime.now(timezone.utc)
         if calendar_components is None:
             raise DatabaseError('The calendar component read is unavailable.')
-        occurrences = module_details(expand_occurrence_links(read(OCCURRENCES_SQL)), module_map)
+        occurrences = module_details(expand_occurrence_links(snapshot['occurrences'] if snapshot is not None
+                                                            else read(OCCURRENCES_SQL)), module_map)
         placement_reviews = placement_review_ids(recordings, occurrences)
         confirmed_occurrences = {row['occurrence_id'] for row in recordings
                                  if row['artifact_id'] not in placement_reviews}
