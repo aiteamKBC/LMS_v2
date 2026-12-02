@@ -22,6 +22,16 @@ def snapshot():
 
 
 class IncidentTests(unittest.TestCase):
+    def test_verified_render_replacement_resolves_the_retained_file_without_fake_publication(self):
+        value=snapshot();row=value['rows'][0]
+        row.update(status='replaced',reason='none',review_reason='verified_render_replacement',
+                   published=False,component_linked=True,transcript_ready=True,captions_ready=True)
+        checked=incidents.validate_snapshot(value,NOW)
+        self.assertEqual(incidents.group_incidents(checked),{})
+        self.assertTrue(incidents.confirmed_delivery(checked,[row['id']]))
+        row['review_reason']='unknown'
+        self.assertFalse(incidents.confirmed_delivery(value,[row['id']]))
+
     def test_multiple_lectures_share_one_code_incident_despite_line_number_changes(self):
         value=snapshot()
         second=deepcopy(value['rows'][0]);second['id']='b'*24

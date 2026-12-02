@@ -185,6 +185,74 @@ class RecordingHealthTests(TestCase):
 
 
 class RecordingHealthSQLTests(TestCase):
+    def visual_chain(self):
+        from .tutor_video_policy import VERSION, binding
+        from .tutor_video_speaker import VISUAL_REVISION
+        scope={'module_id':'M','series_id':'S','occurrence_id':'O','programme_id':'P',
+               'cohort_id':'C','group_id':'G','graph_artifact_id':'GRA','tutor_video_version':VERSION}
+        source='https://graph.microsoft.com/v1.0/users/u/onlineMeetings/m/recordings/r/content'
+        def asset(extra):
+            row=CurriculumVideoImport.objects.create(target_kind='live_session',target_id='S',component_id='A',
+                source_url=source,source_at_start=source,library_id='123',collection_id='collection',
+                video_id=str(uuid.uuid4()),status='ready',fingerprint=uuid.uuid4().hex,scope={**scope,**extra})
+            row.scope['tutor_video_receipt']={'version':VERSION,'binding':binding(row),'decode_verified':True,
+                'video_id':row.video_id,'library_id':row.library_id,'collection_id':row.collection_id,
+                'source_sha256':'a'*64,'output_sha256':'b'*64,'mode':'screen_and_tutor','camera_visible_seconds':30}
+            row.save(update_fields=['scope']);return row
+        parent=asset({})
+        head=asset({'previous_live_import_id':str(parent.pk),'tutor_render_revision':VISUAL_REVISION})
+        parent.scope['live_replacement_import_id']=str(head.pk);parent.save(update_fields=['scope'])
+        row={'pk':parent.pk,'target_kind':'live_session','status':'ready',
+             'scope__live_replacement_import_id':str(head.pk)}
+        proof={key:True for key in ('publication','playback','processed','component','transcript','captions','eligible')}
+        return parent,head,row,proof
+
+    def test_old_render_is_terminal_only_after_its_verified_current_player_is_delivered(self):
+        parent,head,row,proof=self.visual_chain();projections={str(parent.pk):{}}
+        with patch.object(health,'_live_projections',return_value={str(head.pk):proof}) as read:
+            health._verified_replacements([row],projections)
+        self.assertTrue(projections[str(parent.pk)]['verified_replacement'])
+        read.assert_called_once()
+        public=health.public_row({**row,'created_at':timezone.now(),'updated_at':timezone.now()},
+                                projections[str(parent.pk)],timezone.now(),visual_diagnostics=True)
+        self.assertEqual((public['status'],public['review_reason']),('replaced','verified_render_replacement'))
+        self.assertFalse(public['published'])  # The retained file is not the published player.
+        self.assertEqual(health.public_row({**row,'created_at':timezone.now(),'updated_at':timezone.now()},
+            projections[str(parent.pk)],timezone.now())['status'],'ready')
+
+    def test_pending_misplaced_or_zero_camera_successor_cannot_acknowledge_an_old_render(self):
+        parent,head,row,proof=self.visual_chain()
+        for missing in ('publication','playback','processed','component','transcript','captions','eligible'):
+            with self.subTest(missing=missing),patch.object(health,'_live_projections',return_value={str(head.pk):{**proof,missing:False}}):
+                projections={};health._verified_replacements([row],projections)
+                self.assertFalse(projections.get(str(parent.pk),{}).get('verified_replacement'))
+        head.scope['tutor_video_receipt']['camera_visible_seconds']=0;head.save(update_fields=['scope'])
+        with patch.object(health,'_live_projections') as read:
+            projections={};health._verified_replacements([row],projections)
+        read.assert_not_called();self.assertEqual(projections,{})
+        head.scope['tutor_video_receipt']=['damaged'];head.save(update_fields=['scope'])
+        with patch.object(health,'_live_projections') as read:
+            projections={};health._verified_replacements([row],projections)
+        read.assert_not_called();self.assertEqual(projections,{})
+        head.status='processing';head.save(update_fields=['status'])
+        with patch.object(health,'_live_projections') as read:
+            health._verified_replacements([row],{})
+        read.assert_not_called()
+
+    def test_foreign_source_or_cycle_stays_visible_without_a_terminal_acknowledgement(self):
+        parent,head,row,proof=self.visual_chain()
+        for key,value in (('target_id','OTHER'),('source_url','https://graph.microsoft.com/other')):
+            with self.subTest(field=key):
+                previous=getattr(head,key);setattr(head,key,value);head.save(update_fields=[key])
+                with patch.object(health,'_live_projections') as read:
+                    projections={};health._verified_replacements([row],projections)
+                self.assertEqual(projections,{});read.assert_not_called()
+                setattr(head,key,previous);head.save(update_fields=[key])
+        head.scope['live_replacement_import_id']=str(parent.pk);head.save(update_fields=['scope'])
+        with patch.object(health,'_live_projections') as read:
+            projections={};health._verified_replacements([row],projections)
+        self.assertEqual(projections,{});read.assert_not_called()
+
     def test_coach_projection_is_one_bounded_query_and_requires_the_exact_destination(self):
         if connection.vendor!='postgresql':
             self.skipTest('PostgreSQL JSONB projection is checked by the isolated PostgreSQL gate.')

@@ -4,6 +4,7 @@ import hashlib
 import gzip
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -27,7 +28,8 @@ logger = logging.getLogger(__name__)
 REVIEW_REASONS = frozenset({'prepared_video_frame_metadata_changed','shared_content_not_confirmed',
     'processing_retries_exhausted','processor_memory_limit_or_forced_stop','processor_disk_space_exhausted',
     'processor_progress_or_time_limit','provider_access_requires_review','launch_confirmation_expired',
-    'processor_code_requires_review','lecturer_identity_unverified','lecturer_camera_unconfirmed','prelecture_excluded'})
+    'processor_code_requires_review','lecturer_identity_unverified','lecturer_camera_unconfirmed','prelecture_excluded',
+    'verified_render_replacement'})
 ERROR_TYPES = frozenset({'MissingBunnyCredential','VideoImportError','GraphRequestError','TimeoutError',
     'ConnectionError','OperationalError','ProgrammingError','IntegrityError','KeyError','TypeError','ValueError',
     'AttributeError','AssertionError','RuntimeError','FileNotFoundError','PermissionError'})
@@ -66,8 +68,12 @@ def public_row(row, projection, now, *, visual_diagnostics=False):
     if not isinstance(retry,dict):retry={}
     status = row['status'] if row['status'] in ('queued','processing','uploading','failed','ready') else 'unknown'
     excluded = visual_diagnostics and projection.get('reviewed_exclusion') is True
+    replaced = (visual_diagnostics and row['target_kind']=='live_session' and status=='ready'
+                and projection.get('verified_replacement') is True)
     if excluded:
         status = 'excluded'
+    elif replaced:
+        status = 'replaced'
     error_type = failure.get('type') if failure.get('type') in ERROR_TYPES else 'Unknown'
     http = failure.get('http_status')
     http = http if type(http) is int and 100<=http<=599 else 0
@@ -80,7 +86,7 @@ def public_row(row, projection, now, *, visual_diagnostics=False):
     job_reason=projection.get('job_reason')
     if projection.get('job_state')=='review_required':
         reason='privacy_review'  # Diagnosis may propose a PR; it cannot release held media.
-    if excluded:
+    if excluded or replaced:
         reason='none'
     processor_failure=projection.get('processor_failure') or {}
     processor_code=(projection.get('job_state')=='review_required' and job_reason=='processor_code_requires_review'
@@ -112,7 +118,7 @@ def public_row(row, projection, now, *, visual_diagnostics=False):
     return {'id':opaque(row['pk']),'kind':'tutor' if row['target_kind']=='live_session' else 'coach',
         'status':status,'reason':reason,'error_type':error_type,'http_status':http,
         'stage':'processing' if visual_reason else failure.get('stage') if failure.get('stage') in ('transfer','publication','processing') else 'unknown',
-        'locations':locations,'review_reason':'prelecture_excluded' if excluded else visual_reason or (job_reason if job_reason in REVIEW_REASONS else 'unknown'),
+        'locations':locations,'review_reason':'prelecture_excluded' if excluded else 'verified_render_replacement' if replaced else visual_reason or (job_reason if job_reason in REVIEW_REASONS else 'unknown'),
         'current_worker_failure':bool(failure.get('runtime')=='ecs' and (processor_code or
             failure.get('dispatcher') is True and failure.get('instance')==hashlib.sha256(socket.gethostname().encode()).hexdigest()[:12])),
         'age_seconds':_seconds(now,row['created_at']),'idle_seconds':_seconds(now,row['updated_at']),
@@ -229,6 +235,41 @@ def _discovery_health():
     return {'failed':min(int(failed),1_000_000),'stale':min(int(stale),1_000_000)}
 
 
+def _verified_replacements(rows, projections):
+    """A retained render is terminal only after its verified successor arrived.
+
+    Reuse the existing source/ownership/cycle guards and batch destination reads.
+    Bound historical reference checks independently of active recording work.
+    """
+    from .bunny_stream import VideoImportError
+    from .live_recording_migration import replacement_import
+    from .tutor_video_rebuild import is_visual_upgrade, processed_source
+    ids=[row['pk'] for row in rows if row['target_kind']=='live_session' and row['status']=='ready'
+         and row.get('scope__live_replacement_import_id')][:32]
+    heads={}
+    for parent in CurriculumVideoImport.objects.filter(pk__in=ids,target_kind='live_session'):
+        try:
+            head=replacement_import(parent,include_pending=False)
+        except VideoImportError:
+            continue  # Broken/cyclic/foreign references remain visible, never healthy.
+        receipt=head.scope.get('tutor_video_receipt') or {}
+        if not isinstance(receipt,dict):
+            continue
+        camera=receipt.get('camera_visible_seconds')
+        if (head.pk!=parent.pk and is_visual_upgrade(head) and processed_source(head)
+                and receipt.get('mode') in ('screen_and_tutor','tutor_only')
+                and type(camera) in (int,float) and math.isfinite(camera) and camera>0):
+            heads[str(parent.pk)]=head
+    missing={str(head.pk):{'pk':head.pk,'target_kind':'live_session'} for head in heads.values()
+             if str(head.pk) not in projections}
+    effective={**projections,**(_live_projections(list(missing.values())) if missing else {})}
+    for parent,head in heads.items():
+        proof=effective.get(str(head.pk),{})
+        if (proof.get('eligible') is not False and all(proof.get(key) is True for key in
+                ('publication','playback','processed','component','transcript','captions'))):
+            projections.setdefault(parent,{})['verified_replacement']=True
+
+
 def snapshot(now=None, *, visual_diagnostics=False):
     now=now or timezone.now()
     pending=Q(status__in=['queued','processing','uploading','failed'])
@@ -245,6 +286,7 @@ def snapshot(now=None, *, visual_diagnostics=False):
     values=values[:MAX_ROWS]
     projections={**_live_projections(values),**_coach_projections(values)}
     if visual_diagnostics:
+        _verified_replacements(values,projections)
         from .tutor_video_evidence import prelecture_exclusion
         for row in values:
             if row['target_kind']=='live_session' and row['status']=='superseded':

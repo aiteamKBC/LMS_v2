@@ -23,6 +23,12 @@ holds and missing cameras may receive one diagnosis per deployed source version
 within the existing incident/model budget. This permits a tested PR, never an
 identity guess, automatic vision approval or release of held media. Delivery
 alone cannot close an unresolved visual diagnosis.
+Retained earlier renders receive a separate terminal replacement acknowledgement
+only after the existing source/ownership/cycle guards identify a current visual
+successor with a valid receipt and positive camera coverage, and its actual
+publication, protected playback, component, transcript and captions all verify.
+The earlier file is never falsely marked published. Historical reference checks
+are capped at 32 rows per heartbeat; unresolved references remain visible.
 
 A failed short part must not silently disappear from a lecture's denominator.
 `classify_tutor_prelecture_part` requires a review of the actual source, its

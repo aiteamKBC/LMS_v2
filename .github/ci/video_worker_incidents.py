@@ -24,7 +24,8 @@ CODE_ERRORS=frozenset({'KeyError','TypeError','AttributeError','ProgrammingError
 REVIEW_REASONS=frozenset({'unknown','prepared_video_frame_metadata_changed','shared_content_not_confirmed',
     'processing_retries_exhausted','processor_memory_limit_or_forced_stop','processor_disk_space_exhausted',
     'processor_progress_or_time_limit','provider_access_requires_review','launch_confirmation_expired',
-    'processor_code_requires_review','lecturer_identity_unverified','lecturer_camera_unconfirmed','prelecture_excluded'})
+    'processor_code_requires_review','lecturer_identity_unverified','lecturer_camera_unconfirmed','prelecture_excluded',
+    'verified_render_replacement'})
 ROW_KEYS=frozenset({'id','kind','status','reason','error_type','http_status','stage','locations','review_reason',
     'age_seconds','idle_seconds','failures','retry_in_seconds','published','component_linked','transcript_ready',
     'captions_ready','current_worker_failure'})
@@ -66,7 +67,7 @@ def validate_snapshot(value,now=None):
         seen.add(row['id'])
         if any(not isinstance(row[key],str) for key in ('kind','status','reason','error_type','review_reason','stage')):
             raise InvalidSnapshot('Invalid controlled string fields.')
-        if row['kind'] not in ('tutor','coach') or row['status'] not in ('queued','processing','uploading','failed','ready','unknown','excluded'):
+        if row['kind'] not in ('tutor','coach') or row['status'] not in ('queued','processing','uploading','failed','ready','unknown','excluded','replaced'):
             raise InvalidSnapshot('Invalid recording state.')
         if row['reason'] not in REASONS or row['error_type'] not in ERROR_TYPES or row['review_reason'] not in REVIEW_REASONS:
             raise InvalidSnapshot('Invalid controlled error fields.')
@@ -95,6 +96,8 @@ def group_incidents(snapshot):
     groups={}
     for row in snapshot['rows']:
         if row['status']=='excluded' and row['review_reason']=='prelecture_excluded':
+            continue
+        if row['status']=='replaced' and row['review_reason']=='verified_render_replacement':
             continue
         delivered=(row['published'] and row['component_linked'] and row['transcript_ready'] and row['captions_ready']
                    and row['reason']!='privacy_review')
@@ -126,6 +129,7 @@ def confirmed_delivery(snapshot,ids):
     # Absence or truncation alone can never close an incident.
     return bool(ids) and all(identifier in rows and (
         rows[identifier]['status']=='excluded' and rows[identifier]['review_reason']=='prelecture_excluded'
+        or rows[identifier]['status']=='replaced' and rows[identifier]['review_reason']=='verified_render_replacement'
         or rows[identifier]['reason']!='privacy_review' and all(rows[identifier][key] for key in BOOL_KEYS)) for identifier in ids)
 
 
