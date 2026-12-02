@@ -117,6 +117,52 @@ class TutorVideoVisionTests(unittest.TestCase):
         output = tracker.compose(frame,None,'',0,camera_enabled=False)
         self.assertFalse(np.any(np.all(output == (10,120,240),axis=2)))
 
+    def tall_share(self):
+        frame = np.zeros((540, 960, 3), np.uint8)
+        frame[20:520, :796] = (27, 27, 27)  # Dark presenter desktop, not a black letterbox.
+        frame[62:154, 797:] = (50, 100, 150)
+        frame[234:280, 797:] = (10, 120, 240)
+        frame[526:533, 6:100] = 230  # Permitted main label stays outside the crop.
+        return frame
+
+    def test_tall_dark_presenter_share_excludes_participants_and_preserves_aspect_ratio(self):
+        tracker, frame = self.tracker(), self.tall_share()
+        self.assertTrue(shared_layout(frame, tracker.layout))
+        output = tracker.compose(frame, None, '', 0, camera_enabled=False)
+        content = np.all(output == (27, 27, 27), axis=2)
+        x, y, w, h = cv2.boundingRect(content.astype(np.uint8))
+        self.assertEqual(h, 540)
+        self.assertAlmostEqual(w/h, 796/500, delta=.003)
+        self.assertAlmostEqual(x+w/2, 480, delta=1)
+        self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
+        self.assertFalse(np.any(np.all(output == (50, 100, 150), axis=2)))
+        tracker.locate.assert_not_called()
+
+    def test_tall_share_keeps_only_the_face_verified_teacher_camera(self):
+        tracker, frame = self.tracker(), self.tall_share()
+        tracker.locate.return_value = 0
+        output = tracker.compose(frame, 'teacher', 'Known Teacher', 0, camera_enabled=True)
+        self.assertTrue(np.array_equal(output[20:520, :796], frame[20:520, :796]))
+        self.assertTrue(np.any(np.all(output == (50, 100, 150), axis=2)))
+        self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
+        self.assertFalse(np.any(np.all(output == (230, 230, 230), axis=2)))
+
+    def test_tall_bounds_reject_full_speaker_letterboxing_extra_names_and_missing_camera_gap(self):
+        for variant in ('letterbox', 'extra_name', 'missing_gap'):
+            tracker, frame = self.tracker(), self.tall_share()
+            if variant == 'letterbox':
+                frame[20:34, :796] = 0
+            elif variant == 'extra_name':
+                frame[526:533, 180:220] = 230
+            else:
+                frame[162:194, 796:] = (10, 120, 240)
+            with self.subTest(variant=variant):
+                self.assertFalse(shared_layout(frame, tracker.layout))
+                output = tracker.compose(frame, None, '', 0, camera_enabled=False)
+                self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
+                self.assertFalse(np.any(np.all(output == (50, 100, 150), axis=2)))
+            tracker.locate.assert_not_called()
+
     def test_missing_camera_match_retains_screen_and_neutral_panel(self):
         tracker, frame = self.tracker(), self.frame()
         output = tracker.compose(frame, 'tutor', 'Example Tutor', 0, camera_enabled=True)

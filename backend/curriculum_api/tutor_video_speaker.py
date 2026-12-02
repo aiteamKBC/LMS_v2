@@ -4,6 +4,23 @@ from .tutor_video_vision import CameraTracker, centered_camera, crop
 VISUAL_REVISION = 'shared-and-verified-speaker-4'
 SUPPORTED_VISUAL_REVISIONS = frozenset({'shared-and-verified-speaker-1', 'shared-and-verified-speaker-2',
                                       'shared-and-verified-speaker-3', VISUAL_REVISION})
+FORWARD_VISUAL_REVISIONS = frozenset({
+    ('shared-and-verified-speaker-1', 'shared-and-verified-speaker-4'),
+    ('shared-and-verified-speaker-2', 'shared-and-verified-speaker-4'),
+    ('shared-and-verified-speaker-3', 'shared-and-verified-speaker-4'),
+})
+
+
+def supports_visual_request(requested, produced):
+    return (isinstance(requested, str) and isinstance(produced, str)
+            and requested in SUPPORTED_VISUAL_REVISIONS and produced in SUPPORTED_VISUAL_REVISIONS
+            and (requested == produced or (requested, produced) in FORWARD_VISUAL_REVISIONS))
+
+
+def satisfies_visual_receipt(requested, receipt):
+    produced = receipt.get('visual_revision')
+    return (supports_visual_request(requested, produced)
+            and (produced == requested or receipt.get('requested_visual_revision') == requested))
 
 
 def speaker_geometry(width, height):

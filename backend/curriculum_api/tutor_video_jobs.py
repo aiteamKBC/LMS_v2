@@ -586,7 +586,8 @@ def transfer_if_required(asset, artifact, source):
         return True
     receipt = job.scope.get('receipt', {})
     required_visual = asset.scope.get('tutor_render_revision')
-    if required_visual and receipt.get('visual_revision') != required_visual:
+    from .tutor_video_speaker import satisfies_visual_receipt
+    if required_visual and not satisfies_visual_receipt(required_visual, receipt):
         raise VideoImportError('The requested tutor visual revision has not been verified; the current player is retained.')
     media = media_for(asset)
     if (receipt.get('version') != VERSION or receipt.get('binding') != expected

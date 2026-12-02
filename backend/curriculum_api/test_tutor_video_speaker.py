@@ -5,11 +5,25 @@ from unittest.mock import Mock
 import cv2
 import numpy as np
 from . import test_tutor_video_vision as vision_tests
-from .tutor_video_speaker import SpeakerTracker, speaker_geometry, speaker_layout
+from .tutor_video_speaker import SpeakerTracker, speaker_geometry, speaker_layout, satisfies_visual_receipt
 from .tutor_video_vision import CameraTracker, crop
 
 
 class TutorVideoSpeakerTests(unittest.TestCase):
+    def test_forward_receipt_requires_explicit_acknowledgement_and_cannot_satisfy_a_newer_request(self):
+        older, newer = 'shared-and-verified-speaker-3', 'shared-and-verified-speaker-4'
+        self.assertTrue(satisfies_visual_receipt(older, {'visual_revision':older}))
+        self.assertTrue(satisfies_visual_receipt(older, {'visual_revision':newer, 'requested_visual_revision':older}))
+        for requested, receipt in (
+            (older, {'visual_revision':newer}),
+            (older, {'visual_revision':newer, 'requested_visual_revision':'shared-and-verified-speaker-2'}),
+            (newer, {'visual_revision':older, 'requested_visual_revision':newer}),
+            (older, {'visual_revision':'unknown', 'requested_visual_revision':older}),
+            ('unknown', {'visual_revision':'unknown'}),
+        ):
+            with self.subTest(requested=requested, receipt=receipt):
+                self.assertFalse(satisfies_visual_receipt(requested, receipt))
+
     def frame(self):
         frame = np.zeros((540, 960, 3), np.uint8)
         layout = speaker_geometry(960, 540)
