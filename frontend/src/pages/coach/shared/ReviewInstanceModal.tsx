@@ -50,6 +50,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useCoachIdentity } from '@/hooks/useCoachIdentity';
 import { useImportedMeetingJoin } from './useImportedMeetingJoin';
 import { MigratedMeetingIntelligence } from './MigratedMeetingIntelligence';
+import { mergeMigratedReviewAnswers } from './mergeMigratedReviewAnswers';
 import { CoachMeetingArtifactsPanel } from './CoachMeetingArtifactsPanel';
 import { EvidencePdfActions } from '@/pages/coaching-recordings/SavedEvidencePdf';
 import { loadPreviousReviewTranscriptPdf } from '@/api/coachReviewTranscriptPdf';
@@ -65,6 +66,14 @@ import type { CoachMeetingArtifactsResponse } from './calendarEvents';
 import { adoptExistingMigratedMeeting, canInitializeMigratedReview } from './importedReviewBooking';
 
 const isAbortError = (err: unknown): boolean => err instanceof DOMException && err.name === 'AbortError';
+
+function persistedReviewAnswers(definition: ReviewInstanceFormDefinition): Record<string, unknown> {
+  const answers: Record<string, unknown> = {};
+  for (const field of flattenReviewFields(definition.sections)) {
+    if (field.answer !== undefined && field.answer !== null) answers[field.id] = field.answer;
+  }
+  return answers;
+}
 
 /** Review Types with a signed PDF export, by the Review Type's stable code --
  *  mirrors curriculum_api.review_pdf.EXPORTABLE_REVIEW_TYPES. */
@@ -490,10 +499,8 @@ function ReviewInstanceContent({
         }
         if (!active) return;
         setDefinition(data);
-        const initialAnswers: Record<string, unknown> = {};
-        for (const field of flattenReviewFields(data.sections)) {
-          if (field.answer !== undefined && field.answer !== null) initialAnswers[field.id] = field.answer;
-        }
+        const initialAnswers = persistedReviewAnswers(data);
+        const savedInitialAnswers = { ...initialAnswers };
         const source = data.meetingSummarySource;
         const hasFormalAnswer = Boolean(
           source && Object.prototype.hasOwnProperty.call(initialAnswers, source.fieldId),
@@ -524,7 +531,7 @@ function ReviewInstanceContent({
         setPreviousSessionOpen(false);
         setPreviousSessionError(null);
         answersRef.current = initialAnswers;
-        savedAnswersRef.current = { ...initialAnswers };
+        savedAnswersRef.current = savedInitialAnswers;
         editedFieldsRef.current.clear();
         setAnswers(initialAnswers);
         setOpenSectionId(data.sections.find((s) => s.enabled)?.id || '');
@@ -691,7 +698,7 @@ function ReviewInstanceContent({
   };
 
   const handleAnswerChange = (fieldId: string, value: unknown) => {
-    if (formReadOnly || (checkingSession && !generatingMigratedSummary)) return;
+    if (formReadOnly || saving || (checkingSession && !generatingMigratedSummary)) return;
     if (definition?.migratedForm) editedFieldsRef.current.add(fieldId);
     setAnswers((current) => {
       const next = { ...current, [fieldId]: value };
@@ -727,18 +734,52 @@ function ReviewInstanceContent({
     setShowErrors(false);
   };
 
+  const writeMigratedAnswers = async (
+    submittedAnswers: Record<string, unknown>,
+    write: (answersToWrite: Record<string, unknown>, answerVersion: string) => Promise<ReviewInstanceFormDefinition>,
+  ) => {
+    if (!definition?.answerVersion) throw new Error('Review version is unavailable. Reopen this review before saving.');
+    try {
+      return await write(submittedAnswers, definition.answerVersion);
+    } catch (err) {
+      if ((err as { code?: string } | null)?.code !== 'ANSWER_CONFLICT') throw err;
+      const latest = await fetchReviewInstanceForm(definition.instance.id);
+      if (!latest.migratedForm || latest.readOnly || latest.instance.status !== definition.instance.status
+          || !latest.answerVersion || latest.templateSync?.status === 'conflict') throw err;
+      const latestAnswers = persistedReviewAnswers(latest);
+      const merged = mergeMigratedReviewAnswers(savedAnswersRef.current, submittedAnswers, latestAnswers);
+      if (merged.conflicts.length) {
+        throw new Error('Another change affected the same review answer. Reopen the review to compare it before saving; your text remains on screen.');
+      }
+      savedAnswersRef.current = latestAnswers;
+      answersRef.current = merged.answers;
+      setAnswers(merged.answers);
+      setDefinition(latest);
+      return write(merged.answers, latest.answerVersion);
+    }
+  };
+
   const saveDraft = async () => {
     if (!definition || isViewingAsCoach) return;
     const summaryValueAtSave = meetingSummaryFieldId ? answers[meetingSummaryFieldId] : undefined;
     setSaving(true);
     setError(null);
     try {
-      const updated = definition.migratedForm && definition.answerVersion
-        ? await saveReviewInstanceAnswers(definition.instance.id, answers, { answerVersion: definition.answerVersion, editedFields: [...editedFieldsRef.current] })
+      const updated = definition.migratedForm
+        ? await writeMigratedAnswers(answers, (answersToWrite, answerVersion) => saveReviewInstanceAnswers(
+          definition.instance.id, answersToWrite, { answerVersion, editedFields: [...editedFieldsRef.current] }))
         : await saveReviewInstanceAnswers(definition.instance.id, answers);
-      savedAnswersRef.current = { ...answers };
-      for (const key of editedFieldsRef.current) {
-        if (answersRef.current[key] === answers[key]) editedFieldsRef.current.delete(key);
+      if (definition.migratedForm) {
+        const savedAnswers = persistedReviewAnswers(updated);
+        savedAnswersRef.current = savedAnswers;
+        answersRef.current = savedAnswers;
+        setAnswers(savedAnswers);
+        editedFieldsRef.current.clear();
+      } else {
+        savedAnswersRef.current = { ...answers };
+        for (const key of editedFieldsRef.current) {
+          if (answersRef.current[key] === answers[key]) editedFieldsRef.current.delete(key);
+        }
       }
       setDefinition(updated);
       if (personalSupportForm) onStatusChanged?.(updated.instance.status);
@@ -775,9 +816,17 @@ function ReviewInstanceContent({
     setError(null);
     try {
       const completed = definition.migratedForm
-        ? await submitMigratedReview(definition.instance.id, answers, ...(definition.answerVersion ? [{ answerVersion: definition.answerVersion, editedFields: [...editedFieldsRef.current] }] : []))
+        ? await writeMigratedAnswers(answers, (answersToWrite, answerVersion) => submitMigratedReview(
+          definition.instance.id, answersToWrite, { answerVersion, editedFields: [...editedFieldsRef.current] }))
         : await completeReviewInstance(definition.instance.id, answers);
       setDefinition(completed);
+      if (definition.migratedForm) {
+        const completedAnswers = persistedReviewAnswers(completed);
+        savedAnswersRef.current = completedAnswers;
+        answersRef.current = completedAnswers;
+        setAnswers(completedAnswers);
+        editedFieldsRef.current.clear();
+      }
       onStatusChanged?.(completed.instance.status);
     } catch (err) {
       if (isAbortError(err)) return;
@@ -1451,7 +1500,7 @@ function ReviewInstanceContent({
               answers={answers}
               onAnswerChange={handleAnswerChange}
               errors={showErrors ? { missingFieldIds } : undefined}
-              readOnly={formReadOnly || (checkingSession && !generatingMigratedSummary)}
+              readOnly={formReadOnly || saving || (checkingSession && !generatingMigratedSummary)}
               renderSectionContent={definition.source === 'aptem'
                 ? (section, renderFields) => renderImportedSection(section, answers, renderFields, (field) => (
                   // Retain editable inputs, local continuation/preview controls,

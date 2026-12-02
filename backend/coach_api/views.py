@@ -1087,6 +1087,9 @@ def microsoft_graph_request(
         original.check_application_request(method, path)
     started = perf_counter()
     settings = get_graph_settings()
+    from .graph_read_budget import remaining_graph_read_budget
+    if remaining_graph_read_budget() == 0:
+        raise TimeoutError('Microsoft Graph read budget exhausted.')
     try:
         token = microsoft_graph_token()
     except Exception:
@@ -1114,7 +1117,12 @@ def microsoft_graph_request(
 
     request = urllib_request.Request(url, data=body, headers=headers, method=method.upper())
     try:
-        raw = read_graph_response(request, opener=urllib_request.urlopen).decode("utf-8")
+        remaining = remaining_graph_read_budget()
+        if remaining is not None and remaining <= 0:
+            raise TimeoutError('Microsoft Graph read budget exhausted.')
+        raw = read_graph_response(request, opener=urllib_request.urlopen,
+                                  **({'timeout': min(25, remaining), 'max_elapsed': remaining}
+                                     if remaining is not None else {})).decode("utf-8")
     except urllib_error.HTTPError as exc:
         metric_event(
             "graph_call",
@@ -7779,6 +7787,9 @@ def uploaded_coach_meeting_transcript_text(upload) -> str:
 
 
 def fetch_coach_meeting_transcript_content(base: str, artifact_id: str, *, safe_diagnostics=False) -> dict:
+    from .graph_read_budget import remaining_graph_read_budget
+    if remaining_graph_read_budget() == 0:
+        raise TimeoutError('Microsoft Graph read budget exhausted.')
     graph_settings = get_graph_settings()
     path = (
         f"{base}/transcripts/"
@@ -7792,7 +7803,13 @@ def fetch_coach_meeting_transcript_content(base: str, artifact_id: str, *, safe_
     graph_request = urllib_request.Request(url, headers=request_headers, method="GET")
     try:
         from curriculum_api.transcript_transport import open_transcript
-        graph_response = open_transcript(urllib_request.urlopen, graph_request, timeout=45)
+        def open_with_budget(request, *, timeout):
+            remaining = remaining_graph_read_budget()
+            if remaining is not None and remaining <= 0:
+                raise TimeoutError('Microsoft Graph read budget exhausted.')
+            return urllib_request.urlopen(request, timeout=min(timeout, remaining) if remaining is not None else timeout)
+
+        graph_response = open_transcript(open_with_budget, graph_request, timeout=45)
         content_type = graph_response.headers.get("Content-Type") or "text/vtt"
         content = graph_response.read()
         graph_response.close()
@@ -15750,7 +15767,9 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
     if not aptem_review_id:
         return None
 
-    learners = fetch_caseload_dashboard_profiles(owner_email) if learners is None else learners
+    # Review form reads and post-save responses need owned identity and booking
+    # fields, not the dashboard's full KSB/training-plan evidence prefetch.
+    learners = fetch_caseload_timetable_profiles(owner_email) if learners is None else learners
     aptem_by_profile, conflicts = resolve_effective_aptem_ids(learners)
     eligible_ids = sorted(
         profile_id for profile_id in aptem_by_profile

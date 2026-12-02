@@ -114,7 +114,8 @@ function MigratedMeetingIntelligenceContent({
     setAppointment(result.event);
   }, []);
   const mapped = bound || Boolean(binding?.fieldKey);
-  const canCheck = !viewAs && !readOnly && !checkBlocked && (status === 'scheduled' || status === 'in-progress');
+  const canCheck = !viewAs && !readOnly && !checkBlocked
+    && ['scheduled', 'in-progress', 'awaiting-signature', 'completed'].includes(status);
   const canEdit = !mapped && !viewAs && !readOnly && (status === 'scheduled' || status === 'in-progress');
 
   return (
@@ -166,7 +167,7 @@ function MigratedMeetingIntelligenceContent({
         <summary className="cursor-pointer font-semibold">View full AI suggestion to shorten</summary>
         <textarea aria-label="Full AI suggestion" readOnly value={binding.suggestionText} className="mt-2 min-h-48 w-full rounded border p-2" />
       </details>}
-      {status === 'completed' || status === 'awaiting-signature' ? <p className="text-xs text-foreground-500">This review's meeting intelligence is read-only.</p> : null}
+      {status === 'completed' || status === 'awaiting-signature' ? <p className="text-xs text-foreground-500">Review answers and signatures are read-only. Check Session can still refresh attendance, recordings and transcripts.</p> : null}
       {intelligence?.errorCodes?.length ? (
         <p role="status" className="text-xs text-amber-800">{intelligence.errorCodes.join(', ')}</p>
       ) : null}

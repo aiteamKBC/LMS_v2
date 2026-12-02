@@ -79,7 +79,10 @@ def previous_review(owner, event_key):
     from . import views
 
     owner = owner.strip().casefold()
-    learners = views.fetch_caseload_dashboard_profiles(owner)
+    # This read only needs owned profile and Aptem identity. The dashboard
+    # loader prefetches training plans and evidence for the whole caseload and
+    # can outlast the request gateway before this single review is resolved.
+    learners = views.fetch_caseload_timetable_profiles(owner)
     definition = views._imported_review_definition(owner, event_key, pdf_only=True, learners=learners)
     if not definition:
         return JsonResponse({"detail": "Imported review not found for this coach."}, status=404)
