@@ -16,7 +16,7 @@ class QuizListCanonicalAssignmentTests(SimpleTestCase):
             self.assertIs(owner, profile)
             value._canonical_training_plan = canonical
         with patch.object(learner_quizzes, 'learner_profile_for_source', return_value=profile), patch.object(
-            learner_quizzes, 'install_canonical_training_plan_modules', side_effect=install
+            learner_quizzes, 'install_canonical_training_plan_module_ids', side_effect=install
         ), patch.object(learner_detail, '_resolve_from_master', return_value=([], [], [])) as resolve, patch.object(
             learner_detail, '_append_week_quizzes', return_value=([], [])
         ), patch.object(learner_quizzes, '_progress', return_value=([], [], [])), patch.object(
