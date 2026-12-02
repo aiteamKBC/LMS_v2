@@ -24,6 +24,25 @@ function submittedAssignments(modules: OverviewModule[]) {
   return modules.reduce((sum, module) => sum + module.assignments!.submitted, 0);
 }
 
+function chartAssignmentCounts(modules: OverviewModule[]) {
+  const subjects = new Set<string>();
+  return modules.flatMap(module => {
+    const assignments = module.assignments;
+    if (!assignments) return [null];
+    const subject = assignments?.subject;
+    if (assignments.total > 0 || !subject) return [assignments];
+    if (subjects.has(subject.key)) return [];
+    subjects.add(subject.key);
+    return [subject];
+  });
+}
+
+function chartAssignmentRate(modules: OverviewModule[]) {
+  const counts = chartAssignmentCounts(modules);
+  if (counts.some(row => row == null)) return null;
+  return ratio(counts.reduce((sum, row) => sum + row!.submitted, 0), counts.reduce((sum, row) => sum + row!.total, 0));
+}
+
 export function employerPerformance(learners: EmployerLearnerCard[], records: EmployerLearningRecords,
   attendance: DashboardAttendance, reviews: DashboardReviews) {
   const rows = learners.map(learner => {
@@ -61,7 +80,7 @@ export function modulePerformance(learners: EmployerLearnerCard[], records: Empl
       return [{ learner, values: [
         combinedModulePercent(group.facts.map(module => ratio(module.hours.actual, module.hours.planned))),
         combinedModulePercent(group.facts.map(module => ratio(module.ksb?.completed, module.ksb?.total))),
-        combinedModulePercent(group.facts.map(module => assignmentRate([module]))),
+        combinedModulePercent(chartAssignmentCounts(group.facts).map(row => row ? ratio(row.submitted, row.total) : null)),
         combinedModulePercent(group.facts.map(module => ratio(module.attendance?.attended, module.attendance?.total))),
       ] }];
     }
@@ -75,7 +94,7 @@ export function modulePerformance(learners: EmployerLearnerCard[], records: Empl
     return [{ learner, values: [
       ratio(sum(module => module.hours.actual), sum(module => module.hours.planned)),
       ratio(sum(module => module.ksb?.completed), sum(module => module.ksb?.total)),
-      assignmentRate(modules),
+      chartAssignmentRate(modules),
       ratio(sum(module => module.attendance?.attended), sum(module => module.attendance?.total)),
     ] }];
   });

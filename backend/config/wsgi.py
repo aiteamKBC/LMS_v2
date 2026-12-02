@@ -20,5 +20,7 @@ from curriculum_api.session_sync_runtime import SessionSyncWSGI
 from learner_api.catchup_reminders import CatchupReminderWSGI
 from learner_api.monthly_actual_scheduler import MonthlyActualWSGI
 
-application = CountryCalendarWSGI(
-    MonthlyActualWSGI(CatchupReminderWSGI(SessionSyncWSGI(application))))
+from engagement_api.quality_ticket_runtime import FeedbackQualityWSGI
+
+application = FeedbackQualityWSGI(CountryCalendarWSGI(
+    MonthlyActualWSGI(CatchupReminderWSGI(SessionSyncWSGI(application)))))

@@ -11,6 +11,7 @@ import QualityModal from "@/pages/coaching-recordings/QualityModal";
 import FeedbackTicketPanel from "@/pages/dashboard/components/FeedbackTicketPanel";
 import FeedbackAssignmentCell from "@/pages/dashboard/components/FeedbackAssignmentCell";
 import styles from "@/pages/dashboard/components/FeedbacksPage.module.css";
+import FeedbackStatusCell from "@/pages/dashboard/components/FeedbackStatusCell";
 
 const classes: Record<FeedbackScoreClass, { label: string; tone: string }> = {
   negative: { label: "Negative", tone: "bg-red-50 text-red-700" },
@@ -226,9 +227,9 @@ export default function FeedbacksPage() {
           <tbody>{rows.map(row => {
             const ticket = tickets?.[row.responseId];
             return <tr key={row.responseId}><td>{row.respondent || "Anonymous respondent"}</td><td><strong>{row.contextTitle || row.formTitle}</strong><small>{row.formTitle} · v{row.version}</small></td><td>{row.score == null ? "—" : Math.round(row.score) + "%"}</td>
-              <td><span className={[styles.badge, classes[row.classification].tone].join(" ")}>{classes[row.classification].label}</span>{row.classification === "positive" && <small>No action needed</small>}</td><td>{dateLabel(row.submittedAt)}</td>
-              <td>{!tickets ? ticketError ? "Unavailable" : "Loading…" : ticket ? <><span className={[styles.badge, ticketScope(ticket) === "closed" ? "bg-background-100 text-foreground-600" : "bg-emerald-50 text-emerald-700"].join(" ")}>{ticket.status}</span><small>{ticket.publicId}{ticket.syncPending ? " · Sync pending" : ""}</small></> : "No ticket"}</td>
-              <td><FeedbackAssignmentCell key={String(accountId) + ":" + row.responseId} responseId={row.responseId} ticket={ticket} available={Boolean(tickets)} onSaved={saved => saveTicket(row.responseId, saved)} /></td><td>{tickets ? ticket?.notesCount ?? 0 : "—"}</td><td><button type="button" className={styles.view} aria-label={"View feedback response " + row.responseId} onClick={() => { if (accountId !== null) setSelected({ accountId, id: row.responseId }); setAnswersOnly(false); }}>View</button><button type="button" onClick={() => { if (accountId !== null) { setSelected({ accountId, id: row.responseId }); setAnswersOnly(true); } }}>View answers</button></td></tr>;
+              <td><span className={[styles.badge, classes[row.classification].tone].join(" ")}>{classes[row.classification].label}</span></td><td>{dateLabel(row.submittedAt)}</td>
+              <td>{!tickets ? ticketError ? "Unavailable" : "Loading…" : ticket ? <FeedbackStatusCell key={String(accountId) + ":" + row.responseId} responseId={row.responseId} ticket={ticket} onSaved={saved => saveTicket(row.responseId, saved)} /> : "No ticket"}</td>
+              <td><FeedbackAssignmentCell key={String(accountId) + ":" + row.responseId} responseId={row.responseId} ticket={ticket} available={Boolean(tickets)} onSaved={saved => saveTicket(row.responseId, saved)} /></td><td>{tickets ? ticket?.notesCount ?? 0 : "—"}</td><td><button type="button" className={styles.view} aria-label={"View feedback response " + row.responseId} onClick={() => { if (accountId !== null) setSelected({ accountId, id: row.responseId }); }}>View</button></td></tr>;
           })}</tbody></table>
         {!rows.length && <p className={styles.empty}>{scope !== "all" && !tickets ? "Ticket states are unavailable. Retry tickets or clear filters." : "No responses match these filters."}</p>}
       </div>

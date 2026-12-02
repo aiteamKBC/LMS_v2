@@ -14,7 +14,7 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
-from login.permissions import learner_self_only
+from login.permissions import learner_self_or_linked_admin
 
 from .active_users import save_progress_record
 from .identity import learner_profile_for_source
@@ -246,7 +246,7 @@ def _generate_material(quiz, attempt):
 
 
 @csrf_exempt
-@learner_self_only(query_param="learnerId")
+@learner_self_or_linked_admin(query_param="learnerId")
 def quiz_reading(request, quiz_id):
     try:
         kind, learner_id, profile, attempt = _request_context(request, quiz_id)

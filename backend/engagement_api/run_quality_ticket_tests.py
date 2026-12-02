@@ -35,6 +35,7 @@ def main():
             editor.create_model(FeedbackQualityTicket)
         suite = unittest.defaultTestLoader.loadTestsFromNames([
             'engagement_api.test_quality_ticket_management', 'engagement_api.test_quality_ticket_automation',
+            'engagement_api.test_quality_ticket_runtime',
         ])
         return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
 

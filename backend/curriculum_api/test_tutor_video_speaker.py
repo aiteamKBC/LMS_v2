@@ -82,6 +82,8 @@ class TutorVideoSpeakerTests(unittest.TestCase):
         parent = vision_tests.TutorVideoVisionTests().tracker()
         parent.speaker_view = Mock()
         parent.speaker_view.compose_verified.return_value = None
+        parent.gallery_view = Mock()
+        parent.gallery_view.compose_verified.return_value = None
         output = parent.compose(self.frame(), 'teacher', 'Known Teacher', 0, camera_enabled=True)
         self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
         self.assertFalse(np.any(np.all(output == (50, 100, 150), axis=2)))
@@ -94,4 +96,5 @@ class TutorVideoSpeakerTests(unittest.TestCase):
         tracker.ocr = Mock(return_value=SimpleNamespace(boxes=None, txts=None))
         tracker.stats = {'ocr_passes': 0}
         self.assertEqual(CameraTracker.read_names(tracker, np.zeros((546, 970, 3), np.uint8)), {})
-        self.assertEqual(tracker.stats['ocr_passes'], 1)
+        self.assertEqual(tracker.stats['ocr_passes'], 0)  # Blank name bands need no OCR.
+        tracker.ocr.assert_not_called()

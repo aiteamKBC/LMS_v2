@@ -142,6 +142,8 @@ class TutorVisualRebuildTests(TestCase):
         live.assert_not_called()
         self.assertEqual(replacement.scope['live_playback_verified_video_id'], replacement.video_id)
         self.assertEqual(replacement.scope['live_playback_verified_library_id'], '798153')
+        self.assertEqual(replacement.scope['playback_verification_policy'], 'existing_library')
+        self.assertIs(client.verify_embed.call_args.kwargs['require_token_rejection'], False)
 
     def test_invalid_protected_player_never_marks_replacement_verified(self):
         replacement = self.queue(); replacement.status = 'ready'; replacement.video_id = '22222222-2222-4222-8222-222222222222'
@@ -149,3 +151,65 @@ class TutorVisualRebuildTests(TestCase):
         with patch('curriculum_api.live_recording_migration.signed_embed', return_value='https://player.invalid/?token=test&expires=123'):
             with self.assertRaises(VideoImportError): verify_live_playback(replacement, client)
         self.assertNotIn('live_playback_verified_video_id', replacement.scope)
+
+    def test_second_reviewed_render_retains_previous_ready_player_until_complete(self):
+        first = self.queue()
+        first.status = 'ready'; first.video_id = '22222222-2222-4222-8222-222222222222'
+        receipt = {**self.asset.scope['tutor_video_receipt'], 'binding': binding(first),
+                   'video_id': first.video_id, 'visual_revision': 'shared-and-verified-speaker-1'}
+        first.scope.update(tutor_render_revision='shared-and-verified-speaker-1',
+                           tutor_video_version=VERSION, tutor_video_receipt=receipt)
+        first.save()
+        second = queue_visual_upgrade(first, expected_video_id=first.video_id,
+                                     source_sha256='a'*64, task_definition=TASK)
+        self.asset.refresh_from_db()
+        self.assertEqual(replacement_import(self.asset).pk, second.pk)
+        self.assertEqual(replacement_import(self.asset, include_pending=False).pk, first.pk)
+        second.status = 'failed'; second.save(update_fields=['status'])
+        self.assertEqual(replacement_import(self.asset, include_pending=False).pk, first.pk)
+        second.status = 'ready'; second.save(update_fields=['status'])
+        self.assertEqual(replacement_import(self.asset, include_pending=False).pk, second.pk)
+        second.scope['cohort_id'] = 'OTHER'; second.save(update_fields=['scope'])
+        with self.assertRaises(VideoImportError): replacement_import(self.asset)
+
+    def test_legacy_render_stays_valid_but_detached_head_cannot_start_an_upgrade(self):
+        first = self.queue()
+        first.scope['tutor_render_revision'] = 'shared-and-verified-speaker-1'
+        first.save(update_fields=['scope'])
+        self.assertEqual(checked_previous(first).pk, self.asset.pk)
+        self.asset.scope.pop('live_replacement_import_id', None); self.asset.save(update_fields=['scope'])
+        first.status = 'ready'; first.video_id = VIDEO
+        first.scope.update(tutor_video_version=VERSION, tutor_video_receipt={
+            **self.asset.scope['tutor_video_receipt'], 'binding': binding(first),
+            'visual_revision': 'shared-and-verified-speaker-1'})
+        first.save()
+        with self.assertRaises(VideoImportError):
+            queue_visual_upgrade(first, expected_video_id=VIDEO, source_sha256='a'*64, task_definition=TASK)
+
+    def test_cycles_and_nested_non_visual_migrations_cannot_change_playback(self):
+        first = self.queue()
+        first.scope['live_replacement_import_id'] = str(self.asset.pk)
+        first.save(update_fields=['scope'])
+        self.asset.refresh_from_db()
+        with self.assertRaises(VideoImportError): replacement_import(self.asset)
+        first.scope.pop('live_replacement_import_id')
+        first.save(update_fields=['scope'])
+        child = CurriculumVideoImport.objects.create(target_kind='live_session', target_id='SERIES',
+            component_id='ART', fingerprint='unverified-nested', status='queued',
+            source_url=first.source_url, source_at_start=first.source_at_start,
+            library_id='798153', collection_id='collection',
+            scope={**first.scope, 'previous_live_import_id': str(first.pk), 'tutor_render_revision': 'unknown'})
+        first.scope['live_replacement_import_id'] = str(child.pk); first.save(update_fields=['scope'])
+        with self.assertRaises(VideoImportError): replacement_import(self.asset)
+
+    def test_changed_microsoft_bytes_cannot_replace_a_reviewed_ready_source(self):
+        from .tutor_video_rebuild import verify_visual_source
+        from .tutor_video_vision import PrivacyReview
+        candidate = self.queue()
+        verify_visual_source(candidate, 'a'*64)
+        with self.assertRaises(PrivacyReview) as failure:
+            verify_visual_source(candidate, 'c'*64)
+        self.assertEqual(failure.exception.review_code, 'visual_upgrade_source_hash_changed')
+        self.asset.refresh_from_db()
+        self.assertEqual(self.asset.status, 'ready')
+        self.assertEqual(self.asset.video_id, VIDEO)

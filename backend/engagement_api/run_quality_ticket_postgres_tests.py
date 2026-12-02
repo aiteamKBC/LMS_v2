@@ -79,10 +79,12 @@ def run(target, name):
         import django
         django.setup()
         from django.db import connections, transaction, IntegrityError
+        from django.test import RequestFactory
         from engagement_api import feedback, quality_ticket_automation as automation, quality_ticket_management as management
         from engagement_api.models import FeedbackForm, FeedbackQualityTicket, FeedbackResponse
         from engagement_api.quality_tickets import quality_ticket_id
         from learner_api import assistant_conversations as portal
+        from learner_api import support_tickets
         with connections['default'].cursor() as cursor:
             cursor.execute("SELECT current_database(),host(inet_server_addr()),inet_server_port()")
             assert cursor.fetchone() == (name, '127.0.0.1', target['port'])
@@ -92,7 +94,7 @@ def run(target, name):
                 CREATE TABLE "Feedback".feedback_responses (id bigserial PRIMARY KEY,learner_id text NOT NULL DEFAULT '',
                     status text NOT NULL DEFAULT 'completed');
                 CREATE TABLE "Learner".support_tickets (id uuid PRIMARY KEY,owner_account_id bigint NOT NULL,
-                    enrolment_id bigint NOT NULL,data jsonb NOT NULL);
+                    enrolment_id bigint NOT NULL,data jsonb NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
                 CREATE TABLE public.learners (id bigint PRIMARY KEY);
                 CREATE TABLE public.conversations (id bigint PRIMARY KEY);
                 CREATE TABLE public.tickets (
@@ -284,6 +286,102 @@ def run(target, name):
                 self.assertEqual(FeedbackQualityTicket.objects.get(response_id=self.response_id).ticket_data['status'], 'closed')
                 self.assertEqual(result['status'], 'Closed')
                 self.assertFalse(result['syncPending'])
+
+            def test_neutral_submission_wakes_creation_only_after_commit(self):
+                from engagement_api import quality_ticket_runtime as runtime
+                with patch.object(runtime, 'wake_worker', side_effect=lambda: automation.process_response(self.response_id)) as wake, \
+                        patch.object(automation.FeedbackResponse.objects, 'using') as responses, \
+                        patch.object(feedback, '_feedback_response_score', return_value=60):
+                    responses.return_value.select_related.return_value.get.return_value = self.response
+                    with transaction.atomic():
+                        automation.response_saved(FeedbackResponse, self.response, 'default', update_fields={'status'})
+                        self.assertEqual(FeedbackQualityTicket.objects.get(response_id=self.response_id).state, 'pending')
+                        self.assertIsNone(self.remote())
+                        wake.assert_not_called()
+                    wake.assert_called_once()
+                self.assertEqual(FeedbackQualityTicket.objects.get(response_id=self.response_id).state, 'synced')
+                self.assertEqual(self.remote()[3], 'Open')
+                states = management.summaries([{'responseId': self.response_id}])
+                self.assertEqual(states[str(self.response_id)]['status'], 'Open')
+                self.assertFalse(states[str(self.response_id)]['syncPending'])
+
+            def test_feedback_status_cycle_keeps_pending_open_and_closed_in_both_stores(self):
+                ticket = self.create()
+                actor = SimpleNamespace(pk=7, display_name='Synthetic reviewer')
+                for status in ('Closed', 'Pending', 'Open'):
+                    with self.subTest(status=status):
+                        ticket = management._read_local(self.response)
+                        remote = management._portal_rows([ticket['id']])[ticket['id']]
+                        body = dict(action='status', status=status, requestId=str(uuid4()),
+                                    expectedVersion=management._summary(ticket, remote)['version'])
+                        result = management.update(self.response, body, actor)
+                        self.assertEqual(self.remote()[3], status)
+                        self.assertEqual(management._read_local(self.response)['status'], status.lower())
+                        self.assertFalse(result['syncPending'])
+                        with connections['assistant_conversations'].cursor() as cursor:
+                            cursor.execute("SELECT closed_at IS NOT NULL FROM public.tickets WHERE metadata->>'lms_ticket_id'=%s", [ticket['id']])
+                            self.assertEqual(cursor.fetchone()[0], status == 'Closed')
+
+            def test_support_desk_closure_is_read_closed_in_feedbacks_and_support(self):
+                learner_id = self.response_id + 20000
+                self.response.learner_id = str(learner_id)
+                ticket = dict(id=self.ticket['id'], assignedTeam='Quality Team', status='open',
+                              lastUpdate='2026-12-01T09:00:00Z', timeline=[], replies=[{'body': 'Keep reply'}],
+                              assignedTo='Synthetic reviewer', _qualityManagement={'notes': [{'body': 'Keep private note'}]})
+                with connections['default'].cursor() as cursor:
+                    cursor.execute('UPDATE "Feedback".feedback_responses SET learner_id=%s WHERE id=%s', [str(learner_id), self.response_id])
+                    cursor.execute('INSERT INTO "Learner".support_tickets (id,owner_account_id,enrolment_id,data) VALUES (%s,7,%s,%s::jsonb)',
+                                   [ticket['id'], learner_id, json.dumps(ticket)])
+                    cursor.execute('INSERT INTO public.learners (id) VALUES (%s)', [learner_id])
+                    cursor.execute("INSERT INTO public.tickets (public_id,learner_id,category,inquiry,status,assigned_team,metadata) "
+                                   "VALUES (%s,%s,'Learning','Synthetic feedback','Pending','Quality Team',%s::jsonb)",
+                                   ['KBC-SYNTHETIC-' + str(self.response_id), learner_id, json.dumps({'lms_ticket_id': ticket['id']})])
+                actor = SimpleNamespace(pk=7, display_name='Synthetic support')
+                request = RequestFactory().post('/support/queue/')
+                support_tickets.detail(request, actor, dict(action='status', status='closed', expectedStatus='open'),
+                                       ticket['id'], staff=True)
+                self.assertEqual(self.remote()[3], 'Closed')
+                states = management.summaries([{'responseId': self.response_id}])
+                self.assertEqual(states[str(self.response_id)]['status'], 'Closed')
+                local = management._read_local(self.response)
+                self.assertEqual(local['status'], 'closed')
+                self.assertEqual(local['_qualityManagement']['notes'], ticket['_qualityManagement']['notes'])
+                self.assertEqual(local['assignedTo'], ticket['assignedTo'])
+                self.assertEqual(local['replies'], ticket['replies'])
+                learner = SimpleNamespace(pk=7)
+                result = support_tickets.detail(RequestFactory().get('/support/tickets/'), learner, {}, ticket['id'], staff=False)
+                self.assertEqual(result['ticket']['status'], 'closed')
+                queue = support_tickets.collection(RequestFactory().get('/support/queue/'), actor, {}, staff=True)
+                self.assertEqual(next(item for item in queue['tickets'] if item['id'] == ticket['id'])['status'], 'closed')
+
+            def test_support_remote_commit_survives_local_failure_and_reconciles_once(self):
+                learner_id = self.response_id + 30000
+                self.response.learner_id = str(learner_id)
+                ticket = dict(id=self.ticket['id'], assignedTeam='Quality Team', status='open',
+                              lastUpdate='2026-12-01T09:00:00Z', timeline=[], replies=[])
+                with connections['default'].cursor() as cursor:
+                    cursor.execute('UPDATE "Feedback".feedback_responses SET learner_id=%s WHERE id=%s', [str(learner_id), self.response_id])
+                    cursor.execute('INSERT INTO "Learner".support_tickets (id,owner_account_id,enrolment_id,data) VALUES (%s,7,%s,%s::jsonb)',
+                                   [ticket['id'], learner_id, json.dumps(ticket)])
+                    cursor.execute('INSERT INTO public.learners (id) VALUES (%s)', [learner_id])
+                    cursor.execute("INSERT INTO public.tickets (public_id,learner_id,category,inquiry,status,assigned_team,metadata) "
+                                   "VALUES (%s,%s,'Learning','Synthetic feedback','Open','Quality Team',%s::jsonb)",
+                                   ['KBC-SYNTHETIC-' + str(self.response_id), learner_id, json.dumps({'lms_ticket_id': ticket['id']})])
+                from engagement_api.quality_tickets import sync_support_closure
+                with self.assertRaises(ValueError):
+                    with transaction.atomic(using='enrolment'):
+                        with connections['enrolment'].cursor() as cursor:
+                            cursor.execute('SELECT id FROM "Learner".support_tickets WHERE id=%s FOR UPDATE', [ticket['id']])
+                        self.assertTrue(sync_support_closure(ticket, learner_id=learner_id))
+                        raise ValueError('Synthetic local rollback after remote closure')
+                self.assertEqual(self.remote()[3], 'Closed')
+                self.assertEqual(management._read_local(self.response)['status'], 'open')
+                automation.reconcile_all()
+                saved = management._read_local(self.response)
+                self.assertEqual(saved['status'], 'closed')
+                self.assertEqual(len(saved['timeline']), 1)
+                automation.reconcile_all()
+                self.assertEqual(len(management._read_local(self.response)['timeline']), 1)
 
         print('Verified new local database; synthetic fixtures only; external network forbidden.', flush=True)
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(PostgresQualityTests)

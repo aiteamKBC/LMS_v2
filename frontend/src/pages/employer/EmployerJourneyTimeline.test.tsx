@@ -31,12 +31,48 @@ function showModule(hours: OverviewModule['hoursProgress'], activityPercent = 10
 }
 
 describe('journey module completion by planned hours', () => {
+  it.each([
+    { actual: 69, planned: 134, label: '51.49%', status: 'In progress' },
+    { actual: 69.5, planned: 134, label: '51.87%', status: 'In progress' },
+    { actual: 0, planned: 134, label: '0%', status: 'Not started' },
+    { actual: 69, planned: null, label: 'Unavailable', status: 'Hours unavailable' },
+    { actual: null, planned: 134, label: 'Unavailable', status: 'Hours unavailable' },
+    { actual: 69, planned: 0, label: 'Unavailable', status: 'Hours unavailable' },
+  ])('shows hours in learner details while retaining the activity average: $actual / $planned', ({ actual, planned, label, status }) => {
+    const module = showModule({ actual, planned }, 48.16);
+    expect(within(module).getByRole('progressbar', { name: 'Module activity average' })).toHaveAttribute('aria-valuenow', '48.16');
+    expect(within(module).queryByText(/Hours average/)).not.toBeInTheDocument();
+    const recorded = within(module).getByLabelText('Recorded OTJ hours');
+    expect(recorded.querySelector('strong')).toHaveTextContent(actual == null ? '—' : String(actual));
+    expect(recorded).toHaveTextContent('hours recorded');
+    expect(recorded).not.toHaveTextContent('%');
+    expect(within(module).queryByLabelText('Planned OTJ hours')).not.toBeInTheDocument();
+    expect(within(module).queryByText(/hours planned|learners with planned hours/)).not.toBeInTheDocument();
+    if (actual != null && planned != null && planned > 0) {
+      expect(Number(within(module).getByRole('progressbar', { name: 'Module OTJ hours average' }).getAttribute('aria-valuenow')))
+        .toBeCloseTo(actual / planned * 100);
+    } else {
+      expect(within(module).queryByRole('progressbar', { name: 'Module OTJ hours average' })).not.toBeInTheDocument();
+    }
+    fireEvent.focus(within(module).getByRole('button', { name: /Example Learner, Module, Activity progress 48.16%/ }));
+    const tooltip = within(screen.getByRole('tooltip'));
+    expect(tooltip.getByText(`Hours progress · ${status}`).nextElementSibling).toHaveTextContent(label);
+    expect(tooltip.getByText('Activity progress').nextElementSibling).toHaveTextContent('48.16%');
+    if (actual != null && planned != null && planned > 0) {
+      const bar = tooltip.getByRole('progressbar', { name: 'Example Learner, Module, OTJ hours progress' });
+      expect(Number(bar.getAttribute('aria-valuenow'))).toBeCloseTo(actual / planned * 100);
+      expect((bar.firstElementChild as HTMLElement).style.width).toBe(`${actual / planned * 100}%`);
+    } else {
+      expect(tooltip.queryByRole('progressbar')).not.toBeInTheDocument();
+    }
+  });
+
   it.each([10, 12])('marks a module complete at %s actual hours against 10 planned, independently of activities', actual => {
     const module = showModule({ actual, planned: 10 }, 0);
     expect(module).toHaveAttribute('data-complete', 'true');
     expect(within(module).getByText('Complete', { exact: true })).toBeVisible();
     expect(module).toHaveTextContent('0% Activity average');
-    expect(module).toHaveTextContent('100% Hours average');
+    expect(within(module).getByRole('progressbar', { name: 'Module OTJ hours average' })).toHaveAttribute('aria-valuenow', '100');
     expect(within(module).queryByRole('button', { name: /Example Learner/ })).not.toBeInTheDocument();
   });
 
@@ -60,10 +96,10 @@ describe('journey module completion by planned hours', () => {
   it('compares combined hour totals instead of adding percentages for duplicate sources', () => {
     const module = showModule({ actual: 6, planned: 10 }, 100, { actual: 6, planned: 30 });
     expect(module).toHaveAttribute('data-complete', 'false');
-    expect(module).toHaveTextContent('30% Hours average');
+    expect(within(module).getByRole('progressbar', { name: 'Module OTJ hours average' })).toHaveAttribute('aria-valuenow', '30');
     expect(within(module).getByText('In progress', { exact: true })).toBeVisible();
     expect(within(module).getByLabelText('Recorded OTJ hours')).toHaveTextContent('12 hours recorded');
-    expect(within(module).getByLabelText('Planned OTJ hours')).toHaveTextContent('40 hours planned');
+    expect(within(module).queryByLabelText('Planned OTJ hours')).not.toBeInTheDocument();
   });
 
   it.each([
@@ -74,8 +110,9 @@ describe('journey module completion by planned hours', () => {
   ])('retains available hour values without inventing a percentage: $actual / $planned', ({ actual, planned, recorded, target }) => {
     const module = showModule({ actual, planned });
     expect(within(module).getByLabelText('Recorded OTJ hours')).toHaveTextContent(`${recorded} hours recorded`);
-    expect(within(module).getByLabelText('Planned OTJ hours')).toHaveTextContent(`${target} hours planned`);
-    expect(module).toHaveTextContent('Unavailable Hours average');
+    expect(within(module).queryByLabelText('Planned OTJ hours')).not.toBeInTheDocument();
+    expect(within(module).queryByText(/Hours average/)).not.toBeInTheDocument();
+    expect(within(module).queryByRole('progressbar', { name: 'Module OTJ hours average' })).not.toBeInTheDocument();
     expect(module).toHaveAttribute('data-complete', 'false');
     fireEvent.focus(within(module).getByRole('button', { name: /Example Learner/ }));
     const tooltip = within(screen.getByRole('tooltip'));
@@ -94,10 +131,10 @@ describe('journey module completion by planned hours', () => {
       onRetry={() => {}} /></MemoryRouter>);
     const module = screen.getByRole('article', { name: 'Module journey segment' });
     expect(within(module).getByLabelText('Recorded OTJ hours')).toHaveTextContent('6 hours recorded');
-    expect(within(module).getByLabelText('Planned OTJ hours')).toHaveTextContent('30 hours planned');
+    expect(within(module).queryByLabelText('Planned OTJ hours')).not.toBeInTheDocument();
     expect(within(module).getByText('1 / 2 learners with recorded hours')).toBeVisible();
     expect(within(module).queryByText(/learners with planned hours/)).not.toBeInTheDocument();
-    expect(module).toHaveTextContent('60% Hours average');
+    expect(within(module).getByRole('progressbar', { name: 'Module OTJ hours average' })).toHaveAttribute('aria-valuenow', '60');
     expect(module).toHaveAttribute('data-complete', 'false');
   });
 

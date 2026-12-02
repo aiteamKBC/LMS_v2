@@ -413,7 +413,8 @@ def curriculum_teams_meeting_schedule(
             owner_key, event_id, current_occurrences, invited_people, meeting_options, groups=option_groups,
         )
 
-    if repeat != 'none':
+    # A people/settings save must not prune scheduled occurrences.
+    if repeat != 'none' and not people_only:
         pruned, holiday_warnings = prune_study_week_fillers(
             microsoft_graph_request, owner_key, event_id, clean_str(series.get('module_catalogue_id')),
             targets, graph_settings, current_occurrences, allow_delete=not people_only and notify_attendees,

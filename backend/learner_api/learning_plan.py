@@ -62,6 +62,8 @@ from .mappers import ValidationError, _s, get_training_plan, stored_training_pla
 from .models import EnrolmentUser, LearnerProfile, LearnerTrainingPlanModule
 from .placement_links import placement_ids, placement_payload
 from .planned_learning import learner_type, planned_modules
+from .legacy_planned_hours import planned_hours, total_hours
+from curriculum_api.week_visibility import visible_week_sql
 from .projection_performance import projection_call, projection_operation
 from .training_plan_editor_contract import (
     parse_training_plan_editor_request,
@@ -557,14 +559,15 @@ def _parse_day(value):
     return None
 
 
-def _module_payload(row):
+def _module_payload(row, owner=None):
     return {
         "moduleId": _s(row.get("module_catalogue_id")),
         "moduleTitle": _s(row.get("title")) or _s(row.get("module_catalogue_id")),
         "groupName": _s(row.get("group_name")),
         "programmeId": _s(row.get("programme_id")),
         "programmeName": _s(row.get("programme_name")),
-        "hours": _hours(row.get("total_otjh")),
+        "hours": (planned_hours('', row, owner) if owner is not None
+                  and row.get('source_type') == 'mba-legacy' else _hours(row.get("total_otjh"))),
         # When this module is delivered, per the curriculum tree. Not editable
         # from the plan — see the module header.
         "startDate": _iso_day(row.get("start_date")),
@@ -580,13 +583,14 @@ def _module_payload(row):
 _LIVE_MODULE_SQL = f"""
     SELECT m.module_catalogue_id, m.title, m.programme_id, {module_placement_names_sql('m')},
            {module_expected_otjh_sql('m')} AS total_otjh,
-           m.start_date, m.end_date, m.learner_roster_mode
+           (SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id AND {visible_week_sql('w')}) AS weeks_number,
+           m.source_type, m.start_date, m.end_date, m.learner_roster_mode
     FROM curriculum.modules m
     WHERE TRUE
 """
 
 
-def _programme_modules(programme, programme_id=""):
+def _programme_modules(programme, programme_id="", *, owner=None):
     """Every module on this programme, whichever group teaches it.
 
     ``programme_id``, when the learner's placement holds one, decides alone: a
@@ -601,7 +605,7 @@ def _programme_modules(programme, programme_id=""):
     else:
         return []
     return [
-        _module_payload(r)
+        _module_payload(r, owner)
         for r in _rows(
             _LIVE_MODULE_SQL + f"""
               {where}
@@ -612,19 +616,19 @@ def _programme_modules(programme, programme_id=""):
     ]
 
 
-def _all_modules():
+def _all_modules(*, owner=None):
     """The whole catalogue, every programme.
 
     The picker offers all of it, so the plan is validated against all of it too
     — a module the client could choose has to be a module the server accepts.
     """
     return [
-        _module_payload(r)
+        _module_payload(r, owner)
         for r in _rows(_LIVE_MODULE_SQL + " ORDER BY programme_name, group_name, title", [])
     ]
 
 
-def _modules_by_id(module_ids, *, using="default"):
+def _modules_by_id(module_ids, *, using="default", owner=None):
     """Live catalogue rows for specific module ids, whatever programme they sit on.
 
     ``_programme_modules`` is scoped to the learner's own programme, so a module
@@ -642,7 +646,7 @@ def _modules_by_id(module_ids, *, using="default"):
         [ids],
         using=using,
     )
-    return {m["moduleId"]: m for m in (_module_payload(r) for r in rows) if m["moduleId"]}
+    return {m["moduleId"]: m for m in (_module_payload(r, owner) for r in rows) if m["moduleId"]}
 
 
 class CanonicalTrainingPlanIdentityError(RuntimeError):
@@ -673,7 +677,7 @@ def canonical_planned_modules(learner):
         for entry in plan
         if isinstance(entry, dict) and _s(entry.get("moduleId"))
     ]
-    catalogue = _modules_by_id(module_ids, using=TRAINING_PLAN_DATABASE)
+    catalogue = _modules_by_id(module_ids, using=TRAINING_PLAN_DATABASE, owner=_hours_owner(learner))
     modules = [catalogue[module_id] for module_id in module_ids if module_id in catalogue]
     return planned_modules(modules, learner_type(learner, profile))
 
@@ -722,7 +726,7 @@ def _aptem_subject_modules(learner):
         _LIVE_MODULE_SQL + " AND lower(btrim(title)) = ANY(%s)",
         [[t.strip().lower() for t in dict.fromkeys(titles)]],
     )
-    return {m["moduleId"]: m for m in (_module_payload(r) for r in rows) if m["moduleId"]}
+    return {m["moduleId"]: m for m in (_module_payload(r, _hours_owner(learner)) for r in rows) if m["moduleId"]}
 
 
 def _programmes(modules):
@@ -747,7 +751,12 @@ def _programmes(modules):
 def learner_programme_modules(learner):
     """`_programme_modules` for one learner, by their placement's programme id."""
     programme_id = placement_ids(learner)["programme_id"]
-    return _programme_modules("", programme_id) if programme_id else []
+    return _programme_modules("", programme_id, owner=_hours_owner(learner)) if programme_id else []
+
+
+def _hours_owner(learner):
+    return {'start_date': _parse_day(getattr(learner, 'start_date', None)),
+            'programme': _s(learner.programme)}
 
 
 def learner_group_module_ids(learner):
@@ -885,7 +894,7 @@ def _totals(modules, meetings=None, *, kind='commercial'):
     still print one figure for the whole commitment."""
     core_modules = [module for module in modules if not module.get('isFreeCourse')]
     free_courses = [module for module in modules if module.get('isFreeCourse')]
-    module_hours = round(sum(float(m.get("hours") or 0) for m in core_modules), 2)
+    module_hours = total_hours(m.get('hours') for m in core_modules)
     free_hours = round(sum(float(m.get('hours') or 0) for m in free_courses), 2)
     planned_free_hours = free_hours
     meeting_hours = round(sum(float(m.get("hours") or 0) for m in (meetings or [])), 2)
@@ -897,7 +906,7 @@ def _totals(modules, meetings=None, *, kind='commercial'):
         "plannedFreeCourseHours": planned_free_hours,
         "meetingCount": len(meetings or []),
         "meetingHours": meeting_hours,
-        "totalHours": round(module_hours + meeting_hours, 2),
+        "totalHours": total_hours([module_hours, meeting_hours]),
     }
 
 
@@ -1236,7 +1245,8 @@ def _legacy_serialize(learner):
         # still live modules, so their hours and title come from master rather
         # than from the plan's saved snapshot.
         off_programme = _modules_by_id(
-            _s(m.get("moduleId")) for m in saved if _s(m.get("moduleId")) not in by_id
+            (_s(m.get("moduleId")) for m in saved if _s(m.get("moduleId")) not in by_id),
+            owner=_hours_owner(learner),
         )
         plan = [
             {**(by_id.get(_s(m.get("moduleId")))
@@ -1297,7 +1307,7 @@ def _legacy_serialize(learner):
         ]
 
     chosen = {_s(m.get("moduleId")) for m in plan}
-    everything = _all_modules()
+    everything = _all_modules(owner=_hours_owner(learner))
     meetings, meetings_reason = _meetings(learner)
     free_course_ids = _canonical_free_course_assignment_ids(learner)
     return {
@@ -1349,7 +1359,7 @@ def _serialize(learner, *, canonical_plan, plan_version):
 
     canonical_ids = [_s(module.get("moduleId")) for module in canonical_plan]
     off_programme = _modules_by_id(
-        module_id for module_id in canonical_ids if module_id not in by_id
+        (module_id for module_id in canonical_ids if module_id not in by_id), owner=_hours_owner(learner)
     )
     plan = [
         by_id.get(module_id) or off_programme[module_id]
@@ -1357,7 +1367,7 @@ def _serialize(learner, *, canonical_plan, plan_version):
     ]
 
     chosen = {module["moduleId"] for module in plan}
-    everything = _all_modules()
+    everything = _all_modules(owner=_hours_owner(learner))
     meetings, meetings_reason = _meetings(learner)
     free_course_ids = _canonical_free_course_assignment_ids(learner)
     return {

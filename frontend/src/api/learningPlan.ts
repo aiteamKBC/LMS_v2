@@ -20,8 +20,8 @@ export interface LearningPlanModule {
   /** The programme this module belongs to — not necessarily the learner's. */
   programmeId: string;
   programmeName: string;
-  /** Off-the-job hours for this module (curriculum.modules.total_otjh). */
-  hours: number;
+  /** Learner-specific planned module hours; null when the target is unknown. */
+  hours: number | null;
   /** Standalone additional learning, shown separately from programme modules. */
   isFreeCourse?: boolean;
   /**
@@ -80,8 +80,8 @@ export interface LearningPlanMeeting {
 
 export interface LearningPlanTotals {
   moduleCount: number;
-  /** Module hours alone — the modules table's own subtotal. */
-  moduleHours: number;
+  /** Learner-specific module targets, excluding recurring meetings. */
+  moduleHours: number | null;
   freeCourseCount?: number;
   freeCourseHours?: number;
   plannedFreeCourseHours?: number;
@@ -89,7 +89,7 @@ export interface LearningPlanTotals {
   /** Meeting hours alone — the meetings table's own subtotal. */
   meetingHours: number;
   /** Core modules + meetings; additional course hours only for commercial learners. */
-  totalHours: number;
+  totalHours: number | null;
 }
 
 export interface LearningPlanResponse {
@@ -289,8 +289,8 @@ export function formatPlanDate(value?: string): string {
   return parsed.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-export function formatHours(hours: number): string {
-  return formatHoursMinutes(Number(hours || 0));
+export function formatHours(hours: number | null): string {
+  return hours == null ? 'Unavailable' : formatHoursMinutes(Number(hours));
 }
 
 // ---------------------------------------------------------------------------

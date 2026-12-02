@@ -37,6 +37,30 @@ def not_open_note(status):
     return f'The Quality ticket is "{status or "unknown"}", not Open, so this email did not change it.'
 
 
+def sync_support_closure(ticket, *, learner_id):
+    """Close the portal copy only after proving this support row links to feedback.
+
+    Called under the support row lock before its local close is saved. If the
+    remote commit succeeds but the local commit fails, normal reconciliation
+    finishes the local closure without creating another ticket.
+    """
+    if ticket.get('assignedTeam') != 'Quality Team':
+        return False
+    from .models import FeedbackResponse
+    response_ids = FeedbackResponse.objects.filter(
+        learner_id=str(learner_id), status='completed',
+    ).values_list('pk', flat=True)
+    if not any(str(quality_ticket_id(pk)) == ticket.get('id') for pk in response_ids):
+        return False
+    try:
+        status = assistant_conversations.close_open_quality_ticket(ticket_id=ticket['id'], include_pending=True)
+    except assistant_conversations.AssistantConversationSyncError as exc:
+        raise support_tickets.TicketError(str(exc), 503) from exc
+    if status != 'Closed':
+        raise support_tickets.TicketError('The linked Quality ticket could not be confirmed Closed. Please refresh and retry.', 503)
+    return True
+
+
 def close_response_ticket(response, *, actor_name):
     """Close the linked ticket. Returns (ticket_close_status, explanatory note)."""
     ticket_id = str(quality_ticket_id(response.pk))

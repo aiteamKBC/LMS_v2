@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { feedbackApi, type FeedbackForm } from '@/api/feedback';
@@ -24,5 +25,22 @@ it('shows the selected form and its questions read-only without any submission a
   expect(screen.getByText('What did you enjoy?')).toBeInTheDocument();
   expect(screen.getByRole('textbox')).toBeDisabled();
   expect(screen.queryByRole('button', { name: /submit|send/i })).not.toBeInTheDocument();
+  expect(feedbackApi.saveResponse).not.toHaveBeenCalled();
+});
+
+it('lets staff try the conditional link without saving a response', async () => {
+  vi.mocked(feedbackApi.getForm).mockResolvedValue({ form: {
+    id: 5, title: 'Next steps', sections: [{ title: 'Booking', description: '', questions: [{
+      id: 7, type: 'yes_no_link', text: 'Book an information session?', required: true, helpText: '',
+      config: { linkLabel: 'Choose a time', linkUrl: 'https://example.com/book' },
+    }] }],
+  } as FeedbackForm });
+  render(<MemoryRouter initialEntries={['/forms/5/preview']}><Routes>
+    <Route path="/forms/:formId/preview" element={<FeedbackPreviewPage />} />
+  </Routes></MemoryRouter>);
+  await userEvent.click(await screen.findByRole('radio', { name: 'Yes' }));
+  expect(screen.getByRole('link', { name: 'Choose a time' })).toHaveAttribute('href', 'https://example.com/book');
+  await userEvent.click(screen.getByRole('radio', { name: 'No' }));
+  expect(screen.queryByRole('link')).not.toBeInTheDocument();
   expect(feedbackApi.saveResponse).not.toHaveBeenCalled();
 });

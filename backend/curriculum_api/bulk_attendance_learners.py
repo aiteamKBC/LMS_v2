@@ -17,6 +17,7 @@ LMS_LEARNERS_SQL = '''
     SELECT CAST(l.aptem_id AS text) AS id, CAST(l.id AS text) AS "profileId",
            l.full_name AS name, l.email AS email,
            coalesce(p.name, '') AS programme, coalesce(g.group_name, '') AS "group",
+           coalesce(c.cohort_name, '') AS cohort,
            l.programme_id AS "programmeId", l.cohort_id AS "cohortId", l.group_id AS "groupId",
            CAST(coalesce(l.end_date, l.learner_end_date) AS text) AS "endDate",
            l.programme_status AS "kbcStatus", l.programme_status AS status,
@@ -24,6 +25,7 @@ LMS_LEARNERS_SQL = '''
     FROM "Learner".learners l
     LEFT JOIN curriculum.programmes p ON p.programme_id = l.programme_id
     LEFT JOIN curriculum.groups g ON g.group_id = l.group_id
+    LEFT JOIN curriculum.cohorts c ON c.cohort_id = l.cohort_id
     {preference_join}
     WHERE l.aptem_id IS NOT NULL
     ORDER BY lower(coalesce(l.full_name, '')), l.aptem_id

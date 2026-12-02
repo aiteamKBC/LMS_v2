@@ -53,7 +53,7 @@ export function LmsTickets({ accountId, coachEmail, active }: { accountId?: numb
         </label>
         <label className="block text-xs font-semibold text-foreground-600">Filter LMS tickets
           <select className={cn(FIELD, 'mt-1 w-full')} value={status} onChange={event => setStatus(event.target.value)}>
-            <option value="all">All statuses</option><option value="open">Open</option><option value="in-progress">In progress</option><option value="resolved">Resolved</option><option value="closed">Closed</option>
+            <option value="all">All statuses</option><option value="open">Open</option><option value="pending">Pending</option><option value="in-progress">In progress</option><option value="resolved">Resolved</option><option value="closed">Closed</option>
           </select>
         </label>
         <ul aria-label="LMS tickets" className="space-y-2">
