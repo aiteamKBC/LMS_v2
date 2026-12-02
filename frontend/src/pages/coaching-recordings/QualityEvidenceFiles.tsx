@@ -1,3 +1,4 @@
+import { RecordingAnchor, RecordingButton } from '@/components/feature/RecordingControls';
 import { Download, Paperclip, X } from 'lucide-react';
 import { qualityEvidenceFileUrl, type QualityEvidenceFile } from '@/api/coachingQualityReviews';
 
@@ -14,7 +15,7 @@ export default function QualityEvidenceFiles({ section = 'evidence', reviewId, f
       return <li key={id} className="min-w-0 rounded-lg border border-background-200 bg-white p-3">
         {reviewId && file?.hasPreview && <img loading="lazy" src={qualityEvidenceFileUrl(reviewId, id, true)} alt={file.filename} className="mb-3 h-32 w-full rounded object-contain" />}
         <p className="break-words text-xs font-semibold">{file?.filename || 'Saved evidence file'}</p>{file && <p className="mt-1 text-[11px] text-foreground-500">{(file.size / 1024).toFixed(1)} KB</p>}
-        <div className="mt-3 flex flex-wrap gap-3">{reviewId && <a href={qualityEvidenceFileUrl(reviewId, id)} className="inline-flex items-center gap-1 text-xs font-semibold text-primary-700"><Download size={12} />Download original</a>}<button type="button" disabled={busy} onClick={() => onRemove(id, section)} className="inline-flex items-center gap-1 text-xs text-rose-700"><X size={12} />Remove from this version</button></div>
+        <div className="mt-3 flex flex-wrap gap-3">{reviewId && <RecordingAnchor href={qualityEvidenceFileUrl(reviewId, id)} className="inline-flex items-center gap-1 text-xs font-semibold text-primary-700"><Download size={12} />Download original</RecordingAnchor>}<RecordingButton variant="danger" type="button" disabled={busy} onClick={() => onRemove(id, section)} className="inline-flex items-center gap-1 text-xs text-rose-700"><X size={12} />Remove from this version</RecordingButton></div>
       </li>;
     })}</ul>
   </section>;

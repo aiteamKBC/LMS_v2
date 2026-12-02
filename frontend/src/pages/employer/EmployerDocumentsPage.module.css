@@ -812,3 +812,4 @@
   .spinningIcon,
   .buttonSpinner { animation-duration: 1.6s; }
 }
+.hero { composes: workspace-page-banner from global; }

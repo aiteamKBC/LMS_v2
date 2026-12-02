@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from django.test import RequestFactory, SimpleTestCase
 
 from . import calendar_endpoints, country_calendars as calendars, views
-from .calendar_policy import apply_holiday_choices, normalise_policy
+from .calendar_policy import apply_holiday_choices, merge_policy, normalise_policy, read_policy
 from .delivery_calendar import module_holidays
 
 
@@ -19,6 +19,22 @@ def official(country, day='2026-09-23'):
 
 
 class CountryCalendarRecoveryTests(SimpleTestCase):
+    def test_legacy_manual_closures_are_ignored_on_read_and_preserved_on_partial_save(self):
+        manual = [dict(id='retired:1', label='Synthetic historical closure', startDate='2026-09-30')]
+        raw = {**normalise_policy({'country': 'SA', 'observePublicHolidays': False}), 'manualHolidays': manual}
+        for value in (raw, json.dumps(raw)):
+            stored = {'calendar_policy': value}
+            self.assertEqual(read_policy(stored)['manualHolidays'], [])
+            self.assertEqual(merge_policy({'name': 'Renamed'}, stored), raw)
+            with patch.object(views, 'get_holiday_rows_safe', return_value=[]):
+                self.assertEqual(module_holidays({**stored, 'startDate': '2026-09-30'}, []), [])
+        self.assertEqual(raw['manualHolidays'], manual)
+        with self.assertRaisesRegex(ValueError, 'Manual holidays cannot be added'):
+            merge_policy({'calendarPolicy': raw})
+        with self.assertRaisesRegex(ValueError, 'Manual holidays cannot be added'):
+            read_policy({'calendarPolicy': raw}, stored=False)
+        self.assertIsNone(merge_policy({'calendarPolicy': None}, {'calendar_policy': raw}))
+
     def setUp(self):
         class Cursor(sqlite3.Cursor):
             def execute(self, sql, parameters=()):

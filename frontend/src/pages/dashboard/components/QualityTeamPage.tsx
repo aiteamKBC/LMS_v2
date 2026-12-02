@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useMemo, useState } from "react";
 import { QUALITY_TEAM } from "@/mocks/team";
 import { RAG_LEVELS } from "@/pages/dashboard/constants";
@@ -69,14 +70,14 @@ export default function QualityTeamPage({ onToast }: { onToast: (text: string) =
           <h2 className="mt-1 font-heading text-[19px] font-semibold leading-tight text-foreground-950">Quality team</h2>
           <p className="mt-1 text-[12px] text-foreground-500">Reviewer performance, capacity and RAG ratings across the quality function.</p>
         </div>
-        <button
+        <RecordingButton variant="primary"
           type="button"
           onClick={() => setInviteOpen((prev) => !prev)}
           className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md bg-primary-500 px-3 py-2 text-[12px] font-semibold text-background-50 transition-colors hover:bg-primary-600"
         >
           <i className="ri-user-add-line text-[15px]" aria-hidden />
           Invite reviewer
-        </button>
+        </RecordingButton>
       </header>
 
       {inviteOpen ? (
@@ -95,21 +96,21 @@ export default function QualityTeamPage({ onToast }: { onToast: (text: string) =
                 className="mt-1 w-full rounded-md border border-primary-200 bg-background-50 px-2.5 py-2 text-[12.5px] text-foreground-900 outline-none placeholder:text-foreground-400 focus:border-primary-400"
               />
             </div>
-            <button
+            <RecordingButton variant="primary"
               type="button"
               onClick={sendInvite}
               className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md bg-primary-600 px-3 py-2 text-[12px] font-semibold text-background-50 hover:bg-primary-700"
             >
               <i className="ri-send-plane-line text-[14px]" aria-hidden />
               Send invite
-            </button>
-            <button
+            </RecordingButton>
+            <RecordingButton
               type="button"
               onClick={() => setInviteOpen(false)}
               className="cursor-pointer whitespace-nowrap rounded-md border border-primary-200 px-3 py-2 text-[12px] font-medium text-primary-800 hover:bg-primary-100"
             >
               Cancel
-            </button>
+            </RecordingButton>
           </div>
           {invited.length > 0 ? (
             <p className="mt-2 text-[11px] text-primary-700">Pending invitations: {invited.join(", ")}</p>
@@ -148,7 +149,7 @@ export default function QualityTeamPage({ onToast }: { onToast: (text: string) =
             {(["all", ...RAG_LEVELS] as ("all" | RagLevel)[]).map((level) => {
               const isActive = rag === level;
               return (
-                <button
+                <RecordingButton
                   key={level}
                   type="button"
                   onClick={() => setRag(level)}
@@ -159,7 +160,7 @@ export default function QualityTeamPage({ onToast }: { onToast: (text: string) =
                   aria-pressed={isActive}
                 >
                   {level === "all" ? "All ratings" : level}
-                </button>
+                </RecordingButton>
               );
             })}
           </div>
@@ -185,7 +186,7 @@ export default function QualityTeamPage({ onToast }: { onToast: (text: string) =
                   <td colSpan={7} className="px-4 py-12 text-center">
                     <i className="ri-team-line text-[24px] text-foreground-300" aria-hidden />
                     <p className="mt-1 text-[12px] font-medium text-foreground-600">No reviewers match that filter</p>
-                    <button
+                    <RecordingButton
                       type="button"
                       onClick={() => {
                         setQuery("");
@@ -194,7 +195,7 @@ export default function QualityTeamPage({ onToast }: { onToast: (text: string) =
                       className="mt-2 cursor-pointer rounded-md border border-background-300 px-2.5 py-1 text-[11px] font-medium text-foreground-700 hover:bg-background-100"
                     >
                       Clear filters
-                    </button>
+                    </RecordingButton>
                   </td>
                 </tr>
               ) : (

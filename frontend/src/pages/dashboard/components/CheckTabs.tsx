@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useMemo, useState } from "react";
 import { FEEDBACK_CRITERIA, FORM_TYPES, FORMS_CRITERIA, PREVIOUS_PORTFOLIO_FORMS } from "@/pages/dashboard/constants";
 import type { Review } from "@/pages/dashboard/types";
@@ -58,7 +59,7 @@ export default function CheckTabs({ tab, onTab, reviews, formType, onFormType }:
     const isActive = formType === type;
     return (
       <li key={type}>
-        <button
+        <RecordingButton variant="surface"
           type="button"
           onClick={() => {
             onFormType(isActive ? "" : type);
@@ -75,7 +76,7 @@ export default function CheckTabs({ tab, onTab, reviews, formType, onFormType }:
           </span>
           <span className="flex-1 truncate">{type}</span>
           <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-semibold", isActive ? "bg-primary-200 text-primary-800" : "bg-background-200 text-foreground-600")}>{count}</span>
-        </button>
+        </RecordingButton>
       </li>
     );
   };
@@ -84,7 +85,7 @@ export default function CheckTabs({ tab, onTab, reviews, formType, onFormType }:
     <section id="checks" className="scroll-mt-20 rounded-lg border border-background-200 bg-background-50">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-background-200 px-4 py-3">
         <div className="inline-flex items-center gap-1 rounded-full bg-background-100 p-1" role="tablist" aria-label="Quality check type">
-          <button
+          <RecordingButton
             type="button"
             role="tab"
             aria-selected={tab === "forms"}
@@ -96,8 +97,8 @@ export default function CheckTabs({ tab, onTab, reviews, formType, onFormType }:
           >
             <i className="ri-file-list-3-line text-[15px]" aria-hidden />
             Forms Check
-          </button>
-          <button
+          </RecordingButton>
+          <RecordingButton
             type="button"
             role="tab"
             aria-selected={tab === "feedback"}
@@ -109,7 +110,7 @@ export default function CheckTabs({ tab, onTab, reviews, formType, onFormType }:
           >
             <i className="ri-chat-check-line text-[15px]" aria-hidden />
             Feedback Check
-          </button>
+          </RecordingButton>
         </div>
 
         <div className="flex items-center gap-3 text-[11px] text-foreground-500">
@@ -166,7 +167,7 @@ export default function CheckTabs({ tab, onTab, reviews, formType, onFormType }:
           </div>
 
           <div className="relative">
-            <button
+            <RecordingButton variant="surface"
               type="button"
               onClick={() => setOpen((v) => !v)}
               aria-expanded={open}
@@ -175,7 +176,7 @@ export default function CheckTabs({ tab, onTab, reviews, formType, onFormType }:
               <i className="ri-search-line flex-none text-[14px] text-foreground-400" aria-hidden />
               <span className="flex-1 truncate">{formType || "Search all form types"}</span>
               <i className={cn("ri-arrow-down-s-line text-[16px] text-foreground-400 transition-transform", open && "rotate-180")} aria-hidden />
-            </button>
+            </RecordingButton>
 
             {open ? (
               <>
@@ -191,7 +192,7 @@ export default function CheckTabs({ tab, onTab, reviews, formType, onFormType }:
                     />
                   </div>
                   <div className="scroll-slim max-h-64 overflow-y-auto p-1.5">
-                    <button
+                    <RecordingButton variant="surface"
                       type="button"
                       onClick={() => {
                         onFormType("");
@@ -205,7 +206,7 @@ export default function CheckTabs({ tab, onTab, reviews, formType, onFormType }:
                       <i className="ri-list-check text-[13px] text-foreground-400" aria-hidden />
                       All form types
                       <span className="ml-auto rounded bg-background-200 px-1.5 py-0.5 text-[10px] font-semibold text-foreground-600">{reviews.length}</span>
-                    </button>
+                    </RecordingButton>
 
                     <p className="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-foreground-400">Standard forms</p>
                     <ul className="flex flex-col">{filterList(FORM_TYPES).map(typeRow)}</ul>
@@ -220,7 +221,7 @@ export default function CheckTabs({ tab, onTab, reviews, formType, onFormType }:
 
           <div className="mt-3 space-y-1.5">
             {PREVIOUS_PORTFOLIO_FORMS.map((type) => (
-              <button
+              <RecordingButton variant="surface"
                 key={type}
                 type="button"
                 onClick={() => onFormType(formType === type ? "" : type)}
@@ -232,7 +233,7 @@ export default function CheckTabs({ tab, onTab, reviews, formType, onFormType }:
                 <i className="ri-archive-2-line text-[13px]" aria-hidden />
                 <span className="flex-1 truncate">{type}</span>
                 <span className="font-semibold tabular-nums">{counts.get(type) ?? 0}</span>
-              </button>
+              </RecordingButton>
             ))}
           </div>
 

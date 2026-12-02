@@ -57,9 +57,18 @@ class CountryCalendarPersistenceTests(CurriculumPersistenceTransactionHarness):
             durationMonths=3, calendarPolicy=selected))
         self.assertEqual(response.status_code, 201, response.content)
         identifier = response.json()['cohort']['id']
+        # Simulate a saved policy from before manual closures were retired.
+        # Reading and renaming must not fail or erase its historical evidence.
+        historical = {**selected, 'manualHolidays': [dict(id='retired:1', startDate='2026-09-30')]}
+        with connection.cursor() as cursor:
+            cursor.execute(f'UPDATE {views.table_name(views.COHORT_AUTHORING_DETAILS_TABLE)} '
+                           'SET calendar_policy = %s WHERE cohort_id = %s',
+                           [views.json_db_value(historical), identifier])
+        views.invalidate_curriculum_cache()
+        self.assertEqual([row['country'] for row in views.cohort_selected_holidays_by_cohort([identifier])[identifier]], ['SA'])
         response = self.patch_json(f'/curriculum_api/curriculum/cohorts/{identifier}/', {'name': 'Renamed Saudi cohort'})
         self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(views.parse_json_value(views.fetch_cohort_row(identifier)['calendar_policy'], None), selected)
+        self.assertEqual(views.parse_json_value(views.fetch_cohort_row(identifier)['calendar_policy'], None), historical)
         self.assertEqual(next(row for row in calendars.saved_calendars() if row['country'] == 'EG'), egypt)
         response = self.patch_json(f'/curriculum_api/curriculum/cohorts/{identifier}/', {'calendarPolicy': None})
         self.assertEqual(response.status_code, 200, response.content)

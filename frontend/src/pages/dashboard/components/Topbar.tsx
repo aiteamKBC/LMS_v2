@@ -9,11 +9,13 @@ interface TopbarProps {
   title?: string;
   section?: string;
   notifications?: HeaderNotification[];
+  notificationsLoading?: boolean;
+  notificationsError?: string;
   onNotificationClick?: (notification: HeaderNotification) => void;
 }
 
 /** Keep the QA dashboard on the same workspace chrome as the rest of the LMS. */
-export default function Topbar({ onMenu, title = "Quality Assurance", section = "Quality Assurance", notifications, onNotificationClick }: TopbarProps) {
+export default function Topbar({ onMenu, title = "Quality Assurance", section = "Quality Assurance", notifications = [], notificationsLoading, notificationsError, onNotificationClick }: TopbarProps) {
   return (
     <>
       <Header
@@ -26,6 +28,8 @@ export default function Topbar({ onMenu, title = "Quality Assurance", section = 
         workspaceLabel={REVIEWER_ROLE}
         sidebarSignOut
         notifications={notifications}
+        notificationsLoading={notificationsLoading}
+        notificationsError={notificationsError}
         onNotificationClick={onNotificationClick}
       />
       <div className="workspace-breadcrumbs mx-2 flex h-8 shrink-0 items-center overflow-hidden rounded-xl border-b border-background-300/40 bg-background-200 px-3 md:px-5 lg:ml-0 lg:mr-3">

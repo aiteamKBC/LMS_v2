@@ -17686,7 +17686,7 @@ def validate_module_authoring_payload(payload):
     if 'calendarPolicy' in payload or 'calendar_policy' in payload:
         from curriculum_api.calendar_policy import read_policy
         try:
-            read_policy(payload)
+            read_policy(payload, stored=False)
         except ValueError as exc:
             errors.append({'path': 'calendarPolicy', 'message': str(exc)})
     if 'scheduleMode' in payload and payload['scheduleMode'] not in ('group', 'custom'):

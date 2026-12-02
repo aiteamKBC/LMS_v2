@@ -70,7 +70,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { useAuth } from "@/hooks/useAuth";
-import { LEARNER_LOGO_URL, LEARNER_SIDEBAR_PATTERN_URL, LEARNER_SIDEBAR_WIDTH, WORKSPACE_SIDEBAR_WIDTH } from './learnerShellAssets';
+import { LEARNER_LOGO_URL, LEARNER_SIDEBAR_WIDTH, WORKSPACE_SIDEBAR_WIDTH } from './learnerShellAssets';
 import { SignOutConfirmModal } from './Header';
 
 // ============================================================================
@@ -461,11 +461,6 @@ export function Sidebar({
 
   const learnerPanel = (instance: 'desktop' | 'mobile') => (
     <div className="kbc-sidebar-surface kbc-learner-sidebar-panel relative flex h-full w-full min-w-0 flex-col overflow-hidden bg-[#4f2d7f] text-white">
-      <div
-        aria-hidden="true"
-        className="kbc-learner-sidebar-pattern pointer-events-none absolute inset-0"
-        style={{ backgroundImage: `url(${LEARNER_SIDEBAR_PATTERN_URL})` }}
-      />
       <div className="kbc-sidebar-theme-brand relative z-10 flex min-h-[112px] shrink-0 items-center gap-3 border-b border-white/15 px-5 py-6">
         <img
           src={LEARNER_LOGO_URL}

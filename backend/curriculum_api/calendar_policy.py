@@ -17,11 +17,20 @@ COUNTRIES = (
 )
 
 
-def read_policy(row):
+def _policy_value(row):
     row = row or {}
     value = row.get('calendarPolicy') if 'calendarPolicy' in row else row.get('calendar_policy')
     if isinstance(value, str):
         value = json.loads(value) if value else None
+    return value
+
+
+def read_policy(row, *, stored=True):
+    value = _policy_value(row)
+    # Retired closures remain in storage as historical evidence, but never
+    # participate in the active schedule. New submitted closures stay invalid.
+    if stored and isinstance(value, dict) and isinstance(value.get('manualHolidays'), list):
+        value = {**value, 'manualHolidays': []}
     return normalise_policy(value)
 
 
@@ -57,8 +66,12 @@ def normalise_policy(value):
 def merge_policy(payload, stored=None):
     """Omitted keeps the saved policy; explicit null restores inheritance."""
     if 'calendarPolicy' in payload or 'calendar_policy' in payload:
-        return read_policy(payload)
-    return read_policy(stored)
+        return read_policy(payload, stored=False)
+    policy = read_policy(stored)
+    previous = _policy_value(stored)
+    if policy is not None and isinstance(previous.get('manualHolidays'), list):
+        return {**policy, 'manualHolidays': previous['manualHolidays']}
+    return policy
 
 
 def apply_holiday_choices(policy, holidays):

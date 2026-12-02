@@ -16,7 +16,7 @@ export function readLocation(params: URLSearchParams): CoachingLocation {
   catch { zone = TIME_ZONE_LABEL; }
   const date = params.get('date') ?? '';
   const validDate = validDay(date);
-  const phase = member(params.get('status'), ['ready', 'attention', 'ended', 'upcoming', 'in-progress', 'cancelled', 'all'], 'ready');
+  const phase = member(params.get('status'), ['ready', 'recordings', 'attention', 'ended', 'upcoming', 'in-progress', 'cancelled', 'all'], 'ready');
   const lectures = phase === 'ready' || params.get('lectures') === '1';
   return { date: validDate ? date : todayIso(zone), period: member(params.get('view'), ['day', 'week', 'month'], 'day'), zone,
     coach: (params.get('coach') ?? '').slice(0, 320), learner: /^\d+$/.test(params.get('learner') ?? '') ? params.get('learner')! : '',

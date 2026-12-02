@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useState } from 'react';
 import { loadCoachingKeywords, loadCoachingQuality, type CoachingKeywordQuality, type CoachingQuality } from '@/api/coachingRecordings';
@@ -29,8 +30,8 @@ export default function QualitySuggestion({ eventKey, context }: { eventKey: str
     <h4 className="text-sm font-semibold">Keyword meeting type suggestion</h4>
     <p className="mt-1 text-xs text-foreground-600">Uses the full saved transcript and programme template phrases. No Microsoft or AI requests are made for keyword analysis. Results are suggestions for quality review; booking type, attendance and sanctions stay unchanged.</p>
     {!data && !error && !prerequisite && <p role="status" className="mt-2 text-sm">Checking saved transcript keywords…</p>}
-    {prerequisite && <p role="status" className="mt-2 text-xs text-foreground-600">{prerequisite} If the transcript is missing, open Transcript first to check Microsoft, then <button className="font-semibold underline" onClick={() => setRevision(value => value + 1)}>Check keywords again</button>.</p>}
-    {error && <p role="alert" className="mt-2 text-sm text-rose-800">{error} <button className="font-semibold underline" onClick={() => setRevision(value => value + 1)}>Retry keyword analysis</button></p>}
+    {prerequisite && <p role="status" className="mt-2 text-xs text-foreground-600">{prerequisite} If the transcript is missing, open Transcript first to check Microsoft, then <RecordingButton className="font-semibold underline" onClick={() => setRevision(value => value + 1)}>Check keywords again</RecordingButton>.</p>}
+    {error && <p role="alert" className="mt-2 text-sm text-rose-800">{error} <RecordingButton className="font-semibold underline" onClick={() => setRevision(value => value + 1)}>Retry keyword analysis</RecordingButton></p>}
     {result && <>
       <p className="mt-3 text-sm font-semibold">{result.insufficientEvidence ? 'Keywords are insufficient to suggest a type' : result.mixed ? 'Possible multiple types — review the keyword evidence' : 'Suggested type from keywords'}</p>
       <p className="mt-1 break-words text-xs text-foreground-600">Calendar title: {result.title || 'Untitled'}</p>
@@ -47,7 +48,7 @@ export default function QualitySuggestion({ eventKey, context }: { eventKey: str
       {result.unlinkedTranscriptExcluded && <p className="mt-2 text-xs text-amber-900">Transcript segments without verified session dates were excluded.</p>}
       <p className="mt-3 text-xs text-foreground-600">{result.uncertainty}</p>
       <p className="mt-3 text-xs text-foreground-500">Templates: {result.references.map(row => row.name).join(' · ')}</p>
-      <button className="mt-3 text-xs font-semibold text-primary-700 underline" onClick={() => setShowAi(value => !value)}>{showAi ? 'Close optional AI review' : 'Open optional AI review'}</button>
+      <RecordingButton className="mt-3 text-xs font-semibold text-primary-700 underline" onClick={() => setShowAi(value => !value)}>{showAi ? 'Close optional AI review' : 'Open optional AI review'}</RecordingButton>
       <p className="mt-1 text-xs text-foreground-500">AI is optional. Opening its panel checks saved results; generating a new AI review requires another explicit action.</p>
     </>}
     {showAi && <AiQualitySuggestion eventKey={eventKey} context={context} />}
@@ -108,8 +109,8 @@ export function AiQualitySuggestion({ eventKey, context }: { eventKey: string; c
       <p className="mt-3 text-xs text-foreground-500">Templates: {result.references.map(row => `${row.name}${row.linked ? ' (linked review)' : ''}`).join(' · ')}</p>
     </>}
     <div className="mt-3 flex flex-wrap gap-3 text-xs font-semibold text-primary-700">
-      {!busy && data && data.state !== 'complete' && (data.state !== 'running' || retryAt <= now) && <button disabled={retryAt > now} onClick={() => void generate()} className="underline disabled:opacity-50">{data.state === 'running' ? 'Retry interrupted analysis' : data.state === 'failed' ? 'Retry analysis' : 'Analyse meeting type'}</button>}
-      {!busy && <button onClick={() => setRevision(value => value + 1)} className="underline">Check saved analysis</button>}
+      {!busy && data && data.state !== 'complete' && (data.state !== 'running' || retryAt <= now) && <RecordingButton disabled={retryAt > now} onClick={() => void generate()} className="underline disabled:opacity-50">{data.state === 'running' ? 'Retry interrupted analysis' : data.state === 'failed' ? 'Retry analysis' : 'Analyse meeting type'}</RecordingButton>}
+      {!busy && <RecordingButton onClick={() => setRevision(value => value + 1)} className="underline">Check saved analysis</RecordingButton>}
     </div>
   </section>;
 }

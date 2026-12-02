@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import type { ReactNode, Ref } from 'react';
 import { Video, X } from 'lucide-react';
 import styles from './RecordingsDetails.module.css';
@@ -18,8 +19,8 @@ export default function RecordingsDetailsHeader({ eyebrow, title, titleId, close
       <p id={titleId} className={styles.eyebrow}>{eyebrow}</p>
       <h2>{title}</h2>
     </div>
-    <button ref={closeButtonRef} type="button" onClick={onClose} aria-label={closeLabel} className={styles.close}>
+    <RecordingButton variant="banner-icon" ref={closeButtonRef} type="button" onClick={onClose} aria-label={closeLabel} className={styles.close}>
       <X size={19} aria-hidden="true" />
-    </button>
+    </RecordingButton>
   </header>;
 }

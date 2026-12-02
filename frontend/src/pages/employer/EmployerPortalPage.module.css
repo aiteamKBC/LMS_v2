@@ -832,3 +832,4 @@ button.statCard:hover { border-color: var(--tone); box-shadow: 0 7px 22px #45208
 
 
 .hero, .sectionHero { border-top-color: var(--employer-gold); }
+.hero { composes: workspace-page-banner from global; }

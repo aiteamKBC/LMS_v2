@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useEffect } from "react";
 import { FEEDBACK_CRITERIA, FORMS_CRITERIA } from "@/pages/dashboard/constants";
 import type { Review } from "@/pages/dashboard/types";
@@ -67,17 +68,17 @@ export default function PdfPreviewModal({ review, onClose }: { review: Review; o
             </div>
           </div>
           <div className="flex items-center gap-1.5">
-            <button
+            <RecordingButton variant="primary"
               type="button"
               onClick={() => window.print()}
               className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md bg-primary-500 px-2.5 text-[11px] font-semibold text-background-50 hover:bg-primary-600"
             >
               <i className="ri-printer-line text-[13px]" aria-hidden />
               Print / Save PDF
-            </button>
-            <button type="button" onClick={onClose} className="grid h-8 w-8 place-items-center rounded-md border border-background-300 text-foreground-600 hover:bg-background-100" aria-label="Close preview">
+            </RecordingButton>
+            <RecordingButton variant="icon" type="button" onClick={onClose} className="grid h-8 w-8 place-items-center rounded-md border border-background-300 text-foreground-600 hover:bg-background-100" aria-label="Close preview">
               <i className="ri-close-line text-[16px]" aria-hidden />
-            </button>
+            </RecordingButton>
           </div>
         </div>
 
