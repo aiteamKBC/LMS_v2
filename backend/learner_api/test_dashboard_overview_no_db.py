@@ -191,6 +191,105 @@ class OverviewAttendanceTests(LiveDeliveryFixture):
         self.assertNotIn('FOR UPDATE', sql)
 
 
+class OverviewSharedDeliveryRegisterTests(LiveDeliveryFixture):
+    def setUp(self):
+        super().setUp()
+        import sqlite3
+        from contextlib import contextmanager
+        from coach_api import bulk_register
+
+        self.now = datetime(2026, 10, 20, 12, tzinfo=timezone.utc)
+        self.source = SimpleNamespace(id=265, pk=265)
+        self.profile = SimpleNamespace(pk=17, enrolment_id=265)
+        self.enterContext(patch('learner_api.attendance_assignments.assigned_module_ids', return_value=['OWNER', 'M1', 'M2']))
+        self.enterContext(django_timezone.override('Europe/London'))
+        self.enterContext(patch('learner_api.attendance.kbc_attendance_rows', return_value=[]))
+        self.db = sqlite3.connect(':memory:', detect_types=sqlite3.PARSE_DECLTYPES)
+        self.addCleanup(self.db.close)
+        self.db.create_function('btrim', 1, lambda value: value.strip() if value else value)
+        self.db.execute("ATTACH DATABASE ':memory:' AS curriculum")
+        self.db.executescript('''
+            CREATE TABLE curriculum.modules (module_catalogue_id TEXT, title TEXT,
+                deleted_at TEXT, is_programme_deleted BOOLEAN);
+            CREATE TABLE curriculum.live_sessions (id TEXT, module_catalogue_id TEXT, status TEXT);
+            CREATE TABLE curriculum.live_session_occurrences (id TEXT, live_session_id TEXT,
+                scheduled_start TIMESTAMP, scheduled_end TIMESTAMP, session_number INTEGER, status TEXT);
+            CREATE TABLE curriculum.live_session_learner_attendance (
+                learner_profile_id INTEGER, occurrence_id TEXT, live_session_id TEXT,
+                module_catalogue_id TEXT, attendance_status TEXT, updated_at TIMESTAMP,
+                attendance_basis TEXT, teams_attendance_status TEXT, attended_seconds INTEGER,
+                attendance_report_id TEXT);
+        ''')
+        self.db.executemany('INSERT INTO curriculum.modules VALUES (?, ?, NULL, 0)',
+                            [('OWNER', 'Source meeting'), ('M1', 'Shared delivery'), ('M2', 'Other delivery')])
+        self.db.execute("INSERT INTO curriculum.live_sessions VALUES ('series', 'OWNER', 'active')")
+        for index in range(8):
+            ref = f'occ-{index}'
+            self.db.execute('INSERT INTO curriculum.live_session_occurrences VALUES (?, ?, ?, ?, ?, ?)',
+                            [ref, 'series', datetime(2026, 10, index + 1, 10),
+                             datetime(2026, 10, index + 1, 12), index + 1, 'completed'])
+            self.save(17, ref, 'M1', 'present' if index < 6 else 'absent')
+        # Same occurrence, distinct delivery and learner: neither can replace M1.
+        self.save(17, 'occ-0', 'M2', 'absent')
+        self.save(999, 'occ-0', 'M1', 'absent')
+        self.save(17, 'occ-0', 'OWNER', 'present')
+
+        @contextmanager
+        def cursor():
+            raw = self.db.cursor()
+            class RegisterCursor:
+                @property
+                def description(self):
+                    return raw.description
+
+                def execute(self, sql, params):
+                    # Execute the production join/filter on isolated SQLite.
+                    ids, = params
+                    sql = sql.replace('=ANY(%s)', ' IN (' + ','.join('?' for _ in ids) + ')')
+                    raw.execute(sql, ids)
+
+                def fetchall(self):
+                    return raw.fetchall()
+            try:
+                yield RegisterCursor()
+            finally:
+                raw.close()
+        self.enterContext(patch.object(bulk_register, 'connections',
+                                      {'enrolment': SimpleNamespace(cursor=cursor)}))
+
+    def save(self, profile, occurrence, module, status, series='series'):
+        self.db.execute('INSERT INTO curriculum.live_session_learner_attendance VALUES '
+                        '(?, ?, ?, ?, ?, NULL, ?, ?, 0, ?)',
+                        [profile, occurrence, series, module, status, 'teams', status, 'saved-report'])
+
+    def test_overview_reads_shared_saved_outcomes_without_transferring_other_owners(self):
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind):
+                self.source.learner_type = kind
+                register = overview.saved_attendance_rows(self.source, self.profile, now=self.now)
+                modules = [{'id': 'current:M1', 'moduleId': 'M1', 'title': 'Shared delivery', 'detail': {}},
+                           {'id': 'current:M2', 'moduleId': 'M2', 'title': 'Other delivery', 'detail': {}}]
+                self.assertEqual(overview.module_attendance_to_date(modules, register, now=self.now),
+                                 {'current:M1': {'attended': 6, 'total': 8},
+                                  'current:M2': {'attended': 0, 'total': 1}})
+                self.assertEqual(overview.attendance_to_date(self.source, self.profile,
+                    now=self.now, register=register), {'present': 7, 'sessions': 10, 'attendanceRate': 70})
+
+    def test_coach_default_keeps_existing_native_module_scope(self):
+        from coach_api.bulk_register import register_rows
+        rows = register_rows([SimpleNamespace(id=17, _caseload_source=self.source)])['17']
+        self.assertEqual([(row['module_catalogue_id'], row['attendance_status']) for row in rows],
+                         [('OWNER', 'present')])
+
+    def test_shared_reader_excludes_cancelled_deleted_or_mismatched_occurrences(self):
+        self.db.execute("UPDATE curriculum.live_session_occurrences SET status='cancelled' WHERE id='occ-0'")
+        self.db.execute("UPDATE curriculum.modules SET deleted_at='deleted' WHERE module_catalogue_id='M2'")
+        self.save(17, 'occ-1', 'M1', 'present', series='wrong-series')
+        register = overview.saved_attendance_rows(self.source, self.profile, now=self.now)
+        self.assertEqual(overview.attendance_to_date(self.source, self.profile, now=self.now, register=register),
+                         {'present': 5, 'sessions': 7, 'attendanceRate': 71})
+
+
 class OverviewModuleAttendanceTests(LiveDeliveryFixture):
     def setUp(self):
         super().setUp()
@@ -499,16 +598,16 @@ class OverviewProjectionTests(LiveDeliveryFixture):
     def test_planned_hours_reuses_resolved_plan_ids_and_keeps_authored_sum(self):
         schedule = overview.schedule
         cursor = MagicMock()
-        cursor.fetchone.return_value = ('576.125',)
         cursor.__enter__.return_value = cursor
         with patch.object(schedule, 'connections', {'enrolment': SimpleNamespace(vendor='sqlite', cursor=lambda: cursor)}), \
-             patch.object(schedule, 'plan_module_ids') as resolve:
+             patch.object(schedule, 'plan_module_ids') as resolve, \
+             patch.object(schedule, 'rows', return_value=[{'total_otjh': 576.125}]):
             self.assertEqual(schedule.plan_planned_hours(object(), {'id': 17, 'learner_type': 'commercial'}, ids=['M1', 'M2']), 576.12)
             resolve.assert_not_called()
             sql, params = cursor.execute.call_args.args
             self.assertIn('curriculum.weeks', sql)
             self.assertIn('curriculum.components', sql)
-            self.assertNotIn('total_otjh', sql)
+            self.assertNotIn('m.total_otjh', sql)
             self.assertEqual(params, [['M1', 'M2']])
             cursor.execute.reset_mock()
             self.assertIsNone(schedule.plan_planned_hours(object(), {'id': 17}, ids=[]))

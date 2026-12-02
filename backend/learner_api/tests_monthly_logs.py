@@ -352,8 +352,18 @@ class MonthlyLogsTests(SimpleTestCase):
         self.assertEqual(result['month'], '2026-09')
         insert = next(call for call in query.call_args_list if 'INSERT INTO' in call.args[0])
         self.assertIn('monthly_audit_signoffs', insert.args[0])
-        self.assertIn('data:image/png;base64,mcm', insert.args[1][4])
-        self.assertIn('mcm-digest', insert.args[1])
+        # signer_name precedes signature_data in the retained signoff contract.
+        # Check the entire capture and identity, rather than a substring at the
+        # old parameter offset (which now points to the signer's name).
+        identity, source_ref, month, role, name, capture, digest, version = insert.args[1]
+        self.assertEqual((identity, source_ref, month, role, name, digest, version),
+                         ('lms:7', 'lms-mcm:7:2026-09:mcm-digest', '2026-09',
+                          'learner', 'Learner', 'mcm-digest', logs.VERSION))
+        self.assertEqual(json.loads(capture), {
+            'url': 'data:image/png;base64,mcm', 'rows': [self.row],
+            'profile': None, 'capture_method': 'mcm',
+        })
+        self.assertIn('ON CONFLICT (learner_id,programme_key,report_month,signer_role) DO NOTHING', insert.args[0])
 
     def test_mcm_signature_mirror_accepts_a_future_target_month(self):
         report = {'source': 'lms', 'rows': [], 'profile': None,

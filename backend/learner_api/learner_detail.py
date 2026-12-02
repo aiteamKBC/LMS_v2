@@ -4,8 +4,8 @@
 
 `kind` is 'commercial' or 'apprenticeship', matching the vocabulary already
 used by the /training-plan/:kind/:userId route. Combines the learner's own
-record (CommercialUser / EnrolmentUser) with its "Learner"."Active_users"
-mirror (present only while the learner is Active) into one response shaped by
+record (CommercialUser / EnrolmentUser) with its canonical Learner.learners
+profile into one response shaped by
 mappers.to_learner_detail, then annotates each saved component with its
 authored expected_otjh (curriculum.components) and a
 programme-wide total.

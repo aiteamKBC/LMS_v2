@@ -108,6 +108,15 @@ class QuizReadPostgresTests(unittest.TestCase):
         self.assertEqual((self.quiz.linked_courses,self.quiz.module),(1,'Sample module'))
         self.assertEqual(execute('SELECT module_catalogue_id FROM curriculum.quiz_course_links WHERE quiz_id=%s',[self.quiz.pk]),[(self.module_id,)])
 
+    def test_programme_assignment_replacement_retains_shared_free_course_link(self):
+        execute('INSERT INTO curriculum.quiz_course_links(quiz_id,free_course_id,free_course_week_id) VALUES(%s,%s,%s)',
+                [self.quiz.pk,'FREE-SHARED','FREE-WEEK-SHARED'])
+        response = views.quiz_course_links(RequestFactory().patch('/course-links/',
+            data=json.dumps({'moduleAssignments':[]}), content_type='application/json'),self.quiz.pk)
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(execute('SELECT free_course_id,free_course_week_id FROM curriculum.quiz_course_links WHERE quiz_id=%s',
+                                [self.quiz.pk]),[('FREE-SHARED','FREE-WEEK-SHARED')])
+
     def test_write_callers_keep_the_default_persistence_contract(self):
         self.quiz.refresh_from_db()
         views._sync_quiz_assignment_count(self.quiz)

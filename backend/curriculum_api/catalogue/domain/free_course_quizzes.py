@@ -14,7 +14,10 @@ def owned_component(row):
 
 def assert_owner(free_course_week_id, module_week_id, week_id):
     owner = str(free_course_week_id or "")
-    if owner != week_id or str(module_week_id or ""):
+    # A programme-owned definition can be placed in a Free Course without
+    # changing its origin or copying its question bank. Existing Free Course
+    # definitions retain their current single-week ownership rule.
+    if owner and (owner != week_id or str(module_week_id or "")):
         raise MutationError(
             "quiz_owner_mismatch",
             "This quiz is not canonically owned by the selected Free Course Week.",
@@ -23,6 +26,9 @@ def assert_owner(free_course_week_id, module_week_id, week_id):
 
 
 def canonical_link_required(links, course_id, week_id):
+    # Programme placements coexist with the single canonical Free Course
+    # placement. They must never be deleted or counted as duplicate ownership.
+    links = [row for row in links if row[1] is not None or row[2] is not None]
     exact = [row for row in links if str(row[1] or "") == course_id and str(row[2] or "") == week_id and not row[3] and not row[4]]
     if len(links) > 1 or len(exact) > 1:
         raise MutationError("duplicate_canonical_quiz_link", "This quiz has duplicate ownership links.", status=409)

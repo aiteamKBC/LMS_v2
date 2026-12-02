@@ -152,6 +152,8 @@ class QuizPolicyPostgresTests(unittest.TestCase):
         self.assertIsNone(reply['breakdown'][0]['correctAnswer'])
         self.assertNotIn('correctText', reply['attempt']['questions'][0])
         self.assertNotIn('correctAnswerId', reply['attempt']['questions'][0])
+        self.assertNotIn('answerOptions', reply['attempt']['questions'][0])
+        self.assertEqual(len(self.learner.training_plan_progress[0]['questions'][0]['answerOptions']), 2)
         self.assertEqual(self.learner.training_plan_progress[0]['questions'][0]['correctText'], 'Four')
 
     def test_manual_creation_saves_settings_questions_and_creator_together(self):
@@ -186,10 +188,12 @@ class QuizPolicyPostgresTests(unittest.TestCase):
         self.save()
         self.enable(show_correct_answer=False, attempt_history=True)
         detail = {'quizAttempts': self.learner.training_plan_progress}
+        detail['quizAttempts'][0]['questions'][0]['answerOptions'] = [{'id': 1, 'text': 'Saved option', 'sortOrder': 0}]
         original = deepcopy(detail)
         redacted = visible_learner_attempts(detail)
         self.assertNotIn('correctText', redacted['quizAttempts'][0]['questions'][0])
         self.assertNotIn('correctAnswerId', redacted['quizAttempts'][0]['questions'][0])
+        self.assertNotIn('answerOptions', redacted['quizAttempts'][0]['questions'][0])
         self.assertEqual(detail, original)
         self.enable(attempt_history=False)
         hidden = visible_learner_attempts(detail)

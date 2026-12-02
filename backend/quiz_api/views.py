@@ -3615,6 +3615,8 @@ def _quiz_question_lookup(quiz_id):
 
 
 def _serialize_attempt_for_student(attempt, question_lookup, answer_lookup):
+    from .result_snapshots import resolve_question_result
+
     questions = []
     for index, question in enumerate(attempt.get("questions") or [], start=1):
         question_id = question.get("questionId") or question.get("id")
@@ -3622,23 +3624,13 @@ def _serialize_attempt_for_student(attempt, question_lookup, answer_lookup):
             question_id = int(question_id)
         except (TypeError, ValueError):
             pass
-        question_meta = question_lookup.get(question_id) or {}
-        chosen_answer = question.get("chosenText", question.get("chosenAnswer"))
-        correct_answer = question.get("correctText", question.get("correctAnswer"))
-        if chosen_answer is None and "chosenText" not in question:
-            chosen_answer = _answer_label(question.get("chosenAnswerId"), answer_lookup)
-        if correct_answer is None and "correctText" not in question:
-            correct_answer = _answer_label(question.get("correctAnswerId"), answer_lookup)
+        resolved = resolve_question_result(question, question_lookup.get(question_id), answer_lookup)
         questions.append({
-            "number": index,
-            "text": question.get("questionText") or question.get("text") or question_meta.get("text") or "",
-            "imageUrl": question.get("imageUrl", question_meta.get("imageUrl", "")),
-            "type": question.get("type") or question_meta.get("type") or "",
-            "chosenAnswer": chosen_answer,
-            "correctAnswer": correct_answer,
-            "correct": bool(question.get("correct")),
-            "earned": question.get("earned"),
-            "possible": question.get("possible") or question_meta.get("possible"),
+            "number": index, "text": resolved["questionText"],
+            "imageUrl": resolved["imageUrl"], "type": resolved["type"],
+            "chosenAnswer": resolved["chosenText"], "correctAnswer": resolved["correctText"],
+            "correct": resolved["correct"], "earned": resolved["earned"],
+            "possible": resolved["possible"],
         })
 
     grade_percent = _parse_grade_percent(attempt.get("grade"))
@@ -3743,6 +3735,12 @@ def quiz_detail(request, pk):
         with transaction.atomic():
             return _quiz_detail_locked(request, pk)
     except IntegrityError as exc:
+        cause = exc.__cause__
+        diag = getattr(cause, 'diag', None)
+        if (getattr(cause, 'sqlstate', None) in {'23503', '23001'}
+                and getattr(diag, 'schema_name', None) == 'curriculum'
+                and getattr(diag, 'table_name', None) == 'quiz_free_component_links'):
+            return JsonResponse({'error': 'This quiz has Free Course placements and cannot be deleted.'}, status=409)
         if not is_question_reference_violation(exc):
             raise
         return JsonResponse({"error": "This quiz has learner answers and cannot be deleted."}, status=409)
@@ -3944,7 +3942,8 @@ def quiz_course_links(request, pk):
                 if error:
                     return JsonResponse({"error": error}, status=400)
             with connection.cursor() as cursor:
-                cursor.execute("delete from curriculum.quiz_course_links where quiz_id = %s", [quiz.id])
+                cursor.execute("delete from curriculum.quiz_course_links where quiz_id = %s "
+                               "and free_course_id is null and free_course_week_id is null", [quiz.id])
                 for assignment in selected_assignments:
                     cursor.execute(
                         """

@@ -26,6 +26,10 @@ class MissingProgrammeCollection(VideoImportError):
     """Discovery completed successfully, but the programme has no collection."""
 
 
+class MissingBunnyCredential(VideoImportError):
+    """This runtime cannot operate the saved library; another worker may own it."""
+
+
 class VideoUploadConflict(VideoImportError):
     """The upload endpoint refuses a video identity that already received bytes."""
 
@@ -146,8 +150,10 @@ class BunnyStream:
     def __init__(self, library_id=None, api_key=None, session=None):
         self.library_id = str(library_id or os.environ.get('BUNNY_STREAM_LIBRARY_ID', '798153'))
         self.api_key = api_key if api_key is not None else library_secret(self.library_id, 'API_KEY')
-        if not self.library_id.isdigit() or not self.api_key:
+        if not self.library_id.isdigit():
             raise VideoImportError('Bunny Stream is not configured. Contact an administrator.')
+        if not self.api_key:
+            raise MissingBunnyCredential('Bunny Stream is not configured. Contact an administrator.')
         self.base = f'https://video.bunnycdn.com/library/{self.library_id}'
         self.session = session or requests.Session()
 
@@ -181,8 +187,14 @@ class BunnyStream:
         finally:
             response.close()
 
-    def verify_embed(self, url, *, referrer=''):
-        """Probe the public player without API credentials; reject a tampered token."""
+    def verify_embed(self, url, *, referrer='', require_token_rejection=True):
+        """Probe playability without API credentials; LiveSessions stays strict.
+
+        An explicit legacy-library probe preserves that library's existing
+        security settings. It does not claim that token enforcement is enabled.
+        """
+        if not require_token_rejection and self.library_id == live_library_id():
+            raise VideoImportError('LiveSessions token verification cannot be disabled.')
         try:
             parsed = urlsplit(url)
             query = parse_qs(parsed.query, strict_parsing=True)
@@ -210,9 +222,11 @@ class BunnyStream:
             with requests.get(url, headers=headers, timeout=(3, 8), allow_redirects=False) as valid:
                 good_status = valid.status_code
                 good_body = valid.text
-            with requests.get(invalid, headers=headers, timeout=(3, 8), allow_redirects=False) as rejected:
-                bad_status = rejected.status_code
-                bad_body = rejected.text
+            bad_status, bad_body = None, ''
+            if require_token_rejection:
+                with requests.get(invalid, headers=headers, timeout=(3, 8), allow_redirects=False) as rejected:
+                    bad_status = rejected.status_code
+                    bad_body = rejected.text
         except requests.RequestException:
             raise VideoImportError('The protected player could not be verified; historical playback is retained.') from None
         good_page = _EmbedDocument(good_body)
@@ -222,7 +236,9 @@ class BunnyStream:
         # player, an arbitrary error, or executable content is never a denial.
         bad_denied = (bad_status in (401, 403)
                       or bad_status == 200 and _EmbedDocument(bad_body).is_static_denial)
-        if not good_player or not bad_denied:
+        if not require_token_rejection and not good_player:
+            raise VideoImportError('The existing Bunny player could not be verified; historical playback is retained.')
+        if require_token_rejection and (not good_player or not bad_denied):
             raise VideoImportError('LiveSessions must accept its signed player and reject an invalid token before playback is switched.')
         return True
 

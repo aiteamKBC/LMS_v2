@@ -769,11 +769,10 @@ def employer_dashboard_metrics(request, employer_id):
 
     try:
         fields = ('id', 'email', 'aptem_id',
-                  'programme_id', 'cohort_id', 'group_id', 'training_plan', 'learning_plan') if section == 'summary' else (
+                  'programme_id', 'cohort_id', 'group_id') if section == 'summary' else (
             ('id', 'email', 'aptem_id') if section == 'status' else (
             (*HOME_SOURCE_FIELDS, 'learner_type') if section == 'progress' else (
-            *HOME_SOURCE_FIELDS, 'programme_id', 'cohort_id', 'group_id',
-            'training_plan', 'learning_plan', 'modules', 'weeks', 'components')
+            *HOME_SOURCE_FIELDS, 'programme_id', 'cohort_id', 'group_id')
         ))
         learners = list(SOURCE_MODELS["apprenticeship"].all_learners
                         .filter(employer_id=employer.pk).only(*fields))
@@ -1523,6 +1522,8 @@ def employer_portal_mcm_timeline(request, employer_id, kind, learner_id):
     if err is not None:
         return err
     from .calendar import _calendar_profile, coaching_events_for_learner
+    from .attendance_confirmation import read_confirmations
+    from .meeting_attendance import ledger_id
 
     try:
         profile = _calendar_profile(learner, learner.pk)
@@ -1537,6 +1538,17 @@ def employer_portal_mcm_timeline(request, employer_id, kind, learner_id):
                 and not any(_s(event.get(field)).lower().replace("_", "-").replace(" ", "-")
                             in {"cancelled", "deleted", "superseded"}
                             for field in ("status", "bookingStatus"))]
+        confirmations = read_confirmations(learner.pk) if rows else {}
+        events_by_key = {event['eventKey']: event for event in events}
+        for row in rows:
+            event = events_by_key[row['eventKey']]
+            # Use the same ledger identity as meeting_records; an imported
+            # occurrence's attendance belongs to its review, not its booking key.
+            meeting_id = (f"imported-review:{event['reviewId']}"
+                          if event.get('reviewSource') == 'aptem'
+                          else event.get('id') or event['eventKey'])
+            row['reviewAttendance'] = ('attended' if confirmations.get(
+                ledger_id(learner, {'id': meeting_id})) else None)
     except DatabaseError:
         logger.exception("employer_portal_mcm_timeline: dates unavailable for %s", learner.pk)
         return _error("Could not load monthly coaching meetings. Please try again.", 503)

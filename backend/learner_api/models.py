@@ -1658,6 +1658,10 @@ class ActiveUser(models.Model):
     training_plan_progress = SafeJSONField(db_column="Training_plan_progress", null=True, blank=True)
 
     class Meta:
+        # Migration 0001 retains the historical concrete model state.  The
+        # physical mirror was removed, and no runtime consumer remains, so do
+        # not register a queryable Django model for it.
+        abstract = True
         managed = False
         # Emitted by Django as "Learner"."Active_users".
         db_table = 'Learner"."Active_users'
@@ -1711,6 +1715,8 @@ class UnactiveUser(models.Model):
     activity_feed = SafeJSONField(db_column="Activity_Feed", null=True, blank=True)
 
     class Meta:
+        # Historical migration state only; the physical archive was removed.
+        abstract = True
         managed = False
         db_table = 'Learner"."Unactive_users'
 
@@ -1736,6 +1742,9 @@ class LearnerAbsence(models.Model):
     updated_at = models.DateTimeField(db_column="updated_at", auto_now=True)
 
     class Meta:
+        # Historical migration state only. Attendance now reads the canonical
+        # occurrence/register sources, never this removed summary relation.
+        abstract = True
         managed = False
         db_table = 'Learner"."Absence'
 

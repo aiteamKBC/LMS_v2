@@ -17,7 +17,7 @@ Run it:
     python manage.py backfill_cohort_dates            # apply
     python manage.py backfill_cohort_dates --dry-run  # show counts only (rolls back)
 """
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import connections, transaction
 
 CONN = "enrolment"
@@ -46,6 +46,10 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        raise CommandError(
+            "Retired: cohort delivery dates are read through canonical placement "
+            "relations; this command targets removed learner mirrors."
+        )
         dry_run = options["dry_run"]
         conn = connections[CONN]
         try:

@@ -5,16 +5,19 @@ import logging
 from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.http import JsonResponse
-from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.csrf import ensure_csrf_cookie
 
 from login.permissions import staff_only
 from learner_api import learning_plan as plans
 
 from learner_api.placement_links import with_placements, placement_ids, placement_profile, RELATIONS, CACHE
 from learner_api.models import EnrolmentUser, LearnerProfile
-from learner_api.training_plan_writes import TrainingPlanWriteError, TrainingPlanConflict
-
-from . import module_plan_rows
+from learner_api.training_plan_writes import (
+    TrainingPlanAuthorization,
+    TrainingPlanConflict,
+    TrainingPlanWriteError,
+    training_plan_snapshot,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -117,46 +120,100 @@ def _module_assigned_payload(target):
     return implementation(target, module_member_enrolment_ids=module_member_enrolment_ids, read_sources=read, _row=_row)
 
 
-def _inherited_ids(learner, catalogue, cache):
-    """Read the same canonical membership as the drawer, without JSON or names."""
-    if '_allModuleMembers' not in cache:
-        from .learner_status_counts import module_member_enrolment_ids_by_module
-        cache['_allModuleMembers'] = module_member_enrolment_ids_by_module(list(catalogue))
-    enrolment_id = str(learner.pk)
-    return [module_id for module_id, members in cache['_allModuleMembers'].items()
-            if enrolment_id in (members or ())]
+def _module_members(target, cache):
+    """The drawer's assigned set, read once per save and shared by every learner in it."""
+    if '_moduleMembers' not in cache:
+        from .learner_status_counts import module_member_enrolment_ids
+        cache['_moduleMembers'] = module_member_enrolment_ids(target['id']) or set()
+    return cache['_moduleMembers']
+
+
+def _canonical_plan_ids(learner):
+    profile = plans._canonical_profile_for(learner)
+    if profile is None:
+        raise ValueError('Exactly one linked canonical learner is required.')
+    snapshot = training_plan_snapshot(profile.id, using=plans.TRAINING_PLAN_DATABASE)
+    return [row['moduleId'] for row in snapshot.plan]
+
+
+def _write_canonical_selection(learner, module_ids, *, reason):
+    _profile, result, _projection = plans.reconcile_canonical_module_selection(
+        learner,
+        module_ids,
+        authorization=TrainingPlanAuthorization.for_staff(),
+        reorder=False,
+        reason=reason,
+    )
+    return result.changed
+
+
+def _assign_module(learner, target, catalogue, cache):
+    module_id = target['moduleIds'][0]
+    if str(learner.pk) in _module_members(target, cache):
+        return False
+    current = _canonical_plan_ids(learner)
+    if module_id in current:
+        return False
+    return _write_canonical_selection(
+        learner, [*current, module_id], reason='curriculum-module-assignment'
+    )
+
+
+def _unassign_module(learner, target, cache):
+    module_id = target['moduleIds'][0]
+    if str(learner.pk) not in _module_members(target, cache):
+        return False
+    current = _canonical_plan_ids(learner)
+    return _write_canonical_selection(
+        learner,
+        [value for value in current if value != module_id],
+        reason='curriculum-module-removal',
+    )
 
 
 def _assign(learner, target, catalogue, cache):
-    inherited_ids = _inherited_ids(learner, catalogue, cache)
-    changed = module_plan_rows.save_assignment(
-        learner, add_ids=target['moduleIds'], inherited_ids=inherited_ids,
-        tree_cache=cache.setdefault('_canonicalTrees', {}),
+    if target['scope'] == 'module':
+        return _assign_module(learner, target, catalogue, cache)
+    if _assigned(learner, target, cache):
+        return False
+    current = _canonical_plan_ids(learner)
+    desired = [*current, *(value for value in target['moduleIds'] if value not in current)]
+    keep_group = (
+        _same_cohort(learner, target)
+        and placement_ids(learner)['group_id'] in target['groupIds']
     )
-    if target['scope'] == 'cohort' and not _same_cohort(learner, target):
-        profile = module_plan_rows.profile_for(learner)
-        updated = (LearnerProfile.objects.using(plans.TRAINING_PLAN_DATABASE)
-                   .filter(pk=profile.pk, enrolment_id=learner.pk).update(
-                       programme_id=target['programmeId'] or None,
-                       cohort_id=target['id'], group_id=None))
-        if updated != 1:
-            raise TrainingPlanConflict('canonical_learner_profile_required',
-                                       'Exactly one linked learner is required for cohort assignment.')
-        learner.__dict__.pop(CACHE, None)
-        learner.__dict__.pop('_placement_names', None)
-        transaction.on_commit(lambda: plans._invalidate_training_plan_caches(learner),
-                              using=plans.TRAINING_PLAN_DATABASE)
-        changed = True
-    return changed
+    profile_updates = {
+        'programme_id': target['programmeId'] or None,
+        'cohort_id': target['id'],
+    }
+    if not keep_group:
+        profile_updates['group_id'] = None
+    updated = (
+        LearnerProfile.objects.using(plans.TRAINING_PLAN_DATABASE)
+        .filter(enrolment_id=learner.pk)
+        .update(**profile_updates)
+    )
+    if updated != 1:
+        raise ValueError('Exactly one linked learner is required for cohort assignment.')
+    learner.__dict__.pop(CACHE, None)
+    learner.__dict__.pop('_placement_names', None)
+    changed = _write_canonical_selection(
+        learner, desired, reason='curriculum-cohort-assignment'
+    )
+    return bool(changed or updated)
 
 
 def _unassign(learner, target, catalogue, cache):
-    inherited_ids = _inherited_ids(learner, catalogue, cache)
-    if not set(target['moduleIds']).intersection(inherited_ids):
+    if target['scope'] == 'module':
+        return _unassign_module(learner, target, cache)
+    if not _assigned(learner, target, cache):
         return False
-    return module_plan_rows.save_assignment(
-        learner, remove_ids=target['moduleIds'], inherited_ids=inherited_ids,
-        tree_cache=cache.setdefault('_canonicalTrees', {}),
+    remove_ids = set(target['moduleIds'])
+    current = _canonical_plan_ids(learner)
+    return _write_canonical_selection(
+        learner,
+        [value for value in current if value not in remove_ids],
+        reason='curriculum-cohort-removal',
     )
 
 
@@ -190,7 +247,8 @@ def _handle(request, scope, identifier):
         if set(target['moduleIds']) - catalogue.keys():
             return JsonResponse({'error': 'The module list changed. Reload and try again.'}, status=409)
         alias = plans.TRAINING_PLAN_DATABASE
-        if EnrolmentUser.all_learners.using(alias).filter(pk__in=ids).count() != len(ids):
+        sources = EnrolmentUser.all_learners.using(alias)
+        if sources.filter(pk__in=ids).count() != len(ids):
             return JsonResponse({'error': 'One or more selected learners no longer exist.'}, status=400)
         changed = 0
         failed = []
@@ -205,7 +263,7 @@ def _handle(request, scope, identifier):
         for learner_id in ids:
             try:
                 with transaction.atomic(using=alias):
-                    learner = (EnrolmentUser.all_learners.using(alias).select_for_update()
+                    learner = (sources.select_for_update()
                                .filter(pk=learner_id).first())
                     if learner is None:
                         failed.append(str(learner_id))
@@ -248,13 +306,13 @@ def _handle(request, scope, identifier):
         return JsonResponse({'error': 'Unable to save learner assignments. Please try again.'}, status=500)
 
 
-@csrf_exempt
+@ensure_csrf_cookie
 @staff_only()
 def cohort_learner_assignments(request, identifier):
     return _handle(request, 'cohort', identifier)
 
 
-@csrf_exempt
+@ensure_csrf_cookie
 @staff_only()
 def module_learner_assignments(request, identifier):
     return _handle(request, 'module', identifier)

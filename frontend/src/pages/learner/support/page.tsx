@@ -246,7 +246,7 @@ export default function SupportPage() {
   const [reportSubmitting, setReportSubmitting] = useState(false);
   const [reportSubmitted, setReportSubmitted] = useState(false);
 
-  const openTickets = tickets.filter(t => t.status === 'open' || t.status === 'in-progress').length;
+  const openTickets = tickets.filter(t => t.status === 'open' || t.status === 'pending' || t.status === 'in-progress').length;
 
   const handleAiAsk = (question: string) => {
     setAiQuery(question);

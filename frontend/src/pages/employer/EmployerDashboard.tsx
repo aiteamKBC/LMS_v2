@@ -385,7 +385,7 @@ export function EmployerDashboard({ data, metrics, attendance: attendanceByLearn
     {(metrics.status === 'error' || reviewsFailed || attendanceFailed) && <div className={styles.dataNotice} role="alert"><CircleAlert size={18} /><p>{metrics.status === 'error' && 'Learner status could not be loaded. '}{attendanceFailed && 'Some attendance records could not be loaded. '}{reviewsFailed && 'Some progress reviews could not be loaded. '}Available records are still shown.</p><button type="button" onClick={onRetry}>Try again</button></div>}
     {attendanceNeedsReview && <div className={styles.dataNotice} role="status"><CircleAlert size={18} /><p>Attendance summaries are awaiting review. Learning progress is still available.</p></div>}
     {(isHome || view === 'reviews') && <div className={styles.employerActionsGrid}>
-      <EmployerMeetings employerId={employerId} learners={learners} reviews={reviews} today={today} returnState={location.state} />
+      <EmployerMeetings employerId={employerId} learners={learners} reviews={reviews} today={today} returnState={location.state} onBooked={onRetry} />
       <EmployerSignatures key={employerId} employerId={employerId} returnState={location.state} onSigned={onRetry} />
     </div>}
     {isHome && !programmePending && <EmployerJourneyTimeline key={`journey:${programme}`} employerId={employerId} learners={learners} filtered={filtered} records={learning.records} onRetry={learning.retry} moduleId={moduleFilter} />}

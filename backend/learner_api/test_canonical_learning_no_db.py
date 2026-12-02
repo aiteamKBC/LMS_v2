@@ -20,6 +20,7 @@ ROOT = Path(__file__).parent
 sys.path.insert(0, str(ROOT.parent))
 from learner_api.hour_review_status import review_hour_totals
 from learner_api.ksb_domain import official_progress_relation
+from learner_api.activity_document_projection import active_relation as active_document_relation
 
 
 class ServiceError(Exception):
@@ -29,6 +30,10 @@ class ServiceError(Exception):
 
 
 def functions(filename, scope, names=None):
+    # Function-only loading still needs the real module identity for relative
+    # imports inside functions. Do not execute module startup or DB setup.
+    scope['__name__'] = f'learner_api.{Path(filename).stem}'
+    scope['__package__'] = 'learner_api'
     nodes = [node for node in ast.parse((ROOT / filename).read_text(encoding='utf-8')).body
              if isinstance(node, ast.FunctionDef) and (names is None or node.name in names)]
     for node in nodes:
@@ -37,7 +42,8 @@ def functions(filename, scope, names=None):
 
 
 def adapter(query):
-    scope = dict(official_progress_relation=official_progress_relation, query=query, json=json, math=math, hashlib=hashlib, re=re,
+    scope = dict(active_document_relation=active_document_relation,
+                 official_progress_relation=official_progress_relation, query=query, json=json, math=math, hashlib=hashlib, re=re,
                  datetime=datetime, escape=escape, UK=ZoneInfo('Europe/London'), ServiceError=ServiceError,
                  # KSB exclusion registry: absent here, as on a database the
                  # standards migration has not touched (no filter applied).
@@ -1067,26 +1073,64 @@ class CanonicalLearningTests(unittest.TestCase):
 
     def test_signing_pilot_writes_only_new_signature_table(self):
         report = {'snapshot_digest': 'digest', 'student_signature': None, 'coach_signature': None, 'rows': []}
-        query = Mock(return_value=[])
-        scope = dict(canonical=SimpleNamespace(enabled=lambda _: True, profile=lambda _: self.owner),
+        saved = []
+
+        def query_rows(sql, params):
+            if "current_setting('transaction_isolation')" in sql:
+                return [{'isolation': 'read committed'}]
+            if 'INSERT INTO' in sql:
+                saved.append({'id': 1, 'signature_url': params[4], 'snapshot_digest': params[7]})
+                return [{'id': 1}]
+            if 'SELECT id,signature_url,snapshot_digest,capture_method' in sql:
+                return saved
+            return []
+
+        query = Mock(side_effect=query_rows)
+        scope = dict(canonical=SimpleNamespace(enabled=lambda _: True, profile=lambda _: self.owner,
+                                               require_profile=lambda _: self.owner),
             scope=lambda *_: ({'id': 271, 'aptem_id': 3582}, 'learner'),
-            storage=SimpleNamespace(sanitize=lambda _: b'png'), valid_month=lambda _: None,
+            connections={'enrolment': SimpleNamespace(vendor='postgresql')},
+            storage=SimpleNamespace(sanitize=Mock(return_value=b'png')), valid_month=lambda _: None,
             require_closed_month=lambda _: None, transaction=SimpleNamespace(atomic=lambda **_: nullcontext()),
             old_repo=SimpleNamespace(query=query), old=SimpleNamespace(ServiceError=ServiceError),
             detail_data=lambda *a, **kw: report, lock_state=lambda *_: {'locked': False},
             lock_if_fully_signed=Mock(), JsonResponse=lambda value: value, json=json, base64=base64)
-        functions('monthly_logs.py', scope, {'_canonical_signature_scope', 'sign'})
+        functions('monthly_logs.py', scope, {'_canonical_signature_scope', '_confirmed_monthly_signature',
+                                            '_same_monthly_signature', '_signature_conflict', 'sign'})
         request = SimpleNamespace(POST={'snapshot_digest': 'digest', 'confirmed': 'true', 'capture_method': 'draw'},
             FILES={'signature': object()}, GET={}, login_account=SimpleNamespace(display_name='Synthetic learner', email='', id=1))
-        scope['sign'](request, 271, '2026-08')
-        sql, params = query.call_args.args
-        self.assertIn('"Learner".learner_monthly_signatures', sql)
-        self.assertEqual(params[:3], [510, '2026-08', 'learner'])
-        self.assertNotIn('monthly_audit_signoffs', sql)
-        query.reset_mock()
-        report['student_signature'] = {'signed_at': 'saved'}
-        scope['sign'](request, 271, '2026-08')
-        self.assertEqual(query.call_count, 1)  # Owner lock only; never overwrite a saved signature.
+        # Only the persisted actual-hours dependency is doubled. Execute the real
+        # lock protocol, signature read, identity, capture and retry logic.
+        with patch('learner_api.monthly_actual_cache.require_actuals_for_signing') as actuals:
+            scope['sign'](request, 271, '2026-08')
+            sql, params = query.call_args.args
+            self.assertIn('"Learner".learner_monthly_signatures', sql)
+            self.assertEqual(params[:3], [510, '2026-08', 'learner'])
+            self.assertNotIn('monthly_audit_signoffs', sql)
+            self.assertEqual(params[4], 'data:image/png;base64,cG5n')
+            self.assertEqual(json.loads(params[5])['url'], params[4])
+            self.assertEqual(params[7], 'digest')
+            self.assertTrue(any('pg_advisory_xact_lock' in call.args[0] for call in query.call_args_list))
+            actuals.assert_called_once_with(510, '2026-08')
+
+            query.reset_mock()
+            report['student_signature'] = {'signed_at': 'saved'}
+            scope['sign'](request, 271, '2026-08')
+            # Isolation check, month lock, owner lock and confirmed-signature
+            # lookup are required on retry; none may overwrite the saved row.
+            self.assertEqual(query.call_count, 4)
+            self.assertTrue(all(call.args[0].lstrip().startswith('SELECT') for call in query.call_args_list))
+            self.assertEqual(len(saved), 1)
+            actuals.assert_called_once_with(510, '2026-08')
+
+            query.reset_mock()
+            scope['storage'].sanitize.return_value = b'different'
+            with self.assertRaises(ServiceError) as conflict:
+                scope['sign'](request, 271, '2026-08')
+            self.assertEqual(conflict.exception.code, 'signature_conflict')
+            self.assertEqual(conflict.exception.status, 409)
+            self.assertTrue(all(call.args[0].lstrip().startswith('SELECT') for call in query.call_args_list))
+            self.assertEqual(saved, [{'id': 1, 'signature_url': 'data:image/png;base64,cG5n', 'snapshot_digest': 'digest'}])
 
 
 if __name__ == '__main__':

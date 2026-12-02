@@ -322,8 +322,7 @@ export default function AttendancePage() {
     return [
       { value: "", label: "All Cohorts" },
       ...list
-        .filter((cohort) => !isHiddenFilterName(cohort.name))
-        .map((cohort) => ({ value: cohort.id, label: cohort.name })),
+        .map((cohort) => ({ value: cohort.id, label: `${cohort.name}${cohort.historical ? ' (Archived)' : ''}` })),
     ];
   }, [programmeId, cohorts]);
 
@@ -608,7 +607,7 @@ export default function AttendancePage() {
           ? "—"
           : placement
           ? (placement.cohortId ? cohortNameMap[String(placement.cohortId)] : "") || placement.cohort || "—"
-          : cohortNameMap[learner.cohortId] ?? "—";
+          : learner.cohort || cohortNameMap[learner.cohortId] || "—";
         const groupName = placementIsAmbiguous
           ? "—"
           : placement

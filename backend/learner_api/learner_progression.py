@@ -71,15 +71,19 @@ def _learner_kind(learner):
 
 
 def _has_assigned_learning_plan(learner):
-    """Existing learner profiles use canonical assignments, including empty plans."""
+    """Whether normalized ownership contains at least one assigned module."""
     from .models import LearnerProfile, LearnerTrainingPlanModule
-    profile = (LearnerProfile._base_manager.using('enrolment')
-               .only('id').filter(enrolment_id=learner.pk).first())
-    if profile is not None:
-        return LearnerTrainingPlanModule._base_manager.using('enrolment').filter(
-            learner_id=profile.pk, curriculum_module_id__isnull=False).exists()
-    # Registration may hold its initial import before a canonical owner exists.
-    return bool(getattr(learner, 'learning_plan', None) or getattr(learner, 'training_plan', None))
+
+    profile_ids = list(
+        LearnerProfile.objects.using("enrolment")
+        .filter(enrolment_id=getattr(learner, "pk", None))
+        .values_list("id", flat=True)[:2]
+    )
+    if len(profile_ids) != 1:
+        return False
+    return LearnerTrainingPlanModule.objects.using("enrolment").filter(
+        learner_id=profile_ids[0]
+    ).exists()
 
 
 def _has_platform_invitation(learner):

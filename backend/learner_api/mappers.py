@@ -65,9 +65,12 @@ def to_list_row(u):
     utype = _s(u.type) or "User"
     has_plan = getattr(u, "_directory_has_learning_plan", None)
     if has_plan is None:
-        # Create/update responses still pass a fully loaded learner. Directory
-        # reads supply the boolean without fetching either deferred JSON field.
-        has_plan = bool(u.learning_plan) or bool(u.training_plan)
+        # Create/update responses still pass one fully loaded learner. Directory
+        # reads supply this as a correlated normalized-membership EXISTS.
+        from .models import LearnerTrainingPlanModule
+        has_plan = LearnerTrainingPlanModule.objects.using("enrolment").filter(
+            learner__enrolment_id=getattr(u, "pk", None)
+        ).exists()
     return {
         **placement_payload(u),
         "id": str(u.id),
@@ -264,6 +267,7 @@ def to_board(u):
     # Imported here, not at module scope: enrolment_api.models imports from
     # learner_api.models, so a top-level import would be circular.
     from .board_wizard import fmt_date, merge_wizard_sections, record_address, saved_signature
+    from .learning_plan import install_canonical_training_plan
 
     enrolled_at, enrolled_by = _split_enrolled(u.enrolled_time_and_user)
     saved_signature_value, saved_signature_date = saved_signature(u.id)
@@ -354,7 +358,7 @@ def to_board(u):
         "competencies": _competencies(u),
         "subscription": _subscription(u),
         "auditTrail": [],
-        "trainingPlan": _as_list(u.learning_plan),
+        "trainingPlan": install_canonical_training_plan(u),
     }
     # For a learner who came in through the enrolment wizard the JSON columns
     # above are all NULL, but the same facts were captured during onboarding.

@@ -26,7 +26,7 @@ from curriculum_api.catalogue.infrastructure.course_storage_reads import read_sq
 
 from .retake_timing import attempt_order, selected_attempt
 from .ksb_definition_links import assigned_definition_ids, attach_definition_ids
-from .mappers import ValidationError, get_training_plan, training_plan_field
+from .mappers import ValidationError, get_training_plan
 from .models import (
     EnrolmentUser,
     KsbStandardVersion,
@@ -1027,34 +1027,10 @@ def refresh_saved_session_dates(plan):
 
 
 def hydrate_source_training_plan(source):
-    """Persist an expanded plan on the enrolment source when it changed.
-
-    This self-heals learners activated before this expansion existed as well as
-    making every new Active learner immediately able to open their activities.
-    """
-    plan = get_training_plan(source)
-    # Once a selected module has its week tree, the expensive curriculum
-    # expansion has already happened. Re-running it on every learner-detail
-    # request made navigation wait on a full module/week/component join even
-    # when nothing had changed. Plan writes still pass through this function
-    # with the compact module selection and are expanded as before.
-    if isinstance(plan, list) and plan and all(
-        isinstance(module, dict) and isinstance(module.get("weeks"), list)
-        for module in plan
-    ):
-        current = refresh_saved_session_dates(plan)
-        if current is not plan:
-            setattr(source, training_plan_field(source), current)
-        return current
-    hydrated = hydrate_training_plan(plan)
-    if hydrated == plan:
-        return hydrated
-
-    # Apprenticeships use Learning_plan; commercial learners use Training_plan.
-    field = training_plan_field(source)
-    setattr(source, field, hydrated)
-    source.save(update_fields=[field])
-    return hydrated
+    """Fail closed for historical imports of the retired JSON plan hydrator."""
+    raise ValidationError(
+        "Legacy JSON Training Plan hydration is retired; use the canonical writer."
+    )
 
 
 def _canonical_ksb_items(items):
@@ -1349,7 +1325,7 @@ def save_progress_record(learner, record, activity=None, *, monthly_assignment=F
                 question_ref=int(answer.get("questionId")),
                 question_image_url=answer.get("imageUrl"),
                 result_snapshot={key: answer[key] for key in (
-                    "questionText", "type", "possible", "chosenText", "correctText",
+                    "questionText", "type", "possible", "chosenText", "correctText", "answerOptions",
                 ) if key in answer} or None,
                 chosen_answer_ref=chosen if not isinstance(chosen, list) else None,
                 is_correct=answer.get("correct") if isinstance(answer.get("correct"), bool) else None,
@@ -1831,7 +1807,20 @@ def current_curriculum_ksb_items_for_learner(learner=None, source=None, training
         return learner.ksbs
     programme_id = getattr(learner, 'programme_id', None) or getattr(source, 'programme_id', None)
     if not programme_id:
-        plan = training_plan if training_plan is not None else (get_training_plan(source) if source is not None else None)
+        plan = training_plan
+        if plan is None and source is not None:
+            from .identity import learner_profile_for_source
+            from .learning_plan import install_canonical_training_plan_module_ids
+            owner = learner if (
+                learner is not None
+                and getattr(learner, 'enrolment_id', None) == getattr(source, 'pk', None)
+            ) else learner_profile_for_source(
+                source, source.pk, heal=False, fields=('id', 'enrolment_id')
+            )
+            if owner is not None:
+                plan = install_canonical_training_plan_module_ids(source, owner)
+            else:
+                plan = []
         programme_id = _resolve_programme_id(getattr(source, 'programme', None) or getattr(learner, 'programme', ''), plan)
     return _fetch_ksb_items_for_programme(programme_id) if programme_id else []
 
@@ -2027,13 +2016,6 @@ def sync_active_user(source):
             source_uuid = getattr(source, "uuid", None)
             if source_uuid is not None:
                 defaults["uuid"] = source_uuid
-            # Initial registration may import a plan once. A lifecycle refresh
-            # must never rebuild existing canonical rows from stale enrolment JSON.
-            training_plan = (
-                hydrate_source_training_plan(source)
-                if not existing_profile and status.lower() == ACTIVE_STATUS
-                else None
-            )
             if learner is None:
                 defaults.update({key: getattr(source, key, None) for key in FIELDS})
             if learner is None:
@@ -2047,9 +2029,11 @@ def sync_active_user(source):
             source.__dict__[CACHE] = learner
             source.__dict__.pop('_placement_names', None)
             if status.lower() == ACTIVE_STATUS:
-                if not existing_profile:
-                    replace_training_plan(learner, training_plan)
-                refresh_learner_ksb_snapshot(learner, source, training_plan=training_plan)
+                # Identity/profile synchronization must never reconstruct
+                # canonical Training Plan ownership from compatibility JSON.
+                # New profiles therefore begin with an explicit empty canonical
+                # plan; existing normalized assignments remain untouched.
+                refresh_learner_ksb_snapshot(learner, source, training_plan=None)
         return learner if status.lower() == ACTIVE_STATUS else None
     except DatabaseError as exc:
         source.__dict__.pop(CACHE, None)

@@ -114,6 +114,74 @@ class CursorName(ast.NodeTransformer):
         return self.generic_visit(node)
 
 
+# Explicit reviewed evolution, not a replacement snapshot: Development retired
+# the stored course total. Freeze the complete old/new SQL AND parameters here;
+# every other statement/order remains compared to the SHA-pinned original.
+COURSE_HOURS_EVOLUTION = (("cursor.execute('insert into curriculum.free_courses "
+  '(id,course_name,description,cover_image_url,display_order,week_count,component_count,total_otjh,created_at,updated_at,course_type,is_for_sale,price,currency) '
+  "values (%s,%s,%s,%s,%s,0,0,0,%s,%s,%s,%s,%s,%s)', [course_id, course['course_name'], "
+  "course['description'], course['cover_image_url'], max((row.get('display_order') or 0 for row in "
+  "courses), default=-1) + 1, now, now, course['course_type'], course['is_for_sale'], course['price'], "
+  "course['currency']])",
+  "cursor.execute('insert into curriculum.free_courses "
+  '(id,course_name,description,cover_image_url,display_order,week_count,component_count,created_at,updated_at,course_type,is_for_sale,price,currency) '
+  "values (%s,%s,%s,%s,%s,0,0,%s,%s,%s,%s,%s,%s)', [course_id, course['course_name'], "
+  "course['description'], course['cover_image_url'], max((row.get('display_order') or 0 for row in "
+  "courses), default=-1) + 1, now, now, course['course_type'], course['is_for_sale'], course['price'], "
+  "course['currency']])"),
+ ("cursor.execute('update curriculum.free_courses set "
+  "week_count=%s,component_count=%s,total_otjh=%s,updated_at=%s where id=%s', [len(raw_weeks), "
+  'component_count, total_otjh, now, course_id])',
+  "cursor.execute('update curriculum.free_courses set week_count=%s,component_count=%s,updated_at=%s "
+  "where id=%s', [len(raw_weeks), component_count, now, course_id])"),
+ ("cursor.execute('update curriculum.free_courses c set "
+  'week_count=s.w,component_count=s.n,total_otjh=s.h,updated_at=case when c.week_count<>s.w or '
+  'c.component_count<>s.n or c.total_otjh<>s.h then %s else c.updated_at end from (select '
+  'count(distinct w.id)::int w,count(p.id)::int n,coalesce(sum(p.expected_otjh),0) h from '
+  'curriculum.free_course_weeks w left join curriculum.free_programme_components p on '
+  'p.free_module_id=w.id and p.deleted_at is null where w.course_id=%s and w.deleted_at is null) s '
+  "where c.id=%s', [now, course_id, course_id])",
+  "cursor.execute('update curriculum.free_courses c set "
+  'week_count=s.w,component_count=s.n,updated_at=case when c.week_count<>s.w or c.component_count<>s.n '
+  'then %s else c.updated_at end from (select count(distinct w.id)::int w,count(p.id)::int n from '
+  'curriculum.free_course_weeks w left join curriculum.free_programme_components p on '
+  'p.free_module_id=w.id and p.deleted_at is null where w.course_id=%s and w.deleted_at is null) s '
+  "where c.id=%s', [now, course_id, course_id])"))
+
+
+def reviewed_course_hours(node):
+    matched = []
+    for previous, replacement in COURSE_HOURS_EVOLUTION:
+        old_node = ast.parse(previous).body[0]
+        class ReplaceExact(ast.NodeTransformer):
+            def visit_Expr(self, value):
+                if dump(value) == dump(old_node):
+                    matched.append(previous)
+                    return ast.parse(replacement).body[0]
+                return self.generic_visit(value)
+        node = ReplaceExact().visit(node)
+    assert len(matched) == {"create_course": 2, "update_course": 1, "delete_course": 0}[node.name]
+    return node
+
+
+def reviewed_reading_history(node):
+    # Approved historical reading completion is retained verbatim. No other
+    # activity type or inconsistent completion combination is permitted.
+    previous = ast.parse("""if record['activity_state'] not in ('not_started', 'reading_viewed', 'completed') or record['is_completed'] != (record['activity_state'] == 'completed'):
+        raise ValueError('Conflicting source activity completion state.')""").body[0]
+    replacement = ast.parse("""historical_reading = (component.get('type') == 'reading'
+        and record['activity_state'] == 'reading_viewed' and record['is_completed'] is True)
+if (record['activity_state'] not in ('not_started', 'reading_viewed', 'completed')
+    or (record['is_completed'] != (record['activity_state'] == 'completed') and not historical_reading)):
+    raise ValueError('Conflicting source activity completion state.')""").body
+    class ReplaceExact(ast.NodeTransformer):
+        def visit_If(self, value):
+            if dump(value) == dump(previous):
+                return deepcopy(replacement)
+            return self.generic_visit(value)
+    return ReplaceExact().visit(node)
+
+
 class FreeCourseWriterParity(unittest.TestCase):
     def test_pure_decisions_are_original_functions(self):
         before = definitions(originals()['free_course_authoring_mutations.py'])
@@ -132,7 +200,7 @@ class FreeCourseWriterParity(unittest.TestCase):
         self.assertEqual(len(methods), 18)
         for name in ('create_course', 'update_course', 'delete_course'):
             with self.subTest(name=name):
-                expected = Normalise(methods).visit(deepcopy(before[name]))
+                expected = reviewed_course_hours(Normalise(methods).visit(deepcopy(before[name])))
                 actual = Normalise(methods).visit(deepcopy(after[name]))
                 actual.args = deepcopy(expected.args)  # Explicit injected capabilities only.
                 self.assertEqual(dump(actual), dump(expected))
@@ -147,7 +215,7 @@ class FreeCourseWriterParity(unittest.TestCase):
         before = definitions(originals()['free_course_alignment.py'])
         after = definitions((ROOT / 'domain/free_course_alignment.py').read_text())
         for name in ('digest', 'Plan', 'build_plan'):
-            self.assertEqual(dump(before[name]), dump(after[name]), name)
+            self.assertEqual(dump(reviewed_reading_history(deepcopy(before[name]))), dump(after[name]), name)
 
     def test_new_domain_and_application_import_only_inner_capabilities(self):
         for file in ('domain/free_course_authoring.py', 'domain/free_course_alignment.py',

@@ -29,23 +29,16 @@ def create_course(payload, *, staff_id, idempotency_key, storage, documents, sto
     _validate_shape(raw_weeks)
 
     storage.require_mode("canonical")
-    # The replay ledger is optional: a database without its table (the new
-    # curriculum database) still creates the course, in the same transaction,
-    # without replaying a retried request. Storages that do not report it have it.
-    available = getattr(storage, "_idempotency_available", None)
-    use_ledger = available() if callable(available) else True
-    claimed = None
     with storage.atomic():
-        if use_ledger:
-            storage._purge_expired_idempotency()
-            existing_ledger = storage._ledger_row(staff_id, key, lock=True)
-            if existing_ledger:
-                return _replay(existing_ledger, digest)
-            storage.require_mode("canonical")
-            with storage.session() as session:
-                claimed = session.claim_create(staff_id, key, digest)
-            if not claimed:
-                return _replay(storage._ledger_row(staff_id, key, lock=True), digest)
+        storage._purge_expired_idempotency()
+        existing_ledger = storage._ledger_row(staff_id, key, lock=True)
+        if existing_ledger:
+            return _replay(existing_ledger, digest)
+        storage.require_mode("canonical")
+        with storage.session() as session:
+            claimed = session.claim_create(staff_id, key, digest)
+        if not claimed:
+            return _replay(storage._ledger_row(staff_id, key, lock=True), digest)
 
         storage._catalogue_lock()
         storage.require_mode("canonical")
@@ -87,9 +80,8 @@ def create_course(payload, *, staff_id, idempotency_key, storage, documents, sto
         queue_saved_videos(course_id, [], document)
         etag = quote_etag(document["revision"])
         location = f"/curriculum_api/curriculum/free-courses/{course_id}/authoring/"
-        if use_ledger:
-            with storage.session() as session:
-                session.complete_create(course_id, document, etag, location, claimed)
+        with storage.session() as session:
+            session.complete_create(course_id, document, etag, location, claimed)
         return {"replayed": False, "status": 201, "body": document, "etag": etag, "location": location}
 
 

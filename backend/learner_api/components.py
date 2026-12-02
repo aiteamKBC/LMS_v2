@@ -5,7 +5,7 @@ self-reported time).
 
     POST /learner_api/components/<component_id>/complete/?learnerId=<id>&kind=<commercial|apprenticeship>
         -> appends a {"kind": "component", "componentType": <type>, ...} record to
-           "Learner"."Active_users"."Training_plan_progress"
+           "Learner".learner_progress_entries
 
 Mirrors learner_api.videos.submit_video_progress exactly (same unified progress
 log, same reflection shape, no grading) — videos keep their own endpoint/`kind`

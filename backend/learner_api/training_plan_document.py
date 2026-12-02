@@ -7,8 +7,7 @@ plan that delivers it. All three parties sign it.
 Content is assembled from what we already hold:
   * programme particulars  -> the learner's record and their group's dates
   * employment details     -> the learner's employer and the Extended ILR
-  * the learning plan      -> the modules on enrolment."Created_users".Learning_plan,
-    which is what the learning-plan editor writes
+  * the learning plan      -> normalized Learner Training Plan assignments
   * off-the-job hours      -> that plan's total
 
 Those values are SNAPSHOT at issue: once three parties have signed, editing the
@@ -34,10 +33,11 @@ from .apprenticeship_agreement import (
     _group_dates,
     _weeks_between,
 )
-from .learning_plan import _saved_modules, learner_group_module_ids, learner_programme_modules
+from .learning_plan import CanonicalTrainingPlanIdentityError, canonical_planned_modules
 from .learner_progression import advance_learner
 from .mappers import _s
 from .planned_learning import learner_type, planned_modules
+from .legacy_planned_hours import total_hours as planned_total
 from .models import EnrolmentUser, TrainingPlanDocument
 
 logger = logging.getLogger(__name__)
@@ -68,15 +68,8 @@ def _extended_ilr_answers(learner_id):
 
 
 def _plan_modules(learner):
-    """The learner's learning plan, falling back to their group's preset."""
-    catalogue = {m["moduleId"]: m for m in learner_programme_modules(learner)}
-    saved = _saved_modules(learner)
-    ids = (
-        [_s(m.get("moduleId")) for m in saved]
-        if saved
-        else learner_group_module_ids(learner)
-    )
-    return planned_modules([catalogue[i] for i in ids if i in catalogue], learner_type(learner))
+    """Current normalized modules used when deriving a new document."""
+    return canonical_planned_modules(learner)
 
 
 # How a component's `type` reads in the Method column of the printed plan.
@@ -107,7 +100,8 @@ def _module_breakdown(module_ids):
     The printed Training Plan lists each teaching activity, not just the module
     it belongs to — so the plan table is built from components, grouped by the
     week that delivers them. Off-the-job hours come from each component's
-    expected_otjh, which is what actually sums to the module total.
+    expected_otjh. This activity subtotal stays separate from an imported
+    module's learner-specific weekly target.
     """
     if not module_ids:
         return {}
@@ -164,7 +158,7 @@ def derive_content(learner):
     """Everything the Training Plan states, from the learner's own records."""
     start, end, dates_from = _group_dates(learner)
     modules = _plan_modules(learner)
-    total_hours = round(sum(float(m.get("hours") or 0) for m in modules), 2)
+    total_hours = planned_total(m.get('hours') for m in modules)
     answers = _extended_ilr_answers(learner.pk)
     employer_block = answers.get("employer") if isinstance(answers.get("employer"), dict) else {}
 
@@ -217,7 +211,7 @@ def derive_content(learner):
             "deliveryLead": delivery_lead,
             "plannedDate": _iso(start),
             "plannedEmHours": None,
-            "plannedOtjHours": float(m.get("hours") or 0),
+            "plannedOtjHours": m.get('hours'),
             "groupName": _s(m.get("groupName")),
             "weeks": weeks,
             "componentHours": component_hours,
@@ -361,6 +355,8 @@ def training_plan_document(request, pk):
 
         derived = derive_content(learner)
         document = _active_document(_learner_kind(learner), learner.pk)
+    except CanonicalTrainingPlanIdentityError as exc:
+        return _error(str(exc), 409)
     except DatabaseError as exc:
         logger.exception("training_plan_document: build failed")
         return _error(f"Database error: {exc}", 502)
@@ -419,6 +415,8 @@ def issue_training_plan(request, pk):
                 epa=derived["epa"],
                 contacts=derived["contacts"],
             )
+    except CanonicalTrainingPlanIdentityError as exc:
+        return _error(str(exc), 409)
     except DatabaseError as exc:
         logger.exception("issue_training_plan: failed")
         return _error(f"Database error: {exc}", 502)

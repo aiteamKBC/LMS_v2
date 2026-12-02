@@ -23,6 +23,7 @@ from config.load_metric import with_load_metric
 from curriculum_api.session_sync_runtime import SessionSyncASGI
 from learner_api.catchup_reminders import CatchupReminderASGI
 from learner_api.monthly_actual_scheduler import MonthlyActualASGI
+from engagement_api.quality_ticket_runtime import FeedbackQualityASGI
 from curriculum_api.module_collaboration_consumer import ModuleCollaborationASGI
 
 
@@ -37,8 +38,8 @@ async def websocket_not_found(_scope, _receive, send):
 # validation or the scheduler wrappers run (see config/health.py).
 application = with_load_metric(with_health_check(ProtocolTypeRouter(
     {
-        'http': CountryCalendarASGI(
-            MonthlyActualASGI(CatchupReminderASGI(SessionSyncASGI(django_application)))),
+        'http': FeedbackQualityASGI(CountryCalendarASGI(
+            MonthlyActualASGI(CatchupReminderASGI(SessionSyncASGI(django_application))))),
         'websocket': ModuleCollaborationASGI(websocket_not_found),
     }
 )))

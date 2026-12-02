@@ -108,7 +108,7 @@ class TutorAdmissionPostgresTests(TransactionTestCase):
         self.assertEqual(CurriculumVideoImport.objects.filter(target_kind=tutor_jobs.JOB_KIND,
             scope__state__in=['launching','running']).count(),1)
 
-    def test_postgres_stop_capture_queries_only_eligible_operational_holds(self):
+    def test_postgres_stop_capture_keeps_both_operational_and_privacy_hold_evidence(self):
         operational=tutor_jobs._job(self.asset(),self.config)
         operational.scope.update(state='review_required',reason='provider_access_requires_review',task_arn='operational-task')
         operational.save()
@@ -116,14 +116,60 @@ class TutorAdmissionPostgresTests(TransactionTestCase):
         privacy.scope.update(state='review_required',reason='face_inside_shared_content',task_arn='privacy-task')
         privacy.save()
         aws=Mock()
-        aws.describe_tasks.return_value={'tasks':[{'taskArn':'operational-task','lastStatus':'STOPPED'}]}
+        aws.describe_tasks.side_effect=lambda **kw: {'tasks':[{'taskArn':kw['tasks'][0],'lastStatus':'STOPPED'}]}
         with patch.object(tutor_jobs,'_ecs',return_value=aws),patch.dict(os.environ,TUTOR_VIDEO_DISPATCH_ENABLED='true'):
-            self.assertEqual(tutor_jobs.reconcile_jobs(),1)
-        aws.describe_tasks.assert_called_once_with(cluster='synthetic-cluster',tasks=['operational-task'])
+            self.assertEqual(tutor_jobs.reconcile_jobs(),2)
+        self.assertEqual(aws.describe_tasks.call_count,2)
+        self.assertCountEqual([call.kwargs['tasks'][0] for call in aws.describe_tasks.call_args_list],
+                              ['operational-task','privacy-task'])
         operational.refresh_from_db();privacy.refresh_from_db()
         self.assertEqual(operational.scope['stopped_task']['task_arn'],'operational-task')
-        self.assertNotIn('stopped_task',privacy.scope)
+        self.assertEqual(privacy.scope['stopped_task']['task_arn'],'privacy-task')
         self.assertEqual(privacy.scope['state'],'review_required')
+        self.assertEqual(privacy.scope['reason'],'face_inside_shared_content')
+        aws.run_task.assert_not_called()
+
+    def test_unconfirmed_task_cooldown_does_not_starve_an_older_repaired_import(self):
+        older=tutor_jobs._job(self.asset(),self.config)
+        older.scope.update(state='review_required',reason='shared_content_not_confirmed',task_arn='stopped-task')
+        older.save()
+        newer=tutor_jobs._job(self.asset(),self.config)
+        newer.scope.update(state='review_required',reason='shared_content_not_confirmed',task_arn='unconfirmed-task')
+        newer.save()
+        fixed={**self.config,'task_definition':self.config['task_definition'].rsplit(':',1)[0]+':2'}
+        fixed['review_recovery']={'from_task_definition':self.config['task_definition'],
+            'to_task_definition':fixed['task_definition'],'reasons':['shared_content_not_confirmed']}
+        control=CurriculumVideoImport.objects.get(pk=tutor_jobs.POLICY_ID)
+        control.scope=fixed;control.save()
+        aws=Mock()
+        aws.describe_tasks.side_effect=lambda **kw: ({'tasks':[],'failures':[{'arn':'unconfirmed-task','reason':'MISSING'}]}
+            if kw['tasks']==['unconfirmed-task'] else {'tasks':[{'taskArn':'stopped-task','lastStatus':'STOPPED'}]})
+        with patch.object(tutor_jobs,'_ecs',return_value=aws),patch.dict(os.environ,TUTOR_VIDEO_DISPATCH_ENABLED='true'):
+            self.assertEqual(tutor_jobs.resume_repaired_jobs(limit=1),0)
+            self.assertEqual(tutor_jobs.resume_repaired_jobs(limit=1),1)
+        newer.refresh_from_db();older.refresh_from_db()
+        self.assertEqual(newer.scope['state'],'review_required')
+        self.assertEqual(older.scope['state'],'waiting')
+        self.assertIn('recovery_check_after',newer.scope)
+        aws.run_task.assert_not_called()
+
+    def test_secret_only_repair_is_selected_by_the_postgres_json_query(self):
+        asset=self.asset()
+        job=tutor_jobs._job(asset,self.config)
+        job.scope.update(state='review_required',reason='provider_access_requires_review',
+                         task_arn='stopped-task',secrets_version='old-version')
+        job.save()
+        aws=Mock()
+        aws.describe_tasks.return_value={'tasks':[{'taskArn':'stopped-task','lastStatus':'STOPPED'}]}
+        with patch.object(tutor_jobs,'_ecs',return_value=aws),patch.dict(os.environ,
+                TUTOR_VIDEO_DISPATCH_ENABLED='true',APP_SECRETS_VERSION='fixed-version'):
+            self.assertEqual(tutor_jobs.resume_repaired_jobs(),1)
+        job.refresh_from_db();asset.refresh_from_db()
+        self.assertEqual(job.scope['secrets_version'],'fixed-version')
+        self.assertEqual(job.scope['task_definition'],self.config['task_definition'])
+        self.assertTrue(retry.due(asset))
+        self.assertNotEqual(asset.status,'ready')
+        aws.run_task.assert_not_called()
 
     def test_eight_simultaneous_recordings_admit_six_global_slots_and_keep_two_waiting(self):
         self.config['max_running']=6

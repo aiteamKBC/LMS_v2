@@ -298,6 +298,11 @@ class ModuleShiftWriteTests(SimpleTestCase):
             data=json.dumps(body),
             content_type="application/json",
         )
+        canonical_plan = list(learner.learning_plan or [])
+
+        def save_canonical(source, shifted, *_args):
+            source.learning_plan = shifted
+            return "learning_plan", profile, True
         # The plan write is wrapped in a transaction and followed by the two
         # derived-data refreshes; none of the three has a database here.
         with (
@@ -309,9 +314,8 @@ class ModuleShiftWriteTests(SimpleTestCase):
             patch("learner_api.module_shift.hydrate_training_plan",
                   side_effect=lambda plan, **_kwargs: plan),
             patch("learner_api.module_shift.learner_profile_for_source", return_value=profile),
-            patch("learner_api.module_shift._replace_json_plan_module", return_value=False),
-            patch("learner_api.module_shift._replace_mirrored_module", return_value=True),
-            patch("learner_api.module_shift._sync_legacy_titles_from_json"),
+            patch("learner_api.module_shift._base_plan", return_value=canonical_plan),
+            patch("learner_api.module_shift._save_canonical_shifted_plan", side_effect=save_canonical),
             patch("learner_api.module_shift._archive_unmatched_progress", return_value=archived) as archive,
             patch("learner_api.module_shift.advance_learner") as advance,
             patch("learner_api.module_shift.sync_active_user") as sync,
@@ -349,7 +353,7 @@ class ModuleShiftWriteTests(SimpleTestCase):
         self.assertEqual(learner.learning_plan[0]["moduleTitle"], "Listed by a group")
         self.assertEqual(learner.learning_plan[0]["hours"], 5.0)
 
-    def test_a_learner_with_no_saved_plan_shifts_within_their_group_preset(self):
+    def test_an_empty_canonical_plan_is_not_reconstructed_from_group_preset(self):
         learner = _learner(None)
 
         response, _body = self._shift(
@@ -358,13 +362,10 @@ class ModuleShiftWriteTests(SimpleTestCase):
             preset=["MOD-1", "MOD-GROUP-ONLY"],
         )
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 400)
         # The preset is saved along with the move — agreeing to it is implicit in
         # moving within it.
-        self.assertEqual(
-            [m["moduleId"] for m in learner.learning_plan],
-            ["MOD-LISTED", "MOD-GROUP-ONLY"],
-        )
+        self.assertIsNone(learner.learning_plan)
 
     def test_a_module_in_another_cohort_of_the_programme_can_be_selected(self):
         learner = _learner([{"moduleId": "MOD-1"}, {"moduleId": "MOD-GONE", "hours": 4}])
@@ -375,7 +376,7 @@ class ModuleShiftWriteTests(SimpleTestCase):
         self.assertEqual(learner.learning_plan[0]["moduleId"], "MOD-OTHER-COHORT")
         self.assertEqual(learner.learning_plan[1], {"moduleId": "MOD-GONE", "hours": 4})
         self.assertEqual((learner.programme, learner.cohort, learner.group), ("Test 25/8", "25/8/26", "G1 T"))
-        learner.save.assert_called_once_with(update_fields=["learning_plan"])
+        learner.save.assert_not_called()
 
     def test_a_module_outside_the_programme_is_refused(self):
         learner = _learner([{"moduleId": "MOD-1"}])

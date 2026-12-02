@@ -1,49 +1,41 @@
-"""Assign each learner every live module on their programme, and save the plan.
+"""Report the retired legacy programme-plan backfill candidates.
 
-Most imported learners arrived with no plan at all: they have no ``Group`` to
-take a preset from, so nothing seeded one. This gives each of them the full
-module set authored for their programme -- the same selection the module picker
-would produce if somebody ticked every box -- and saves it to
-``enrolment."Created_users"."Learning_plan"``, which is the record the learner's
-own "My learning" page reads.
-
-The saved plan is hydrated first (``active_users.hydrate_training_plan``), so it
-carries the authored weeks and components rather than a bare module list, and
-then projected by ``learning_plan.sync_learning_plan_mirror`` to the normalized
-learner training-plan relations.
-
-Only learners with **no** plan are touched. A learner whose plan somebody has
-already tailored is left exactly as it is: overwriting a deliberate selection
-with "everything" would be a silent curriculum change, and this command cannot
-tell the two apart.
+The report is retained so operators can identify the historical cohort that the
+old command targeted. It performs no mutation. Reconstructing normalized
+ownership from a missing or stale compatibility payload would silently override
+explicit empty plans and is therefore prohibited.
 
     python manage.py assign_programme_plans
-    python manage.py assign_programme_plans --apply
-    python manage.py assign_programme_plans --apply --programme "Marketing Executive Level 4"
+``--apply`` is intentionally rejected. Canonical ownership must be changed by
+the versioned Training Plan writers, never reconstructed from this legacy JSON
+backfill.
 """
 from collections import Counter
 
-from django.core.management.base import BaseCommand
-from django.db import DatabaseError, connections, transaction
+from django.core.management.base import BaseCommand, CommandError
 
-from learner_api.active_users import hydrate_training_plan
-from learner_api.learning_plan import _programme_modules, sync_learning_plan_mirror
-from learner_api.mappers import _s, stored_training_plan, training_plan_field
+from learner_api.learning_plan import _programme_modules
+from learner_api.mappers import _s, stored_training_plan
 from learner_api.models import EnrolmentUser
 
 
 class Command(BaseCommand):
-    help = "Give every learner with no plan the full module set for their programme."
+    help = "Report retired programme-plan backfill candidates; writes are disabled."
 
     def add_arguments(self, parser):
         parser.add_argument("--apply", action="store_true",
-                            help="Write the changes. Without it, only reports what it would do.")
+                            help="Retired: always fails without writing.")
         parser.add_argument("--programme", default=None,
                             help="Restrict to one programme name.")
 
     def handle(self, *args, **options):
         apply_changes = bool(options.get("apply"))
         only = _s(options.get("programme"))
+        if apply_changes:
+            raise CommandError(
+                "This legacy JSON-to-normalized backfill is retired. "
+                "Use the canonical versioned Training Plan writers."
+            )
 
         sources = list(EnrolmentUser.all_learners.all())
         if only:
@@ -83,29 +75,6 @@ class Command(BaseCommand):
                 f"    {programme:<44} {count:>4} learner(s) x {len(modules)} module(s)"
             )
 
-        if not apply_changes:
-            self.stdout.write(self.style.WARNING("\nDry run -- nothing written. Re-run with --apply."))
-            return
-
-        saved = 0
-        try:
-            with transaction.atomic(using="enrolment"):
-                with connections["enrolment"].cursor() as cur:
-                    # The pooler leaks default_transaction_read_only between
-                    # clients, so the transaction states that it writes.
-                    cur.execute("SET TRANSACTION READ WRITE")
-                for source, modules in planned:
-                    # Hydrated before saving: the picker's own payload is a bare
-                    # selection, and delivery needs the authored week/component
-                    # tree or the learner's plan renders as empty modules.
-                    plan = hydrate_training_plan(modules)
-                    field = training_plan_field(source)
-                    setattr(source, field, plan)
-                    source.save(update_fields=[field])
-                    sync_learning_plan_mirror(source)
-                    saved += 1
-        except DatabaseError as exc:
-            self.stderr.write(self.style.ERROR(f"Assignment failed and was rolled back: {exc}"))
-            return
-
-        self.stdout.write(self.style.SUCCESS(f"\nAssigned a plan to {saved} learner(s)."))
+        self.stdout.write(self.style.WARNING(
+            "\nDry run only -- the legacy backfill writer is permanently disabled."
+        ))

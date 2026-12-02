@@ -101,15 +101,16 @@ def response_saved(sender, instance, using, raw=False, update_fields=None, **kwa
             job, created = FeedbackQualityTicket.objects.using(using).get_or_create(
                 response_id=instance.pk, defaults={'ticket_id': quality_ticket_id(instance.pk)},
             )
-            if created:
-                return
             if job.state == 'synced':
                 # Never re-run remote creation for an existing ticket. Only record
                 # whether the edited response still needs review.
                 _record_classification(job, instance, using)
                 return
-            job.state, job.error, job.next_attempt_at = 'pending', '', timezone.now()
-            job.save(using=using, update_fields=['state', 'error', 'next_attempt_at', 'updated_at'])
+            if not created:
+                job.state, job.error, job.next_attempt_at = 'pending', '', timezone.now()
+                job.save(using=using, update_fields=['state', 'error', 'next_attempt_at', 'updated_at'])
+        from .quality_ticket_runtime import wake_worker
+        transaction.on_commit(wake_worker, using=using)
     except Exception:  # noqa: BLE001 - a submission must never fail because of ticket queueing.
         logger.exception('Feedback Quality ticket job could not be queued (response %s).', instance.pk)
 

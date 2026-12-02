@@ -151,3 +151,21 @@ it('plays extensionless Azure video routes in a responsive native player with re
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getByTitle('Lecture video')).not.toBe(video);
 });
+
+
+it('renders the API saved image and answer labels without fetching current curriculum', () => {
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  render(<QuizPreview title="Historical" quiz={{ state: 'attempted', answers_available: true, attempt: {
+    title: 'Historical', status: 'submitted', score: 0, maximum_score: 1, attempt_number: 1,
+    quiz_body: { questions: [{ question_id: 1, question_order: 1, question_text: 'Saved question',
+      imageUrl: 'https://example.invalid/saved.png', question_type: 'single_choice', is_correct: false,
+      learner_selected_answers: ['Saved selection'], correct_answers: ['Saved key'], answer_options: [] }] },
+  } }} />);
+  const html = screen.getByTitle('Saved quiz attempt: Historical').getAttribute('srcdoc');
+  expect(html).toContain('https://example.invalid/saved.png');
+  expect(html).toContain('Saved question');
+  expect(html).toContain('Saved selection');
+  expect(html).toContain('Saved key');
+  expect(fetch).not.toHaveBeenCalled();
+});

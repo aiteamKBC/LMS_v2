@@ -367,6 +367,23 @@ describe('quiz requirements loading', () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  it('renders original labels, image and score for the same quiz after curriculum edits', async () => {
+    mocks.detail.mockResolvedValue({ ...detail, quizAttempts: [{ quizId: 1, attempt: 1,
+      grade: 0, achievedScore: 0, totalScore: 1, passed: false,
+      questions: [{ questionId: 1, questionText: 'Saved question', type: 'single_choice',
+        imageUrl: 'https://example.invalid/saved.png', possible: 2, earned: 0, correct: false,
+        chosenText: 'Saved choice', correctText: 'Saved key' }],
+    }] });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /View Result Details/ }));
+    expect(await screen.findByText(/Saved question/)).toBeVisible();
+    expect(screen.getByText('Saved choice')).toBeVisible();
+    expect(screen.getByText('Saved key')).toBeVisible();
+    expect(screen.getByAltText('Question diagram')).toHaveAttribute('src', 'https://example.invalid/saved.png');
+    expect(screen.queryByText(/Choose an outcome/)).not.toBeInTheDocument();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it('does not use another component history for the new quiz', async () => {
     mocks.detail.mockResolvedValue({ ...detail,
       components: [{ ...detail.components[0], componentId: 'COMP-JOINING' }],

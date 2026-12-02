@@ -31,7 +31,7 @@ def saved_attendance_rows(source, profile, *, now, current_module_ids=None):
                 for row in rows if attendance_outcome(row, now)[1]]
 
     historical = counted(kbc_attendance_rows(source), 'kbc')
-    live = register_rows([SimpleNamespace(id=profile.pk, _caseload_source=source)])
+    live = register_rows([SimpleNamespace(id=profile.pk, _caseload_source=source)], include_shared_deliveries=True)
     current_modules = set(map(str, current_module_ids if current_module_ids is not None
                               else assigned_module_ids(source)))
     # Historical KBC rows often have no stable curriculum id and remain visible.
@@ -220,7 +220,7 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
     native = learning['detail']
     subjects = overview_subjects(learning)
     bounds_by_module = {r['module_id']: r for r in bounds}
-    displayed = display_modules(subjects, modules, links, bounds_by_module)
+    displayed = display_modules(subjects, modules, links, bounds_by_module, owner=owner)
     attendance_now = timezone.now()
     attendance_unavailable = False
     try:

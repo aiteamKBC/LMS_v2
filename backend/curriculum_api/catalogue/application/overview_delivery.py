@@ -10,7 +10,7 @@ def _build_curriculum_payload_from_rows(
     module_list=False,
     delivery_source=None,
     programme_list=False,
-    learner_profiles=False,
+    learner_profiles=True,
     CURRICULUM_SCHEMA,
     attach_module_assignment_counts,
     authoring_session_links_by_catalogue,

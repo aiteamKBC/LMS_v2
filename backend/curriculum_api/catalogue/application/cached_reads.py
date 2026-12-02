@@ -26,14 +26,15 @@ def get_cached_curriculum_rows(
 
 
 def build_curriculum_payload(
-    visibility='operational', compact=False, force=False, *, learner_profiles=False,
+    visibility='operational', compact=False, force=False, *, learner_profiles=True,
     build_curriculum_payload_from_rows, curriculum_read_scope, get_cached_curriculum_rows, logger,
 ):
     logger.info('build_curriculum_payload: running DB build for visibility=%s compact=%s', visibility, compact)
     with curriculum_read_scope():
         rows = get_cached_curriculum_rows(compact=compact, force=force)
-        identity_options = {'learner_profiles': True} if learner_profiles else {}
-        return build_curriculum_payload_from_rows(rows, visibility, compact=compact, **identity_options)
+        return build_curriculum_payload_from_rows(
+            rows, visibility, compact=compact, learner_profiles=learner_profiles,
+        )
 
 
 def cached_programme_detail_section(
@@ -70,7 +71,7 @@ def build_curriculum_overview(
     compact=False,
     force=False,
     *,
-    learner_profiles=False,
+    learner_profiles=True,
     CURRICULUM_ROWS_CACHE_TTL_SECONDS,
     build_curriculum_payload_from_rows,
     cached_curriculum_value,
@@ -86,5 +87,6 @@ def build_curriculum_overview(
             lambda: get_required_curriculum_rows(compact=compact),
             force=force, ttl=CURRICULUM_ROWS_CACHE_TTL_SECONDS, shared=True, compress=True,
         )
-        identity_options = {'learner_profiles': True} if learner_profiles else {}
-        return build_curriculum_payload_from_rows(rows, visibility, compact=compact, **identity_options)
+        return build_curriculum_payload_from_rows(
+            rows, visibility, compact=compact, learner_profiles=learner_profiles,
+        )

@@ -71,6 +71,7 @@ export type QuizQuestion = {
   question_id: number;
   question_order: number;
   question_text: string;
+  imageUrl?: string | null;
   question_type: string;
   is_correct: boolean;
   answer_options: QuizAnswerOption[];

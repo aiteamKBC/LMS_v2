@@ -422,6 +422,7 @@ MIDDLEWARE = [
     # answered with a small 304 response instead of being downloaded again.
     'django.middleware.http.ConditionalGetMiddleware',
     'config.cors.ApiCorsMiddleware',
+    'content_export.middleware.ServiceRequestIsolation',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'config.performance.PerformanceTimingMiddleware',

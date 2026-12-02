@@ -95,7 +95,8 @@ class AssignedCoursesTests(unittest.TestCase):
         result = mobile.submit_quiz(self.request("POST", self.finish(answers={"10": [12, 13]})), item["componentId"])
         self.assertEqual(result.status_code, 200)
         self.assertEqual(base.quizzes.submit_quiz_attempt.call_args.kwargs, {"quiz_id": 77})
-        self.assertNotIn(item["componentId"], base.quizzes.submit_quiz_attempt.call_args.args[0].body.decode())
+        delegated = json.loads(base.quizzes.submit_quiz_attempt.call_args.args[0].body)
+        self.assertEqual(delegated["componentId"], item["componentId"])
 
     def test_quiz_publication_gate_hides_and_refuses_every_action(self):
         self.published_quiz_ids.clear()

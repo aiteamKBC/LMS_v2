@@ -35,6 +35,7 @@ from .teams_calendar_state import sync_calendar_state
 from .teams_people_refresh import teams_people_refresh
 from .teams_directory import search_teams_directory
 from .bulk_attendance_learners import bulk_attendance_learners
+from .bulk_attendance_cohorts import bulk_attendance_cohorts
 from .attendance.api.history import (
     bulk_attendance_kbc_history,
     bulk_attendance_kbc_recent,
@@ -146,6 +147,7 @@ urlpatterns = [
     path('curriculum/learner-directory/membership/', learner_directory_details.membership),
     path('curriculum/modules/<str:module_id>/collaboration/', collaboration_configuration, name='module-collaboration'),
     path('curriculum/bulk-attendance/learners/', bulk_attendance_learners, name='curriculum-bulk-attendance-learners'),
+    path('curriculum/bulk-attendance/cohorts/', bulk_attendance_cohorts, name='curriculum-bulk-attendance-cohorts'),
     path('curriculum/bulk-attendance/kbc-history/', bulk_attendance_kbc_history, name='curriculum-bulk-attendance-kbc-history'),
     path('curriculum/bulk-attendance/kbc-recent/', bulk_attendance_kbc_recent, name='curriculum-bulk-attendance-kbc-recent'),
     path('curriculum/bulk-attendance/kbc-month-records/', bulk_attendance_kbc_month_records, name='curriculum-bulk-attendance-kbc-month-records'),

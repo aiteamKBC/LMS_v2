@@ -36,10 +36,9 @@ from django.views.decorators.csrf import csrf_exempt
 
 from enrolment_api.auth import employer_signing_party_error, enrolment_login_required
 
-from .learning_plan import _saved_modules, learner_group_module_ids, learner_programme_modules
+from .learning_plan import CanonicalTrainingPlanIdentityError, canonical_planned_modules
 from .learner_progression import advance_learner
 from .mappers import _s
-from .planned_learning import learner_type, planned_modules
 from .models import ApprenticeshipAgreement, EnrolmentUser
 
 logger = logging.getLogger(__name__)
@@ -93,15 +92,8 @@ def _employer_address(learner):
 
 
 def _plan_modules(learner):
-    """The learner's learning-plan modules, with hours. Group preset if unsaved."""
-    catalogue = {m["moduleId"]: m for m in learner_programme_modules(learner)}
-
-    saved = _saved_modules(learner)
-    if saved:
-        module_ids = [_s(m.get("moduleId")) for m in saved]
-    else:
-        module_ids = learner_group_module_ids(learner)
-    return planned_modules([catalogue[i] for i in module_ids if i in catalogue], learner_type(learner))
+    """Current normalized modules used when deriving a new agreement."""
+    return canonical_planned_modules(learner)
 
 
 def _to_date(value):
@@ -180,7 +172,8 @@ def derive_particulars(learner):
     """Everything the agreement states, derived from the learner's records."""
     start, end, dates_from = _group_dates(learner)
     modules = _plan_modules(learner)
-    hours = round(sum(float(m.get("hours") or 0) for m in modules), 2)
+    from .legacy_planned_hours import total_hours
+    hours = total_hours(m.get('hours') for m in modules)
 
     return {
         "apprenticeName": _s(learner.username),
@@ -303,6 +296,8 @@ def apprenticeship_agreement(request, pk):
 
         derived = derive_particulars(learner)
         agreement = _active_agreement(_learner_kind(learner), learner.pk)
+    except CanonicalTrainingPlanIdentityError as exc:
+        return _error(str(exc), 409)
     except DatabaseError as exc:
         logger.exception("apprenticeship_agreement: build failed")
         return _error(f"Database error: {exc}", 502)
@@ -385,6 +380,8 @@ def issue_agreement(request, pk):
                 planned_otjh=derived["plannedOtjh"],
                 plan_modules=derived["planModules"],
             )
+    except CanonicalTrainingPlanIdentityError as exc:
+        return _error(str(exc), 409)
     except DatabaseError as exc:
         logger.exception("issue_agreement: failed")
         return _error(f"Database error: {exc}", 502)

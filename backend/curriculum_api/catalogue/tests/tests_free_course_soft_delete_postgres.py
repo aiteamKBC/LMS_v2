@@ -110,8 +110,9 @@ class FreeCourseSoftDeletePostgresTests(SimpleTestCase):
         self.assertEqual(self.query('SELECT count(*) FROM curriculum.free_programme_components '
                                     'WHERE free_module_id=%s AND deleted_at IS NOT NULL', [week_id]), [(2,)])
         self.assertIsNotNone(self.query('SELECT deleted_at FROM curriculum.free_course_weeks WHERE id=%s', [week_id])[0][0])
-        self.assertEqual(self.query('SELECT week_count, component_count, total_otjh FROM curriculum.free_courses '
-                                    'WHERE id=%s', [self.course_id])[0], (1, 1, 3))
+        self.assertEqual(self.query('SELECT week_count, component_count, (SELECT coalesce(sum(w.total_otjh),0) '
+                                    'FROM curriculum.free_course_weeks w WHERE w.course_id=c.id '
+                                    'AND w.deleted_at IS NULL) FROM curriculum.free_courses c WHERE c.id=%s', [self.course_id])[0], (1, 1, 3))
         self.assertEqual(self.query('SELECT component_ref FROM "Learner".learner_free_course_progress'), [(self.video['id'],)])
 
     def test_canonical_mode_rejects_historical_import_before_any_database_access(self):
@@ -140,7 +141,9 @@ class FreeCourseSoftDeletePostgresTests(SimpleTestCase):
         self.assertEqual(archived[2], 0)
         self.assertEqual(before, self.query('SELECT * FROM "Learner".learner_free_course_progress'))
         self.assertEqual(assignments, self.query('SELECT * FROM "Learner".learner_free_courses'))
-        self.assertEqual(self.query('SELECT week_count,component_count,total_otjh FROM curriculum.free_courses WHERE id=%s', [self.course_id])[0], (2, 3, 5.5))
+        self.assertEqual(self.query('SELECT week_count,component_count,(SELECT coalesce(sum(w.total_otjh),0) '
+                                    'FROM curriculum.free_course_weeks w WHERE w.course_id=c.id '
+                                    'AND w.deleted_at IS NULL) FROM curriculum.free_courses c WHERE c.id=%s', [self.course_id])[0], (2, 3, 5.5))
         self.assertEqual(documents.course_document(self.course_id, read_snapshot=False)['revision'], result['revision'])
         courses, weeks, components = _scoped_rows([self.course_id])
         detail = _course_detail(self.course_id, courses[self.course_id], weeks, components, {(self.course_id, self.video['id'])})

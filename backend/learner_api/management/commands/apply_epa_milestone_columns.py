@@ -4,7 +4,7 @@ The source ``End_date`` columns are text in the live database, so the trigger
 parses their ISO date values and safely clears the milestones when the source is
 blank or invalid.
 """
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import connections, transaction
 
 
@@ -35,6 +35,10 @@ class Command(BaseCommand):
         return cursor.fetchone()
 
     def handle(self, *args, **options):
+        raise CommandError(
+            "Retired: EPA dates are canonical Learner.learners fields; the removed "
+            "Active_users and Unactive_users mirrors must not be recreated."
+        )
         dry_run = options["dry_run"]
 
         with transaction.atomic(using=CONNECTION):

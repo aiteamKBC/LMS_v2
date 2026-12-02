@@ -236,11 +236,18 @@ def login(request):
         return _error(GENERIC_LOGIN_ERROR, 401)
 
     # --- authenticated ---
+    subject = identity.fetch_subject(account.subject_type, account.subject_id)
+    if subject is None:
+        record(
+            EVENT_LOGIN, email=email, account_id=account.id,
+            succeeded=False, reason="missing_subject", ip=ip, user_agent=ua,
+        )
+        return _error(GENERIC_LOGIN_ERROR, 401)
     register_success(account, ip=ip)
     token, session, ttl = issue_session(account, remember=remember, ip=ip, user_agent=ua)
     record(EVENT_LOGIN, email=email, account_id=account.id, succeeded=True, ip=ip, user_agent=ua)
 
-    response = JsonResponse({"user": identity.account_payload(account)})
+    response = JsonResponse({"user": identity.account_payload(account, subject=subject)})
     return set_session_cookie(response, token, ttl, remember=remember)
 
 

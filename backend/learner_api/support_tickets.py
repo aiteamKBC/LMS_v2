@@ -260,7 +260,7 @@ def close_feedback_ticket(*, ticket_id, enrolment_id, actor_name):
 def detail(request, account, body, ticket_id, *, staff):
     with files.upload_session() as staged, transaction.atomic(using='enrolment'), connections['enrolment'].cursor() as cursor:
         where, params = ('', []) if staff else (' AND owner_account_id=%s', [account.pk])
-        cursor.execute(f'SELECT data FROM {TABLE} WHERE id=%s{where} FOR UPDATE', [str(ticket_id), *params])
+        cursor.execute(f'SELECT data,enrolment_id FROM {TABLE} WHERE id=%s{where} FOR UPDATE', [str(ticket_id), *params])
         row = cursor.fetchone()
         if not row:
             raise TicketError('Ticket not found.', 404)
@@ -293,6 +293,11 @@ def detail(request, account, body, ticket_id, *, staff):
                 raise TicketError('Invalid ticket status.')
             if body.get('expectedStatus') != ticket['status']:
                 raise TicketError('The ticket has changed. Refresh before updating its status.', 409)
+            if body['status'] == 'closed' and ticket.get('assignedTeam') == 'Quality Team':
+                if ticket.get('id') != str(ticket_id):
+                    raise TicketError('The linked Quality ticket identity changed. Please refresh.', 409)
+                from engagement_api.quality_tickets import sync_support_closure
+                sync_support_closure(ticket, learner_id=row[1])
             ticket['status'] = body['status']
             ticket['timeline'].append(dict(event=body['status'], timestamp=now, detail=account.display_name or 'Support'))
         elif action == 'assign' and staff:

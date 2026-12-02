@@ -45,7 +45,9 @@ export type EmployerProgressReviews = {
 };
 
 export type EmployerMcmTimelineEvent = Pick<LearnerCalendarEvent,
-  'eventKey' | 'sequence' | 'occurrenceNumber' | 'status' | 'bookingStatus' | 'date' | 'targetDate' | 'scheduledDate'>;
+  'eventKey' | 'sequence' | 'occurrenceNumber' | 'status' | 'bookingStatus' | 'date' | 'targetDate' | 'scheduledDate'> & {
+    reviewAttendance?: 'attended' | null;
+  };
 
 export function fetchEmployerMcmTimeline(employerId: string, kind: LearnerKind, learnerId: string, signal?: AbortSignal) {
   return request<{ events: EmployerMcmTimelineEvent[] }>(

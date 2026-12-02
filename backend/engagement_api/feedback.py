@@ -37,6 +37,7 @@ from .feedback_delivery import QR_SCHEDULE_SOURCE, ensure_delivery_questions, le
 from .feedback_analytics import lecture_analytics_options, question_analytics
 from .feedback_scoring import IMPORTANCE_WEIGHTS, analytics_settings, answer_score, score_classification, validate_analytics_settings
 from .feedback_question_overrides import effective_question_ids
+from .feedback_question_links import validate_question_link
 
 QUALITY_DASHBOARD_HIDDEN_FORM_TITLE_PATTERN = r'\(\s*t\s*\)'
 from .module_feedback import MODULE_FORM_TYPES, assigned_active_module_ids, module_delivery_accessible, sync_module_feedback
@@ -58,7 +59,7 @@ from .permissions import (
 )
 
 QUESTION_TYPES = {
-    'short_text', 'long_text', 'yes_no', 'single_choice', 'multiple_choice',
+    'short_text', 'long_text', 'yes_no', 'yes_no_link', 'single_choice', 'multiple_choice',
     'dropdown', 'rating', 'likert', 'number', 'date',
     'name', 'email', 'photo_upload',
 }
@@ -455,6 +456,8 @@ def _validated_sections(raw_sections, *, form_type=None, require_scores=False):
                 raise ValueError(f'Question {question_index + 1} in {title} needs text.')
             if not isinstance(config, dict):
                 raise ValueError(f'Question {question_index + 1} has invalid configuration.')
+            if kind == 'yes_no_link':
+                config = validate_question_link(config)
             if kind in CHOICE_TYPES:
                 options = config.get('options')
                 if not isinstance(options, list) or len([x for x in options if str(x).strip()]) < 2:
@@ -505,6 +508,8 @@ def _replace_structure(form, raw_sections):
 
 def _validate_published_scoring(form):
     for question in FeedbackQuestion.objects.filter(section__form=form):
+        if question.question_type == 'yes_no_link':
+            validate_question_link(question.config or {})
         if form.form_type == 'attendee_feedback' and question.question_type == 'photo_upload':
             raise ValueError('Online Event Feedback does not support photo uploads. Choose another question type.')
         try:
@@ -1968,6 +1973,8 @@ def _valid_answer(question, value):
         return isinstance(value, dict) and isinstance(value.get('uploadId'), str)
     if question.question_type == 'yes_no':
         return value in (True, False, 'yes', 'no')
+    if question.question_type == 'yes_no_link':
+        return type(value) is bool or (isinstance(value, str) and value in ('yes', 'no'))
     if question.question_type in {'single_choice', 'dropdown', 'likert'}:
         return isinstance(value, str) and value in config.get('options', [])
     if question.question_type == 'multiple_choice':

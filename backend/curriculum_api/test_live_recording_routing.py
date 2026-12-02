@@ -132,6 +132,29 @@ class RecordingIdentityTests(SimpleTestCase):
             self.assertEqual(call.kwargs['headers']['Referer'], 'https://example.invalid/')
             self.assertFalse(call.kwargs['allow_redirects'])
 
+    def test_explicit_materials_probe_confirms_playability_without_changing_library_security(self):
+        client = BunnyStream('798153', api_key='synthetic-api-key-must-not-be-sent')
+        url = f'https://iframe.mediadelivery.net/embed/798153/{VIDEO}?token=' + 'a'*64 + '&expires=200'
+        with patch('curriculum_api.bunny_stream.requests.get', return_value=
+                nullcontext(Mock(status_code=200, text=f'<video src="/{VIDEO}/playlist.m3u8"></video>'))) as get:
+            self.assertIs(client.verify_embed(url, require_token_rejection=False), True)
+        self.assertEqual(get.call_count, 1)
+        self.assertNotIn('AccessKey', get.call_args.kwargs['headers'])
+
+    def test_materials_playability_probe_still_rejects_a_denied_or_wrong_player(self):
+        client = BunnyStream('798153', api_key='synthetic')
+        url = f'https://iframe.mediadelivery.net/embed/798153/{VIDEO}?token=' + 'a'*64 + '&expires=200'
+        for body in ('<p>403</p><p>403</p>', '<video src="/another-video/playlist.m3u8"></video>'):
+            with patch('curriculum_api.bunny_stream.requests.get', return_value=nullcontext(Mock(status_code=200, text=body))):
+                with self.assertRaises(VideoImportError): client.verify_embed(url, require_token_rejection=False)
+
+    def test_live_library_cannot_opt_out_of_tampered_token_rejection(self):
+        client = BunnyStream('796471', api_key='synthetic')
+        with patch('curriculum_api.bunny_stream.requests.get') as get:
+            with self.assertRaisesRegex(VideoImportError, 'cannot be disabled'):
+                client.verify_embed('unused', require_token_rejection=False)
+        get.assert_not_called()
+
     def test_public_player_probe_accepts_the_observed_http_200_static_403_page(self):
         client = BunnyStream('796471', api_key='synthetic')
         url = f'https://iframe.mediadelivery.net/embed/796471/{VIDEO}?token=' + 'a' * 64 + '&expires=200'

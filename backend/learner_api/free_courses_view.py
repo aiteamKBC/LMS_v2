@@ -39,7 +39,8 @@ from .free_course_progress import ACTIVITY_STATES, save_activity_state, save_com
 from .free_course_ksbs import achievements_by_course, empty_achievement
 from .free_course_hours import accepted_activity_seconds
 from . import free_course_attempts
-from .quizzes import _fetch_quiz, _grade_question, _scrub_answer_key
+from .quizzes import _fetch_quiz, _scrub_answer_key
+from quiz_api.grading import _grade_question
 from quiz_api.answer_keys import quiz_submission_error
 
 logger = logging.getLogger(__name__)
@@ -585,6 +586,8 @@ def _quiz_owner_is_valid(quiz_id, course_id, week_id):
     canonical_week, normal_week, status, exact_links, canonical_links = row
     if clean_str(status).lower() != "published":
         return False
+    if not canonical_week and exact_links == 1 and canonical_links == 1:
+        return True
     if canonical_week:
         return str(canonical_week) == week_id and not normal_week and exact_links == 1 and canonical_links == 1
     # The 110 legacy references remain read-only and usable only while they

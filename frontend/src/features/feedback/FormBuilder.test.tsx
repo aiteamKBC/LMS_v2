@@ -319,7 +319,7 @@ describe('post-lecture feedback delivery scope', () => {
     render(<MemoryRouter><FormBuilder /></MemoryRouter>);
     const type = screen.getByRole('combobox', { name: 'Question 1 type' });
     expect(within(type).getAllByRole('option').map(option => option.textContent)).toEqual([
-      'Short Text', 'Long Text', 'Yes / No', 'Single Choice', 'Multiple Choice', 'Dropdown',
+      'Short Text', 'Long Text', 'Yes / No', 'Yes / No with Link', 'Single Choice', 'Multiple Choice', 'Dropdown',
       'Rating Scale', 'Likert Scale', 'Number', 'Date', 'Name', 'Email', 'Photo Upload',
     ]);
     expect(screen.getByRole('combobox', { name: 'Rating style' })).toHaveValue('stars');

@@ -117,7 +117,7 @@ def plan_session(row):
 
 
 def plan_module(row):
-    text_fields = ('title', 'description', 'tutor_name', 'coach_name', 'programme_name',
+    text_fields = ('title', 'description', 'tutor_name', 'coach_name', 'programme_name', 'source_type',
                    'cohort_name', 'group_name', 'session_week_day', 'session_start_time', 'session_end_time')
     return {'id': row['id'], **{key: clean_text(row.get(key)) for key in text_fields},
             **{key: row[key].isoformat() if row.get(key) else None for key in ('start_date', 'end_date')},
@@ -344,7 +344,7 @@ def plan_module_ids(cur, source, owner):
 
 
 def plan_planned_hours(source, owner, *, ids=None):
-    """Whole-programme planned OTJ hours: the authored total_otjh of the plan's modules.
+    """Fallback programme target: learner-specific hours of the plan's modules.
 
     This is the learning-plan total the Apprenticeship Agreement states, over
     the same modules the dashboard lists. Callers use it only when the SSOT
@@ -356,21 +356,22 @@ def plan_planned_hours(source, owner, *, ids=None):
     apprenticeship = learner_type(source, owner) == 'apprenticeship'
     # Keep every assignment available for learning and actual hours. Only the
     # planned aggregate excludes additional courses for apprentices.
-    hours_sql = "CASE WHEN source_type = 'free_course' THEN 0 ELSE total_otjh END" if apprenticeship else 'total_otjh'
+    from .legacy_planned_hours import planned_hours, total_hours
     with connections['enrolment'].cursor() as cur:
         if ids is None:
             ids, _ = plan_module_ids(cur, source, owner)
         if not ids:
             return None
-        cur.execute(f'''
-            SELECT COALESCE(SUM(per_mod.otjh), 0.00) FROM (
-                SELECT m.module_catalogue_id,
-                    {module_expected_otjh_sql('m')} AS otjh
-                FROM curriculum.modules m
-                WHERE m.module_catalogue_id = ANY(%s)
-            ) per_mod
-        ''', [ids])
-        total = cur.fetchone()[0]
+        cur.execute(f'''SELECT m.module_catalogue_id AS id,
+            {module_expected_otjh_sql('m')} AS total_otjh,m.source_type,
+            (SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id
+             AND {visible_week_sql('w')}) AS weeks_number
+            FROM curriculum.modules m WHERE m.module_catalogue_id=ANY(%s)''', [ids])
+        module_rows = rows(cur)
+        if not module_rows:
+            return None
+        total = total_hours(0 if apprenticeship and row.get('source_type') == 'free_course'
+                            else planned_hours('', row, owner) for row in module_rows)
     total = number(total)
     return round(total, 2) if total is not None and (total or apprenticeship) else None
 
@@ -617,7 +618,7 @@ def read_dashboard(source, section=None, *, records=None, targets=None, dashboar
             cur.execute(read_sql(f'''SELECT m.module_catalogue_id AS id,m.title,{description_column},m.start_date,m.end_date,
                 {module_tutor_name_sql('m')} AS tutor_name,
                 {group_coach_name_sql('g')} AS coach_name,
-                {module_placement_names_sql('m')},{module_expected_otjh_sql('m')} AS total_otjh,(SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id AND {visible_week_sql('w')}) AS weeks_number,m.sessions_number,
+                {module_placement_names_sql('m')},{module_expected_otjh_sql('m')} AS total_otjh,(SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id AND {visible_week_sql('w')}) AS weeks_number,m.sessions_number,m.source_type,
                 m.cohort_id,
                 to_jsonb(m)->>'schedule_mode' AS schedule_mode,
                 to_jsonb(m)->>'week_starts_on' AS week_starts_on,
@@ -747,6 +748,8 @@ def read_dashboard(source, section=None, *, records=None, targets=None, dashboar
                     'schedule_modules': {}, 'schedule_components': [],
                 },
             }
+    from .legacy_planned_hours import project_modules
+    modules = project_modules(modules, owner, links)
     if section == 'weekly':
         return {'modules': modules, 'sessions': sessions,
                 'moduleActivityHours': module_activity_hours(progress_records, modules) if owner is not None else None}

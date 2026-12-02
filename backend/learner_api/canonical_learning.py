@@ -895,22 +895,28 @@ def material_parts(item, owner, record=None):
 
 def component_parts(item, owner, record):
     """Read authored local content through the learner's exact progress identity."""
+    from quiz_api.result_snapshots import resolve_question_result
+
     if record is None:
         return []
     # This is an exact historical progress read. An inactive curriculum row must
     # not erase the learner's submitted work or its authored context.
     quizzes = query('''SELECT DISTINCT q.id,q.title,q.short_description,q.show_correct_answer
         FROM "Learner".learner_progress_entries p
-        JOIN curriculum.components c ON c.id=p.component_ref
-        JOIN curriculum.quiz_component_links link ON link.component_id=c.id
-        JOIN curriculum.quizzes q ON q.id=link.quiz_id
+        JOIN curriculum.quizzes q ON (
+            (q.id::text=p.quiz_ref AND EXISTS (
+                SELECT 1 FROM "Learner".learner_quiz_answers saved WHERE saved.progress_id=p.id))
+            OR (nullif(p.quiz_ref,'') IS NULL AND EXISTS (
+                SELECT 1 FROM curriculum.components c
+                JOIN curriculum.quiz_component_links link ON link.component_id=c.id
+                WHERE c.id=p.component_ref AND link.quiz_id=q.id)))
         WHERE p.id=%s AND p.learner_id=%s AND p.deleted_at IS NULL
-          AND (nullif(p.quiz_ref,'') IS NULL OR q.id::text=p.quiz_ref)''',
+        ''',
         [record['id'], owner['id']])
     parts = []
     if len(quizzes) == 1:
         quiz = quizzes[0]
-        questions = query('''SELECT q.id AS question_id,q.sort_order AS question_order,q.question_text,q.question_type,
+        questions = query('''SELECT q.id AS question_id,q.sort_order AS question_order,q.question_text,q.question_type,q.image_url,q.points,
             coalesce((SELECT jsonb_agg(jsonb_build_object('option_id',a.id,'option_text',a.answer_text)
                 ORDER BY a.sort_order,a.id) FROM curriculum.quiz_answers a WHERE a.question_id=q.id),'[]'::jsonb) AS answer_options
             FROM curriculum.quiz_questions q WHERE q.quiz_id=%s AND coalesce(q.is_archived,false)=false
@@ -920,41 +926,65 @@ def component_parts(item, owner, record):
             if not isinstance(options, list) or any(not isinstance(option, dict) for option in options):
                 raise ServiceError('Quiz answer options could not be read.', 'invalid_quiz_options', 503)
             question['answer_options'] = options
-        if questions:
-            answers = query('''SELECT a.question_ref,a.chosen_answer_ref,a.is_correct,
-                coalesce((SELECT jsonb_agg(s.answer_ref) FROM "Learner".learner_quiz_chosen_answers s
-                    WHERE s.quiz_answer_id=a.id),'[]'::jsonb) AS selected,
-                coalesce((SELECT jsonb_agg(s.answer_ref) FROM "Learner".learner_quiz_correct_answers s
-                    WHERE s.quiz_answer_id=a.id),'[]'::jsonb) AS correct
-                FROM "Learner".learner_quiz_answers a
-                JOIN "Learner".learner_progress_entries p ON p.id=a.progress_id
-                WHERE p.id=%s AND p.learner_id=%s AND p.deleted_at IS NULL ORDER BY a.position''',
-                [record['id'], owner['id']])
-            answered = {str(a['question_ref']): a for a in answers}
-            saved = []
-            for question in questions:
-                answer = answered.get(str(question['question_id']))
-                if answer is None:
-                    continue
-                selected = {str(value) for value in decoded(answer.get('selected'), [])}
-                if answer.get('chosen_answer_ref') is not None:
-                    selected.add(str(answer['chosen_answer_ref']))
-                correct = {str(value) for value in decoded(answer.get('correct'), [])} if quiz.get('show_correct_answer') else set()
-                options = question['answer_options']
-                saved.append({**question, 'is_correct': answer.get('is_correct'),
-                    'learner_selected_answers': [a['option_text'] for a in options if str(a['option_id']) in selected],
-                    'correct_answers': [a['option_text'] for a in options if str(a['option_id']) in correct],
-                    'answer_options': [{'option_text': a['option_text'], 'is_selected': str(a['option_id']) in selected} for a in options]})
-            attempt = None
-            if saved:
-                attempt = {'title': quiz['title'], 'status': 'passed' if record.get('passed') else 'submitted',
-                    'score': record.get('achieved_score'), 'maximum_score': record.get('total_score'),
-                    'attempt_number': record.get('attempt'),
-                    'quiz_body': {'description': quiz.get('short_description'), 'questions': saved}}
-            parts.append({'id': item['id'], 'title': quiz['title'], 'category': item['category'],
-                          'url': None, 'html': None, 'quiz': {'state': 'attempted' if attempt else 'unavailable',
-                          'attempt': attempt, 'answers_available': bool(attempt), 'definition': {
-                              'description': quiz.get('short_description'), 'questions': questions}}})
+        answers = query('''SELECT a.question_ref,a.chosen_answer_ref,a.is_correct,a.earned,
+            a.result_snapshot,a.question_image_url,a.position,
+            coalesce((SELECT jsonb_agg(s.answer_ref ORDER BY s.position) FROM "Learner".learner_quiz_chosen_answers s
+                WHERE s.quiz_answer_id=a.id),'[]'::jsonb) AS selected,
+            coalesce((SELECT jsonb_agg(s.answer_ref ORDER BY s.position) FROM "Learner".learner_quiz_correct_answers s
+                WHERE s.quiz_answer_id=a.id),'[]'::jsonb) AS correct
+            FROM "Learner".learner_quiz_answers a
+            JOIN "Learner".learner_progress_entries p ON p.id=a.progress_id
+            WHERE p.id=%s AND p.learner_id=%s AND p.deleted_at IS NULL ORDER BY a.position,a.id''',
+            [record['id'], owner['id']])
+        current = {str(q['question_id']): q for q in questions}
+        saved = []
+        # Saved answers, not today's active question list, define the attempt.
+        for answer in answers:
+            question = current.get(str(answer['question_ref']), {})
+            snapshot = decoded(answer.get('result_snapshot'), {}) or {}
+            selected = decoded(answer.get('selected'), [])
+            if not selected and answer.get('chosen_answer_ref') is not None:
+                selected = [answer['chosen_answer_ref']]
+            keys = decoded(answer.get('correct'), [])
+            stored = {**snapshot, 'chosenAnswerId': selected, 'correctAnswerId': keys,
+                      'correct': answer.get('is_correct'), 'earned': answer.get('earned')}
+            if answer.get('question_image_url') is not None:
+                stored['imageUrl'] = answer['question_image_url']
+            live_options = question.get('answer_options', [])
+            resolved = resolve_question_result(stored, {
+                'text': question.get('question_text', 'Question no longer available'),
+                'type': question.get('question_type', ''), 'possible': question.get('points'),
+                'imageUrl': question.get('image_url', ''),
+            }, {a['option_id']: a['option_text'] for a in live_options})
+            options = resolved['answerOptions']
+            if options is not None:
+                options = [{'option_id': a['id'], 'option_text': a.get('text', a.get('left', a.get('label', '')))}
+                           for a in options]
+            elif 'chosenText' in snapshot or 'correctText' in snapshot:
+                # Older snapshots captured result labels but not every option.
+                # Do not misrepresent current options as the historical set.
+                options = []
+            else:
+                options = live_options
+            selected_ids = {str(value) for value in selected}
+            saved.append({
+                'question_id': answer['question_ref'], 'question_order': answer.get('position'),
+                'question_text': resolved['questionText'], 'question_type': resolved['type'],
+                'imageUrl': resolved['imageUrl'], 'is_correct': resolved['correct'],
+                'learner_selected_answers': [resolved['chosenText']] if resolved['chosenText'] is not None else [],
+                'correct_answers': [resolved['correctText']] if quiz.get('show_correct_answer') and resolved['correctText'] is not None else [],
+                'answer_options': [{'option_text': a['option_text'], 'is_selected': str(a['option_id']) in selected_ids} for a in options],
+            })
+        attempt = None
+        if saved:
+            attempt = {'title': quiz['title'], 'status': 'passed' if record.get('passed') else 'submitted',
+                'score': record.get('achieved_score'), 'maximum_score': record.get('total_score'),
+                'attempt_number': record.get('attempt'),
+                'quiz_body': {'description': quiz.get('short_description'), 'questions': saved}}
+        parts.append({'id': item['id'], 'title': quiz['title'], 'category': item['category'],
+                      'url': None, 'html': None, 'quiz': {'state': 'attempted' if attempt else 'unavailable',
+                      'attempt': attempt, 'answers_available': bool(attempt), 'definition': {
+                          'description': quiz.get('short_description'), 'questions': saved if saved else questions}}})
     components = query('''SELECT c.description,c.settings_json FROM "Learner".learner_progress_entries p
         JOIN curriculum.components c ON c.id=p.component_ref
         WHERE p.id=%s AND p.learner_id=%s AND p.deleted_at IS NULL''', [record['id'], owner['id']])

@@ -22,7 +22,7 @@ def build_curriculum_payload_from_rows(
     module_list=False,
     delivery_source=None,
     programme_list=False,
-    learner_profiles=False,
+    learner_profiles=True,
     CURRICULUM_SCHEMA,
     attach_module_assignment_counts,
     build_cohorts_and_groups,
@@ -124,8 +124,7 @@ def build_curriculum_payload_from_rows(
         # learner assignments, cohort calendars or the complete KSB library.
         return {'schema': CURRICULUM_SCHEMA, 'programmes': programmes, 'modules': modules}
     if not home_summary:
-        identity_options = {'learner_profiles': True} if learner_profiles else {}
-        attach_module_assignment_counts(modules, **identity_options)
+        attach_module_assignment_counts(modules, learner_profiles=learner_profiles)
     if module_list:
         # Programme metadata above is needed for the existing visibility rules;
         # cohorts, group learner counts and the KSB library are not list inputs.

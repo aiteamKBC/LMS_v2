@@ -85,7 +85,25 @@ def create_quiz(**values):
 def link_component(quiz_id, course_id, week_id, component):
     with connection.cursor() as cursor:
         _canonical_link(cursor, quiz_id, course_id, week_id)
+        cursor.execute('''INSERT INTO curriculum.quiz_free_component_links (quiz_id,component_id)
+            VALUES (%s,%s) ON CONFLICT (quiz_id,component_id)
+            DO UPDATE SET unlinked_at=NULL''',
+            [quiz_id, component['componentId']])
         _set_component_quiz(cursor, component, quiz_id)
+
+
+def placement_week(quiz, course_id):
+    """Authorize shared definition access through the exact course placement."""
+    with connection.cursor() as cursor:
+        cursor.execute('''SELECT l.free_course_week_id FROM curriculum.quiz_course_links l
+            JOIN curriculum.free_course_weeks w ON w.id=l.free_course_week_id
+              AND w.course_id=l.free_course_id
+            WHERE l.quiz_id=%s AND l.free_course_id=%s
+              AND l.module_catalogue_id IS NULL AND l.week_id IS NULL''', [quiz.id, course_id])
+        rows = cursor.fetchall()
+    if len(rows) != 1:
+        raise MutationError('quiz_owner_mismatch', 'This quiz is not linked to this Free Course.', status=409)
+    return str(rows[0][0])
 
 
 def owns_week(week_id, course_id):
@@ -97,7 +115,14 @@ def owns_week(week_id, course_id):
 def unlink_component(component_id, settings, quiz_id, course_id, week_id):
     with connection.cursor() as cursor:
         cursor.execute("update curriculum.free_programme_components set settings_json=%s::jsonb,updated_at=%s where id=%s", [json.dumps(settings), timezone.now(), component_id])
-        cursor.execute("delete from curriculum.quiz_course_links where quiz_id=%s and free_course_id=%s and free_course_week_id=%s", [quiz_id, course_id, week_id])
+        cursor.execute('''UPDATE curriculum.quiz_free_component_links SET unlinked_at=CURRENT_TIMESTAMP
+            WHERE quiz_id=%s AND component_id=%s AND unlinked_at IS NULL''', [quiz_id, component_id])
+        # Another component in the same week may still use this definition.
+        cursor.execute('''DELETE FROM curriculum.quiz_course_links WHERE quiz_id=%s
+            AND free_course_id=%s AND free_course_week_id=%s AND NOT EXISTS (
+              SELECT 1 FROM curriculum.free_programme_components c
+              WHERE c.free_module_id=%s AND c.settings_json->>'linkedQuizId'=%s)''',
+            [quiz_id, course_id, week_id, week_id, str(quiz_id)])
 
 
 def publication_questions(quiz_id):
