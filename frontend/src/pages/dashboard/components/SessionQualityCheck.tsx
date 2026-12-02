@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import type { Criterion, CriterionState } from "@/pages/dashboard/types";
 import { pct } from "@/pages/dashboard/utils";
 
@@ -86,7 +87,7 @@ export default function SessionQualityCheck({ criteria, states, onChange, commen
                 </div>
                 <div className="inline-flex flex-none items-center gap-0.5 rounded-md bg-background-100 p-0.5">
                   {OPTIONS.map((option) => (
-                    <button
+                    <RecordingButton variant="rating"
                       key={option}
                       type="button"
                       aria-pressed={state === option}
@@ -97,7 +98,7 @@ export default function SessionQualityCheck({ criteria, states, onChange, commen
                       )}
                     >
                       {SHORT_LABEL[option]}
-                    </button>
+                    </RecordingButton>
                   ))}
                 </div>
               </li>

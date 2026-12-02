@@ -1,3 +1,4 @@
+import { RecordingButton, RecordingAnchor } from '@/components/feature/RecordingControls';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CirclePlay, Download, X } from 'lucide-react';
@@ -53,7 +54,7 @@ export function EnrolmentTutorial({ tutorial, initialChapter, onClose, assetBase
     <div className={styles.surface}>
       <header className={styles.heading}>
         <div><p><CirclePlay size={16} aria-hidden="true" />Page guide</p><h2 id="enrolment-guide-title">{tutorial.title}</h2><span>English · On-screen explanations · No audio</span></div>
-        <button type="button" autoFocus onClick={onClose} aria-label="Close page guide"><X size={22} aria-hidden="true" /></button>
+        <RecordingButton variant="icon" type="button" autoFocus onClick={onClose} aria-label="Close page guide"><X size={22} aria-hidden="true" /></RecordingButton>
       </header>
       <div className={styles.body}>
         <div className={styles.player}>
@@ -71,16 +72,16 @@ export function EnrolmentTutorial({ tutorial, initialChapter, onClose, assetBase
             <track kind="captions" src={asset('vtt')} srcLang="en" label="English" />
             Your browser does not support this video. Read the full explanation below.
           </video>
-          {failed && <div className={styles.error} role="alert"><p>The video could not be loaded. You can still read every chapter below.</p><button type="button" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>Try video again</button></div>}
+          {failed && <div className={styles.error} role="alert"><p>The video could not be loaded. You can still read every chapter below.</p><RecordingButton type="button" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>Try video again</RecordingButton></div>}
           <p className={styles.note}>Recorded with demonstration data. Available actions depend on your permissions and the current form configuration. On small screens, use full screen or read the chapters below.</p>
-          <a className={styles.download} href={asset('webm')} download><Download size={16} aria-hidden="true" />Download video</a>
+          <RecordingAnchor className={styles.download} href={asset('webm')} download><Download size={16} aria-hidden="true" />Download video</RecordingAnchor>
         </div>
         <section className={styles.chapters} aria-label="Video chapters and full explanation">
           <h3>Explore this page</h3><p>Select a chapter to jump to that part of the video.</p>
           <ol>{tutorial.chapters.map((chapter, index) => <li key={chapter.id}>
-            <button type="button" aria-current={activeChapter === index ? 'step' : undefined} onClick={() => seek(index)}>
+            <RecordingButton variant="surface" type="button" aria-current={activeChapter === index ? 'step' : undefined} onClick={() => seek(index)}>
               <span className={styles.number}>{index + 1}</span><span><strong>{chapter.title}</strong><span>{chapter.text}</span></span>
-            </button>
+            </RecordingButton>
           </li>)}</ol>
         </section>
       </div>

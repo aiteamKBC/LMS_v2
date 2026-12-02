@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useEffect, useState } from 'react';
 import { feedbackApi, type FeedbackResponse } from '@/api/feedback';
 import { FormRenderer } from '@/features/feedback/FormRenderer';
@@ -29,7 +30,7 @@ export default function FeedbackResponseDialog({ responseId, onClose }: { respon
       {error ? (
         <div role="alert" className="rounded-lg bg-red-50 p-4 text-sm text-red-800">
           <p>{error}</p>
-          <button type="button" className="mt-3 rounded-md border border-red-200 px-3 py-2 font-semibold" onClick={() => setRetry(value => value + 1)}>Retry feedback response</button>
+          <RecordingButton type="button" className="mt-3 rounded-md border border-red-200 px-3 py-2 font-semibold" onClick={() => setRetry(value => value + 1)}>Retry feedback response</RecordingButton>
         </div>
       ) : !current ? <p role="status" className="text-sm text-foreground-600">Loading feedback response…</p> : (
         <div className="space-y-4">

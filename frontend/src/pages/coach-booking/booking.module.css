@@ -49,3 +49,4 @@
   .hero { padding: 28px 24px; border-radius: var(--lms-radius, 16px); } .hero h1 { font-size: 28px; } .options { grid-template-columns: minmax(0, 1fr); } .option { padding: 20px; }
   .cardTop { margin-bottom: 14px; } .bookingHeader { padding: 20px; } .openBooking { width: 100%; } .bookingNote { padding: 12px 20px; } .sectionHeading { align-items: flex-start; } .frame { min-height: 640px; }
 }
+.hero { composes: workspace-page-banner from global; }

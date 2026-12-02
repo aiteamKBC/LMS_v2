@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { ALL_FORM_TYPES, CHECK_STATUSES, COHORTS, DATE_RANGES, FORM_TYPES, PREVIOUS_PORTFOLIO_FORMS, PROGRAMMES } from "@/pages/dashboard/constants";
 import type { Filters } from "@/pages/dashboard/types";
 
@@ -65,7 +66,7 @@ export default function FilterBar({ filters, onChange, onReset, onExport, result
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <button
+          <RecordingButton
             type="button"
             onClick={onReset}
             disabled={!dirty}
@@ -73,15 +74,15 @@ export default function FilterBar({ filters, onChange, onReset, onExport, result
           >
             <i className="ri-refresh-line text-[13px]" aria-hidden />
             Reset filters
-          </button>
-          <button
+          </RecordingButton>
+          <RecordingButton variant="primary"
             type="button"
             onClick={onExport}
             className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md bg-primary-500 px-2.5 text-[11px] font-semibold text-background-50 transition-colors hover:bg-primary-600"
           >
             <i className="ri-download-2-line text-[13px]" aria-hidden />
             Export report
-          </button>
+          </RecordingButton>
         </div>
       </div>
 

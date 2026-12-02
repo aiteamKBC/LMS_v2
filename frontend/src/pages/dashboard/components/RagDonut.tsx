@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import { StatusDot } from "@/components/ui/StatusBadge";
 import { RAG_COLORS } from "@/pages/dashboard/constants";
@@ -83,14 +84,14 @@ export default function RagDonut({ title, caption, slices, centerLabel = "checks
               return (
                 <li key={row.label}>
                   {onSelectRag ? (
-                    <button
+                    <RecordingButton variant="surface"
                       type="button"
                       onClick={() => onSelectRag(row.label)}
                       className="flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-[11.5px] transition-colors hover:bg-background-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-200"
                       title={`Open ${row.label.toLowerCase()} reviews in the queue`}
                     >
                       {body}
-                    </button>
+                    </RecordingButton>
                   ) : (
                     <div className="flex items-center gap-2 px-1.5 py-1 text-[11.5px]">{body}</div>
                   )}

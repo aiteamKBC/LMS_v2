@@ -13,7 +13,19 @@ it('shares the overview review request and asks for the compact page', async () 
   const url = new URL(fetch.mock.calls[0][0], 'http://localhost');
   expect(url.pathname).toBe('/coach_api/coaching-recordings/quality/reviews');
   expect(url.searchParams.get('overview')).toBe('1');
+  expect(url.searchParams.get('pageSize')).toBe('1000');
   expect(url.searchParams.get('offset')).toBe('0');
+});
+
+it('preserves normal review pagination outside the executive overview', async () => {
+  const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ reviews: [], coaches: [], nextOffset: null }) });
+  vi.stubGlobal('fetch', fetch);
+  const { qualityReviews } = await import('./coachingQualityReviews');
+  await qualityReviews({ start: '2026-11-01', end: '2026-11-30', coachEmail: '', status: '', timeZone: 'Africa/Cairo', search: '' }, 30);
+  const url = new URL(fetch.mock.calls[0][0], 'http://localhost');
+  expect(url.searchParams.get('offset')).toBe('30');
+  expect(url.searchParams.has('overview')).toBe(false);
+  expect(url.searchParams.has('pageSize')).toBe(false);
 });
 
 it('loads published form definitions for the overview in one request', async () => {
