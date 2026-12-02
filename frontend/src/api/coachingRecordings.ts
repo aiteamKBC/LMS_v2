@@ -249,7 +249,7 @@ export const COACHING_CALENDAR_REQUEST_TIMEOUT = 20_000;
 
 type CalendarReply = { status: number; ok: boolean; data: unknown };
 
-// Share only an in-flight snapshot read (including StrictMode remounts).
+// Share only in-flight snapshot and directory reads (including StrictMode remounts).
 // TTL zero means the next completed poll still revalidates server-side access
 // and job state. The shared resource is cleared on account/role changes.
 const calendarReads = createCachedResource<CalendarReply>('coaching-calendar-read', async key => {
@@ -288,7 +288,7 @@ async function readCalendarPage(query: CoachingCalendarQuery, offset: number, li
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const url = `/coach_api/coaching-recordings/calendar?${params}`;
     let reply: CalendarReply;
-    if (options.background) {
+    if (options.background || options.directoryOnly) {
       reply = await withCallerSignal(calendarReads.read(JSON.stringify([url,
         !options.refresh && options.previous?.sync?.version || null])), controller.signal);
     } else {

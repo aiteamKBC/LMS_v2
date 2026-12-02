@@ -209,6 +209,48 @@ class RecordingsLibraryProjectionTests(unittest.TestCase):
         self.assertEqual([[row['component_id'] for row in view] for view in views],
                          [['b', 'a'], ['c', 'b'], ['a', 'c']])
 
+    def test_compact_settings_preserve_recording_ownership_and_calendar(self):
+        card = component(teamsOccurrenceId='occurrence-1', teamsLiveSessionId='series-1',
+                         teamsSessionNumber=0, sessionDate='2026-10-25', sessionTime='10:00',
+                         sessionTimeZone='Europe/London', durationMinutes=60)
+        packed = {**card, 'settings_json': None, 'settings_values': [
+            card['settings_json'].get(key) for key in self.library['COMPONENT_SETTING_KEYS']]}
+        original = deepcopy(packed)
+        expanded = self.library['expand_component_settings']([packed])
+        self.assertEqual(self.build([recording()], [card]), self.build([recording()], expanded))
+        self.assertEqual(self.library['calendar_sessions']([card], []),
+                         self.library['calendar_sessions'](expanded, []))
+        self.assertEqual(expanded[0]['settings_json']['teamsSessionNumber'], 0)
+        self.assertEqual(packed, original)
+        self.assertNotIn('settings_values', expanded[0])
+
+    def test_compact_projection_does_not_reinterpret_legacy_arrays_or_strings(self):
+        for value in (["occurrence-1", "series-1"], json.dumps({'teamsOccurrenceId': 'occurrence-1'}),
+                      None, 5, False):
+            with self.subTest(value=value):
+                card = {**component(), 'settings_json': value}
+                expanded = self.library['expand_component_settings']([{**card, 'settings_values': None}])
+                self.assertEqual(expanded, [card])
+                self.assertEqual(self.build([recording()], [card]), self.build([recording()], expanded))
+
+    def test_series_links_restore_each_occurrence_and_keep_overrides_and_input_order(self):
+        rows = [
+            {'live_session_id': 'a', 'join_url': None, 'series_join_url': None},
+            {'live_session_id': 'b', 'join_url': 'https://example.test/override', 'series_join_url': None},
+            {'live_session_id': 'a', 'join_url': ' ', 'series_join_url': 'https://example.test/a'},
+            {'live_session_id': 'b', 'join_url': None, 'series_join_url': 'https://example.test/b'},
+            {'live_session_id': 'empty', 'join_url': None, 'series_join_url': ''},
+            {'live_session_id': 'missing', 'join_url': None, 'series_join_url': None},
+        ]
+        original = deepcopy(rows)
+        expanded = self.library['expand_occurrence_links'](rows)
+        self.assertEqual([row['join_url'] for row in expanded],
+                         ['https://example.test/a', 'https://example.test/override', ' ',
+                          'https://example.test/b', '', None])
+        self.assertEqual([row['live_session_id'] for row in expanded], [row['live_session_id'] for row in rows])
+        self.assertEqual(rows, original)
+        self.assertTrue(all('series_join_url' not in row for row in expanded))
+
     def test_module_labels_are_scoped_to_module_id_and_do_not_mutate_inputs(self):
         rows = [{'module_catalogue_id': 'module-1'}, {'module_catalogue_id': 'module-2'},
                 {'module_catalogue_id': 'missing'}]
@@ -228,10 +270,13 @@ class RecordingsLibraryProjectionTests(unittest.TestCase):
         card = {**component(teamsOccurrenceId='occurrence-1'), 'recording_owner': True,
                 'attention_component': True, 'calendar_component': True,
                 'owner_order': 1, 'attention_order': 1}
+        card['settings_values'] = [card['settings_json'].get(key) for key in self.library['COMPONENT_SETTING_KEYS']]
+        card['settings_json'] = None
         occurrence = {'id': 'occurrence-1', 'module_catalogue_id': 'module-1',
                       'live_session_id': 'series-1', 'session_number': 1,
                       'scheduled_start': '2026-10-20T09:00:00Z',
-                      'scheduled_end': '2026-10-20T10:00:00Z'}
+                      'scheduled_end': '2026-10-20T10:00:00Z',
+                      'join_url': None, 'series_join_url': 'https://example.test/meeting'}
         read = self.library['read'] = Mock(side_effect=[
             [module], [recording()], self.weeks, [card], [occurrence],
         ])
@@ -245,6 +290,7 @@ class RecordingsLibraryProjectionTests(unittest.TestCase):
         session = response.payload['sessions'][0]
         self.assertEqual((session['moduleId'], session['group'], session['displayWeekTitle']),
                          ('module-1', 'Group', 'Synthetic week'))
+        self.assertEqual(session['joinUrl'], 'https://example.test/meeting')
 
     def test_shared_component_failure_falls_back_without_claiming_calendar_success(self):
         read = self.library['read'] = Mock(side_effect=[

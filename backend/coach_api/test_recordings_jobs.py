@@ -9,6 +9,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.core.cache import cache
 from django.db import connections
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone as clock
 
 from coach_api.models import CoachingRecordingJob, CoachingCalendarIndex, CoachingCalendarMeeting
@@ -72,6 +73,24 @@ class RecordingJobsTests(unittest.TestCase):
             self.assertTrue(result[0]['pending'])
             self.assertIsNone(result[0]['events'])
         self.assertEqual(CoachingRecordingJob.objects.count(), 1)
+
+    def test_existing_calendar_poll_reads_live_state_once_without_queue_writes(self):
+        context = {'owner': OWNER, 'start': '2026-10-20T00:00:00+00:00',
+                   'end': '2026-10-21T00:00:00+00:00'}
+        row = self.make('calendar', context, state='failed', error_code='calendar_access_denied',
+                        retryable=False, next_run_at=clock.now() + timedelta(hours=1))
+        with CaptureQueriesContext(connections[self.alias]) as queries:
+            first = jobs.ensure_jobs([('calendar', context)], include_result=False)
+        self.assertEqual(len(queries), 1)
+        self.assertNotIn('"result"', queries[0]['sql'])
+        self.assertEqual(first[row.key].error_code, 'calendar_access_denied')
+        # Job state must be re-read on the next poll rather than cached.
+        CoachingRecordingJob.objects.filter(pk=row.pk).update(state='idle', error_code='')
+        second = jobs.ensure_jobs([('calendar', context)], include_result=False)
+        self.assertEqual(second[row.key].state, 'idle')
+        self.assertEqual(second[row.key].error_code, '')
+        self.assertEqual(second[row.key].next_run_at, row.next_run_at)
+        self.assertEqual(self.workers.call_count, 2)
 
     def test_successful_empty_discovery_is_distinct_from_pending_failed_and_no_teams(self):
         row = self.make(result={'artifacts': []}, state='idle', last_success_at=clock.now())

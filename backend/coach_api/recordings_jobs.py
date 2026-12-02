@@ -58,6 +58,16 @@ def ensure_jobs(items, *, refresh=False, include_result=True):
         context=item[1], result=item[2] if len(item) > 2 else {}, next_run_at=now) for item in items]
     if not rows:
         return {}
+    if not refresh and not include_result:
+        # Calendar polls need current state, but an existing job needs neither
+        # another conflict INSERT nor the account-failure lookup for new jobs.
+        # Keep this uncached so worker progress and errors remain visible.
+        existing = {row.key: row for row in CoachingRecordingJob.objects.filter(
+            key__in=[row.key for row in rows]).defer('result')}
+        if len(existing) == len({row.key for row in rows}):
+            _wake.set()
+            start_workers()
+            return existing
     blocked = account_failures({row.owner_email for row in rows if row.kind == 'calendar'}, now) if not refresh else {}
     for row in rows:
         failure = blocked.get(row.owner_email) if row.kind == 'calendar' else None

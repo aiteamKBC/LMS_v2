@@ -100,24 +100,22 @@ LIVE_COMPONENTS_SQL = '''SELECT x.id AS component_id, x.week_id, x.module_catalo
 # Read component identities once for ownership, attention and the calendar.
 # These views have different archive/week rules and ordering: retain explicit
 # eligibility flags and database sort ranks rather than broadening any view.
+# Positional values avoid repeating these long JSON keys for every component
+# over the remote DB connection. Legacy non-object JSON stays on its own path.
+COMPONENT_SETTING_KEYS = (
+    'teamsOccurrenceId', 'teamsLiveSessionId', 'teamsSessionNumber',
+    'extraTeamsLiveSessionId', 'recordingSeriesId', 'recordingDate',
+    'sessionDateTimeUtc', 'teamsStartDateTimeUtc', 'sessionDate', 'sessionTime',
+    'sessionTimeZone', 'durationMinutes', 'teamsDurationMinutes',
+)
+
 LIBRARY_COMPONENTS_SQL = '''WITH candidates AS (
     SELECT c.id AS component_id, c.title AS component_title, c.week_id,
         c.module_catalogue_id,
-        CASE WHEN jsonb_typeof(c.settings_json)='object' THEN jsonb_strip_nulls(jsonb_build_object(
-            'teamsOccurrenceId', c.settings_json -> 'teamsOccurrenceId',
-            'teamsLiveSessionId', c.settings_json -> 'teamsLiveSessionId',
-            'teamsSessionNumber', c.settings_json -> 'teamsSessionNumber',
-            'extraTeamsLiveSessionId', c.settings_json -> 'extraTeamsLiveSessionId',
-            'recordingSeriesId', c.settings_json -> 'recordingSeriesId',
-            'recordingDate', c.settings_json -> 'recordingDate',
-            'sessionDateTimeUtc', c.settings_json -> 'sessionDateTimeUtc',
-            'teamsStartDateTimeUtc', c.settings_json -> 'teamsStartDateTimeUtc',
-            'sessionDate', c.settings_json -> 'sessionDate',
-            'sessionTime', c.settings_json -> 'sessionTime',
-            'sessionTimeZone', c.settings_json -> 'sessionTimeZone',
-            'durationMinutes', c.settings_json -> 'durationMinutes',
-            'teamsDurationMinutes', c.settings_json -> 'teamsDurationMinutes'
-        )) ELSE c.settings_json END AS settings_json,
+        CASE WHEN jsonb_typeof(c.settings_json)='object' THEN jsonb_strip_nulls(jsonb_build_array(
+            ''' + ', '.join("c.settings_json -> '" + key + "'" for key in COMPONENT_SETTING_KEYS) + '''
+        )) END AS settings_values,
+        CASE WHEN jsonb_typeof(c.settings_json)<>'object' THEN c.settings_json END AS settings_json,
         w.week_number, w.title AS week_title, w.module_catalogue_id AS week_module_catalogue_id,
         (c.module_catalogue_id=ANY(%s) AND ''' + _KEPT_WITH_MODULE.replace('x.', 'c.') + ''') AS recording_owner,
         (c.type IN ('live-session','live_session') AND c.deleted_at IS NULL
@@ -141,10 +139,15 @@ WHERE recording_owner OR attention_component OR calendar_component
 ORDER BY component_id'''
 
 # Scheduled sessions, with what the last results sync of their meeting reported.
+# Send the recurring series link once, plus any occurrence-specific override.
+# expand_occurrence_links restores the existing per-occurrence projection.
 OCCURRENCES_SQL = '''SELECT o.id, o.live_session_id, o.session_number, o.scheduled_start, o.scheduled_end,
         o.status, o.actual_start, s.status AS series_status, j.state AS job_state, j.finished_at AS job_finished_at,
         s.module_catalogue_id, s.module_title AS series_module_title, s.timezone AS series_timezone,
-        COALESCE(NULLIF(o.join_url, ''), s.join_url) AS join_url
+        CASE WHEN NULLIF(o.join_url, '') IS DISTINCT FROM s.join_url
+            THEN NULLIF(o.join_url, '') END AS join_url,
+        CASE WHEN row_number() OVER (PARTITION BY s.id ORDER BY o.id)=1
+            THEN s.join_url END AS series_join_url
     FROM curriculum.live_session_occurrences o
     JOIN curriculum.live_sessions s ON s.id=o.live_session_id
     LEFT JOIN curriculum.session_result_jobs j ON j.live_session_id=s.id
@@ -258,6 +261,31 @@ def component_views(rows):
     attention = sorted((row for row in rows if row.get('attention_component')), key=lambda row: row['attention_order'])
     calendar = [row for row in rows if row.get('calendar_component')]
     return owners, attention, calendar
+
+
+def expand_component_settings(rows):
+    result = []
+    for row in rows:
+        expanded = dict(row)
+        values = expanded.pop('settings_values', None)
+        if values is not None:
+            expanded['settings_json'] = {key: value for key, value in zip(COMPONENT_SETTING_KEYS, values)
+                                         if value is not None}
+        result.append(expanded)
+    return result
+
+
+def expand_occurrence_links(rows):
+    series_links = {row['live_session_id']: row['series_join_url'] for row in rows
+                    if row.get('series_join_url') is not None}
+    result = []
+    for row in rows:
+        expanded = dict(row)
+        expanded.pop('series_join_url', None)
+        if expanded.get('join_url') is None:
+            expanded['join_url'] = series_links.get(row['live_session_id'])
+        result.append(expanded)
+    return result
 
 
 def programme_active(status):
@@ -624,7 +652,8 @@ def recordings_library(request):
         module_ids = sorted({row['module_catalogue_id'] for row in recordings})
         weeks = read(WEEKS_SQL, [module_ids]) if module_ids else []
         try:
-            component_rows = module_details(read(LIBRARY_COMPONENTS_SQL, [module_ids]), module_map)
+            component_rows = module_details(
+                expand_component_settings(read(LIBRARY_COMPONENTS_SQL, [module_ids])), module_map)
             components, schedule_components, calendar_components = component_views(component_rows)
         except DatabaseError:
             # A calendar/schema failure must still leave saved recordings
@@ -638,7 +667,7 @@ def recordings_library(request):
         now = datetime.now(timezone.utc)
         if calendar_components is None:
             raise DatabaseError('The calendar component read is unavailable.')
-        occurrences = module_details(read(OCCURRENCES_SQL), module_map)
+        occurrences = module_details(expand_occurrence_links(read(OCCURRENCES_SQL)), module_map)
         placement_reviews = placement_review_ids(recordings, occurrences)
         confirmed_occurrences = {row['occurrence_id'] for row in recordings
                                  if row['artifact_id'] not in placement_reviews}
