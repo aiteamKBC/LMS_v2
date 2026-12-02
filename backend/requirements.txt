@@ -61,7 +61,7 @@ pycparser==3.0
 pyclipper==1.4.0
 pydantic==2.13.4
 pydantic_core==2.46.4
-pymupdf==1.28.0
+pymupdf==2.2
 PyYAML==6.0.4
 pyOpenSSL==26.4.0
 pypdf==6.21.4
