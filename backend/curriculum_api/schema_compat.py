@@ -175,34 +175,6 @@ class adapted_reads:
         return self._stack.__exit__(*exc)
 
 
-class CurriculumSchemaCompatMiddleware:
-    """Route hand-written reads of ``/curriculum_api/`` requests through ``adapt_sql``.
-
-    Temporary, for the Learner team's code called inside a curriculum request
-    (see ``adapt_sql``).
-
-    Scoped to curriculum requests and to the two aliases curriculum reads
-    (``default``, ``enrolment``). A no-op on the legacy schema, where no table
-    is normalised and ``adapt_sql`` returns every statement unchanged.
-    """
-
-    PREFIX = '/curriculum_api/'
-
-    def __init__(self, get_response):
-        self.get_response = get_response
-
-    def __call__(self, request):
-        if not request.path_info.startswith(self.PREFIX):
-            return self.get_response(request)
-        from contextlib import ExitStack
-        from django.db import connections
-        with ExitStack() as stack:
-            for alias in ('default', 'enrolment'):
-                if alias in connections.databases:
-                    stack.enter_context(connections[alias].execute_wrapper(_sql_adapter))
-            return self.get_response(request)
-
-
 # Legacy columns a curriculum read can leave out of its SQL because
 # project_rows() supplies them after the fetch. ``ksb_description`` is the
 # standard KSB's text, repeated on every mapping row -- 2.5 MB of the 6 MB a

@@ -272,7 +272,7 @@ MODULE_COVER_FILE_PATH = re.compile(
 
 
 COVERAGE_PART_MAPPING_FIELDS = (
-    'mapping_id', 'module_name', 'week_name', 'component_name', 'component_type', 'component_otjh',
+    'module_id', 'week_id', 'component_id', 'mapping_id', 'module_name', 'week_name', 'component_name', 'component_type', 'component_otjh',
     'mapping_level', 'classification', 'group_name', 'groups', 'weight',
 )
 

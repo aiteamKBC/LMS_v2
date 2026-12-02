@@ -1,4 +1,5 @@
 """Serve programme KSB statistics with the existing HTTP and cache contract."""
+from curriculum_api.reporting.application.programme_statistics import KSB_STATS_UNAVAILABLE_MESSAGE, ProgrammeKsbStatsUnavailable
 
 
 def curriculum_programme_ksb_stats(
@@ -24,13 +25,21 @@ def curriculum_programme_ksb_stats(
             stats = build_programme_ksb_stats(identifier, visibility)
         if not stats:
             return encode_json_error_entry('Programme not found.', status=404)
+        if stats.get('ksbStatsUnavailable'):
+            # Raised so the cache stores nothing; see programme_ksb_stats_batch.
+            raise ProgrammeKsbStatsUnavailable('response', stats.get('ksbStatsError'))
         return encode_json_entry(stats)
 
-    entry = cached_curriculum_value(
-        f'programme-ksb-stats-response:{visibility}:{identifier}',
-        build_entry,
-        force=force,
-        ttl=CURRICULUM_LEARNER_DATA_TTL_SECONDS,
-        scope=identifier,
-    )
+    try:
+        entry = cached_curriculum_value(
+            f'programme-ksb-stats-response:{visibility}:{identifier}',
+            build_entry,
+            force=force,
+            ttl=CURRICULUM_LEARNER_DATA_TTL_SECONDS,
+            scope=identifier,
+        )
+    except ProgrammeKsbStatsUnavailable as failure:
+        return conditional_json_response(request, encode_json_error_entry(
+            failure.exc or KSB_STATS_UNAVAILABLE_MESSAGE, status=503,
+        ))
     return conditional_json_response(request, entry)

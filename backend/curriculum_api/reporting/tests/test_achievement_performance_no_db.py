@@ -114,7 +114,7 @@ class AchievementReadTests(SimpleTestCase):
     def test_learner_status_and_profile_ids_use_the_same_canonical_reader(self):
         self.assigned_learners_for_scope.return_value = [{'id': 'external', 'sourceKind': 'learner', 'sourceId': 12}, {'id': 'invalid'}]
         views.programme_achievement_inputs(self.factory.get('/achievement/?learnerStatus=active'), 'P1')
-        self.assigned_learners_for_scope.assert_called_once_with('programme', 'P1', 'active', lineage={'found': True})
+        self.assigned_learners_for_scope.assert_called_once_with('programme', 'P1', 'active', lineage={'found': True}, strict=True)
         self.assertEqual(self.learner_progress_ksb_consumption.call_args.args[0], [12])
 
     def test_cached_inputs_are_keyed_by_programme_status_and_source_and_scoped_to_the_programme(self):

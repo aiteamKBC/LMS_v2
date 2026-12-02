@@ -14,10 +14,19 @@ from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase
 from curriculum_api import views, catalogue_summary_reads
+from curriculum_api.catalogue.application.read_errors import CatalogueReadUnavailable
 from curriculum_api.catalogue.tests import test_module_builder_latency_no_db as grouped_fixtures
 from curriculum_api.catalogue.tests.test_module_read_boundary_no_db import summary
 
 SNAPSHOT = json.loads((Path(__file__).parents[2] / 'catalogue/tests/fixtures/legacy_snapshots/authoring_reads_snapshot.json').read_text(encoding='utf-8'))
+# Approved additions: the module row's own updated_at (and, on catalogue rows,
+# its lifecycle status) travel with the projected rows, so a card shows its real
+# status and last save instead of 'published' and a blank date. Asserted by
+# test_projected_rows_carry_the_module_rows_own_status_and_last_save.
+APPROVED_ROW_ADDITIONS = {
+    'authoring_modules_as_training_rows': ('updated_at',),
+    'authoring_modules_as_catalogue_rows': ('status', 'updated_at'),
+}
 
 
 @contextmanager
@@ -55,7 +64,11 @@ class AuthoringReadBoundaryParity(SimpleTestCase):
         with observe_export(owner, module, name, wraps=getattr(module, name)) as called:
             actual = getattr(owner, name)(*args, **kwargs)
         called.assert_called_once()
-        self.assertEqual(actual, expected)
+        additions = APPROVED_ROW_ADDITIONS.get(name)
+        if additions:
+            self.assertEqual([{key: value for key, value in row.items() if key not in additions} for row in actual], expected)
+        else:
+            self.assertEqual(actual, expected)
         self.assertEqual((args, kwargs), before)
         return actual
 
@@ -154,10 +167,17 @@ class AuthoringReadBoundaryParity(SimpleTestCase):
         with composition_fixture(views, 'prefetch_authoring_reads', side_effect=RuntimeError('synthetic read failure')), \
              patch.object(views.logger, 'exception'), patch.object(views.logger, 'debug'):
             self.assertEqual(self.compare('authoring_catalogue_summaries'), {})
-            self.assertEqual(self.compare('authoring_modules_as_training_rows'), [])
+            # Approved change: the legacy bodies answered an unreadable table
+            # with [] (logged at debug), which drew a catalogue with modules
+            # missing. Both now report the read as unavailable (a 503).
+            with self.assertRaises(CatalogueReadUnavailable) as raised:
+                views.authoring_modules_as_training_rows()
+            self.assertEqual(str(raised.exception.__cause__), 'synthetic read failure')
         with composition_fixture(views, 'module_index_rows', side_effect=RuntimeError('synthetic read failure')), \
              patch.object(views.logger, 'debug'):
-            self.assertEqual(self.compare('authoring_modules_as_catalogue_rows'), [])
+            with self.assertRaises(CatalogueReadUnavailable) as raised:
+                views.authoring_modules_as_catalogue_rows()
+            self.assertEqual(str(raised.exception.__cause__), 'synthetic read failure')
         self.grouped_fixture()
         with patch.object(views.free_course_pricing, 'lookup', side_effect=RuntimeError('synthetic pricing failure')):
             for original in (True, False):
@@ -166,6 +186,15 @@ class AuthoringReadBoundaryParity(SimpleTestCase):
                         stack.enter_context(original_authoring_reads())
                     with self.assertRaisesRegex(RuntimeError, 'synthetic pricing failure'):
                         views.authoring_catalogue_summaries()
+
+    def test_projected_rows_carry_the_module_rows_own_status_and_last_save(self):
+        modules = [{'module_catalogue_id': 'MOD-ONE', 'title': 'One', 'group_id': 'G1', 'cohort_id': 'C1',
+                    'status': 'Active', 'updated_at': '2026-11-21T09:30:00'}]
+        training = views.authoring_modules_as_training_rows(
+            ensure_tables=False, module_rows=modules, group_rows=[{'group_id': 'G1'}], cohort_rows=[{'cohort_id': 'C1'}])
+        self.assertEqual((training[0]['status'], training[0]['updated_at']), ('active', '2026-11-21T09:30:00'))
+        catalogue = views.authoring_modules_as_catalogue_rows(module_rows=modules, week_rows=[])
+        self.assertEqual((catalogue[0]['status'], catalogue[0]['updated_at']), ('active', '2026-11-21T09:30:00'))
 
     def test_pricing_is_read_only_and_keeps_lookup_and_payload_order(self):
         self.grouped_fixture()

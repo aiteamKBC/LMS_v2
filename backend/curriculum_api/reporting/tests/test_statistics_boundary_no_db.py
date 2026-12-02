@@ -26,13 +26,22 @@ SNAPSHOTS = (
 )
 
 
+#: Snapshot functions removed from production since the snapshot was taken.
+RETIRED = frozenset({'programme_applied_ksb_profile'})
+
+
 @contextmanager
 def original_statistics():
     """Restore original bodies against real module globals and existing fixture ports."""
     with ExitStack() as stack:
         stack.enter_context(patch.object(ksb_stats_reads, 'views', views, create=True))
+        # Retired from production (profiles are gone); the frozen bodies still
+        # name it, and it had answered None for every call since the retirement.
+        stack.enter_context(patch.object(views, 'programme_applied_ksb_profile', lambda *args, **kwargs: None, create=True))
         for module, snapshot in SNAPSHOTS:
             for name, entry in snapshot.items():
+                if name in RETIRED:
+                    continue  # Supplied above with the answer it always gave.
                 if isinstance(getattr(module, name), Mock):
                     continue
                 namespace = dict(vars(module))
@@ -66,6 +75,8 @@ def capture_results():
             for name in snapshot:
                 if name == 'forced_programme_ksb_design':
                     continue  # The generator lifetime is covered by the force/cache fixtures.
+                if name in RETIRED:
+                    continue  # Gone from production; nothing current can call it.
                 stack.enter_context(composition_fixture(module, name, record(module.__name__ + '.' + name, getattr(module, name))))
         yield results
 
@@ -96,7 +107,7 @@ def parity_case(case, method):
 
 
 for case in (
-    source_cases.StoredSourceReaderTests, source_cases.AppliedProfileTests,
+    source_cases.StoredSourceReaderTests,
     source_cases.ProgrammeCardLabelTests, source_cases.CoverageSourceTests,
     source_cases.AchievementSourceTests, design_cases.ProgrammeKsbDesignCacheTests,
     stats_cases.StatsScopeTests, stats_cases.LearnerProgressStatsTests,

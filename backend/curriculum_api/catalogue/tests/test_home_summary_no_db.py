@@ -164,17 +164,17 @@ class HomeBuilderTests(SimpleTestCase):
     def test_structure_counts_stay_enabled_by_default_for_other_programme_callers(self):
         with composition_fixture(views, 'authoring_programme_structure_counts', return_value=({}, {})) as counts, \
              composition_fixture(views, 'active_learner_programme_counts', return_value=({}, {})):
-            views.build_programmes([], [], [], include_structure_counts=False)
+            views.build_programmes([], include_structure_counts=False)
             counts.assert_not_called()
-            views.build_programmes([], [], [])
+            views.build_programmes([])
             counts.assert_called_once()
 
     def test_learner_queries_are_opt_in_for_home_and_still_default_for_other_callers(self):
         with composition_fixture(views, 'authoring_programme_structure_counts', return_value=({}, {})), \
              composition_fixture(views, 'active_learner_programme_counts', return_value=({}, {})) as learners:
-            views.build_programmes([], [], [], include_learner_counts=False)
+            views.build_programmes([], include_learner_counts=False)
             learners.assert_not_called()
-            views.build_programmes([], [], [])
+            views.build_programmes([])
             learners.assert_called_once()
         with composition_fixture(views, 'safe_module_index_rows', return_value=[]), \
              composition_fixture(views, 'cohort_authoring_detail_rows', return_value=[]), \

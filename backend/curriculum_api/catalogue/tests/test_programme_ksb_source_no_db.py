@@ -1,11 +1,9 @@
 """One applied KSB source per programme, named the same everywhere.
 
-``curriculum.programmes.ksb_profile_source_id`` is the authority. Applying a
-standard never unlinks the programme from a manual profile's ``programme_ids``,
-so PROG-PCP-L6 -- on ST0845 -- was still listed by the archived "Empty KSB
-profile", and the programme card/header read that name while Coverage and
-Achievement measured ST0845. These tests pin the stored source first, active
-manual profiles still honoured, and archived ones never speaking for a programme.
+The programme's ``standard_ref``/``standard_version`` pair is the only
+authority. KSB profiles are retired (their tables are gone), and a programme
+name never assigns a source -- not a profile listing it, and not a standard
+whose title happens to match it.
 """
 from curriculum_api.catalogue.tests.parity.composition_test_support import composition_fixture
 from contextlib import ExitStack
@@ -50,7 +48,7 @@ def config(programme_id, name, source=''):
             'is_active': True, 'is_archived': False, 'status': 'active'}
 
 
-def build(configs, profiles=PROFILES):
+def build(configs):
     with ExitStack() as stack:
         for name, value in (
             ('free_programme_fetch_all', []),
@@ -62,7 +60,7 @@ def build(configs, profiles=PROFILES):
         ):
             stack.enter_context(composition_fixture(views, name, return_value=value))
         stack.enter_context(composition_fixture(views, 'find_skills_england_standard', side_effect=find_standard))
-        return {item['sourceId']: item for item in views.build_programmes([], configs, profiles)}
+        return {item['sourceId']: item for item in views.build_programmes(configs)}
 
 
 class StoredSourceReaderTests(SimpleTestCase):
@@ -79,41 +77,6 @@ class StoredSourceReaderTests(SimpleTestCase):
             self.assertEqual(views.programme_row_ksb_source('PROG-PCP-L6'), ('standard', 'st0845-v1-1'))
             self.assertEqual(views.programme_row_ksb_source('Project Controls Professional Level 6'), ('standard', 'st0845-v1-1'))
             self.assertEqual(views.programme_row_ksb_source('PROG-UNKNOWN'), ('', ''))
-
-
-class AppliedProfileTests(SimpleTestCase):
-    def test_an_applied_standard_is_never_overridden_by_a_profile_listing_the_programme(self):
-        row = config('PROG-PCP-L6', 'Project Controls Professional Level 6', 'standard:st0845-v1-1')
-        self.assertIsNone(views.programme_applied_ksb_profile(row, PROFILES, row['name']))
-        # Even an active profile listing it is a leftover link once a standard is applied.
-        listed = {**ACTIVE_BESPOKE, 'programme_ids': ['PROG-PCP-L6', row['name']]}
-        self.assertIsNone(views.programme_applied_ksb_profile(row, [listed], row['name']))
-
-    def test_retired_manual_profiles_do_not_assign_official_ksbs(self):
-        row = config('PROG-BESPOKE', 'Bespoke Programme', 'KSBP-BESPOKE')
-        self.assertIsNone(views.programme_applied_ksb_profile(row, PROFILES, row['name']))
-        prefixed = config('PROG-BESPOKE', 'Bespoke Programme', 'profile:KSBP-BESPOKE')
-        self.assertIsNone(views.programme_applied_ksb_profile(prefixed, PROFILES, row['name']))
-        coverage_form = config('PROG-BESPOKE', 'Bespoke Programme', 'ksb-KSBP-BESPOKE')
-        self.assertIsNone(views.programme_applied_ksb_profile(coverage_form, PROFILES, row['name']))
-
-    def test_the_stored_profile_beats_another_profile_matching_the_name(self):
-        row = config('PROG-X', 'Bespoke Programme', 'KSBP-EMPTY')
-        self.assertIsNone(views.programme_applied_ksb_profile(row, PROFILES, row['name']))
-
-    def test_an_explicitly_applied_archived_profile_is_still_the_programmes_source(self):
-        row = config('PROG-PARKED', 'Parked Programme', 'KSBP-EMPTY')
-        self.assertIsNone(views.programme_applied_ksb_profile(row, PROFILES, row['name']))
-
-    def test_with_nothing_stored_only_an_active_profile_matches_by_name(self):
-        bare = config('PROG-BARE', 'Bare Programme')
-        self.assertIsNone(views.programme_applied_ksb_profile(bare, PROFILES, bare['name']))
-        named = config('PROG-NAMED', 'Named Only Programme')
-        self.assertIsNone(views.programme_applied_ksb_profile(named, PROFILES, named['name']))
-
-    def test_a_stored_profile_that_no_longer_exists_does_not_fall_back_to_a_name(self):
-        row = config('PROG-NAMED', 'Named Only Programme', 'KSBP-GONE')
-        self.assertIsNone(views.programme_applied_ksb_profile(row, PROFILES, row['name']))
 
 
 class ProgrammeCardLabelTests(SimpleTestCase):
@@ -176,27 +139,21 @@ class ProgrammeCardLabelTests(SimpleTestCase):
 
 
 class CoverageSourceTests(SimpleTestCase):
-    def infer(self, stored, profiles, programme_name):
+    def infer(self, stored, programme_name):
         module_rows = [{'programme_name': programme_name, 'programme_id': 'PROG-X'}]
-        with composition_fixture(views, 'programme_row_ksb_source', return_value=stored), \
-             composition_fixture(views, 'get_ksb_profile_rows', return_value=profiles), \
-             composition_fixture(views, 'build_skills_england_standards', return_value=[]):
+        with composition_fixture(views, 'programme_row_ksb_source', return_value=stored):
             return views.infer_source_from_scope(module_rows, 'programme', 'PROG-X')
 
     def test_the_stored_standard_decides_coverage(self):
         self.assertEqual(
-            self.infer(('standard', 'st0845-v1-1'), PROFILES, 'Bespoke Programme'),
+            self.infer(('standard', 'st0845-v1-1'), 'Bespoke Programme'),
             ('standard', 'st0845-v1-1', 'programme'),
         )
 
-    def test_with_nothing_stored_an_archived_profile_is_not_the_coverage_source(self):
-        self.assertEqual(self.infer(('', ''), PROFILES, 'Bare Programme'), ('', '', ''))
-
-    def test_with_nothing_stored_an_active_profile_still_is(self):
-        self.assertEqual(
-            self.infer(('', ''), PROFILES, 'Named Only Programme'),
-            ('framework', 'ksb-KSBP-BESPOKE', 'programme-name'),
-        )
+    def test_with_nothing_stored_a_programme_name_assigns_no_source(self):
+        # Neither a profile listing the name nor a standard titled like it.
+        self.assertEqual(self.infer(('', ''), 'Named Only Programme'), ('', '', ''))
+        self.assertEqual(self.infer(('', ''), 'Project controls professional'), ('', '', ''))
 
 
 class AchievementSourceTests(SimpleTestCase):

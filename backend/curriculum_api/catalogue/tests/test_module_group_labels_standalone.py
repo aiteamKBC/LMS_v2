@@ -54,6 +54,16 @@ class ModuleGroupLabelsTests(unittest.TestCase):
         self.assertEqual(self.cached, original)
         self.read.assert_called_with(['MOD-ONE'])
 
+    def test_tutor_comes_from_the_current_fk_and_never_from_the_cached_name(self):
+        self.cached[0]['tutor'] = 'Old Name'
+        self.row.update({'tutor_id': 'TUTOR-7', 'tutor_name': 'Current Name'})
+        result = self.response()[0]
+        self.assertEqual((result['tutorId'], result['tutor']), ('TUTOR-7', 'Current Name'))
+        self.row.update({'tutor_id': None, 'tutor_name': None})
+        result = self.response()[0]
+        self.assertEqual((result['tutorId'], result['tutor']), ('', ''))
+        self.assertEqual(self.cached[0]['tutor'], 'Old Name')
+
     def test_rename_and_reassignment_do_not_require_content_cache_invalidation(self):
         self.assertEqual(self.response()[0]['group'], 'G1-W')
         self.row['group_name'] = 'Renamed group'
@@ -135,7 +145,7 @@ class ModuleGroupLabelsTests(unittest.TestCase):
             self.assertEqual(read_module_groups(['MOD-ONE']), [self.row])
         fetch.assert_called_once_with(
             'modules', 'module_catalogue_id in (%s)', ['MOD-ONE'], ensure_tables=False,
-            columns=('module_catalogue_id', 'group_id', 'group_name'),
+            columns=('module_catalogue_id', 'group_id', 'group_name', 'tutor_id', 'tutor_name'),
         )
 
 

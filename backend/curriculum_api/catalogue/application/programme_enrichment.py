@@ -199,46 +199,6 @@ def enrich_programmes_with_module_counts(
     return enriched_programmes
 
 
-def programme_list_needs_module_enrichment(
-    programmes,
-    source,
-    counts,
-    *,
-    include_archived,
-    is_archived_program_config,
-    module_matches_programme=_default_module_matches_programme,
-    normalise=_default_normalise,
-    programme_structure_counts,
-):
-    known = {
-        normalise(programme.get(key)) for programme in programmes
-        for key in ('id', 'sourceId', 'name', 'standard')
-    }
-    if not include_archived:
-        known.update(
-            normalise(config.get(key)) for config in source['program_configs']
-            if is_archived_program_config(config)
-            for key in ('programme_id', 'program_id', 'id', 'name')
-        )
-    if any(
-        normalise(row.get('programme_name')) not in known | {'', 'unassigned', 'unassignedprogramme'}
-        for row in source['modules']
-    ):
-        return True
-    for programme in programmes:
-        if programme_structure_counts(programme, *counts):
-            continue
-        # Enrichment leaves authoritative counts alone. A truly empty programme
-        # also stays empty; ambiguous/archived ownership keeps the full path.
-        if programme['modules'] or any(
-            module_matches_programme(programme, {
-                'programmeId': row.get('programme_id'), 'programme': row.get('programme_name'),
-            }) for row in source['modules']
-        ):
-            return True
-    return False
-
-
 def home_programmes_need_enrichment(
     overview,
     authoring_rows,

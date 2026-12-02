@@ -6,7 +6,7 @@ import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 // that one calendar occurrence from the effective schedule (see
 // review_schedule.py). Loaded lazily by ReviewsTab alongside the templates
 // grid, in the same tab -- not a separate page.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { showCurriculumAlert } from '@/components/feature/CurriculumSweetAlert';
 import { Modal } from '@/pages/users/components/Modal';
@@ -39,7 +39,7 @@ function resolutionBadge(month: ReviewScheduleMonth): { label: string; className
     return { label: `Clash – ${month.occurrences.length} reviews due`, className: 'border-amber-300 bg-amber-50 text-amber-800' };
   }
   if (month.resolutionStatus === 'kept_all') {
-    return { label: 'Resolved – kept both', className: 'border-green-200 bg-green-50 text-green-700' };
+    return { label: 'Resolved – kept all', className: 'border-green-200 bg-green-50 text-green-700' };
   }
   return { label: 'Resolved', className: 'border-green-200 bg-green-50 text-green-700' };
 }
@@ -49,19 +49,28 @@ export function ReviewSchedulePanel({ programmeId }: { programmeId: string }) {
   const [error, setError] = useState('');
   const [resolveTarget, setResolveTarget] = useState<ReviewScheduleMonth | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const requestId = useRef(0);
 
   const load = useCallback(async (opts: { silent?: boolean; skipCache?: boolean } = {}) => {
     if (!programmeId) return;
+    const request = ++requestId.current;
     if (!opts.silent) setError('');
     try {
       const result = await fetchReviewSchedule(programmeId, { months: PREVIEW_MONTHS, skipCache: opts.skipCache });
+      if (request !== requestId.current) return;
       setMonths(result.months);
+      setError('');
     } catch (err) {
+      if (request !== requestId.current) return;
       setError(err instanceof Error ? err.message : 'Unable to load the review schedule.');
     }
   }, [programmeId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    setMonths(null);
+    void load();
+    return () => { requestId.current += 1; };
+  }, [load]);
 
   const handleRestore = useCallback(async (month: ReviewScheduleMonth, occurrence: ReviewScheduleOccurrence) => {
     const key = `${occurrence.reviewId}:${occurrence.occurrenceDate}`;
@@ -84,7 +93,7 @@ export function ReviewSchedulePanel({ programmeId }: { programmeId: string }) {
   return (
     <WorkspacePanel
       title="Review Schedule"
-      description={`Projected review occurrences for the next ${PREVIEW_MONTHS} months. A month with more than one review due needs a scheduling decision.`}
+      description={`Template schedule preview for the next ${PREVIEW_MONTHS} months. These are projected dates, not booked learner meetings. Learner review dates follow each learner's own start date.`}
     >
       {error && <InlineError message={error} onRetry={() => void load()} />}
 
@@ -155,7 +164,7 @@ export function ReviewSchedulePanel({ programmeId }: { programmeId: string }) {
                           </button>
                         ) : (
                           <span className="shrink-0 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-foreground-500">
-                            Scheduled
+                            Projected
                           </span>
                         )}
                       </li>
@@ -236,7 +245,7 @@ function ClashResolutionModal({ programmeId, month, onClose, onResolved }: {
             onClick={keepAll}
             className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-background-200 bg-background-50 px-3 text-[12px] font-bold text-foreground-700 hover:bg-background-100"
           >
-            Keep both
+            {month.occurrences.length === 2 ? 'Keep both' : 'Keep all'}
           </button>
           <div className="flex items-center gap-2">
             <button type="button" onClick={onClose} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-background-200 bg-background-50 px-4 text-[12px] font-bold text-foreground-700 hover:bg-background-100">
@@ -257,7 +266,7 @@ function ClashResolutionModal({ programmeId, month, onClose, onResolved }: {
     >
       <div className="space-y-3">
         <p className="text-[12px] text-foreground-500">
-          The following reviews are due this month. Choose which should remain scheduled -- skipping one does not
+          The following template occurrences are projected for this month. Choose which should remain in this preview -- skipping one does not
           delete or disable it, it only skips this month&apos;s occurrence.
         </p>
         <div className="space-y-2">

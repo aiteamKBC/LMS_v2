@@ -58,9 +58,7 @@ def build_curriculum_payload_from_rows(
         include_unused=visibility == 'all',
     )
     programmes = build_programmes(
-        training_rows,
         rows['program_configs'],
-        ksb_profiles,
         include_config_only=visibility == 'all',
         # No per-programme KSB statistics in a list payload. `ksbMapped` and the
         # learner-progress figures each re-read a programme's whole authoring

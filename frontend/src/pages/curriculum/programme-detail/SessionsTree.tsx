@@ -411,6 +411,7 @@ export function SessionsTree({
         sessionNumber: session.sessionNumber,
         dateIso: session.dateIso,
       });
+      if (!occurrence) throw new Error('This session could not be matched to its saved occurrence. Refresh the session details to try again.');
       setArtifacts(prev => new Map(prev).set(session.id, { status: 'ready', occurrence }));
       return occurrence;
     } catch (error) {

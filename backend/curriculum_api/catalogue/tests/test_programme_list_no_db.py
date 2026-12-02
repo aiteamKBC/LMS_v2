@@ -92,6 +92,9 @@ class ProgrammeListTests(SimpleTestCase):
         # Compile the frozen production body, with the real current helpers and
         # this fixture's patched readers. No independently reimplemented oracle.
         namespace = dict(vars(views))
+        # Retired from production; the frozen body still calls it, and it had
+        # answered None for every call since profiles were retired.
+        namespace.setdefault('programme_applied_ksb_profile', lambda *args, **kwargs: None)
         identities = json.loads((Path(__file__).parents[2] / 'catalogue/tests/fixtures/legacy_snapshots' /
                                  'programme_identity_snapshot.json').read_text())['functions']
         for original in identities.values():
@@ -100,7 +103,14 @@ class ProgrammeListTests(SimpleTestCase):
         for visibility in ('operational', 'all'):
             with self.subTest(visibility=visibility):
                 self.reads.clear()
-                with composition_fixture(views, 'build_programmes', namespace['build_programmes']):
+                frozen = namespace['build_programmes']
+                # Intentional signature repair: the retired ksb_profiles argument
+                # is gone; the frozen body still takes it, and gets none.
+                # Training rows are no longer read: every card comes from its
+                # programme row, so the frozen body is given none.
+                def frozen_builder(program_configs, *args, **kwargs):
+                    return frozen([], program_configs, [], *args, **kwargs)
+                with composition_fixture(views, 'build_programmes', frozen_builder):
                     expected = views.build_programme_list(visibility)
                 # Intentional contract repair: the frozen builder reads the
                 # removed legacy column. All other fields/read order stay equal.
@@ -156,7 +166,7 @@ class ProgrammeListTests(SimpleTestCase):
              patch.object(programme_builder, 'build_programmes',
                           wraps=programme_builder.build_programmes) as extracted:
             cards = views.build_programmes(
-                [], self.configs, [], include_structure_counts=False,
+                self.configs, include_structure_counts=False,
                 include_learner_counts=False, only_stats_for_ids=set(),
                 structure_counts=({'PROG-1': {'modules': 7, 'cohorts': 2, 'groups': 3, 'weeks': 9}}, {}),
                 learner_counts=({'PROG-1': 6}, {'alpha': 2}),
@@ -245,7 +255,8 @@ class ProgrammeListTests(SimpleTestCase):
 
     def test_missing_learner_table_and_failed_query_are_distinct(self):
         with composition_fixture(views, 'fetch_all', side_effect=RuntimeError('Unavailable')) as fetch:
-            self.assertEqual(views.programme_list_learner_counts({'has_learner_table': False}), ({}, {}))
+            with self.assertRaisesMessage(RuntimeError, 'is missing'):
+                views.programme_list_learner_counts({'has_learner_table': False})
             fetch.assert_not_called()
             with self.assertRaisesMessage(RuntimeError, 'Unavailable'):
                 views.programme_list_learner_counts({'has_learner_table': True})

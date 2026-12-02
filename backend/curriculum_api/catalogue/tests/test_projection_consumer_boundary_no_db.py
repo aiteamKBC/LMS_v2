@@ -53,7 +53,7 @@ class ProjectionConsumerParity(SimpleTestCase):
                                 'home_programmes_need_enrichment', 'build_home_summary',
                                 '_home_projection', 'curriculum_home_summary', 'curriculum_home_attention'),
             'programme_list.py': ('programme_list_sources', 'programme_list_learner_counts',
-                                  'programme_list_needs_module_enrichment', 'build_programme_list'),
+                                  'build_programme_list'),
         }
         for filename, names in bound.items():
             old = original(filename)

@@ -11,9 +11,8 @@ from login.permissions import staff_only
 from learner_api import learning_plan as plans
 
 from learner_api.placement_links import with_placements, placement_ids, placement_profile, RELATIONS, CACHE
-from learner_api.active_users import hydrate_training_plan
-from learner_api.mappers import get_training_plan, stored_training_plan, training_plan_field
 from learner_api.models import EnrolmentUser, LearnerProfile
+from learner_api.training_plan_writes import TrainingPlanWriteError, TrainingPlanConflict
 
 from . import module_plan_rows
 
@@ -29,10 +28,13 @@ def _target(scope, identifier):
             return None
         cohort_id = views.clean_str(row.get('cohort_id'))
         groups = views.authoring_fetch_all(views.GROUPS_TABLE, 'cohort_id = %s', [cohort_id])
-        group_ids = {views.clean_str(group.get('group_id')) for group in groups}
+        group_ids = {views.clean_str(group.get('group_id')) for group in groups
+                     if not views.curriculum_row_effectively_deleted(group)
+                     and views.clean_str(group.get('programme_id')) == views.clean_str(row.get('programme_id'))}
         modules = [
             module for module in views.authoring_fetch_all(views.AUTHORING_MODULES_TABLE)
             if not views.curriculum_row_effectively_deleted(module)
+            and views.clean_str(module.get('programme_id')) == views.clean_str(row.get('programme_id'))
             and (views.clean_str(module.get('cohort_id')) == cohort_id
                  or (views.clean_str(module.get('group_id')) in group_ids
                      and views.clean_str(module.get('group_id'))))
@@ -115,174 +117,47 @@ def _module_assigned_payload(target):
     return implementation(target, module_member_enrolment_ids=module_member_enrolment_ids, read_sources=read, _row=_row)
 
 
-def _save_legacy_plan(learner, plan):
-    field = training_plan_field(learner)
-    setattr(learner, field, plan)
-    learner.save(update_fields=[field])
-
-
-def _module_members(target, cache):
-    """The drawer's assigned set, read once per save and shared by every learner in it."""
-    if '_moduleMembers' not in cache:
-        from .learner_status_counts import module_member_enrolment_ids
-        cache['_moduleMembers'] = module_member_enrolment_ids(target['id']) or set()
-    return cache['_moduleMembers']
-
-
-def _assign_module(learner, target, catalogue, cache):
-    """Add one module to both plan stores without wiping rows the JSON lacks.
-
-    "Already assigned" means what the drawer shows: membership by the card's
-    rule. The JSON plan gets the module if it lacks it. A learner with plan rows
-    gets just this module's rows; one with none is written out in full from the
-    JSON, which loses nothing.
-    """
-    module_id = target['moduleIds'][0]
-    if str(learner.pk) in _module_members(target, cache):
-        return False
-    profile = module_plan_rows.profile_for(learner)
-    targeted = module_plan_rows.has_plan_rows(profile)
-    legacy_has = module_id in set(plans._effective_plan_ids(learner, cache))
-    if '_assignmentModules' not in cache:
-        additions = hydrate_training_plan([catalogue[mid] for mid in target['moduleIds']], strict=True)
-        cache['_assignmentModules'] = {entry['moduleId']: entry for entry in additions}
-    hydrated = cache['_assignmentModules']
-    # An unsaved plan that holds the module only through the group preset is
-    # written out too, or the rows built from it below would not carry the module.
-    write_legacy = not legacy_has or stored_training_plan(learner) is None
-    if write_legacy:
-        saved = stored_training_plan(learner)
-        existing = list(saved if saved is not None else get_training_plan(learner) or [])
-        existing_ids = {plans._s(entry.get('moduleId')) for entry in existing}
-        for mid in [*plans._effective_plan_ids(learner, cache), module_id]:
-            if mid and mid not in existing_ids:
-                existing.append(dict(catalogue.get(mid) or {'moduleId': mid}))
-                existing_ids.add(mid)
-        existing = [dict(entry, assignmentMode='explicit') for entry in existing]
-        _save_legacy_plan(learner, [{**entry, **hydrated.get(entry.get('moduleId'), {})} for entry in existing])
-    if targeted:
-        if write_legacy:
-            module_plan_rows.refresh_title_columns(learner)
-        module_plan_rows.add_module_row(profile, hydrated.get(module_id) or catalogue[module_id])
-    else:
-        # No plan rows yet, so a full rebuild from the JSON loses nothing.
-        plans.sync_learning_plan_mirror(learner, strict=True)
-    return True
-
-
-def _unassign_module(learner, target, cache):
-    """Remove one module from both plan stores without wiping rows the JSON lacks."""
-    module_id = target['moduleIds'][0]
-    if str(learner.pk) not in _module_members(target, cache):
-        return False
-    profile = module_plan_rows.profile_for(learner)
-    targeted = module_plan_rows.has_plan_rows(profile)
-    legacy_has = module_id in set(plans._effective_plan_ids(learner, cache))
-    if legacy_has:
-        saved = stored_training_plan(learner)
-        existing = list(saved if saved is not None else get_training_plan(learner) or [])
-        # Frozen as explicit, so a group preset does not put the module straight back.
-        _save_legacy_plan(learner, [dict(entry, assignmentMode='explicit') for entry in existing
-                                    if plans._s(entry.get('moduleId')) != module_id])
-    if targeted:
-        if legacy_has:
-            module_plan_rows.refresh_title_columns(learner)
-        module_plan_rows.remove_module_rows(profile, module_id)
-    else:
-        # No plan rows: the learner held the module through placement. Writing the
-        # remaining JSON plan out as rows makes their selection explicit, without
-        # the module. A learner whose plan would be empty has no row to carry
-        # that, so the removal is reported as failed rather than claimed.
-        plans.sync_learning_plan_mirror(learner, strict=True)
-        if not module_plan_rows.has_plan_rows(module_plan_rows.profile_for(learner)):
-            raise ValueError('This learner has no other modules, so the removal cannot be recorded.')
-    return True
+def _inherited_ids(learner, catalogue, cache):
+    """Read the same canonical membership as the drawer, without JSON or names."""
+    if '_allModuleMembers' not in cache:
+        from .learner_status_counts import module_member_enrolment_ids_by_module
+        cache['_allModuleMembers'] = module_member_enrolment_ids_by_module(list(catalogue))
+    enrolment_id = str(learner.pk)
+    return [module_id for module_id, members in cache['_allModuleMembers'].items()
+            if enrolment_id in (members or ())]
 
 
 def _assign(learner, target, catalogue, cache):
-    if target['scope'] == 'module':
-        return _assign_module(learner, target, catalogue, cache)
-    if _assigned(learner, target, cache):
-        return False
-    # Preserve detailed and retired entries, as well as the modules this learner
-    # already inherits. Only the target contributes new modules.
-    saved = stored_training_plan(learner)
-    existing = list(saved if saved is not None else get_training_plan(learner) or [])
-    existing_ids = {plans._s(entry.get('moduleId')) for entry in existing}
-    for module_id in [*plans._effective_plan_ids(learner, cache), *target['moduleIds']]:
-        if module_id and module_id not in existing_ids:
-            existing.append(dict(catalogue.get(module_id) or {'moduleId': module_id}))
-            existing_ids.add(module_id)
-    # Freeze this explicitly selected set. A later plan read must not turn one
-    # module added to an empty plan into the learner's entire group preset.
-    existing = [dict(entry, assignmentMode='explicit') for entry in existing]
-    # Expand the target's content once for the entire bulk operation.
-    if '_assignmentModules' not in cache:
-        additions = hydrate_training_plan([catalogue[module_id] for module_id in target['moduleIds']], strict=True)
-        cache['_assignmentModules'] = {entry['moduleId']: entry for entry in additions}
-    hydrated = cache['_assignmentModules']
-    plan = [{**entry, **hydrated.get(entry.get('moduleId'), {})} for entry in existing]
-    field = training_plan_field(learner)
-    setattr(learner, field, plan)
-    fields = [field]
-    if target['scope'] == 'cohort':
-        keep_group = _same_cohort(learner, target) and placement_ids(learner)['group_id'] in target['groupIds']
-        # Only an explicit assignment changes placement; enrolment remains registration data.
-        profile_updates = {'programme_id': target['programmeId'] or None, 'cohort_id': target['id']}
-        if not keep_group:
-            profile_updates['group_id'] = None
-        updated = (LearnerProfile.objects.using(learner._state.db or 'default')
-                   .filter(enrolment_id=learner.pk).update(**profile_updates))
+    inherited_ids = _inherited_ids(learner, catalogue, cache)
+    changed = module_plan_rows.save_assignment(
+        learner, add_ids=target['moduleIds'], inherited_ids=inherited_ids,
+        tree_cache=cache.setdefault('_canonicalTrees', {}),
+    )
+    if target['scope'] == 'cohort' and not _same_cohort(learner, target):
+        profile = module_plan_rows.profile_for(learner)
+        updated = (LearnerProfile.objects.using(plans.TRAINING_PLAN_DATABASE)
+                   .filter(pk=profile.pk, enrolment_id=learner.pk).update(
+                       programme_id=target['programmeId'] or None,
+                       cohort_id=target['id'], group_id=None))
         if updated != 1:
-            raise ValueError('Exactly one linked learner is required for cohort assignment.')
+            raise TrainingPlanConflict('canonical_learner_profile_required',
+                                       'Exactly one linked learner is required for cohort assignment.')
         learner.__dict__.pop(CACHE, None)
         learner.__dict__.pop('_placement_names', None)
-    learner.save(update_fields=fields)
-    profile = module_plan_rows.profile_for(learner)
-    if module_plan_rows.has_plan_rows(profile):
-        # Add only the cohort's modules. A full rebuild from the JSON would
-        # delete the rows the JSON lacks (modules assigned in Module Builder).
-        module_plan_rows.refresh_title_columns(learner)
-        for module_id in target['moduleIds']:
-            module_plan_rows.add_module_row(profile, hydrated.get(module_id) or catalogue[module_id])
-    else:
-        # No plan rows yet, so a full rebuild from the JSON loses nothing.
-        plans.sync_learning_plan_mirror(learner, strict=True)
-    return True
+        transaction.on_commit(lambda: plans._invalidate_training_plan_caches(learner),
+                              using=plans.TRAINING_PLAN_DATABASE)
+        changed = True
+    return changed
 
 
 def _unassign(learner, target, catalogue, cache):
-    # `catalogue` is unused here, but _handle dispatches to this and _assign
-    # through the same call, so the two signatures have to match.
-    if target['scope'] == 'module':
-        return _unassign_module(learner, target, cache)
-    if not _assigned(learner, target, cache):
+    inherited_ids = _inherited_ids(learner, catalogue, cache)
+    if not set(target['moduleIds']).intersection(inherited_ids):
         return False
-    saved = stored_training_plan(learner)
-    existing = list(saved if saved is not None else get_training_plan(learner) or [])
-    remove_ids = set(target['moduleIds'])
-    remaining = [entry for entry in existing if plans._s(entry.get('moduleId')) not in remove_ids]
-    # Freeze what is left as explicit, the same as an assignment does, so a later
-    # plan read does not put the removed module straight back from a group/cohort
-    # preset the learner still inherits from.
-    remaining = [dict(entry, assignmentMode='explicit') for entry in remaining]
-    field = training_plan_field(learner)
-    setattr(learner, field, remaining)
-    learner.save(update_fields=[field])
-    profile = module_plan_rows.profile_for(learner)
-    if module_plan_rows.has_plan_rows(profile):
-        # Remove only the cohort's modules; other saved rows stay.
-        module_plan_rows.refresh_title_columns(learner)
-        for module_id in remove_ids:
-            module_plan_rows.remove_module_rows(profile, module_id)
-    else:
-        # No plan rows: the modules were held through placement. Writing the
-        # remaining JSON plan out as rows makes the selection explicit without
-        # them; with nothing left there is no row to record it, so say so.
-        plans.sync_learning_plan_mirror(learner, strict=True)
-        if not module_plan_rows.has_plan_rows(module_plan_rows.profile_for(learner)):
-            raise ValueError('This learner has no other modules, so the removal cannot be recorded.')
-    return True
+    return module_plan_rows.save_assignment(
+        learner, remove_ids=target['moduleIds'], inherited_ids=inherited_ids,
+        tree_cache=cache.setdefault('_canonicalTrees', {}),
+    )
 
 
 def _handle(request, scope, identifier):
@@ -314,12 +189,13 @@ def _handle(request, scope, identifier):
         catalogue = {module['moduleId']: module for module in plans._all_modules()}
         if set(target['moduleIds']) - catalogue.keys():
             return JsonResponse({'error': 'The module list changed. Reload and try again.'}, status=409)
-        alias = EnrolmentUser.all_learners.db
-        if EnrolmentUser.all_learners.filter(pk__in=ids).count() != len(ids):
+        alias = plans.TRAINING_PLAN_DATABASE
+        if EnrolmentUser.all_learners.using(alias).filter(pk__in=ids).count() != len(ids):
             return JsonResponse({'error': 'One or more selected learners no longer exist.'}, status=400)
         changed = 0
         failed = []
         failure_message = ''
+        failures = []
         cache = {}
         # One committed transaction per learner. Holding every learner's plan
         # write open in a single transaction is what made a fifteen-learner save
@@ -329,7 +205,7 @@ def _handle(request, scope, identifier):
         for learner_id in ids:
             try:
                 with transaction.atomic(using=alias):
-                    learner = (EnrolmentUser.all_learners.select_for_update()
+                    learner = (EnrolmentUser.all_learners.using(alias).select_for_update()
                                .filter(pk=learner_id).first())
                     if learner is None:
                         failed.append(str(learner_id))
@@ -340,9 +216,14 @@ def _handle(request, scope, identifier):
                         # `cache` in the catalogue slot and left `cache`
                         # unfilled, so every removal raised TypeError and the
                         # drawer showed a bare 500.
-                        changed += int(_unassign(learner, target, catalogue, cache))
+                        learner_changed = _unassign(learner, target, catalogue, cache)
                     else:
-                        changed += int(_assign(learner, target, catalogue, cache))
+                        learner_changed = _assign(learner, target, catalogue, cache)
+                changed += int(learner_changed)
+            except TrainingPlanWriteError as exc:
+                failed.append(str(learner_id))
+                failure_message = failure_message or str(exc)
+                failures.append({'learnerId': str(learner_id), **exc.as_dict()})
             except Exception:  # noqa: BLE001 - one learner must not sink the batch
                 logger.exception('Curriculum learner assignment failed for learner %s', learner_id)
                 failed.append(str(learner_id))
@@ -351,11 +232,13 @@ def _handle(request, scope, identifier):
             from .views import invalidate_curriculum_cache
             invalidate_curriculum_cache()
         if len(failed) == len(ids):
-            return JsonResponse({'error': failure_message or 'Unable to save learner assignments. Please try again.'}, status=503)
+            return JsonResponse({'error': failure_message or 'Unable to save learner assignments. Please try again.',
+                                 'failedIds': failed, 'failures': failures},
+                                status=409 if len(failures) == len(failed) else 503)
         return JsonResponse({
             'assignedCount': len(ids) - len(failed), 'changedCount': changed,
             'moduleCount': len(target['moduleIds']),
-            'failedIds': failed, 'failureMessage': failure_message,
+            'failedIds': failed, 'failureMessage': failure_message, 'failures': failures,
         })
     except DatabaseError:
         logger.exception('Curriculum learner assignment failed')

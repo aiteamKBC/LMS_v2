@@ -1,10 +1,8 @@
 """The learner's learning plan — the modules they will actually be taught.
 
-The currently wired ``learning_plan`` view retains the legacy workflow while
-the rollout gate is closed. ``canonical_learning_plan`` is the locally tested
-candidate: its displayed/saved plan comes only from the normalized learner-plan
-tables. A group module set is an editor suggestion, never an implicit canonical
-assignment.
+The wired ``canonical_learning_plan`` editor reads and writes only normalized
+learner-plan tables. A group module set is an editor suggestion, never an
+implicit canonical assignment. The old ``learning_plan`` view is no longer routed.
 
 Cross-programme modules used to be refused here, because a module from another
 programme maps to different KSBs and sits under different funding. That is still
@@ -20,11 +18,8 @@ start_date/end_date), set where the module is scheduled in the curriculum tree.
 Read-only here, and re-derived on every read like the hours — the plan decides
 which modules are taught, not when. Empty for a module with no window yet.
 
-Once the canonical candidate is wired, the normalized
-``Learner.learner_training_plan_*`` hierarchy is the sole editor authority and
-the enrolment-side JSON is only a derived compatibility projection. The URL is
-deliberately not switched in this file; activation remains subject to the
-isolated PostgreSQL, frontend and compatibility-consumer gate.
+The normalized ``Learner.learner_training_plan_*`` hierarchy is the editor
+authority; saves do not write enrolment JSON plans or title CSV projections.
 
     GET   /learner_api/learning-plan/<pk>/            -> {plan, preset, available, programmes, totals}
     PATCH /learner_api/learning-plan/<pk>/            -> save {modules:[...]}
@@ -953,63 +948,6 @@ def _canonical_tree_for_modules(module_ids):
     ]
 
 
-def _compatibility_projection(canonical_plan):
-    """Derive legacy JSON and title summaries from canonical assignments only."""
-    module_ids = [row["moduleId"] for row in canonical_plan]
-    week_ids = [
-        week["weekId"] for module in canonical_plan for week in module.get("weeks", [])
-    ]
-    component_ids = [
-        component["componentId"]
-        for module in canonical_plan
-        for week in module.get("weeks", [])
-        for component in week.get("components", [])
-    ]
-    module_payloads = _modules_by_id(module_ids, using=TRAINING_PLAN_DATABASE)
-    weeks = ModuleAuthoringWeek._base_manager.using(
-        TRAINING_PLAN_DATABASE
-    ).in_bulk(week_ids)
-    components = ModuleAuthoringComponent._base_manager.using(
-        TRAINING_PLAN_DATABASE
-    ).in_bulk(component_ids)
-    missing = {
-        "moduleIds": [value for value in module_ids if value not in module_payloads],
-        "weekIds": [value for value in week_ids if value not in weeks],
-        "componentIds": [value for value in component_ids if value not in components],
-    }
-    if any(missing.values()):
-        raise TrainingPlanConflict(
-            "canonical_projection_unavailable",
-            "The canonical Training Plan could not be projected safely.",
-            details=missing,
-        )
-
-    projection = []
-    for module in canonical_plan:
-        projected_weeks = []
-        for week in module.get("weeks", []):
-            week_row = weeks[week["weekId"]]
-            projected_components = []
-            for component in week.get("components", []):
-                component_row = components[component["componentId"]]
-                projected_components.append({
-                    "componentId": component_row.id,
-                    "componentTitle": _s(component_row.title) or _s(component_row.type) or "Activity",
-                    "type": _s(component_row.type),
-                    "expectedOtjh": float(component_row.expected_otjh or 0),
-                })
-            projected_weeks.append({
-                "weekId": week_row.id,
-                "weekTitle": _s(week_row.title) or f"Week {week_row.week_number}",
-                "components": projected_components,
-            })
-        projection.append({
-            **module_payloads[module["moduleId"]],
-            "weeks": projected_weeks,
-        })
-    return projection
-
-
 def _editor_authorization(request, profile, enrolment_id):
     account = getattr(request, "login_account", None)
     role = _s(getattr(account, "role", "")).casefold()
@@ -1030,27 +968,6 @@ def _editor_authorization(request, profile, enrolment_id):
         "authorization_required",
         "An authenticated learner owner or staff member is required.",
     )
-
-
-def _write_compatibility_projection(learner, projection):
-    """Update only derived compatibility fields on the editor connection."""
-    modules_csv, weeks_csv, components_csv = _plan_titles(projection)
-    plan_field = "training_plan" if learner_type(learner) == "commercial" else "learning_plan"
-    updated = (
-        EnrolmentUser.all_learners.using(TRAINING_PLAN_DATABASE)
-        .filter(pk=learner.pk)
-        .update(**{
-            plan_field: projection,
-            "modules": modules_csv,
-            "weeks": weeks_csv,
-            "components": components_csv,
-        })
-    )
-    if updated != 1:
-        raise TrainingPlanConflict(
-            "compatibility_projection_not_saved",
-            "The compatibility Training Plan projection could not be saved.",
-        )
 
 
 def _invalidate_training_plan_caches(learner):
@@ -1461,8 +1378,6 @@ def canonical_learning_plan(request, pk):
                 reorder=True,
                 using=TRAINING_PLAN_DATABASE,
             )
-            projection = _compatibility_projection(result.plan)
-            _write_compatibility_projection(learner, projection)
             response_payload = _serialize(
                 learner,
                 canonical_plan=result.plan,

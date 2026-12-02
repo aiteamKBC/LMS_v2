@@ -58,6 +58,9 @@ describe('ReviewSchedulePanel', () => {
     render(<ReviewSchedulePanel programmeId="PROG-DATA" />);
     expect(await screen.findByText('Monthly Coaching Meeting')).toBeInTheDocument();
     expect(screen.getByText('February 2027')).toBeInTheDocument();
+    expect(screen.getByText('Projected')).toBeInTheDocument();
+    expect(screen.queryByText('Scheduled')).not.toBeInTheDocument();
+    expect(screen.getByText(/not booked learner meetings/)).toBeInTheDocument();
   });
 
   it('shows a clash badge when a month has more than one review due', async () => {

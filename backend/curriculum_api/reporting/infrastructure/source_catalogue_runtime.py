@@ -215,13 +215,9 @@ def infer_mapping_source_from_module(module, code, cache=None):
         module,
         code,
         cache,
-        build_skills_england_standards=build_skills_england_standards,
         clean_str=clean_str,
         coverage_normalise_code=coverage_normalise_code,
-        get_ksb_profile_for_program=get_ksb_profile_for_program,
-        get_ksb_profile_rows=get_ksb_profile_rows,
         ksb_exists_in_source=ksb_exists_in_source,
-        normalise=normalise,
         split_ksb_source=split_ksb_source,
     )
 
@@ -263,16 +259,8 @@ def infer_source_from_scope(module_rows, scope='', identifier=''):
         module_rows,
         scope,
         identifier,
-        active_ksb_profiles=active_ksb_profiles,
-        build_skills_england_standards=build_skills_england_standards,
-        clean_str=clean_str,
-        get_ksb_profile_for_program=get_ksb_profile_for_program,
-        get_ksb_profile_rows=get_ksb_profile_rows,
-        normalise=normalise,
-        normalise_ksb_profile_source_value=normalise_ksb_profile_source_value,
         programme_row_ksb_source=programme_row_ksb_source,
         scope_programme_id=scope_programme_id,
-        split_ksb_source=split_ksb_source,
     )
 
 

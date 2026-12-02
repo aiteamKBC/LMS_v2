@@ -21,7 +21,7 @@ from curriculum_api.ksb_coverage import float_weight
 from curriculum_api.ksb_coverage import normalise_code as coverage_normalise_code
 from curriculum_api.reporting.api.source_queries import required_ksbs_for_request
 from curriculum_api.reporting.domain.hours_values import apply_reflection_otjh_to_learners
-from curriculum_api.reporting.domain.hours_values import learner_plans_for_scope
+from curriculum_api.reporting.infrastructure.assigned_plan_runtime import learner_plans_for_scope
 from curriculum_api.reporting.domain.hours_values import scope_authored_plan
 from curriculum_api.reporting.domain.hours_values import scope_otjh_summary
 from curriculum_api.reporting.domain.source_values import ksb_type_family
@@ -78,6 +78,9 @@ def _scope_learner_ksb_impact_payload(request, scope, identifier):
 
 @require_GET
 def curriculum_programme_learner_ksb_impact(request, programme_id):
+    if request.GET.get('view') == 'readiness':
+        from curriculum_api.reporting.api.readiness import programme_readiness_response
+        return programme_readiness_response(request, programme_id)
     from curriculum_api.reporting.api.achievement_reads import curriculum_programme_learner_ksb_impact as implementation
     return implementation(
         request, programme_id,

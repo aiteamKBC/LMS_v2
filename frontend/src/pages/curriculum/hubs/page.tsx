@@ -145,7 +145,9 @@ function CurriculumHubView({ kind, programmes, programmesLoading = false, progra
   const groups = useMemo(() => data?.groups ?? [], [data?.groups]);
   const sessions = useMemo(() => data?.sessions ?? [], [data?.sessions]);
 
-  const draftModules = modules.filter(module => normalise(module.status) !== 'published');
+  // A module keeps one lifecycle status and has no draft step: an active module
+  // is live, which this count has always called published.
+  const draftModules = modules.filter(module => !['published', 'active'].includes(normalise(module.status)));
   const modulesWithoutKsb = modules.filter(module => Number(module.ksbCount || 0) === 0);
   const unassignedTutors = modules.filter(module => isMissingAssignment(module.tutor));
   const unassignedCoaches = groups.filter(group => isMissingAssignment(group.coach));

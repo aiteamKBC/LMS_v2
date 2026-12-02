@@ -24,61 +24,32 @@ def active_learner_programme_counts(
     clean_str=_default_clean_str,
     connection,
     learner_relation_exists,
-    learners_link_programme_by_id,
-    logger,
-    normalise=_default_normalise,
-    schema_compat,
 ):
-    """Count learners per programme from the canonical learner table.
+    """Count learners per programme_id from "Learner".learners, in every status.
 
-    Returns ``(by_programme_id, by_name_for_unlinked)``. A learner carrying an
-    explicit ``programme_id`` counts only toward that one programme; a learner
-    without one still counts by name so rows predating the link do not vanish
-    from the card. Keeping the two apart is what stops two programmes sharing a
-    name -- an archived one and its replacement -- from both claiming the same
-    learner.
+    Returns ``(by_programme_id, {})``. The second slot is the shared contract's
+    name bucket and is always empty: the normalised table links a learner to a
+    programme by ``programme_id`` (a foreign key) and has no programme name to
+    match on. A failed read raises -- it used to be logged and answered as zero
+    learners on every card.
     """
-    by_id = Counter()
-    by_name = Counter()
     if connection.vendor != 'postgresql':
-        return dict(by_id), dict(by_name)
-    try:
-        if learner_relation_exists('learners'):
-            has_programme_id = learners_link_programme_by_id()
-            id_column = 'programme_id' if has_programme_id else "''"
-            # The normalised Learner.learners keeps only programme_id: there a
-            # learner counts by id alone (the name bucket below stays empty).
-            # Unknown columns keep the original statement.
-            learner_columns = schema_compat.columns_of('Learner', 'learners')
-            with connection.cursor() as cursor:
-                if learner_columns and 'programme' not in learner_columns:
-                    cursor.execute(
-                        f"select '', coalesce({id_column}, ''), count(*) "
-                        'from "Learner"."learners" '
-                        f"where coalesce(btrim({id_column}), '') <> '' "
-                        f"group by coalesce({id_column}, '')"
-                    )
-                else:
-                    # Counted by the database, one row per distinct pair, rather
-                    # than one row per learner; the buckets below are unchanged.
-                    cursor.execute(
-                        f'select programme, coalesce({id_column}, \'\'), count(*) '
-                        'from "Learner"."learners" '
-                        "where coalesce(btrim(programme), '') <> '' "
-                        f'group by programme, coalesce({id_column}, \'\')'
-                    )
-                for programme_name, programme_id, learner_count in cursor.fetchall():
-                    linked_id = clean_str(programme_id)
-                    if linked_id:
-                        by_id[linked_id] += learner_count
-                        continue
-                    programme_key = normalise(programme_name)
-                    if not programme_key:
-                        continue
-                    by_name[programme_key] += learner_count
-    except Exception as exc:
-        logger.warning('Could not count active learners by programme: %s', exc)
-    return dict(by_id), dict(by_name)
+        return {}, {}
+    if not learner_relation_exists('learners'):
+        raise RuntimeError('"Learner".learners is missing, so learners cannot be counted.')
+    by_id = Counter()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'select programme_id::text, count(*) '
+            'from "Learner"."learners" '
+            "where btrim(coalesce(programme_id::text, '')) <> '' "
+            'group by 1'
+        )
+        for programme_id, learner_count in cursor.fetchall():
+            linked_id = clean_str(programme_id)
+            if linked_id:
+                by_id[linked_id] += learner_count
+    return dict(by_id), {}
 
 
 def programme_list_learner_counts(
@@ -91,7 +62,9 @@ def programme_list_learner_counts(
     if 'has_learner_table' not in source:
         return active_learner_programme_counts()
     if not source['has_learner_table']:
-        return {}, {}
+        # A missing table is a broken database, not a programme with no
+        # learners; answering zero hid it on every card.
+        raise RuntimeError('"Learner".learners is missing, so learners cannot be counted.')
     # By programme_id only: the normalised Learner.learners has no programme name
     # column, so there is no by-name bucket to fill. Like the rule it replaced,
     # this does not filter lifecycle_status. Grouped in SQL so no rows travel.

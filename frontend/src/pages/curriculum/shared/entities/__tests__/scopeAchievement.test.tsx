@@ -167,11 +167,47 @@ async function renderPanel(scope: 'cohort' | 'module' = 'cohort', payload = impa
 }
 
 describe('ScopeAchievementPanel', () => {
+  it('retains actual achievement without inventing targets when assignments are unavailable', async () => {
+    const payload = impact();
+    payload.otjhAchievement = { ...payload.otjhAchievement, planState: 'unavailable', unassignedLearnerCount: 1, plannedTotal: null, plannedPerLearner: null, progressPercentage: null };
+    payload.ksbAchievement = { ...payload.ksbAchievement, expectedWeightTotal: null, progressPercentage: null };
+    await renderPanel('cohort', payload);
+    expect(screen.getAllByText('Target unavailable')).toHaveLength(2);
+    expect(screen.getByText(/Assigned learning plans are unavailable for 1 learners/)).toBeInTheDocument();
+    const otjh = screen.getByText('OTJH achieved').parentElement!;
+    expect(within(otjh).getByText('12h')).toBeInTheDocument();
+  });
+
+  it('keeps a learner unknown assignment distinct from extra credit or zero progress', async () => {
+    const payload = impact();
+    payload.otjhAchievement.learners[0] = { ...payload.otjhAchievement.learners[0], planState: 'unavailable', plannedOtjh: null, progressPercentage: null };
+    payload.learnerKsbConsumption[0] = { ...payload.learnerKsbConsumption[0], planState: 'unavailable', expectedWeightTotal: null, cappedConsumedWeightTotal: null, progressPercentage: null,
+      ksbs: [{ ...payload.learnerKsbConsumption[0].ksbs[0], expectedWeight: null, cappedConsumedWeight: null, progressPercentage: null }] };
+    fetchImpact.mockReset().mockResolvedValue(payload);
+    const { ScopeLearnerAchievementDetail } = await import('../scopeAchievement');
+    render(<ScopeLearnerAchievementDetail scope="cohort" identifier="COHORT-1" learnerId="19" />);
+    expect(await screen.findByText(/Assigned learning plan unavailable. Recorded achievement is retained/)).toBeInTheDocument();
+    expect(screen.getAllByText('Target unavailable')).toHaveLength(3);
+    expect(screen.getAllByText('Progress unavailable')).toHaveLength(2);
+    expect(screen.queryByText('Extra')).not.toBeInTheDocument();
+    expect(screen.getByText('60 earned')).toBeInTheDocument();
+  });
+
+  it('keeps recorded extra KSB credit visible when it contributes nothing to the plan percentage', async () => {
+    const payload = impact();
+    payload.learnerKsbConsumption[0].ksbs = [{ code: 'B7', expectedWeight: 0, consumedWeight: 5, cappedConsumedWeight: 0, progressPercentage: 0, rawProgressPercentage: 0, status: 'not_started' }];
+    fetchImpact.mockReset().mockResolvedValue(payload);
+    const { ScopeLearnerAchievementDetail } = await import('../scopeAchievement');
+    render(<ScopeLearnerAchievementDetail scope="cohort" identifier="COHORT-1" learnerId="19" />);
+    expect(await screen.findByText('5 earned')).toBeInTheDocument();
+    expect(screen.getByText('B7')).toBeInTheDocument();
+  });
+
   it('asks for the scope it was given, not the programme', async () => {
     await renderPanel('module');
 
     expect(fetchImpact).toHaveBeenCalledWith(
-      'module', 'COHORT-1', { learnerStatus: 'all' }, expect.anything(),
+      'module', 'COHORT-1', { learnerStatus: 'all', view: 'achievement' }, expect.anything(),
     );
   });
 

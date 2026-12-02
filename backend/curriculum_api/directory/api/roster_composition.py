@@ -14,7 +14,7 @@ from curriculum_api.catalogue.infrastructure.hierarchy_composition import assign
 from curriculum_api.catalogue.infrastructure.placement_runtime import scope_programme_identifier
 from curriculum_api.http_cache import conditional_json_response
 from curriculum_api.http_cache import encode_json_entry
-from django.db import connection
+from django.db import DatabaseError, connection
 from django.views.decorators.http import require_GET
 
 
@@ -68,7 +68,10 @@ def scope_learner_roster_entry(request, scope, identifier):
 
 def scope_learner_roster_response(request, scope, identifier):
     """The roster for an HTTP client: gzip when accepted, 304 when unchanged."""
-    return conditional_json_response(request, scope_learner_roster_entry(request, scope, identifier))
+    try:
+        return conditional_json_response(request, scope_learner_roster_entry(request, scope, identifier))
+    except DatabaseError:
+        return json_error('Learner placements could not be read. Please retry.', status=503)
 
 
 @require_GET

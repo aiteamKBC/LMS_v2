@@ -36,30 +36,46 @@ def where(
 
 
 def relation(
-    *, include_description=True, AUTHORING_COMPONENTS_TABLE, AUTHORING_KSB_MAPPINGS_TABLE, _only,
-    authoring_table_name,
+    *, include_description=True, live_placement=False, AUTHORING_COMPONENTS_TABLE, AUTHORING_KSB_MAPPINGS_TABLE,
+    _only, authoring_table_name,
 ):
     """FROM text for a read that wants each mapping with its placement and code.
 
     ``module_catalogue_id`` / ``week_id`` come from the component and
     ``ksb_code`` / ``ksb_description`` from the standard KSB; the mapping's own
-    columns are unchanged. ``include_description=False`` leaves the description
+    columns are unchanged. ``standard_source_id`` is the standard the mapping's
+    ``standard_ksb_id`` belongs to, in the standards-list id shape.
+    ``include_description=False`` leaves the description
     out: it is the standard's text repeated on every mapping (2.5 MB of a 6 MB
     programme read), so a caller that needs it attaches it afterwards
     (``attach_descriptions``).
+
+    ``live_placement=True`` keeps only mappings whose component, and the week
+    it sits in, are not archived. A mapping is only as live as the activity it
+    hangs on: an archived component's mappings are not part of the programme,
+    even when their own status was never switched off. Reporting reads ask for
+    it; writes and restores read every mapping and do not.
     """
     only = _only()
     table = authoring_table_name(AUTHORING_KSB_MAPPINGS_TABLE)
     components = authoring_table_name(AUTHORING_COMPONENTS_TABLE)
     standards = authoring_table_name('ksb_standard_definitions')
     description = ', s.ksb_description' if include_description else ''
+    live = ''
+    if live_placement:
+        weeks = authoring_table_name('weeks')
+        live = (
+            f' and {active_condition("c")}'
+            f' and not exists (select 1 from {only}{weeks} w where w.id = c.week_id and {inactive_condition("w")})'
+        )
     return (
         f'(select m.*, {standard_ksb_compatibility_id_sql("s")} as ksb_id, c.module_catalogue_id, c.week_id, '
-        f"coalesce(s.ksb_code, '') as ksb_code{description} "
+        f"coalesce(s.ksb_code, '') as ksb_code{description}, "
+        f'{standard_source_id_sql("s")} as standard_source_id '
         f'from {only}{table} m '
         f'left join {only}{components} c on c.id = m.component_id '
         f'left join {only}{standards} s on s.id = m.standard_ksb_id '
-        f'where m.component_id is not null) as "ksb_mappings"'
+        f'where m.component_id is not null{live}) as "ksb_mappings"'
     )
 
 
@@ -132,4 +148,5 @@ def component_items(
                 })
     return items
 
-from curriculum_api.canonical_read_sql import standard_ksb_compatibility_id_sql, standard_source_sql, ksb_physical_table
+from curriculum_api.canonical_read_sql import standard_ksb_compatibility_id_sql, standard_source_sql, standard_source_id_sql, ksb_physical_table
+from curriculum_api.catalogue.infrastructure.schema_contracts import active_condition, inactive_condition

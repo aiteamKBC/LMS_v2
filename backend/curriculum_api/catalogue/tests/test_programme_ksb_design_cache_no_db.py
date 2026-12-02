@@ -10,6 +10,7 @@ from django.core.cache import cache
 from django.test import RequestFactory, SimpleTestCase
 
 from curriculum_api import cache_scope, views
+from curriculum_api.reporting.application.programme_statistics import ProgrammeKsbStatsUnavailable
 
 
 class ProgrammeKsbDesignCacheTests(SimpleTestCase):
@@ -77,12 +78,14 @@ class ProgrammeKsbDesignCacheTests(SimpleTestCase):
         self.assertEqual(result['learnerKsbCodesTotal'], 3)
         self.assertEqual(len(self.scope_reads), 2)
 
-    def test_a_failed_read_is_answered_as_before_and_never_cached(self):
+    def test_a_failed_read_raises_instead_of_zero_and_is_never_cached(self):
+        # A zero here read as "nothing mapped"; it has to reach the card as a failure.
         self.scope.side_effect = RuntimeError('database unavailable')
         with self.assertLogs('curriculum_api.views', level='WARNING') as logs:
-            self.assertEqual(views.programme_component_ksb_mapping_count('P1', ['K1']), 0)
-            failed = views.programme_learner_ksb_progress('P1')
-        self.assertEqual(failed['learnerKsbCodesTotal'], 0)
+            with self.assertRaises(ProgrammeKsbStatsUnavailable):
+                views.programme_component_ksb_mapping_count('P1', ['K1'])
+            with self.assertRaises(ProgrammeKsbStatsUnavailable):
+                views.programme_learner_ksb_progress('P1')
         self.assertTrue(any('Could not count programme component KSB mappings' in line for line in logs.output))
         self.assertTrue(any('Could not load authoring scope for programme KSB progress' in line for line in logs.output))
 
@@ -97,7 +100,8 @@ class ProgrammeKsbDesignCacheTests(SimpleTestCase):
     def test_a_coverage_failure_keeps_its_own_message_and_is_not_cached(self):
         with composition_fixture(views, 'build_coverage', side_effect=RuntimeError('bad coverage')), \
                 self.assertLogs('curriculum_api.views', level='WARNING') as logs:
-            self.assertEqual(views.programme_learner_ksb_progress('P1')['learnerKsbCodesTotal'], 0)
+            with self.assertRaises(ProgrammeKsbStatsUnavailable):
+                views.programme_learner_ksb_progress('P1')
         self.assertTrue(any('Could not build coverage for programme KSB progress' in line for line in logs.output))
         self.assertEqual(views.programme_learner_ksb_progress('P1')['learnerKsbCodesTotal'], 2)
 

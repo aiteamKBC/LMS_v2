@@ -9,7 +9,7 @@ import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { CardGridSkeleton } from '@/components/feature/Skeletons';
 import { ProgrammeFormDrawer } from '@/pages/curriculum/shared/entities/forms';
 import { CurriculumStructureWizard, type StructureWizardCreated, type StructureWizardRecordStep } from '@/pages/curriculum/shared/entities/structureWizard';
-import { formatProgrammeLevel, sortEntities, visibleNotes, PROGRAMME_SORT_OPTIONS } from '@/pages/curriculum/shared/entities/model';
+import { formatProgrammeLevel, sortEntities, PROGRAMME_SORT_OPTIONS } from '@/pages/curriculum/shared/entities/model';
 import { SelectMenu } from '@/components/feature/SelectField';
 import { showCurriculumAlert, showCurriculumConfirm } from '@/components/feature/CurriculumSweetAlert';
 import { useCurriculumProgrammes } from '@/hooks/useCurriculumProgrammes';
@@ -20,12 +20,10 @@ import {
   CurriculumApiError,
   curriculumErrorMessage,
   deleteCurriculumProgramme,
-  fetchCurriculumModules,
   fetchCurriculumProgrammeKsbCoverage,
   fetchCurriculumProgrammeLearnerKsbSummary,
   fetchCurriculumStandards,
   saveCurriculumProgrammeOrder,
-  updateCurriculumModule,
   updateCurriculumProgramme,
   type CurriculumKsbCoverageItem,
   type CurriculumLearnerKsbConsumption,
@@ -34,12 +32,13 @@ import {
   type CurriculumKsbEntry,
   type CurriculumKsbDefinition,
   type CurriculumKsbTraceMapping,
-  type CurriculumModule,
   type CurriculumProgramme,
   type CurriculumProgrammeDependencyError,
   type CurriculumProgrammeDependencyReport,
   type CurriculumStandard,
 } from '@/lib/curriculumApi';
+
+type StandardsLoadState = 'loading' | 'failed' | 'ready';
 
 type ProgrammeAppliedKsbSource = {
   value: string;
@@ -53,6 +52,12 @@ type ProgrammeAppliedKsbSource = {
    * module to map against, which is the same dead end as no source at all.
    */
   ksbCount: number;
+  /**
+   * Set when a standard is assigned but its details are not on screen:
+   * 'loading' / 'failed' while the standards list is pending or errored,
+   * 'missing' when the list loaded without this standard version.
+   */
+  unresolved?: 'loading' | 'failed' | 'missing';
   /**
    * The underlying standard row, only set when kind is 'standard'. Carries the
    * funding-body facts (compliance hours, max funding, LARS code) that a KSB
@@ -547,16 +552,17 @@ function CurriculumProgrammesContent() {
   const totalCohorts = visibleProgrammes.reduce((a, b) => a + (b.cohorts || 0), 0);
   const totalModules = visibleProgrammes.reduce((a, b) => a + (b.modules || 0), 0);
   const totalWeeks = visibleProgrammes.reduce((a, b) => a + (b.weeks || 0), 0);
+  const standardsState: StandardsLoadState = ksbSourcesLoading ? 'loading' : ksbSourcesError ? 'failed' : 'ready';
   const programmeKsbSources = useMemo(() => {
     const lookup = new Map<string, ProgrammeAppliedKsbSource>();
     visibleProgrammes.forEach(programme => {
       const key = programme.sourceId || programme.id;
       const override = programmeSourceOverrides.get(key);
       const effectiveProgramme = override === undefined ? programme : { ...programme, ksbProfileSourceId: override };
-      lookup.set(key, resolveProgrammeAppliedKsbSource(effectiveProgramme, standards));
+      lookup.set(key, resolveProgrammeAppliedKsbSource(effectiveProgramme, standards, standardsState));
     });
     return lookup;
-  }, [programmeSourceOverrides, standards, visibleProgrammes]);
+  }, [programmeSourceOverrides, standards, standardsState, visibleProgrammes]);
   const programmesWithKsb = visibleProgrammes.filter(programme => (
     Boolean(programmeKsbSources.get(programme.sourceId || programme.id)?.value) && programme.ksbTotal > 0
   ));
@@ -576,7 +582,15 @@ function CurriculumProgrammesContent() {
   const averageLearnerKsbProgress = learnerKsbTotals.expected > 0
     ? Math.min(100, Math.round((learnerKsbTotals.consumed / learnerKsbTotals.expected) * 100))
     : 0;
-  const pageSubtitle = `${totalProgrammes} programmes - ${totalCohorts} cohorts - ${totalModules} modules - ${totalLearners} learners`;
+  // The figures above are only true once every programme's numbers are in. A
+  // card still loading, or one whose read failed, contributes placeholder
+  // zeros, so the total is not shown as a number until they are all real.
+  const ksbStatsLoadingCount = visibleProgrammes.filter(programme => programme.ksbStatsState === 'loading').length;
+  const ksbStatsFailedCount = visibleProgrammes.filter(programme => programme.ksbStatsState === 'unavailable').length;
+  // Every learner whose profile names the programme, in any status (withdrawn
+  // and non-starters included) -- the same total as the cards' All chip, so it
+  // is called a record count, not an allocation.
+  const pageSubtitle = `${totalProgrammes} programmes - ${totalCohorts} cohorts - ${totalModules} modules - ${totalLearners} learners on record`;
   const heroSummary = <><strong>{totalProgrammes} programmes</strong> - {totalCohorts} cohorts - {totalModules} modules</>;
 
   // Programmes nothing can be mapped against yet. A KSB source is not decoration
@@ -591,7 +605,7 @@ function CurriculumProgrammesContent() {
   const programmesMissingKsbSource = useMemo(
     () => filtered
       .map(programme => ({ programme, source: programmeKsbSources.get(programme.sourceId || programme.id) }))
-      .filter(entry => !entry.source?.value || entry.source.ksbCount < 1),
+      .filter(entry => !entry.source?.value || entry.source.ksbCount < 1 || entry.source.unresolved === 'missing'),
     [filtered, programmeKsbSources],
   );
   const programmesWithEmptyKsbSource = programmesMissingKsbSource.filter(entry => Boolean(entry.source?.value));
@@ -752,9 +766,6 @@ function CurriculumProgrammesContent() {
     if (!programmeId || !id) return;
     setApplyingKsbSource(true);
     try {
-      // Compact is safe: the KSB source cascade below reads only name/colour/notes
-      // plus identity fields.
-      const modulesForCascade = await fetchCurriculumModules(undefined, { compact: true });
       const standard = standards.find(item => item.id === id);
       if (!standard) throw new Error('Selected standard could not be found.');
       await updateCurriculumProgramme(programmeId, {
@@ -767,7 +778,10 @@ function CurriculumProgrammesContent() {
         ksbProfileSourceId: `standard:${standard.id}`,
       });
       setProgrammeSourceOverrides(previous => new Map(previous).set(programmeId, `standard:${standard.id}`));
-      await cascadeKsbSourceToProgrammeModules(programme, modulesForCascade, `standard:${standard.id}`);
+      // Nothing is written to the modules: a module's KSB source is read from
+      // its programme (programmes.standard_ref), so the programme save above is
+      // the whole change. The old per-module cascade also matched modules by
+      // programme name, which could re-parent a namesake programme's modules.
       // Refresh in parallel and silently: the source override is already applied
       // optimistically above, so the cards should not collapse to skeletons while
       // the uncached programme/tree requests come back.
@@ -924,15 +938,19 @@ function CurriculumProgrammesContent() {
             </div>
             <div className="curriculum-programme-hero-stats relative mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
               <DashboardStat icon="ri-layout-masonry-line" label="Actual programmes" value={String(totalProgrammes)} detail={`${totalModules} modules connected`} />
-              <DashboardStat icon="ri-calendar-event-line" label="Cohorts" value={String(totalCohorts)} detail={`${totalLearners} learners allocated`} />
+              <DashboardStat icon="ri-calendar-event-line" label="Cohorts" value={String(totalCohorts)} detail={`${totalLearners} learners on record`} />
               <DashboardStat icon="ri-stack-line" label="Programme modules" value={String(totalModules)} detail="Modules linked to a programme" />
               <DashboardStat
                 icon="ri-node-tree"
                 label="KSB progress"
-                value={`${averageLearnerKsbProgress}%`}
-                detail={learnerKsbTotals.expected > 0
-                  ? `Learner-evidenced · ${averageKsbCoverage}% mapped`
-                  : programmesWithKsb.length ? `${averageKsbCoverage}% mapped, no learner progress yet` : 'No mapped KSBs yet'}
+                value={ksbStatsFailedCount || ksbStatsLoadingCount ? '—' : `${averageLearnerKsbProgress}%`}
+                detail={ksbStatsFailedCount
+                  ? `${ksbStatsFailedCount} ${ksbStatsFailedCount === 1 ? 'programme’s' : 'programmes’'} KSB figures could not be read`
+                  : ksbStatsLoadingCount
+                    ? 'Loading KSB figures…'
+                    : learnerKsbTotals.expected > 0
+                      ? `Learner-evidenced · ${averageKsbCoverage}% mapped`
+                      : programmesWithKsb.length ? `${averageKsbCoverage}% mapped, no learner progress yet` : 'No mapped KSBs yet'}
               />
             </div>
           </div>
@@ -1068,7 +1086,8 @@ function CurriculumProgrammesContent() {
               const hasAppliedKsbSource = Boolean(appliedSource.value);
               // Applied but empty is its own state: the source is chosen, so the
               // work left is authoring its codes, not picking a different one.
-              const ksbSourceIsEmpty = hasAppliedKsbSource && appliedSource.ksbCount < 1;
+              const ksbSourceIsMissing = hasAppliedKsbSource && appliedSource.unresolved === 'missing';
+              const ksbSourceIsEmpty = hasAppliedKsbSource && (appliedSource.ksbCount < 1 || ksbSourceIsMissing);
               const mappingCoverage = hasAppliedKsbSource && prog.ksbTotal > 0 ? Math.round((prog.ksbMapped / prog.ksbTotal) * 100) : 0;
               // Learner-declared KSB achievement, hydrated from the programme
               // stats response after the card itself has rendered.
@@ -1202,7 +1221,9 @@ function CurriculumProgrammesContent() {
                       <p className={`mt-0.5 text-[10px] font-semibold ${hasAppliedKsbSource && !ksbSourceIsEmpty ? 'truncate text-foreground-500' : 'text-amber-800'}`}>
                         {!hasAppliedKsbSource
                           ? 'Modules cannot map KSBs and coverage cannot be measured until one is applied.'
-                          : ksbSourceIsEmpty
+                          : ksbSourceIsMissing
+                            ? 'This standard version is not in the standards list, so its KSBs cannot be read. Apply a current version.'
+                            : ksbSourceIsEmpty
                             ? 'A placeholder with no KSB codes in it. Apply the programme’s real standard to make it mappable.'
                             : appliedSource.detail || appliedSource.subtitle}
                       </p>
@@ -1286,6 +1307,33 @@ function CurriculumProgrammesContent() {
                   <Metric label="Modules" value={String(prog.modules)} onOpen={openTab('design')} hint={`Open the ${prog.modules} modules of ${prog.name}`} />
                   <Metric label="Weeks" value={`${prog.weeks}`} onOpen={openTab('design')} hint={`Open the module plan of ${prog.name}`} />
                   <div className="col-span-2 py-1 sm:col-span-5"><p className="mb-1 text-[9px] uppercase text-foreground-400">Learners</p><LearnerStatusCounts target={{ scope: 'programme', id: prog.sourceId || prog.id, name: prog.name }} refreshKey={listedProgrammeById.get(prog.id) ?? prog} /></div>
+                  {prog.ksbStatsState === 'loading' || prog.ksbStatsState === 'unavailable' ? (
+                    <div
+                      className="col-span-2 rounded-lg px-1 py-0.5 sm:col-span-5"
+                      role={prog.ksbStatsState === 'loading' ? 'status' : undefined}
+                    >
+                      <p className="text-[9px] text-foreground-400 uppercase">Learner KSB Achievement</p>
+                      {prog.ksbStatsState === 'loading' ? (
+                        <p className="mt-0.5 text-[10px] font-semibold text-foreground-500">Loading KSB figures…</p>
+                      ) : (
+                        <div className="mt-0.5 flex items-center justify-between gap-2">
+                          <p className="text-[10px] font-semibold text-red-700">
+                            <AppIcon className="ri-error-warning-line mr-1 align-[-1px]" aria-hidden="true"></AppIcon>
+                            {prog.ksbStatsError || 'The KSB figures could not be read just now.'}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={event => { event.stopPropagation(); programmeKsbStats.retry(String(prog.sourceId || prog.id)); }}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-700 transition-smooth hover:bg-red-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-300"
+                            aria-label={`Retry loading the KSB figures for ${prog.name}`}
+                          >
+                            <AppIcon className="ri-refresh-line" aria-hidden="true"></AppIcon>
+                            Retry
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
                   <button
                     type="button"
                     onClick={openTab('coverage', 'achievement')}
@@ -1323,6 +1371,7 @@ function CurriculumProgrammesContent() {
                       </span>
                     </div>
                   </button>
+                  )}
                 </div>
                 {prog.description && <p className="mb-2.5 line-clamp-2 text-[12px] leading-5 text-foreground-500">{prog.description}</p>}
                 {/* Two tiers, because six equal chips gave the reader nothing to
@@ -2360,54 +2409,19 @@ function programmeKsbSourceItems(review: ProgrammeKsbSourceReview): ProgrammeKsb
   });
 }
 
-function moduleKsbCascadeId(module: CurriculumModule) {
-  const candidates = [
-    module.moduleCatalogueId,
-    module.catalogueId,
-    module.structureId,
-    module.moduleId,
-    ...(module.relatedCatalogueIds || []),
-  ].map(value => String(value || '').trim());
-  const canonical = candidates.find(value => /^MOD-[A-Z0-9][A-Z0-9_-]*$/i.test(value));
-  return canonical || candidates.find(value => value && !value.startsWith('training-module-')) || '';
-}
-
-function programmeModulesForKsbCascade(programme: CurriculumProgramme, modules: CurriculumModule[]) {
-  const uniqueModules = new Map<string, CurriculumModule>();
-  modules.forEach(module => {
-    if (!matchesProgramme(programme, module.programmeId) && !matchesProgramme(programme, module.programme)) return;
-    const id = moduleKsbCascadeId(module);
-    if (!id) return;
-    uniqueModules.set(id, module);
-  });
-  return Array.from(uniqueModules.entries()).map(([id, module]) => ({ id, module }));
-}
-
-async function cascadeKsbSourceToProgrammeModules(programme: CurriculumProgramme, modules: CurriculumModule[], ksbProfileSourceId: string) {
-  const programmeModules = programmeModulesForKsbCascade(programme, modules);
-  if (!programmeModules.length) return 0;
-  await Promise.all(programmeModules.map(({ id, module }) => updateCurriculumModule(id, {
-    name: module.name,
-    programmeId: programme.sourceId || programme.id,
-    programmeName: programme.name,
-    programme: programme.name,
-    color: module.color,
-    notes: visibleNotes(module.notes),
-    ksbProfileSourceId,
-  })));
-  return programmeModules.length;
-}
-
 function standardCountsLabel(standard: CurriculumStandard) {
   return `${standard.knowledge || 0} K / ${standard.skills || 0} S / ${standard.behaviours || 0} B`;
 }
 
-function resolveProgrammeAppliedKsbSource(programme: CurriculumProgramme, standards: CurriculumStandard[]): ProgrammeAppliedKsbSource {
+function resolveProgrammeAppliedKsbSource(
+  programme: CurriculumProgramme,
+  standards: CurriculumStandard[],
+  standardsState: StandardsLoadState = 'loading',
+): ProgrammeAppliedKsbSource {
   const explicitSource = String(programme.ksbProfileSourceId || '').trim();
   if (explicitSource) {
-    // Only `standard:<id>` exists now; a bare or older-prefixed id is read as a
-    // standard id so a real assignment never shows as "No KSB source".
-    const explicitId = explicitSource.replace(/^(profile|framework|standard):/i, '');
+    // The server sends `standard:<ref>-v<version>` (from programmes.standard_ref).
+    const explicitId = explicitSource.replace(/^standard:/i, '');
     const standard = standards.find(item => normalise(item.id) === normalise(explicitId));
     if (standard) {
       return {
@@ -2420,15 +2434,33 @@ function resolveProgrammeAppliedKsbSource(programme: CurriculumProgramme, standa
         standard,
       };
     }
+    // The standards list loaded and this version is not in it. Say so, and count
+    // only the KSBs the server actually found for it: inventing one here kept the
+    // card on "details are loading" for good and hid it from the missing banner.
+    if (standardsState === 'ready') {
+      return {
+        value: `standard:${explicitId}`,
+        kind: 'standard',
+        title: programme.standard || 'Assigned KSB standard',
+        subtitle: `Standard ${explicitId} is not in the standards list`,
+        detail: 'Standard version not found',
+        ksbCount: Number(programme.ksbTotal || 0),
+        unresolved: 'missing',
+      };
+    }
     // The programme row is the authority for whether a source is assigned; the
-    // standards arrive in a separate request and must not erase it while loading.
+    // standards arrive in a separate request and must not erase it while loading
+    // or when that request fails.
     return {
       value: `standard:${explicitId}`,
       kind: 'standard',
       title: programme.standard || 'Assigned KSB standard',
-      subtitle: `Source ${explicitId} - details are loading`,
-      detail: 'Assigned',
+      subtitle: standardsState === 'failed'
+        ? `Standard ${explicitId} - its details could not be loaded`
+        : `Standard ${explicitId} - details are loading`,
+      detail: standardsState === 'failed' ? 'Details could not be loaded' : 'Assigned',
       ksbCount: Math.max(1, Number(programme.ksbTotal || 0)),
+      unresolved: standardsState,
     };
   }
 
@@ -2546,11 +2578,6 @@ function programmeKsbPlacementLabel(mapping: CurriculumKsbTraceMapping) {
   const componentName = String(mapping.componentName || mapping.component_name || '').trim();
   const componentType = String(mapping.componentType || mapping.component_type || '').trim();
   return [moduleName, weekName, componentName || componentType].filter(Boolean).join(' / ');
-}
-
-function matchesProgramme(programme: CurriculumProgramme, value: unknown) {
-  const key = normalise(value);
-  return [programme.id, programme.sourceId, programme.name, programme.standard].some(candidate => normalise(candidate) === key);
 }
 
 function Metric({ label, value, onOpen, hint }: { label: string; value: string; onOpen?: (event: { stopPropagation: () => void }) => void; hint?: string }) {

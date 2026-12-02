@@ -10,18 +10,17 @@ import {
   type CurriculumOverview,
   type CurriculumStaffProfile,
 } from '@/lib/curriculumApi';
-import { normalise, slugify, clean } from '@/features/curriculum/programme-detail/model/presentation';
-import { findByIdentifierThenName } from '@/pages/curriculum/shared/entities/model';
+import { normalise, clean } from '@/features/curriculum/programme-detail/model/presentation';
 import { groupCoachNames } from '@/pages/curriculum/shared/entities/groupCoaches';
 
 export function cohortStatus(status: string): Cohort['status'] {
-  if (status === 'archived') return 'archived';
+  if (status === 'archived' || status === 'inactive') return 'archived';
   if (status === 'planned' || status === 'completed') return status;
   return 'active';
 }
 
 export function groupStatus(status: string): Group['status'] {
-  if (status === 'archived') return 'archived';
+  if (status === 'archived' || status === 'inactive') return 'archived';
   if (status === 'completed') return 'completed';
   if (status === 'planned' || status === 'pending') return 'planned';
   return 'active';
@@ -41,13 +40,13 @@ export function groupStatus(status: string): Group['status'] {
 export function isArchivedCurriculumModule(module: Pick<CurriculumModule, 'status' | 'authoringStatus' | 'deliveryStatus' | 'isProgrammeDeleted'>): boolean {
   if (module.isProgrammeDeleted) return true;
   return [module.status, module.authoringStatus, module.deliveryStatus]
-    .some(value => normalise(value) === 'archived');
+    .some(value => ['archived', 'inactive'].includes(normalise(value)));
 }
 
 export function moduleStatus(status: string): Module['status'] {
-  if (status === 'archived') return 'archived';
+  if (status === 'archived' || status === 'inactive') return 'archived';
   if (status === 'published' || status === 'approved' || status === 'in-review' || status === 'draft') return status;
-  return status === 'review' ? 'in-review' : 'published';
+  return status === 'review' ? 'in-review' : status === 'active' ? 'active' : 'unavailable';
 }
 
 export type RecordStatusFilter = 'active' | 'archived' | 'all';
@@ -68,36 +67,16 @@ export function isProgrammeMatch(programme: CurriculumProgramme, value: string) 
 }
 
 export function programmeReferenceMatches(programme: CurriculumProgramme, value: unknown) {
-  const key = normalise(value);
-  if (!key) return false;
-  return [
-    programme.id,
-    programme.sourceId,
-    programme.sourceId ? `program-${slugify(programme.sourceId)}` : '',
-    programme.name,
-    programme.standard,
-  ].some(candidate => normalise(candidate) === key);
+  const key = clean(value);
+  return Boolean(key) && [programme.id, programme.sourceId].some(identifier => clean(identifier) === key);
 }
 
 export function belongsToProgramme(programme: CurriculumProgramme, item: { programmeId?: string; programme?: string; programmeName?: string }) {
-  return (
-    (clean(item.programmeId) ? programmeReferenceMatches(programme, item.programmeId) : false) ||
-    isProgrammeMatch(programme, item.programme || item.programmeName || '')
-  );
+  return programmeReferenceMatches(programme, item.programmeId);
 }
 
 export function findProgramme(data: CurriculumOverview | null, routeId: string) {
-  if (!data) return null;
-  // Ids before names: a programme named the same as another programme's id used
-  // to win the route purely by sitting earlier in the list. See
-  // findByIdentifierThenName.
-  return findByIdentifierThenName(
-    data.programmes,
-    routeId,
-    programme => [programme.id, programme.sourceId],
-    programme => [programme.name],
-    normalise,
-  ) ?? null;
+  return data?.programmes.find(programme => programmeReferenceMatches(programme, routeId)) ?? null;
 }
 
 /** Staff roster plus anyone already named on a record, de-duplicated and sorted. */

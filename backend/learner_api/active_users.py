@@ -1964,13 +1964,14 @@ def mirror_placement_to_enrolment(profile):
 
 
 def sync_active_user(source):
-    """Upsert one permanent learner and refresh authored plan/KSB child rows."""
+    """Upsert identity/status while preserving an existing canonical learner plan."""
     from .apprenticeship_agreement import _group_dates
     from .learner_dates import learner_date_values
     from .coach_assignment import COACH_UNCHANGED, source_coach_id
 
     from .placement_links import placement_profile, CACHE, FIELDS
     learner = placement_profile(source)
+    existing_profile = learner is not None
     if learner is None:
         # Initial registration supplies IDs once. Later syncs preserve the
         # learner's authoritative placement, even when registration differs.
@@ -2026,10 +2027,11 @@ def sync_active_user(source):
             source_uuid = getattr(source, "uuid", None)
             if source_uuid is not None:
                 defaults["uuid"] = source_uuid
-            # Keep authored plan/KSB synchronization independent of placement labels.
+            # Initial registration may import a plan once. A lifecycle refresh
+            # must never rebuild existing canonical rows from stale enrolment JSON.
             training_plan = (
                 hydrate_source_training_plan(source)
-                if status.lower() == ACTIVE_STATUS
+                if not existing_profile and status.lower() == ACTIVE_STATUS
                 else None
             )
             if learner is None:
@@ -2045,7 +2047,8 @@ def sync_active_user(source):
             source.__dict__[CACHE] = learner
             source.__dict__.pop('_placement_names', None)
             if status.lower() == ACTIVE_STATUS:
-                replace_training_plan(learner, training_plan)
+                if not existing_profile:
+                    replace_training_plan(learner, training_plan)
                 refresh_learner_ksb_snapshot(learner, source, training_plan=training_plan)
         return learner if status.lower() == ACTIVE_STATUS else None
     except DatabaseError as exc:

@@ -23,6 +23,11 @@ def refresh_module_groups(modules, *, read_module_groups):
         placement = {'groupId': row.get('group_id') or '', 'group': row.get('group_name') or ''}
         # Never mutate the shared cached object, including its nested metadata.
         item = {**module, **placement}
+        if 'tutor_id' in row:
+            # The tutor by modules.tutor_id (FK to curriculum.tutors): the catalogue
+            # filters by this id, never by the name, which two tutors may share.
+            item['tutorId'] = str(row.get('tutor_id') or '')
+            item['tutor'] = row.get('tutor_name') or ''
         if isinstance(module.get('deliveryMetadata'), dict):
             item['deliveryMetadata'] = {**module['deliveryMetadata'], **placement}
         refreshed.append(item)

@@ -167,7 +167,7 @@ def coverage_entry(
     source_type = clean_str(request.GET.get('source_type') or request.GET.get('sourceType')).lower()
     source_id = clean_str(request.GET.get('source_id') or request.GET.get('sourceId'))
     actual = '1' if truthy(request.GET.get('actual_mappings') or request.GET.get('actualMappings')) else '0'
-    key = f'ksb-coverage-response:{scope or "all"}:{clean_str(identifier)}:{source_type}:{source_id}:{actual}'
+    key = f'ksb-coverage-response-v2:{scope or "all"}:{clean_str(identifier)}:{source_type}:{source_id}:{actual}'
     if scope == 'programme' and request.GET.get('view') == 'summary':
         key += ':summary-v1'
 
@@ -205,7 +205,7 @@ def coverage_entry(
         # covers (ksb_standard_definitions / ksb_profiles, see the docstring) and kept when
         # it has not moved, instead of being rebuilt every minute.
         return cached_curriculum_value(
-            f'{key}:parts-v4', build_parts, ttl=60, fingerprint=component_source_inputs_fingerprint,
+            f'{key}:parts-v5', build_parts, ttl=60, fingerprint=component_source_inputs_fingerprint,
         )[part]
     return cached_curriculum_value(key, build, ttl=60, fingerprint=component_source_inputs_fingerprint)
 

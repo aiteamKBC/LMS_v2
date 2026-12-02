@@ -451,10 +451,6 @@ MIDDLEWARE = [
     # can refresh the collection that changed instead of all of them. Reads the
     # epoch either side of the view, so it has to wrap it.
     'curriculum_api.middleware.CurriculumChangeLogMiddleware',
-    # Normalised curriculum schema (NEW_ENDPOINT_URL): /curriculum_api/ reads
-    # that name a dropped legacy column go through a legacy-shaped relation.
-    # A no-op on the legacy schema. See curriculum_api/schema_compat.py.
-    'curriculum_api.schema_compat.CurriculumSchemaCompatMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     # Turns a missing Curriculum table into a 503 naming the absent relations,

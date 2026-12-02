@@ -23,6 +23,15 @@ SNAPSHOT = json.loads((Path(__file__).parents[2] / 'catalogue/tests/fixtures/leg
 def original_overview(*names):
     """Run the frozen original bodies with real current helper bindings."""
     with ExitStack() as stack:
+        # Intentional signature repair: the frozen body passes the delivery rows
+        # ahead of the configs and the retired ksb_profiles after them. Cards now
+        # come from the programme rows alone, so both are dropped on the way in.
+        # The restored body reads views' globals, so the repair is patched there.
+        current_builder = views.build_programmes
+        stack.enter_context(composition_fixture(
+            views, 'build_programmes',
+            lambda training_rows, configs, ksb_profiles, **kwargs: current_builder(configs, **kwargs),
+        ))
         for name in names or ('get_curriculum_rows', '_build_curriculum_payload_from_rows'):
             entry = SNAPSHOT[name]
             namespace = dict(vars(views))

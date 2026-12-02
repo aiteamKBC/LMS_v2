@@ -118,7 +118,8 @@ vi.mock('@/pages/curriculum/week-builder/weekTemplateData', () => ({
 }));
 
 const programmes = [
-  { id: 'program-data', sourceId: 'PROG-DATA', name: 'Data Analyst', ksbProfileSourceId: 'KSBP-DATA' },
+  // The programme's standard, spelt as the programmes API sends it (`standard:<ref>-v<1-1>`).
+  { id: 'program-data', sourceId: 'PROG-DATA', name: 'Data Analyst', ksbProfileSourceId: 'standard:st0118-v1-1' },
   { id: 'program-net', sourceId: 'PROG-NET', name: 'Network Engineer' },
 ] as CurriculumProgramme[];
 
@@ -137,6 +138,7 @@ const initialModules = [
     groupId: 'GROUP-1',
     group: 'Group A',
     tutor: 'Tutor One',
+    tutorId: 'TUTOR-1',
     weeks: 6,
     sessionsNumber: 6,
     lessons: 3,
@@ -172,22 +174,6 @@ vi.mock('@/hooks/useCurriculumProgrammes', () => ({
   useCurriculumProgrammes: () => ({ programmes, loading: false, error: null, reload: vi.fn() }),
 }));
 
-vi.mock('@/hooks/useCurriculumKsbSets', () => ({
-  useCurriculumKsbSets: () => ({
-    ksbSets: [{
-      id: 'KSBP-DATA',
-      frameworkId: 'KSBP-DATA',
-      programmeId: 'PROG-DATA',
-      programmeIds: ['PROG-DATA'],
-      programmeName: 'Data Analyst',
-      standard: 'Data Analyst',
-      ksbs: [],
-    }],
-    loading: false,
-    error: null,
-    reload: vi.fn(),
-  }),
-}));
 
 function freeCourseDocuments(): FreeCourseAuthoringDocument[] {
   return modules.filter(module => module.isFreeCourse).map(module => ({
@@ -213,7 +199,8 @@ function freeCourseCatalogue() {
 
 vi.mock('@/lib/curriculumApi', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/curriculumApi')>()),
-  fetchCurriculumStandards: vi.fn(async () => []),
+  // The standards list spells the same version `st0118-v11`.
+  fetchCurriculumStandards: vi.fn(async () => [{ id: 'st0118-v11', code: 'ST0118', standardRef: 'ST0118', version: '1.1', name: 'Data analyst', total: 0, ksbs: [] }]),
   fetchCurriculumTutors: vi.fn(async () => [{ id: 1, name: 'Tutor One' }, { id: 2, name: 'Tutor Two' }]),
   fetchCurriculumTeamsMeetingSummaries: vi.fn(async () => []),
   fetchCurriculumOverview: vi.fn(async () => ({ programmes, cohorts, groups, modules })),
@@ -485,6 +472,25 @@ describe('Module Builder delivery catalogue', { timeout: 15000 }, () => {
     expect(screen.getByLabelText('Course name')).toHaveValue('');
   });
 
+  it('filters deliveries by the tutor id they carry, labelled with the name', async () => {
+    const user = userEvent.setup();
+    await renderCatalogue('?catalogue=all');
+    expect(cardFor('Network Basics')).toBeTruthy();
+    await user.click(screen.getByLabelText('Tutor'));
+    // Only tutors a delivery is assigned, by id; the directory's Tutor Two holds none.
+    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['All tutors', 'Tutor One']);
+    await user.click(screen.getByRole('option', { name: 'Tutor One' }));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Network Basics', level: 3 })).not.toBeInTheDocument());
+    expect(cardFor('Data Foundations')).toBeTruthy();
+    expect(screen.getByLabelText('Tutor')).toHaveTextContent('Tutor One');
+  });
+
+  it('drops a tutor name left in the address instead of matching it', async () => {
+    await renderCatalogue('?catalogue=all&tutor=Tutor+One');
+    await waitFor(() => expect(screen.getByLabelText('Tutor')).toHaveTextContent('All tutors'));
+    expect(cardFor('Network Basics')).toBeTruthy();
+  });
+
   it('keeps standalone free courses visible in All modules without a programme', async () => {
     modules.push({ id: 'MOD-FREE', moduleCatalogueId: 'MOD-FREE', name: 'Independent study',
       isFreeCourse: true, programme: '', programmeId: '', weeks: 2, lessons: 1, totalOtjh: 1.5, assignments: 0 } as CurriculumModule);
@@ -514,7 +520,7 @@ describe('Module Builder delivery catalogue', { timeout: 15000 }, () => {
     const user = userEvent.setup();
     modules.push({ id: 'MOD-FREE', moduleCatalogueId: 'MOD-FREE', name: 'Independent study',
       isFreeCourse: true, programme: '', programmeId: '', weeks: 2, lessons: 1, assignments: 0 } as CurriculumModule);
-    await renderCatalogue('?programme=PROG-DATA&cohort=COHORT-1&group=GROUP-1&tutor=Tutor+One');
+    await renderCatalogue('?programme=PROG-DATA&cohort=COHORT-1&group=GROUP-1&tutor=TUTOR-1');
     await waitFor(() => expect(screen.getByLabelText('Group')).toHaveTextContent('Group A'));
     expect(screen.queryByText('Independent study')).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Free courses' })).toHaveTextContent('1'));
@@ -921,7 +927,7 @@ describe('Module Builder delivery catalogue', { timeout: 15000 }, () => {
   it('keeps programme, cohort and group context when the group starts its first module', async () => {
     await renderCatalogue('?programme=PROG-DATA&cohort=COHORT-1&group=GROUP-1&create=1');
 
-    expect(await screen.findByTestId('module-form-defaults')).toHaveTextContent('program-data|COHORT-1|GROUP-1');
+    expect(await screen.findByTestId('module-form-defaults')).toHaveTextContent('PROG-DATA|COHORT-1|GROUP-1');
     expect(screen.getByRole('combobox', { name: 'Programme' })).toHaveTextContent('Data Analyst');
     expect(screen.getByRole('combobox', { name: 'Cohort' })).toHaveTextContent('Sept 2026');
     expect(screen.getByRole('combobox', { name: 'Group' })).toHaveTextContent('Group A');
@@ -934,9 +940,11 @@ describe('Module Builder delivery catalogue', { timeout: 15000 }, () => {
     await user.click(cardFor('Data Foundations').getByRole('button', { name: /Edit components/i }));
 
     expect(await screen.findByRole('button', { name: /Back to modules/i })).toBeInTheDocument();
-    const [programmeSelect, ksbSourceSelect] = screen.getAllByRole('combobox');
+    const [programmeSelect] = screen.getAllByRole('combobox');
     expect(within(programmeSelect).getByText('Data Analyst')).toBeInTheDocument();
-    expect(within(ksbSourceSelect).getByText('Data Analyst')).toBeInTheDocument();
+    // The KSB source is the programme's, shown and not chosen per module.
+    expect(screen.queryByRole('combobox', { name: 'KSB source' })).not.toBeInTheDocument();
+    expect(await screen.findByTitle('Skills standard: ST0118 - Data analyst')).toBeInTheDocument();
     expect(screen.getByText('Week 6')).toBeInTheDocument();
   });
 

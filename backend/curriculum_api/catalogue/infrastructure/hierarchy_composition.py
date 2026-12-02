@@ -207,19 +207,6 @@ def archived_programme_keys():
     )
 
 
-def programme_list_needs_module_enrichment(programmes, source, counts, *, include_archived):
-    """Bind the existing runtime capabilities to the catalogue query."""
-    from curriculum_api.catalogue.application.programme_enrichment import programme_list_needs_module_enrichment as query
-    return query(
-        programmes,
-        source,
-        counts,
-        include_archived=include_archived,
-        is_archived_program_config=is_archived_program_config,
-        programme_structure_counts=programme_structure_counts,
-    )
-
-
 def programme_shell_learner_fingerprint():
     from curriculum_api.catalogue.application.hierarchy_queries import programme_shell_learner_fingerprint as implementation
     return implementation(

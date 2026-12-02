@@ -119,7 +119,7 @@ urlpatterns = [
     path("enrolment-users/<int:pk>/finish/", views.enrolment_user_finish, name="enrolment-user-finish"),
     # The learner's learning plan: their group's modules, editable within the
     # same programme. Offered once the learner reaches Delivery.
-    path("learning-plan/<int:pk>/", learning_plan.learning_plan, name="learning-plan"),
+    path("learning-plan/<int:pk>/", learning_plan.canonical_learning_plan, name="learning-plan"),
     path(
         "learning-plan/<int:pk>/free-courses/",
         free_course_assignments.free_course_assignments,

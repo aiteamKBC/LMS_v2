@@ -80,10 +80,21 @@ def _live_component_rows_paged(module_ids, order_sql, *,
         offset += COMPONENT_FULL_READ_PAGE_ROWS
 
 
+# A component type as stored ("live_session") or as the frontend spells it
+# ("live-session"), compared in one spelling.
+COMPONENT_TYPE_SQL = "replace(lower(coalesce(component.type::text, '')), '-', '_')"
+
+
+def normalised_component_types(values):
+    return tuple(sorted({str(value).strip().lower().replace('-', '_')
+                         for value in (values or ()) if str(value or '').strip()}))
+
+
 def live_component_rows_without_content(
     module_ids,
     keep_keys=None,
     exclude_columns=(),
+    types=(),
     *,
     AUTHORING_COMPONENTS_TABLE,
     COMPONENT_CONTENT_SETTING_KEYS,
@@ -122,6 +133,9 @@ def live_component_rows_without_content(
 
     ``exclude_columns`` names whole columns the caller never reads (matched
     case-insensitively); they are not selected, so they never cross the wire.
+
+    ``types`` keeps only components of those types (see
+    normalised_component_types); empty reads every type.
     """
     ids = tuple(sorted({clean_str(value) for value in (module_ids or []) if clean_str(value)}))
     if not ids or database_vendor() != 'postgresql':
@@ -180,6 +194,10 @@ def live_component_rows_without_content(
     # Same filter as _live_component_rows_paged: live rows of these modules only.
     clauses = [f'component.module_catalogue_id in ({", ".join(["%s"] * len(ids))})']
     clauses.append(archive_live_sql('component'))
+    where_params = list(ids)
+    if types:
+        clauses.append(f'{COMPONENT_TYPE_SQL} = any(%s::text[])')
+        where_params.append(list(types))
     where = ' and '.join(f'({clause})' for clause in clauses)
     table = f'{learning_read_table(AUTHORING_COMPONENTS_TABLE)} as component'
     # The order first, from the ids alone, then the rows in id batches. Paging
@@ -187,7 +205,7 @@ def live_component_rows_without_content(
     # every row ahead of the offset again on each page: ~21 s for the largest
     # programme against ~10 s for the same rows read once each.
     with open_cursor() as cursor:
-        cursor.execute(f'select component.id from {table} where {where} order by component.display_order, component.id', list(ids))
+        cursor.execute(f'select component.id from {table} where {where} order by component.display_order, component.id', where_params)
         ordered_ids = [row[0] for row in cursor.fetchall()]
     rows_by_id = {}
     for start in range(0, len(ordered_ids), COMPONENT_FULL_READ_PAGE_ROWS):
@@ -196,7 +214,7 @@ def live_component_rows_without_content(
             cursor.execute(
                 f'select {select_list} from {table} cross join lateral ({omitted_keys}) as omitted'
                 f' where ({where}) and component.id in ({", ".join(["%s"] * len(batch))})',
-                [*select_params, *key_params, *ids, *batch],
+                [*select_params, *key_params, *where_params, *batch],
             )
             for row in rows_as_dicts(cursor):
                 rows_by_id[row.get('id')] = row

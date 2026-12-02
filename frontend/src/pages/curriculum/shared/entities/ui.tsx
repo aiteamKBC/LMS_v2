@@ -1715,7 +1715,7 @@ export function WorkspaceTabs({
             type="button"
             onClick={() => onChange(tab.key)}
             aria-pressed={active === tab.key}
-            className={`group inline-flex min-h-10 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-1.5 text-[12px] font-bold transition-smooth ${
+            className={`group inline-flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-1.5 text-[12px] font-bold transition-smooth ${
               active === tab.key ? 'bg-primary-600 text-white shadow-sm' : 'text-foreground-600 hover:bg-background-100 hover:text-foreground-900'
             }`}
           >
