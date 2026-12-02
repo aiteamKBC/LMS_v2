@@ -1,6 +1,7 @@
+import { RecordingLink, RecordingButton } from '@/components/feature/RecordingControls';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Loader2, RefreshCw, ShieldCheck, Users, Video } from 'lucide-react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { BarChart3, CalendarDays, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Info, Loader2, RefreshCw, Search, ShieldCheck, TriangleAlert, Users, Video } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { loadCoachingCalendar, loadLinkedCoachingMeeting, COACHING_CALENDAR_REQUEST_TIMEOUT, type LinkedCoachingMeeting, type CoachingCalendar, type CoachingCalendarQuery } from '@/api/coachingRecordings';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { SkeletonBlock } from '@/components/feature/Skeletons';
@@ -276,36 +277,32 @@ export default function CoachingRecordingsPage({ workspace = 'curriculum' }: { w
     pageTitle="Coach Meetings & Recordings" pageSubtitle="Coach calendars, learners, meeting recordings and attendance">
     <main className={`${workspace === 'curriculum' ? styles.page : ''} min-h-full bg-background-100 px-4 py-5 sm:px-6 lg:px-7`}>
       {workspace === 'curriculum' && <header className={styles.hero}>
-        <nav aria-label="Breadcrumb" className={styles.breadcrumb}>
-          <Link to="/curriculum">Curriculum</Link><ChevronRight size={12} aria-hidden="true" />
-          <Link to="/curriculum/recordings-hub">Recording Quality</Link><ChevronRight size={12} aria-hidden="true" />
-          <span aria-current="page">Coach meetings &amp; recordings</span>
-        </nav>
         <div className={styles.heroHeading}>
           <div><h1>Coach Meetings &amp; Recordings</h1><p>See every meeting on a coach's calendar by its original title, with the recording, attendance and quality check attached to it.</p></div>
           <div className={styles.heroActions}>
-            <Link to="/curriculum/recordings-hub"><ArrowLeft size={14} aria-hidden="true" />Recording Quality</Link>
-            <Link to="/curriculum/coaching-recordings/reviews"><ShieldCheck size={14} aria-hidden="true" />Quality checks</Link>
-            <button type="button" disabled={loading || refreshing} onClick={() => setRevision(value => value + 1)}><RefreshCw size={14} aria-hidden="true" />Refresh calendars</button>
+            <RecordingLink variant="banner" to="/curriculum/recordings-hub"><Video size={16} aria-hidden="true" />Recording Quality</RecordingLink>
+            <RecordingLink variant="banner" to="/curriculum/coaching-recordings/reviews"><ShieldCheck size={14} aria-hidden="true" />Quality checks</RecordingLink>
+            <RecordingButton variant="banner" type="button" disabled={loading || refreshing} onClick={() => setRevision(value => value + 1)}><RefreshCw size={14} aria-hidden="true" />Refresh calendars</RecordingButton>
           </div>
         </div>
         <div className={styles.heroBadges}>
           <span><Users size={13} aria-hidden="true" />Showing: {coach ? coachName(coach) : 'Choose a coach'}</span>
           <span><Users size={13} aria-hidden="true" />{data?.coverage.checkedCoachEmails.length ?? 0} coach {data?.coverage.checkedCoachEmails.length === 1 ? 'calendar' : 'calendars'} checked</span>
         </div>
+      </header>}
+      {workspace === 'curriculum' &&
         <div className={styles.heroStats} aria-label="Loaded meeting totals">
           {[
-            { label: 'Meetings', count: scopedMeetings.length, icon: CalendarDays },
-            { label: 'Recordings ready', count: scopedMeetings.filter(row => hasPlayableRecording(row, now)).length, icon: CircleCheck },
-            { label: 'Need attention', count: filterMeetings(scopedMeetings, 'attention', 'all', 'all', now).length, icon: CircleAlert },
-          ].map(({ label, count, icon: Icon }) => <div key={label}><i aria-hidden="true"><Icon size={18} /></i><div><strong>{data ? count : '—'}</strong><span>{label}</span></div></div>)}
-        </div>
-      </header>}
+            { label: 'Meetings', count: scopedMeetings.length, icon: CalendarDays, detail: BarChart3 },
+            { label: 'Recordings ready', count: scopedMeetings.filter(row => hasPlayableRecording(row, now)).length, icon: Video, detail: CircleCheck },
+            { label: 'Need attention', count: filterMeetings(scopedMeetings, 'attention', 'all', 'all', now).length, icon: TriangleAlert, detail: ChevronRight },
+          ].map(({ label, count, icon: Icon, detail: Detail }) => <div key={label}><i aria-hidden="true"><Icon size={26} /></i><div><strong>{data ? count : '—'}</strong><span>{label}</span></div><Detail className={styles.statDetail} size={23} aria-hidden="true" /></div>)}
+        </div>}
       {workspace === 'coach' && <div className="flex flex-wrap items-start justify-between gap-3">
         <div><p className="mb-2 text-xs font-bold uppercase tracking-widest text-primary-600">Coaching workspace</p><h1 className="font-heading text-2xl font-extrabold text-foreground-950">Coach Meetings &amp; Recordings</h1>
           <p className="mt-1 text-sm text-foreground-600">See every meeting on a coach's calendar by its original title. Filter by coach, learner, date or status.</p></div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={`${control} inline-flex items-center gap-2 disabled:opacity-50`} disabled={loading || refreshing} onClick={() => setRevision(value => value + 1)}><RefreshCw aria-hidden="true" size={16} />Refresh calendars</button>
+          <RecordingButton type="button" className={`${control} inline-flex items-center gap-2 disabled:opacity-50`} disabled={loading || refreshing} onClick={() => setRevision(value => value + 1)}><RefreshCw aria-hidden="true" size={16} />Refresh calendars</RecordingButton>
         </div>
       </div>}
       {loading && <div role="status" aria-busy="true" className="mt-4 rounded-xl border border-primary-100 bg-white p-4">
@@ -321,19 +318,18 @@ export default function CoachingRecordingsPage({ workspace = 'curriculum' }: { w
         </div>
       </div>}
       <section aria-label="Calendar filters" className={`${styles.calendarFilters} mt-5 flex flex-wrap items-end gap-3 rounded-xl border border-background-200 bg-white p-4`}>
-        {catalog?.scope !== 'own' && <label className="grid gap-1 text-xs font-semibold">Search coaches<input type="search" className={control} value={coachSearch} onChange={event => setCoachSearch(event.target.value)} placeholder="Search by name or email" /></label>}
+        {catalog?.scope !== 'own' && <label className="grid gap-1 text-xs font-semibold">Search coaches<span className={styles.searchField}>{workspace === 'curriculum' && <Search size={17} aria-hidden="true" />}<input type="search" className={control} value={coachSearch} onChange={event => setCoachSearch(event.target.value)} placeholder="Search by name or email" /></span></label>}
         <label className="grid gap-1 text-xs font-semibold">Coach<RecordingSelect ariaLabel="Coach" value={coach} onChange={value => navigate({ coach: value, learner: '' })}
           options={[
             { value: '', label: 'Choose a coach', disabled: true },
             ...(catalog?.coaches.filter(row => row.email === coach || `${row.name} ${row.email}`.toLowerCase().includes(coachSearch.toLowerCase())).map(row => ({ value: row.email, label: row.name })) ?? []),
             ...(coach && !catalog?.coaches.some(row => row.email === coach) ? [{ value: coach, label: coach }] : []),
           ]} /></label>
-        <button type="button" className={`${styles.extraControl} ${control} inline-flex items-center gap-2 disabled:opacity-50`} disabled={!rosterCoach} onClick={() => setShowLearners(true)}><Users size={16} aria-hidden="true" />Coach learners</button>
-        {workspace === 'curriculum' && <Link className={`${styles.extraControl} ${control}`} to="/curriculum/quality/forms">Edit quality forms</Link>}
+        {workspace === 'coach' && <RecordingButton type="button" className={`${styles.extraControl} ${control} inline-flex items-center gap-2 disabled:opacity-50`} disabled={!rosterCoach} onClick={() => setShowLearners(true)}><Users size={16} aria-hidden="true" />Coach learners</RecordingButton>}
         <label className="grid gap-1 text-xs font-semibold">Learner<RecordingSelect ariaLabel="Learner" value={learner} onChange={value => navigate({ learner: value })}
           options={[{ value: '', label: 'All learners' }, ...learners.map(row => ({ value: row.id, label: row.name })),
             ...(learner && !learners.some(row => row.id === learner) ? [{ value: learner, label: 'Selected learner' }] : [])]} /></label>
-        <button type="button" className={`${control} sm:hidden`} aria-expanded={moreFilters} aria-controls="coaching-extra-filters" onClick={() => setMoreFilters(value => !value)}>More filters</button>
+        <RecordingButton type="button" className={`${control} sm:hidden`} aria-expanded={moreFilters} aria-controls="coaching-extra-filters" onClick={() => setMoreFilters(value => !value)}>More filters</RecordingButton>
         <div id="coaching-extra-filters" className={`${moreFilters ? 'flex' : 'hidden'} min-w-0 flex-wrap items-end gap-3 sm:flex`}>
         <label className="grid min-w-0 max-w-full gap-1 text-xs font-semibold">Meeting type<RecordingSelect ariaLabel="Meeting type" value={family} onChange={setFamily}
           options={[
@@ -344,24 +340,36 @@ export default function CoachingRecordingsPage({ workspace = 'curriculum' }: { w
             { value: 'OTHER', label: categoryLabels.OTHER, group: 'Other meetings' },
             ...(showLectures ? [{ value: 'LECTURE', label: 'Lectures / subjects' }] : []),
           ]} /></label>
-        {phase === 'ready' ? <p className={`${styles.extraControl} max-w-full rounded-lg bg-primary-50 px-3 py-2 text-xs font-medium text-primary-800`}>Lectures included in Ready to action</p>
-          : <button type="button" aria-pressed={showLectures} className={`${styles.extraControl} ${control} ${showLectures ? 'border-primary-300 bg-primary-50 text-primary-800' : ''}`}
-            onClick={() => navigate({ lectures: !showLectures, family: family === 'LECTURE' ? 'all' : family })}>{showLectures ? 'Hide lectures / subjects' : 'Show lectures / subjects'}</button>}
+        {workspace === 'coach' && (phase === 'ready' ? <p className={`${styles.extraControl} max-w-full rounded-lg bg-primary-50 px-3 py-2 text-xs font-medium text-primary-800`}>Lectures included in Ready to action</p>
+          : <RecordingButton type="button" aria-pressed={showLectures} className={`${styles.extraControl} ${control} ${showLectures ? 'border-primary-300 bg-primary-50 text-primary-800' : ''}`}
+            onClick={() => navigate({ lectures: !showLectures, family: family === 'LECTURE' ? 'all' : family })}>{showLectures ? 'Hide lectures / subjects' : 'Show lectures / subjects'}</RecordingButton>)}
         <label className="grid gap-1 text-xs font-semibold">Match<RecordingSelect ariaLabel="LMS match" value={match} onChange={value => setMatch(value as MatchFilter)}
           options={[{ value: 'all', label: 'All matches' }, { value: 'matched', label: 'Matched to LMS' }, { value: 'review', label: 'Needs matching review' }]} /></label>
         <label className="grid gap-1 text-xs font-semibold">Time zone<RecordingSelect ariaLabel="Time zone" value={zone} onChange={value => navigate({ zone: value })}
           options={[...new Set([...(!CALENDAR_TIME_ZONES.includes(zone) ? [zone] : []), ...CALENDAR_TIME_ZONES])].map(value => ({ value, label: value }))} /></label>
         </div>
-        {!rosterCoach && <p className="w-full text-xs text-foreground-500">Choose one coach to view their learners.</p>}
+        {workspace === 'coach' && !rosterCoach && <p className="w-full text-xs text-foreground-500">Choose one coach to view their learners.</p>}
+        {workspace === 'curriculum' && !coach && !loading && !error && <p role="status" className={`${styles.coachNotice} w-full rounded-xl border border-primary-200 bg-primary-50 p-3 text-sm`}><Info size={17} aria-hidden="true" />Choose a coach to view their meetings. Calendars load only after a coach is selected.</p>}
+        {workspace === 'curriculum' && <details className={styles.additionalOptions}>
+          <summary>Additional options</summary>
+          <div className="flex flex-wrap items-center gap-2 pt-2">
+            <RecordingButton type="button" className={`${control} inline-flex items-center gap-2 disabled:opacity-50`} disabled={!rosterCoach} onClick={() => setShowLearners(true)}><Users size={16} aria-hidden="true" />Coach learners</RecordingButton>
+            <RecordingLink className={control} to="/curriculum/quality/forms">Edit quality forms</RecordingLink>
+            {phase === 'ready' ? <p className="text-xs font-medium text-primary-800">Lectures included in Ready to action</p>
+              : <RecordingButton type="button" aria-pressed={showLectures} className={`${control} ${showLectures ? 'border-primary-300 bg-primary-50 text-primary-800' : ''}`}
+                onClick={() => navigate({ lectures: !showLectures, family: family === 'LECTURE' ? 'all' : family })}>{showLectures ? 'Hide lectures / subjects' : 'Show lectures / subjects'}</RecordingButton>}
+            {!rosterCoach && <p className="text-xs text-foreground-500">Choose one coach to view their learners.</p>}
+          </div>
+        </details>}
       </section>
-      {!coach && !loading && !error && <p role="status" className="mt-4 rounded-xl border border-primary-200 bg-primary-50 p-4 text-sm">Choose a coach to view their meetings. Calendars load only after a coach is selected.</p>}
+      {workspace === 'coach' && !coach && !loading && !error && <p role="status" className="mt-4 rounded-xl border border-primary-200 bg-primary-50 p-4 text-sm">Choose a coach to view their meetings. Calendars load only after a coach is selected.</p>}
       <div className={`${styles.period} mt-4 flex flex-wrap items-center gap-2`}>
         <div className={styles.periodField}>
           <span className={styles.periodLabel} aria-hidden="true">Date</span>
           <div className={styles.periodNavigation}>
-            <button className={control} aria-label="Previous period" onClick={() => shift(-1)}><ChevronLeft size={16} aria-hidden="true" /></button>
-            <button className={control} onClick={() => setDate(todayIso(zone))}>Today</button>
-            <button className={control} aria-label="Next period" onClick={() => shift(1)}><ChevronRight size={16} aria-hidden="true" /></button>
+            <RecordingButton variant="icon" className={control} aria-label="Previous period" onClick={() => shift(-1)}><ChevronLeft size={16} aria-hidden="true" /></RecordingButton>
+            <RecordingButton className={control} onClick={() => setDate(todayIso(zone))}>Today</RecordingButton>
+            <RecordingButton variant="icon" className={control} aria-label="Next period" onClick={() => shift(1)}><ChevronRight size={16} aria-hidden="true" /></RecordingButton>
           </div>
         </div>
         <div className={`${styles.periodField} ${styles.dateField}`}>
@@ -388,19 +396,24 @@ export default function CoachingRecordingsPage({ workspace = 'curriculum' }: { w
             />
         </div>
       </div>
-      <div className="mt-4 flex flex-wrap gap-2" aria-label="Meeting summary">
+      <div className={`${styles.meetingSummary} mt-4 flex flex-wrap gap-2`} aria-label="Meeting summary">
         {[
           { label: 'Meetings in this period', count: scopedMeetings.length, icon: CalendarDays },
           { label: 'Meetings with recordings', count: scopedMeetings.filter(row => hasPlayableRecording(row, now)).length, icon: Video },
           { label: 'Upcoming meetings', count: filterMeetings(scopedMeetings, 'upcoming', 'all', 'all', now).length, icon: CalendarDays },
           { label: 'Coach calendars checked', count: data?.coverage.checkedCoachEmails.length ?? 0, icon: Users },
         ].map(({ label, count, icon: Icon }) => <div key={label} className="flex items-center gap-2 rounded-full border border-background-200 bg-white px-3 py-2 text-xs">
-          <Icon aria-hidden="true" size={14} className="text-primary-500" /><span className="font-bold text-foreground-950">{data ? count : '—'}</span>
+          <Icon aria-hidden="true" size={16} className="text-primary-500" />{(data || workspace === 'coach') && <span className="font-bold text-foreground-950">{data ? count : '—'}</span>}
           <span className="text-foreground-600">{label}{loading && data ? ' · loading' : ''}</span>
         </div>)}
       </div>
+      {workspace === 'curriculum' && !coach && !loading && !error && <section className={styles.emptyState} aria-label="No coach selected">
+        <div className={styles.emptyIllustration} aria-hidden="true"><CalendarDays size={70} strokeWidth={1.4} /><Video size={34} strokeWidth={1.7} /></div>
+        <h2>Choose a coach to view meetings</h2>
+        <p>Select a coach from the filters above to see their meetings, recordings and related details.</p>
+      </section>}
       {loading && !data && <CoachingCalendarSkeleton className={styles.calendarLayout} />}
-      {error && <div role="alert" className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">{error} <button className="font-semibold underline" onClick={() => setRevision(value => value + 1)}>Retry</button></div>}
+      {error && <div role="alert" className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">{error} <RecordingButton className="font-semibold underline" onClick={() => setRevision(value => value + 1)}>Retry</RecordingButton></div>}
       {data && <>
         <section aria-label="Calendar data status" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-background-200 bg-white px-4 py-3">
           <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-foreground-600">
@@ -411,7 +424,7 @@ export default function CoachingRecordingsPage({ workspace = 'curriculum' }: { w
             {data.partial && <span className="font-medium text-amber-800">{issues.length ? `${issues.length} ${issues.length === 1 ? 'check needs' : 'checks need'} attention` : 'Some results are incomplete'}</span>}
             {lmsOnly.length > 0 && <span>{lmsOnly.length} {lmsOnly.length === 1 ? 'booking' : 'bookings'} to compare</span>}
           </div>
-          <button type="button" className="text-xs font-semibold text-primary-700 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500" onClick={() => { setSelectedSession(null); setShowSyncDetails(true); }}>Sync & booking details</button>
+          <RecordingButton type="button" className="text-xs font-semibold text-primary-700 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500" onClick={() => { setSelectedSession(null); setShowSyncDetails(true); }}>Sync & booking details</RecordingButton>
         </section>
         {!loading && phase === 'ready' && <section aria-label="Ready to action summary" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary-200 bg-primary-50 p-4 text-sm">
           <div className="min-w-0">
@@ -422,7 +435,7 @@ export default function CoachingRecordingsPage({ workspace = 'curriculum' }: { w
             {preparing && <p className="mt-1 text-xs">{updatesPaused ? 'Some recording checks are still pending.' : 'Initial recording checks are still pending.'}</p>}
             {data.partial && <p className="mt-1 text-xs text-amber-900">Some calendar or recording checks failed. Loaded counts may be incomplete; see Sync & booking details.</p>}
           </div>
-          {hiddenReasons.length > 0 && <button className={control} onClick={() => setPhase('all')}>Show all loaded meetings</button>}
+          {hiddenReasons.length > 0 && <RecordingButton className={control} onClick={() => setPhase('all')}>Show all loaded meetings</RecordingButton>}
         </section>}
         <div className={`${styles.calendarLayout} mt-4 grid min-w-0 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]`}>
           <div className="hidden lg:block"><CoachMiniCalendar date={date} timeZone={zone} meetingDates={meetingDates} onSelectDay={selectDay} /></div>
@@ -431,7 +444,7 @@ export default function CoachingRecordingsPage({ workspace = 'curriculum' }: { w
             <MeetingCalendar date={date} period={period} timeZone={zone} meetings={period === 'day' ? visible : visible.slice(0, agendaLimit)} totalMeetings={visible.length} now={now}
               selected={activeKey} coachName={coachName} learnerName={learnerName} onSelectDay={selectDay} onSelectMeeting={selectMeeting} />
             <QAWorkCalendar date={date} period={period} />
-            {period !== 'day' && visible.length > agendaLimit && <button className={control} onClick={() => setAgendaLimit(value => value + 30)}>Show more meetings ({visible.length - agendaLimit} remaining)</button>}
+            {period !== 'day' && visible.length > agendaLimit && <RecordingButton className={control} onClick={() => setAgendaLimit(value => value + 30)}>Show more meetings ({visible.length - agendaLimit} remaining)</RecordingButton>}
             {cancellations.length > 0 && <section aria-label="Saved LMS cancellations" className="rounded-xl border border-rose-200 bg-rose-50 p-4">
               <h2 className="text-sm font-bold text-rose-950">Saved LMS cancellations</h2>
               <p className="mt-1 text-xs text-rose-900">Source: LMS. Where the original meeting time was removed, the selected period uses the record update date. That date is not the original meeting or cancellation time.</p>
@@ -445,8 +458,8 @@ export default function CoachingRecordingsPage({ workspace = 'curriculum' }: { w
       </>}
       {linkedId && linkLoading && !selectedMeeting && <p role="status" className="mt-4 rounded-xl border border-primary-100 bg-white p-4 text-sm">Opening the saved meeting…</p>}
       {linkedId && linkError && !selectedMeeting && <div role="alert" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">{linkError}
-        <button className={`${control} ml-2`} onClick={() => setLinkAttempt(value => value + 1)}>Retry meeting link</button>
-        <button className={`${control} ml-2`} onClick={closeMeeting}>Close meeting link</button></div>}
+        <RecordingButton className={`${control} ml-2`} onClick={() => setLinkAttempt(value => value + 1)}>Retry meeting link</RecordingButton>
+        <RecordingButton className={`${control} ml-2`} onClick={closeMeeting}>Close meeting link</RecordingButton></div>}
       {selectedMeeting && <MeetingDetailsDrawer key={activeKey} meeting={selectedMeeting} reference={linkedId ? selectedMeeting.recordingsReference : selectedReference.current}
         qualityEnabled={workspace === 'curriculum'}
         activeTab={linkedId ? tab : undefined} onTabChange={linkedId ? value => navigate({ tab: value }, false) : undefined}

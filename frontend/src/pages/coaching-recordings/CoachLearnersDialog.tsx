@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -101,17 +102,17 @@ export default function CoachLearnersDialog({ coachEmail, coachName, start, end,
         <div className="flex items-start justify-between gap-3"><div className="min-w-0 flex-1">
           <h2 id={titleId} className="break-words text-xl font-bold">{coachName} — learners</h2>
           <p className="mt-1 text-xs text-foreground-600">{formatFullDate(start)} – {formatFullDate(end)} · {timeZone}</p>
-        </div><button type="button" className={button} aria-label="Close coach learners" onClick={onClose}>Close</button></div>
+        </div><RecordingButton type="button" className={button} aria-label="Close coach learners" onClick={onClose}>Close</RecordingButton></div>
         <p className="mt-3 text-sm text-foreground-600">Current learners, saved LMS bookings and review status in the selected period. Calendar meetings retain their original titles.</p>
         <form className="mt-3 flex flex-wrap gap-2" onSubmit={event => { event.preventDefault(); setSearch(draft.trim()); setRevision(value => value + 1); }}>
           <input aria-label="Search coach learners" className="w-full min-w-0 flex-none rounded-lg border border-background-200 px-3 py-2 text-sm sm:w-auto sm:flex-1" value={draft} maxLength={100} placeholder="Learner name" onChange={event => setDraft(event.target.value)} />
-          <button type="submit" className={button} disabled={loading}>Search learners</button>
-          <button type="button" className={button} disabled={loading} onClick={() => setRevision(value => value + 1)}>Refresh learners</button>
+          <RecordingButton type="submit" className={button} disabled={loading}>Search learners</RecordingButton>
+          <RecordingButton type="button" className={button} disabled={loading} onClick={() => setRevision(value => value + 1)}>Refresh learners</RecordingButton>
         </form>
       </div>
       <div className="min-h-0 space-y-3 overflow-y-auto p-4 sm:p-5">
         {calendarPartial && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Some calendar meetings could not be loaded. The saved LMS bookings below are a separate source.</p>}
-        {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-900">{error} <button type="button" className="font-semibold underline" onClick={() => setRevision(value => value + 1)}>Retry learners</button></p>}
+        {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-900">{error} <RecordingButton type="button" className="font-semibold underline" onClick={() => setRevision(value => value + 1)}>Retry learners</RecordingButton></p>}
         {loading && <p  className="text-sm"><LoadingSkeleton label="Loading coach learners…" variant="rows" /></p>}
         {data && <>
           <p role="status" className="text-xs text-foreground-600">Showing {data.learners.length} of {data.coverage.totalLearners} learners{search ? ` matching “${search}”` : ''}.</p>
@@ -124,8 +125,8 @@ export default function CoachLearnersDialog({ coachEmail, coachName, start, end,
                 <h3 className="break-words font-semibold">{learner.name}</h3>
                 <p className="mt-1 text-xs text-foreground-500">{learner.learnerType || 'Learner'} · {learner.bookings.length} saved LMS entries · {calendar.length} calendar meetings</p>
               </div><div className="flex flex-wrap gap-2">
-                <button type="button" className={button} aria-expanded={open} onClick={() => setExpanded(open ? null : learner.id)}>Bookings &amp; review status</button>
-                <button type="button" className={button} onClick={() => onViewMeetings(learner.id)}>View learner meetings</button>
+                <RecordingButton type="button" className={button} aria-expanded={open} onClick={() => setExpanded(open ? null : learner.id)}>Bookings &amp; review status</RecordingButton>
+                <RecordingButton type="button" className={button} onClick={() => onViewMeetings(learner.id)}>View learner meetings</RecordingButton>
               </div></div>
               {open && <div className="mt-4 space-y-4 border-t border-background-100 pt-3">
                 <div><h4 className="text-sm font-semibold">Saved LMS bookings and reviews</h4>
@@ -152,7 +153,7 @@ export default function CoachLearnersDialog({ coachEmail, coachName, start, end,
               </div>}
             </section>;
           })}
-          {data.coverage.nextOffset !== null && <button type="button" className={button} disabled={loading} onClick={() => void loadMore()}>Load more learners</button>}
+          {data.coverage.nextOffset !== null && <RecordingButton type="button" className={button} disabled={loading} onClick={() => void loadMore()}>Load more learners</RecordingButton>}
         </>}
         {unlinked > 0 && <p className="text-xs text-foreground-600">{unlinked} calendar meetings have no learner linked and remain visible in the coach calendar.</p>}
       </div>

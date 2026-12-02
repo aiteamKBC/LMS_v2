@@ -1,4 +1,5 @@
-import { Link } from "react-router-dom";
+import { RecordingLink } from '@/components/feature/RecordingControls';
+
 import Panel from "@/components/base/Panel";
 import RagBadge from "@/components/base/RagBadge";
 import { TIME_ZONE_LABEL, todayIso } from "@/pages/curriculum/recordings/utils";
@@ -51,13 +52,13 @@ export default function ActionsList({ actions, limit = 7, available }: ActionsLi
       headingId="actions-heading"
       bodyClassName="px-0 pb-1 pt-0"
       action={
-        <Link
+        <RecordingLink
           to="/qa/findings"
           className="inline-flex items-center gap-1 font-label text-[12px] font-semibold text-primary-700 hover:text-primary-800"
         >
           Action tracker
           <i className="ri-arrow-right-line text-[13px]" aria-hidden="true" />
-        </Link>
+        </RecordingLink>
       }
     >
       {!available ? (
