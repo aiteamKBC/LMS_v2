@@ -11653,10 +11653,12 @@ def module_delivery_session_plan(module, session_count, start, holidays=None, we
     weekly = module_weekly_schedule(module)
     delivery_days = ', '.join(slot['day'] for slot in weekly) or module.get('session_week_day') or module.get('week_days') or module.get('delivery_days') or ''
     from curriculum_api.calendar_policy import england_holiday_rows
-    holidays = england_holiday_rows(holidays)
-    if module.get('calendar_policy') or module.get('calendarPolicy'):
+    if module.get('calendar_policy') or module.get('calendarPolicy') or any(
+            item.get('source') == 'calendarific' for item in (holidays or [])):
         from curriculum_api.delivery_calendar import module_holidays
         holidays = module_holidays(module, holidays)
+    else:
+        holidays = england_holiday_rows(holidays)
     applied_holidays = holidays or []
     from curriculum_api.live_holiday_policy import with_closed_weeks
 
@@ -11868,8 +11870,8 @@ def build_sessions_from_authoring_modules(authoring_module_rows, holidays_by_coh
         # The cohort's ticked holidays. They move nothing -- a holiday is a
         # warning -- but a date that lands on one has to be able to say so.
         applied_holidays = (holidays_by_cohort or {}).get(clean_str(module.get('cohort_id'))) or []
-        from curriculum_api.calendar_policy import england_holiday_rows
-        closed_dates = holiday_date_set(england_holiday_rows(applied_holidays))
+        from curriculum_api.delivery_calendar import module_holidays
+        closed_dates = holiday_date_set(module_holidays(module, applied_holidays))
         title = clean_str(module.get('title')) or catalogue_id
         programme_name = clean_str(module.get('programme_name')) or 'Unassigned programme'
         programme_id = clean_str(module.get('programme_id')) or f'program-{slugify(programme_name)}'
