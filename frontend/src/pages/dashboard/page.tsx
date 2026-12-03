@@ -345,7 +345,7 @@ export default function QualityAssurancePage() {
       />
 
       <div className="workspace-content flex min-w-0 flex-1 flex-col">
-        <Topbar onMenu={() => setSidebarOpen(true)} title={topMeta.title} section={topMeta.section} notifications={headerNotifications} onNotificationClick={selectNotification} />
+        <Topbar onMenu={() => setSidebarOpen(true)} title={topMeta.title} section={topMeta.section} notifications={headerNotifications} notificationsLoading={qualityNotifications.loading} notificationsError={qualityNotifications.error} onNotificationClick={selectNotification} />
 
         <div className={styles.body}>
         <main id="main-content" tabIndex={-1} className="flex w-full flex-col gap-4 py-4 md:py-5">

@@ -4,6 +4,51 @@ The scheduled session worker owns recovery and publication. An operator or
 incident agent repairs and releases code; it must not run a local encoder,
 upload a recording, or call the publisher to claim that the automatic flow works.
 
+## Lecturer identity, camera evidence and reviewed opening parts
+
+Teaching identity and locating its camera are separate decisions. An explicit
+active Tutor/Coach grant is required. Duplicate administrative rows with the
+exact same primary mailbox do not cancel that grant; disabled, excluded or
+archived identities and aliases spanning different primaries still block it.
+These grants are read afresh, including cover staff. A presenter role, display
+name or speaking time alone never authorizes a camera. The visual tracker must
+then verify that participant's tile in each supported layout. Unknown tiles
+remain hidden while shared content and audio continue.
+
+After the new monitor reader is deployed, enable `configure_video_health
+--visual-diagnostics`. Leave it off during a mixed-version rollout. This adds
+sanitized diagnoses for delivered screen-only tutor outputs with zero camera
+coverage; it does not assume that the original camera was on. Known visual
+holds and missing cameras may receive one diagnosis per deployed source version
+within the existing incident/model budget. This permits a tested PR, never an
+identity guess, automatic vision approval or release of held media. Delivery
+alone cannot close an unresolved visual diagnosis.
+Retained earlier renders receive a separate terminal replacement acknowledgement
+only after the existing source/ownership/cycle guards identify a current visual
+successor with a valid receipt and positive camera coverage, and its actual
+publication, protected playback, component, transcript and captions all verify.
+The earlier file is never falsely marked published. A queued replacement cannot
+clear the retained player's missing-camera diagnosis. Parents with replacement
+links remain reportable beyond the recent-ready window, so a delayed successor
+can still acknowledge its original incident. Current heads and active work take
+priority over retained parents within the report's existing row/byte limits.
+Every selected parent is checked; truncation remains explicit and never closes
+an incident by absence.
+
+A failed short part must not silently disappear from a lecture's denominator.
+`classify_tutor_prelecture_part` requires a review of the actual source, its
+SHA256, the exact following ready video and complete current evidence for the
+same meeting/occurrence. Any verified teacher speech retains the part even
+below the normal election threshold. A separate immutable source-bound review
+only wakes the normal worker; it neither renders nor publishes. That worker
+projects an explicit exclusion, retains the original source and never labels
+it ready. The archive's existing status remains pending because its schema has
+no excluded state; `lmsBunnyRecording.state=excluded` is the authoritative
+reviewed classification. The UI explains the excluded opening and counts the
+remaining teaching parts. Shared transcripts stay visible. Unknown parts remain
+held and count as unresolved; changed source/occurrence/following video invalidates
+the review. Projection retries perform no additional encoding or upload.
+
 ## Processing fixes
 
 - Teams audio can end before its last video frame. The encoder bounds copied

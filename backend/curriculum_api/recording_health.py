@@ -4,6 +4,7 @@ import hashlib
 import gzip
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -11,7 +12,7 @@ import socket
 import uuid
 
 from django.db import connections, router, transaction
-from django.db.models import Q
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils import timezone
 
 from .models import CurriculumVideoImport
@@ -27,7 +28,8 @@ logger = logging.getLogger(__name__)
 REVIEW_REASONS = frozenset({'prepared_video_frame_metadata_changed','shared_content_not_confirmed',
     'processing_retries_exhausted','processor_memory_limit_or_forced_stop','processor_disk_space_exhausted',
     'processor_progress_or_time_limit','provider_access_requires_review','launch_confirmation_expired',
-    'processor_code_requires_review'})
+    'processor_code_requires_review','lecturer_identity_unverified','lecturer_camera_unconfirmed','prelecture_excluded',
+    'verified_render_replacement'})
 ERROR_TYPES = frozenset({'MissingBunnyCredential','VideoImportError','GraphRequestError','TimeoutError',
     'ConnectionError','OperationalError','ProgrammingError','IntegrityError','KeyError','TypeError','ValueError',
     'AttributeError','AssertionError','RuntimeError','FileNotFoundError','PermissionError'})
@@ -58,25 +60,41 @@ def source_hashes():
             for name in SOURCE_FILES}
 
 
-def public_row(row, projection, now):
+def public_row(row, projection, now, *, visual_diagnostics=False):
     """Rebuild every field; never serialize raw scope, errors or identifiers."""
     failure = row.get('scope__recording_failure') or {}
     retry = row.get('scope__recording_retry') or {}
     if not isinstance(failure,dict):failure={}
     if not isinstance(retry,dict):retry={}
+    caption_failure = (row['target_kind']=='coach_recording' and row['status']=='ready'
+        and (row.get('scope__captions_state')=='failed' or row.get('scope__captions_text_state')=='failed')
+        and isinstance(row.get('scope__captions_failure'),dict) and bool(row['scope__captions_failure']))
+    if caption_failure:
+        failure = row['scope__captions_failure']
+        retry = {'failures':row.get('scope__captions_failures',0),
+                 'next_at':row.get('scope__captions_next_check')}
     status = row['status'] if row['status'] in ('queued','processing','uploading','failed','ready') else 'unknown'
+    excluded = visual_diagnostics and projection.get('reviewed_exclusion') is True
+    replaced = (visual_diagnostics and row['target_kind']=='live_session' and status=='ready'
+                and projection.get('verified_replacement') is True)
+    if excluded:
+        status = 'excluded'
+    elif replaced:
+        status = 'replaced'
     error_type = failure.get('type') if failure.get('type') in ERROR_TYPES else 'Unknown'
     http = failure.get('http_status')
     http = http if type(http) is int and 100<=http<=599 else 0
     reason = 'none'
-    if status=='failed':
+    if status=='failed' or caption_failure:
         reason = ('configuration' if error_type=='MissingBunnyCredential' or http in (401,403)
                   or row.get('error')=='Bunny Stream is not configured. Contact an administrator.'
                   else 'provider' if http in (408,429) or http>=500 or error_type in ('TimeoutError','ConnectionError')
                   else 'source_unavailable' if http in (404,410) else 'code_failure')
     job_reason=projection.get('job_reason')
     if projection.get('job_state')=='review_required':
-        reason='privacy_review'  # A held recording never initiates an automatic repair.
+        reason='privacy_review'  # Diagnosis may propose a PR; it cannot release held media.
+    if excluded or replaced:
+        reason='none'
     processor_failure=projection.get('processor_failure') or {}
     processor_code=(projection.get('job_state')=='review_required' and job_reason=='processor_code_requires_review'
         and isinstance(processor_failure,dict) and bool(projection.get('processor_source_hashes'))
@@ -87,6 +105,17 @@ def public_row(row, projection, now):
         error_type=failure['type']
         reason='code_failure'
         http=0
+    visual_reason = ''
+    receipt = row.get('scope__tutor_video_receipt') or {}
+    if (visual_diagnostics and row['target_kind']=='live_session' and status=='ready'
+            and isinstance(receipt,dict)
+            and receipt.get('decode_verified') is True and receipt.get('mode')=='screen_only'
+            and type(receipt.get('camera_visible_seconds')) in (int,float)
+            and receipt['camera_visible_seconds']==0):
+        visual_reason = ('lecturer_identity_unverified' if receipt.get('evidence_reason') in (
+            'teaching_identity_unverified','no_eligible_sustained_speaker',
+            'speaker_scores_ambiguous','speaker_attribution_unavailable') else 'lecturer_camera_unconfirmed')
+        reason='privacy_review'
     locations=failure.get('locations') or []
     locations=[item for item in locations if isinstance(item,str) and re.fullmatch(
         r'(?:curriculum_api|coach_api)\.[A-Za-z0-9_.]{1,150}:[A-Za-z_][A-Za-z0-9_]{0,80}:[0-9]{1,6}',item)][:5]
@@ -95,8 +124,8 @@ def public_row(row, projection, now):
     except (ValueError,TypeError,OverflowError):failures=0
     return {'id':opaque(row['pk']),'kind':'tutor' if row['target_kind']=='live_session' else 'coach',
         'status':status,'reason':reason,'error_type':error_type,'http_status':http,
-        'stage':failure.get('stage') if failure.get('stage') in ('transfer','publication','processing') else 'unknown',
-        'locations':locations,'review_reason':job_reason if job_reason in REVIEW_REASONS else 'unknown',
+        'stage':'processing' if visual_reason else failure.get('stage') if failure.get('stage') in ('transfer','publication','processing') else 'unknown',
+        'locations':locations,'review_reason':'prelecture_excluded' if excluded else 'verified_render_replacement' if replaced else visual_reason or (job_reason if job_reason in REVIEW_REASONS else 'unknown'),
         'current_worker_failure':bool(failure.get('runtime')=='ecs' and (processor_code or
             failure.get('dispatcher') is True and failure.get('instance')==hashlib.sha256(socket.gethostname().encode()).hexdigest()[:12])),
         'age_seconds':_seconds(now,row['created_at']),'idle_seconds':_seconds(now,row['updated_at']),
@@ -192,8 +221,10 @@ def _coach_projections(rows):
         FROM input x LEFT JOIN '''+table+''' j ON j.key=x.evidence_key'''
     with connection.cursor() as cursor:
         cursor.execute(sql,params)
+        text = {str(row['pk']):row['_caption_text_saved'] for row in rows
+                if row['target_kind']=='coach_recording' and '_caption_text_saved' in row}
         return {identifier:{'publication':publication,'playback':playback,'processed':True,
-            'component':publication,'transcript':captions,'captions':captions}
+            'component':publication,'transcript':text.get(identifier,captions),'captions':captions}
             for identifier,publication,playback,captions in cursor.fetchall()}
 
 
@@ -213,21 +244,79 @@ def _discovery_health():
     return {'failed':min(int(failed),1_000_000),'stale':min(int(stale),1_000_000)}
 
 
-def snapshot(now=None):
+def _verified_replacements(rows, projections):
+    """A retained render is terminal only after its verified successor arrived.
+
+    Reuse the existing source/ownership/cycle guards and batch destination reads.
+    Bound historical reference checks independently of active recording work.
+    """
+    from .bunny_stream import VideoImportError
+    from .live_recording_migration import replacement_import
+    from .tutor_video_rebuild import is_visual_upgrade, processed_source
+    from .tutor_video_speaker import satisfies_visual_receipt
+    ids=[row['pk'] for row in rows if row['target_kind']=='live_session' and row['status']=='ready'
+         and row.get('scope__live_replacement_import_id')][:MAX_ROWS]
+    heads={}
+    for parent in CurriculumVideoImport.objects.filter(pk__in=ids,target_kind='live_session'):
+        try:
+            head=replacement_import(parent,include_pending=False)
+        except VideoImportError:
+            continue  # Broken/cyclic/foreign references remain visible, never healthy.
+        receipt=head.scope.get('tutor_video_receipt') or {}
+        if not isinstance(receipt,dict):
+            continue
+        camera=receipt.get('camera_visible_seconds')
+        if (head.pk!=parent.pk and is_visual_upgrade(head) and processed_source(head)
+                and satisfies_visual_receipt(head.scope.get('tutor_render_revision'),receipt)
+                and receipt.get('mode') in ('screen_and_tutor','tutor_only')
+                and type(camera) in (int,float) and math.isfinite(camera) and camera>0):
+            heads[str(parent.pk)]=head
+    missing={str(head.pk):{'pk':head.pk,'target_kind':'live_session'} for head in heads.values()
+             if str(head.pk) not in projections}
+    effective={**projections,**(_live_projections(list(missing.values())) if missing else {})}
+    for parent,head in heads.items():
+        proof=effective.get(str(head.pk),{})
+        if (proof.get('eligible') is not False and all(proof.get(key) is True for key in
+                ('publication','playback','processed','component','transcript','captions'))):
+            projections.setdefault(parent,{})['verified_replacement']=True
+
+
+def snapshot(now=None, *, visual_diagnostics=False):
     now=now or timezone.now()
     pending=Q(status__in=['queued','processing','uploading','failed'])
+    retained=Q(target_kind='live_session',status='ready',scope__live_replacement_import_id__isnull=False) & ~Q(scope__live_replacement_import_id='')
+    if visual_diagnostics:
+        pending |= Q(status='superseded', scope__tutor_part_exclusion__published=True,
+                     updated_at__gte=now-timedelta(days=1))
+        # A slow successor must not make its original incident disappear before
+        # the current source-bound player can supply a terminal acknowledgement.
+        pending |= retained
     rows=CurriculumVideoImport.objects.filter(target_kind__in=['live_session','coach_recording']).filter(
         pending|Q(status='ready',updated_at__gte=now-timedelta(days=1)))
-    values=list(rows.order_by('status','updated_at','pk').values('pk','target_kind','status','created_at','updated_at',
+    rows=rows.alias(retained_priority=Case(When(retained,then=Value(1)),default=Value(0),output_field=IntegerField()))
+    rows=rows.annotate(_caption_text_saved=Case(When(target_kind='coach_recording',
+        scope__microsoft_captions_vtt__startswith='WEBVTT',then=Value(True)),default=Value(False)))
+    values=list(rows.order_by('retained_priority','status','updated_at','pk').values('pk','target_kind','status','created_at','updated_at',
         'library_id','collection_id','video_id','scope__recording_failure','scope__recording_retry',
         'scope__evidence_job','scope__graph_artifact_id','scope__playback_verified_video_id','scope__captions_state',
-        'error')[:MAX_ROWS+1])
+        'scope__captions_failure','scope__captions_failures','scope__captions_next_check','scope__captions_text_state','_caption_text_saved',
+        'scope__tutor_video_receipt','scope__live_replacement_import_id','error')[:MAX_ROWS+1])
     truncated=len(values)>MAX_ROWS
     values=values[:MAX_ROWS]
     projections={**_live_projections(values),**_coach_projections(values)}
+    if visual_diagnostics:
+        _verified_replacements(values,projections)
+        from .tutor_video_evidence import prelecture_exclusion
+        for row in values:
+            if row['target_kind']=='live_session' and row['status']=='superseded':
+                asset=CurriculumVideoImport.objects.get(pk=row['pk'])
+                marker=asset.scope.get('tutor_part_exclusion') or {}
+                from .tutor_video_policy import binding
+                if marker.get('published') is True and marker.get('binding')==binding(asset) and prelecture_exclusion(asset):
+                    projections.setdefault(str(row['pk']),{})['reviewed_exclusion']=True
     hashes=source_hashes()
     for projection in projections.values():projection['worker_source_hashes']=hashes
-    public=[public_row(row,projections.get(str(row['pk']),{}),now) for row in values
+    public=[public_row(row,projections.get(str(row['pk']),{}),now,visual_diagnostics=visual_diagnostics) for row in values
             if projections.get(str(row['pk']),{}).get('eligible') is not False]
     return {'schema':1,'at':now.isoformat(),'truncated':truncated,'source_hashes':hashes,
         'discovery':_discovery_health(),'rows':public}
@@ -245,7 +334,8 @@ def _publish_if_due():
         control.save(update_fields=['lease_until','updated_at'])
     from config.blob_storage import s3_bucket,s3_client,s3_enabled
     if not s3_enabled() or not s3_bucket():raise ValueError('S3 health reporting is unavailable')
-    payload=snapshot()
+    # Activate only after the matching backwards-compatible monitor is deployed.
+    payload=snapshot(visual_diagnostics=control.scope.get('visual_diagnostics') is True)
     raw=json.dumps(payload,allow_nan=False,separators=(',',':')).encode()
     body=gzip.compress(raw,mtime=0)
     while (len(body)>MAX_BYTES or len(raw)>MAX_JSON_BYTES) and payload['rows']:

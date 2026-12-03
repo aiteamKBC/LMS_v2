@@ -223,3 +223,4 @@
 @media (prefers-reduced-motion: reduce) { .tab { transition: none; } }
 
 :global(#employer-learner-profile) .tabContent .metricRing::after { background: var(--employer-surface); }
+.hero { composes: workspace-page-banner from global; }

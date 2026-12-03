@@ -634,3 +634,4 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+.hero { composes: workspace-page-banner from global; }

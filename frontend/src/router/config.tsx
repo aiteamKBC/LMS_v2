@@ -2,6 +2,7 @@ import type { RouteObject } from "react-router-dom";
 import { Navigate } from "react-router-dom";
 import { CHAT_ENABLED, LEARNER_FEEDBACK_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from "@/lib/featureFlags";
 import { RequireAuth } from "@/components/feature/RequireAuth";
+import { RecordingControlsProvider } from "@/components/feature/RecordingControls";
 import { lazyRoute } from "./lazyRoute";
 import { LearnerDashboardRedirect } from "./LearnerDashboardRedirect";
 import { LearnerFeedbackFormRoute } from "./LearnerFeedbackFormRoute";
@@ -1204,7 +1205,7 @@ const routes: RouteObject[] = [
   },
   {
     path: "/curriculum/quality-demo",
-    element: <CurriculumQualityDemo />,
+    element: <RecordingControlsProvider><CurriculumQualityDemo /></RecordingControlsProvider>,
   },
   {
     path: "/curriculum/free-courses",
@@ -1307,24 +1308,24 @@ const routes: RouteObject[] = [
   },
   {
     path: "/curriculum/recordings-hub",
-    element: <CurriculumRecordingsHub />,
+    element: <RecordingControlsProvider><CurriculumRecordingsHub /></RecordingControlsProvider>,
   },
   {
     // Existing lecture links continue to open the same recording library.
     path: "/curriculum/recordings",
-    element: <CurriculumRecordings />,
+    element: <RecordingControlsProvider><CurriculumRecordings /></RecordingControlsProvider>,
   },
   {
     path: "/curriculum/coaching-recordings",
-    element: <CoachingRecordings />,
+    element: <RecordingControlsProvider><CoachingRecordings /></RecordingControlsProvider>,
   },
   {
     path: "/curriculum/coaching-recordings/reviews",
-    element: <CoachingQualityReviewsPage />,
+    element: <RecordingControlsProvider><CoachingQualityReviewsPage /></RecordingControlsProvider>,
   },
   {
     path: "/curriculum/quality/forms",
-    element: <CoachingQualityFormsPage />,
+    element: <RecordingControlsProvider><CoachingQualityFormsPage /></RecordingControlsProvider>,
   },
   {
     // The bank holiday calendar: GOV.UK holidays stay synced here, and extra

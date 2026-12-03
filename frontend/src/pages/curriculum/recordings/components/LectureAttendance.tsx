@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useState } from 'react';
 import { loadDailyResults, type DailyResults } from '../dailyResults';
@@ -62,7 +63,7 @@ export default function LectureAttendance({ lecture, timeZone }: { lecture: Lect
   return <div className="border-t border-background-200 bg-background-100/40 px-3 py-2 text-xs">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-foreground-600">{duration > 0 ? `Lecture duration: ${Math.round(duration)} min` : 'Lecture duration unavailable'}</span>
-      {linked ? <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className="font-semibold text-primary-700 underline">{open ? 'Hide attendance & saved files' : 'View attendance & saved files'}</button>
+      {linked ? <RecordingButton type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className="font-semibold text-primary-700 underline">{open ? 'Hide attendance & saved files' : 'View attendance & saved files'}</RecordingButton>
         : <span>Attendance not linked to a saved session</span>}
     </div>
     {open && linked && <section className="mt-3 space-y-3" aria-label={`Attendance for ${lecture.module} on ${lecture.date}`}>
@@ -72,7 +73,7 @@ export default function LectureAttendance({ lecture, timeZone }: { lecture: Lect
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div><p className="font-bold">{lecture.module} / {lecture.group} / {lecture.date}</p>
             <p className="mt-1">{data.attendance.length} assigned learners / {data.attendance.filter(p => p.status === 'present').length} present / {data.attendance.filter(p => p.status === 'absent').length} absent / {data.attendance.filter(p => !['present', 'absent'].includes(p.status)).length} unconfirmed</p></div>
-          <button type="button" disabled={!data.attendance.length} onClick={() => void downloadSheet()} className="font-semibold text-primary-700 underline disabled:opacity-50">Download attendance sheet</button>
+          <RecordingButton type="button" disabled={!data.attendance.length} onClick={() => void downloadSheet()} className="font-semibold text-primary-700 underline disabled:opacity-50">Download attendance sheet</RecordingButton>
         </div>
         {!data.reportReady && <p role="status" className="rounded bg-amber-50 p-2 text-amber-900">A complete attendance report for this lecture day is not available. Missing evidence is not treated as absence.</p>}
         {!data.attendance.length ? <p>No assigned learner register is available for this module lecture.</p> : <div className="max-h-80 overflow-auto rounded border border-background-200"><table className="w-full text-left"><thead className="sticky top-0 bg-background-100"><tr><th className="p-2">Assigned learner</th><th className="p-2">Time in session</th><th className="p-2">Attendance</th></tr></thead><tbody>
@@ -83,8 +84,8 @@ export default function LectureAttendance({ lecture, timeZone }: { lecture: Lect
           {!data.artifacts.length && <p className="mt-1">No dated files are available for this lecture day.</p>}
           {data.artifacts.map((file, index) => <div key={file.id} className="mt-2">
             <div className="flex flex-wrap items-center justify-between gap-2"><span>{file.type === 'recording' ? 'Recording' : 'Transcript'} {index + 1}</span>
-              <div className="flex gap-3"><button type="button" disabled={file.state !== 'ready'} aria-expanded={previewId === file.id} onClick={() => setPreviewId(current => current === file.id ? '' : file.id)} className="font-semibold text-primary-700 underline disabled:opacity-50">{previewId === file.id ? 'Hide preview' : 'Preview'}</button>
-                <button type="button" disabled={file.state !== 'ready' || Boolean(fileBusy)} onClick={() => void downloadFile(file)} className="font-semibold text-primary-700 underline disabled:opacity-50">{fileBusy === file.id ? 'Preparing...' : file.state === 'ready' ? 'Download file' : 'Not ready'}</button></div>
+              <div className="flex gap-3"><RecordingButton type="button" disabled={file.state !== 'ready'} aria-expanded={previewId === file.id} onClick={() => setPreviewId(current => current === file.id ? '' : file.id)} className="font-semibold text-primary-700 underline disabled:opacity-50">{previewId === file.id ? 'Hide preview' : 'Preview'}</RecordingButton>
+                <RecordingButton type="button" disabled={file.state !== 'ready' || Boolean(fileBusy)} onClick={() => void downloadFile(file)} className="font-semibold text-primary-700 underline disabled:opacity-50">{fileBusy === file.id ? 'Preparing...' : file.state === 'ready' ? 'Download file' : 'Not ready'}</RecordingButton></div>
             </div>
             {previewId === file.id && (file.type === 'recording' ? <SessionRecordingPlayer seriesId={lecture.seriesId!} file={file} transcripts={data.artifacts.filter(item => item.type === 'transcript')} label={`Lecture recording ${index + 1}`} />
               : <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded bg-background-50 p-3">{file.text || 'Saved transcript text is not available yet.'}</pre>)}
@@ -93,7 +94,7 @@ export default function LectureAttendance({ lecture, timeZone }: { lecture: Lect
         </div>
       </>}
       {downloadError && <p role="alert" className="text-red-700">{downloadError}</p>}
-      <button type="button" disabled={busy} onClick={() => setRevision(value => value + 1)} className="font-semibold text-primary-700 underline disabled:opacity-50">Refresh saved attendance</button>
+      <RecordingButton type="button" disabled={busy} onClick={() => setRevision(value => value + 1)} className="font-semibold text-primary-700 underline disabled:opacity-50">Refresh saved attendance</RecordingButton>
     </section>}
   </div>;
 }

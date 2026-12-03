@@ -5,6 +5,7 @@ from .live import export
 urlpatterns = [
     path("capabilities", export, {"operation": "capabilities"}),
     path("catalogue", export, {"operation": "catalogue"}),
+    path("modules/<str:module_id>/cover", export, {"operation": "cover"}),
     path("modules/<str:module_id>/outline", export, {"operation": "outline"}),
     path(
         "modules/<str:module_id>/components/<str:component_id>",

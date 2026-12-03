@@ -27,15 +27,16 @@ correlation id, same start and end; the saved files are byte-identical). Such
 copies are shown once, with ``duplicateCount`` saying how many more are stored.
 """
 import json
+import threading
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from django.db import DatabaseError
+from django.db import DatabaseError, InterfaceError, OperationalError
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 from login.permissions import require_role
 
-from .session_media_policy import artifact_metadata
+from .session_media_policy import artifact_metadata, prelecture_artifact
 from .session_component_identity import TIMEZONE_ALIASES
 from .session_results import read, unavailable
 from .session_results_policy import instant
@@ -47,18 +48,22 @@ MODULES_SQL = '''SELECT m.module_catalogue_id, m.title, m.programme_name, m.coho
     ORDER BY m.programme_name, m.cohort_name, m.group_name, m.title, m.module_catalogue_id'''
 
 # Same series filter as the module Sessions tab, so both list the same recordings.
-RECORDINGS_SQL = '''SELECT a.id AS artifact_id, a.created_datetime, a.end_datetime, a.metadata,
+# The library only needs provider state and visibility. The remaining artifact
+# metadata contains Graph/import payloads that are never returned by this page.
+# Preserve legacy non-object JSON for artifact_metadata's existing decoder.
+RECORDINGS_SQL = '''SELECT a.id AS artifact_id, a.created_datetime, a.end_datetime,
+        CASE WHEN jsonb_typeof(a.metadata)='object' THEN jsonb_build_object(
+            'lmsBunnyRecording', a.metadata -> 'lmsBunnyRecording',
+            'lmsHiddenFromLearners', a.metadata -> 'lmsHiddenFromLearners'
+        ) ELSE a.metadata END AS metadata,
         a.call_id, a.content_correlation_id,
         o.id AS occurrence_id, o.live_session_id AS series_id, o.session_number, o.scheduled_start,
         s.timezone AS series_timezone,
-        m.module_catalogue_id, m.title AS module_title, m.programme_name, m.cohort_name, m.group_name,
-        (m.deleted_at IS NOT NULL OR COALESCE(m.is_programme_deleted, false)) AS module_archived,
-        p.status AS programme_status, r.status AS archive_status
+        m.module_catalogue_id, r.status AS archive_status
     FROM curriculum.live_session_artifacts a
     JOIN curriculum.live_session_occurrences o ON o.id=a.occurrence_id
     JOIN curriculum.live_sessions s ON s.id=o.live_session_id
     JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
-    LEFT JOIN curriculum.programmes p ON p.programme_id=m.programme_id
     LEFT JOIN curriculum.session_result_archive r ON r.artifact_id=a.id
     WHERE a.artifact_type='recording' AND s.status NOT IN ('deleted','superseded','failed')
     ORDER BY o.scheduled_start, a.created_datetime, a.id'''
@@ -76,89 +81,181 @@ WEEKS_SQL = '''SELECT x.id, x.module_catalogue_id, x.week_number, x.title, x.dis
     ORDER BY x.display_order, x.week_number, x.id'''
 
 # Only transfer settings consumed by this read-only library. Full component settings
-# contain meeting payloads that are large and never used here. Keep non-object
-# legacy JSON unchanged so _settings retains its existing decoding semantics.
-LIVE_COMPONENTS_SQL = '''SELECT x.id AS component_id, x.week_id, x.module_catalogue_id, CASE WHEN jsonb_typeof(x.settings_json)='object' THEN jsonb_build_object(
+# contain meeting payloads that are large and never used here. Omit null scalar
+# settings: every consumer uses .get(), so absent and null are equivalent. Keep
+# non-object legacy JSON unchanged for _settings's existing decoding semantics.
+LIVE_COMPONENTS_SQL = '''SELECT x.id AS component_id, x.week_id, x.module_catalogue_id, CASE WHEN jsonb_typeof(x.settings_json)='object' THEN jsonb_strip_nulls(jsonb_build_object(
             'teamsOccurrenceId', x.settings_json -> 'teamsOccurrenceId',
             'teamsLiveSessionId', x.settings_json -> 'teamsLiveSessionId',
             'teamsSessionNumber', x.settings_json -> 'teamsSessionNumber',
             'extraTeamsLiveSessionId', x.settings_json -> 'extraTeamsLiveSessionId',
             'recordingSeriesId', x.settings_json -> 'recordingSeriesId',
             'recordingDate', x.settings_json -> 'recordingDate'
-        ) ELSE x.settings_json END AS settings_json
+        )) ELSE x.settings_json END AS settings_json
     FROM curriculum.components x JOIN curriculum.modules m ON m.module_catalogue_id=x.module_catalogue_id
     WHERE x.module_catalogue_id=ANY(%s) AND COALESCE(x.library_state, '')<>'library'
     AND (x.type IN ('live-session','live_session') OR x.settings_json->>'recordingSeriesId' IS NOT NULL)
     AND ''' + _KEPT_WITH_MODULE + '''
     ORDER BY x.display_order, x.id'''
 
-# Every live session of every running module, for the sessions that need attention.
-ATTENTION_COMPONENTS_SQL = '''SELECT c.id AS component_id, c.title AS component_title,
-        c.week_id, c.module_catalogue_id, CASE WHEN jsonb_typeof(c.settings_json)='object' THEN jsonb_build_object(
-            'teamsOccurrenceId', c.settings_json -> 'teamsOccurrenceId',
-            'teamsLiveSessionId', c.settings_json -> 'teamsLiveSessionId',
-            'teamsSessionNumber', c.settings_json -> 'teamsSessionNumber',
-            'extraTeamsLiveSessionId', c.settings_json -> 'extraTeamsLiveSessionId'
-        ) ELSE c.settings_json END AS settings_json,
-        w.week_number, w.title AS week_title, w.module_catalogue_id AS week_module_catalogue_id, w.display_order,
-        m.title AS module_title, m.programme_name, m.cohort_name, m.group_name, p.status AS programme_status
-    FROM curriculum.components c
-    JOIN curriculum.weeks w ON w.id=c.week_id
-    JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id
-    LEFT JOIN curriculum.programmes p ON p.programme_id=m.programme_id
-    WHERE c.type IN ('live-session','live_session') AND c.deleted_at IS NULL
-    AND NOT COALESCE(c.is_programme_deleted, false) AND COALESCE(c.library_state, '')<>'library'
-    AND w.deleted_at IS NULL AND NOT COALESCE(w.is_programme_deleted, false)
-    AND m.deleted_at IS NULL AND NOT COALESCE(m.is_programme_deleted, false)
-    ORDER BY w.display_order, w.week_number, c.display_order, c.id'''
+# Read component identities once for ownership, attention and the calendar.
+# These views have different archive/week rules and ordering: retain explicit
+# eligibility flags and database sort ranks rather than broadening any view.
+# Positional values avoid repeating these long JSON keys for every component
+# over the remote DB connection. Legacy non-object JSON stays on its own path.
+COMPONENT_SETTING_KEYS = (
+    'teamsOccurrenceId', 'teamsLiveSessionId', 'teamsSessionNumber',
+    'extraTeamsLiveSessionId', 'recordingSeriesId', 'recordingDate',
+    'sessionDateTimeUtc', 'teamsStartDateTimeUtc', 'sessionDate', 'sessionTime',
+    'sessionTimeZone', 'durationMinutes', 'teamsDurationMinutes',
+)
 
-# Author labels also remain useful for archived deliveries. Keep only weeks
-# deleted with their parent module; a separately removed component is not a link.
-CALENDAR_COMPONENTS_SQL = '''SELECT c.id AS component_id, c.title AS component_title,
-        c.week_id,
-        c.module_catalogue_id, CASE WHEN jsonb_typeof(c.settings_json)='object' THEN jsonb_build_object(
-            'teamsOccurrenceId', c.settings_json -> 'teamsOccurrenceId',
-            'teamsLiveSessionId', c.settings_json -> 'teamsLiveSessionId',
-            'teamsSessionNumber', c.settings_json -> 'teamsSessionNumber',
-            'extraTeamsLiveSessionId', c.settings_json -> 'extraTeamsLiveSessionId',
-            'sessionDateTimeUtc', c.settings_json -> 'sessionDateTimeUtc',
-            'teamsStartDateTimeUtc', c.settings_json -> 'teamsStartDateTimeUtc',
-            'sessionDate', c.settings_json -> 'sessionDate',
-            'sessionTime', c.settings_json -> 'sessionTime',
-            'sessionTimeZone', c.settings_json -> 'sessionTimeZone',
-            'durationMinutes', c.settings_json -> 'durationMinutes',
-            'teamsDurationMinutes', c.settings_json -> 'teamsDurationMinutes'
-        ) ELSE c.settings_json END AS settings_json, w.week_number, w.title AS week_title,
-        m.title AS module_title, m.programme_name, m.cohort_name, m.group_name,
-        (m.deleted_at IS NOT NULL OR COALESCE(m.is_programme_deleted, false)) AS module_archived,
-        p.status AS programme_status
+LIBRARY_COMPONENTS_SQL = '''WITH candidates AS (
+    SELECT c.id AS component_id, c.title AS component_title, c.week_id,
+        c.module_catalogue_id,
+        CASE WHEN jsonb_typeof(c.settings_json)='object' THEN jsonb_strip_nulls(jsonb_build_array(
+            ''' + ', '.join("c.settings_json -> '" + key + "'" for key in COMPONENT_SETTING_KEYS) + '''
+        )) END AS settings_values,
+        CASE WHEN jsonb_typeof(c.settings_json)<>'object' THEN c.settings_json END AS settings_json,
+        w.week_number, w.title AS week_title, w.module_catalogue_id AS week_module_catalogue_id,
+        (c.module_catalogue_id=ANY(%s) AND ''' + _KEPT_WITH_MODULE.replace('x.', 'c.') + ''') AS recording_owner,
+        (c.type IN ('live-session','live_session') AND c.deleted_at IS NULL
+          AND NOT COALESCE(c.is_programme_deleted, false)
+          AND w.id IS NOT NULL AND w.deleted_at IS NULL AND NOT COALESCE(w.is_programme_deleted, false)
+          AND m.deleted_at IS NULL AND NOT COALESCE(m.is_programme_deleted, false)) AS attention_component,
+        (c.type IN ('live-session','live_session') AND w.module_catalogue_id=c.module_catalogue_id
+          AND COALESCE(w.library_state, '')<>'library'
+          AND ''' + _KEPT_WITH_MODULE.replace('x.', 'c.') + '''
+          AND ''' + _KEPT_WITH_MODULE.replace('x.', 'w.') + ''') AS calendar_component,
+        row_number() OVER (ORDER BY c.display_order, c.id) AS owner_order,
+        row_number() OVER (ORDER BY w.display_order, w.week_number, c.display_order, c.id) AS attention_order
     FROM curriculum.components c
-    JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
     JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id
-    LEFT JOIN curriculum.programmes p ON p.programme_id=m.programme_id
-    WHERE c.type IN ('live-session','live_session')
-      AND COALESCE(c.library_state, '')<>'library'
-      AND COALESCE(w.library_state, '')<>'library'
-      AND ''' + _KEPT_WITH_MODULE.replace('x.', 'c.') + '''
-      AND ''' + _KEPT_WITH_MODULE.replace('x.', 'w.') + '''
-    ORDER BY c.id'''
+    LEFT JOIN curriculum.weeks w ON w.id=c.week_id
+    WHERE COALESCE(c.library_state, '')<>'library'
+      AND (c.type IN ('live-session','live_session') OR c.settings_json->>'recordingSeriesId' IS NOT NULL)
+)
+SELECT * FROM candidates
+WHERE recording_owner OR attention_component OR calendar_component
+ORDER BY component_id'''
 
 # Scheduled sessions, with what the last results sync of their meeting reported.
+# Send the recurring series link once, plus any occurrence-specific override.
+# expand_occurrence_links restores the existing per-occurrence projection.
 OCCURRENCES_SQL = '''SELECT o.id, o.live_session_id, o.session_number, o.scheduled_start, o.scheduled_end,
         o.status, o.actual_start, s.status AS series_status, j.state AS job_state, j.finished_at AS job_finished_at,
         s.module_catalogue_id, s.module_title AS series_module_title, s.timezone AS series_timezone,
-        COALESCE(NULLIF(o.join_url, ''), s.join_url) AS join_url,
-        m.title AS module_title, m.programme_name, m.cohort_name, m.group_name,
-        (m.deleted_at IS NOT NULL OR COALESCE(m.is_programme_deleted, false)) AS module_archived,
-        p.status AS programme_status,
-        EXISTS (SELECT 1 FROM curriculum.live_session_artifacts a
-                WHERE a.occurrence_id=o.id AND a.artifact_type='recording') AS has_recording
+        CASE WHEN NULLIF(o.join_url, '') IS DISTINCT FROM s.join_url
+            THEN NULLIF(o.join_url, '') END AS join_url,
+        CASE WHEN row_number() OVER (PARTITION BY s.id ORDER BY o.id)=1
+            THEN s.join_url END AS series_join_url
     FROM curriculum.live_session_occurrences o
     JOIN curriculum.live_sessions s ON s.id=o.live_session_id
-    LEFT JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
-    LEFT JOIN curriculum.programmes p ON p.programme_id=m.programme_id
     LEFT JOIN curriculum.session_result_jobs j ON j.live_session_id=s.id
     WHERE o.scheduled_start IS NOT NULL AND s.status NOT IN ('deleted','superseded','failed')'''
+
+# Pack database rows positionally for one consistent read of the library. This
+# avoids five remote round trips and repeated JSON field names; the HTTP
+# payload is still assembled by the same projection functions below.
+LIBRARY_DATASETS = {
+    'modules': (MODULES_SQL, ('module_catalogue_id', 'title', 'programme_name', 'cohort_name',
+                            'group_name', 'deleted_at', 'is_programme_deleted', 'programme_status')),
+    'recordings': ('SELECT * FROM recording_rows', ('artifact_id', 'created_datetime', 'end_datetime',
+        'metadata', 'call_id', 'content_correlation_id', 'occurrence_id', 'series_id', 'session_number',
+        'scheduled_start', 'series_timezone', 'module_catalogue_id', 'archive_status')),
+    'weeks': (WEEKS_SQL, ('id', 'module_catalogue_id', 'week_number', 'title', 'display_order')),
+    'components': (LIBRARY_COMPONENTS_SQL, ('component_id', 'component_title', 'week_id', 'module_catalogue_id',
+        'settings_values', 'settings_json', 'week_number', 'week_title', 'week_module_catalogue_id',
+        'recording_owner', 'attention_component', 'calendar_component', 'owner_order', 'attention_order')),
+    'occurrences': (OCCURRENCES_SQL, ('id', 'live_session_id', 'session_number', 'scheduled_start', 'scheduled_end',
+        'status', 'actual_start', 'series_status', 'job_state', 'job_finished_at', 'module_catalogue_id',
+        'series_module_title', 'series_timezone', 'join_url', 'series_join_url')),
+}
+LIBRARY_DATASET_ORDER = {
+    'modules': 'x.programme_name, x.cohort_name, x.group_name, x.title, x.module_catalogue_id',
+    'recordings': 'x.scheduled_start, x.created_datetime, x.artifact_id',
+    'weeks': 'x.display_order, x.week_number, x.id',
+    'components': 'x.component_id',
+    'occurrences': 'x.live_session_id, x.id',
+}
+
+
+def library_snapshot_sql():
+    queries = []
+    for name, (sql, columns) in LIBRARY_DATASETS.items():
+        sql = sql.replace('%s', 'ARRAY(SELECT DISTINCT module_catalogue_id FROM recording_rows)')
+        fields = ', '.join('r.' + column for column in columns)
+        queries.append("SELECT '" + name + "' AS source, COALESCE(jsonb_agg(jsonb_build_array(" + fields
+            + ") ORDER BY r._position), '[]'::jsonb) AS rows FROM "
+            + '(SELECT row_number() OVER (ORDER BY ' + LIBRARY_DATASET_ORDER[name]
+            + ') AS _position, x.* FROM (' + sql + ') x) r')
+    return 'WITH recording_rows AS MATERIALIZED (' + RECORDINGS_SQL + ') ' + ' UNION ALL '.join(queries)
+
+
+LIBRARY_SNAPSHOT_SQL = library_snapshot_sql()
+
+# Verify every dataset against a fresh database snapshot on every request, but
+# only transfer its rows when their content changed. Hashing happens beside the
+# data, where the full query takes much less time than transferring its result.
+LIBRARY_VALIDATED_SNAPSHOT_SQL = '''WITH snapshot AS MATERIALIZED (''' + LIBRARY_SNAPSHOT_SQL + '''),
+    fingerprinted AS MATERIALIZED (
+        SELECT source, rows, encode(sha256(convert_to(rows::text, 'UTF8')), 'hex') AS version
+        FROM snapshot
+    )
+    SELECT source, version,
+        CASE WHEN version = (%s::jsonb ->> source) THEN NULL ELSE rows END AS rows
+    FROM fingerprinted'''
+
+_library_snapshot_cache = {}
+_library_snapshot_lock = threading.Lock()
+# At most five immutable JSON strings per process; oversized datasets simply
+# continue to transfer normally. This cache never replaces the database check.
+SNAPSHOT_CACHE_DATASET_BYTES = 2 * 1024 * 1024
+
+
+def read_library_snapshot():
+    with _library_snapshot_lock:
+        known = dict(_library_snapshot_cache)
+    versions = {name: entry[0] for name, entry in known.items()}
+    rows = read(LIBRARY_VALIDATED_SNAPSHOT_SQL, [json.dumps(versions)])
+    resolved, updates = [], {}
+    for row in rows:
+        name, version, values = row['source'], row['version'], row['rows']
+        if name not in LIBRARY_DATASETS or name in updates:
+            raise DatabaseError('Invalid library snapshot datasets.')
+        if values is None:
+            previous = known.get(name)
+            if previous is None or previous[0] != version:
+                raise DatabaseError('The library snapshot could not be validated.')
+            text = previous[1]
+        else:
+            text = values if isinstance(values, str) else json.dumps(values)
+        resolved.append({'source': name, 'rows': text})
+        updates[name] = (version, text) if len(text.encode('utf-8')) <= SNAPSHOT_CACHE_DATASET_BYTES else None
+    snapshot = library_snapshot(resolved)
+    if snapshot.keys() != LIBRARY_DATASETS.keys():
+        raise DatabaseError('Incomplete library snapshot datasets.')
+    # Decode before publishing cache entries. Each response owns its decoded
+    # rows, including nested metadata; projection functions can modify them.
+    with _library_snapshot_lock:
+        for name, entry in updates.items():
+            if entry is None:
+                _library_snapshot_cache.pop(name, None)
+            else:
+                _library_snapshot_cache[name] = entry
+    return snapshot
+
+
+def library_snapshot(rows):
+    datasets = {}
+    for row in rows:
+        name = row['source']
+        columns = LIBRARY_DATASETS[name][1]
+        # Django's Postgres adapter returns raw JSON text; direct psycopg
+        # readers can supply an already decoded list.
+        values = json.loads(row['rows']) if isinstance(row['rows'], str) else row['rows']
+        datasets[name] = [dict(zip(columns, value)) for value in values]
+    return datasets
 
 # Teams can take a while to publish a recording after a meeting ends. A session
 # is judged only after this, and only by a sync that finished after it.
@@ -247,6 +344,54 @@ def module_index(rows):
         'archived': bool(row.get('deleted_at') or row.get('is_programme_deleted')),
         'programmeActive': programme_active(row.get('programme_status')),
     } for row in rows]
+
+
+def module_details(rows, modules):
+    """Reuse the module directory instead of transferring labels in every row."""
+    result = []
+    for row in rows:
+        module = modules.get(row.get('module_catalogue_id')) or {}
+        result.append({**row, 'module_title': module.get('title'),
+                       'programme_name': module.get('programme_name'),
+                       'cohort_name': module.get('cohort_name'), 'group_name': module.get('group_name'),
+                       'programme_status': module.get('programme_status'),
+                       'module_archived': bool(module.get('deleted_at') or module.get('is_programme_deleted'))})
+    return result
+
+
+def component_views(rows):
+    """Keep each original view's eligibility and database ordering."""
+    owners = sorted((row for row in rows if row.get('recording_owner')), key=lambda row: row['owner_order'])
+    attention = sorted((row for row in rows if row.get('attention_component')), key=lambda row: row['attention_order'])
+    calendar = [row for row in rows if row.get('calendar_component')]
+    return owners, attention, calendar
+
+
+def expand_component_settings(rows):
+    result = []
+    for row in rows:
+        expanded = dict(row)
+        values = expanded.pop('settings_values', None)
+        if isinstance(values, str):
+            values = json.loads(values)
+        if values is not None:
+            expanded['settings_json'] = {key: value for key, value in zip(COMPONENT_SETTING_KEYS, values)
+                                         if value is not None}
+        result.append(expanded)
+    return result
+
+
+def expand_occurrence_links(rows):
+    series_links = {row['live_session_id']: row['series_join_url'] for row in rows
+                    if row.get('series_join_url') is not None}
+    result = []
+    for row in rows:
+        expanded = dict(row)
+        expanded.pop('series_join_url', None)
+        if expanded.get('join_url') is None:
+            expanded['join_url'] = series_links.get(row['live_session_id'])
+        result.append(expanded)
+    return result
 
 
 def programme_active(status):
@@ -583,7 +728,8 @@ def build_library(recordings, weeks, components, attention=None, placement_revie
             'status': recording_status(state), 'duplicateCount': 0,
             **({'playbackProvider': 'bunny'} if uses_bunny else {}),
             'placementReview': row['artifact_id'] in placement_reviews and not explicitly_placed,
-            'hiddenFromLearners': artifact_metadata(row).get('lmsHiddenFromLearners') is True}
+            'hiddenFromLearners': artifact_metadata(row).get('lmsHiddenFromLearners') is True,
+            **({'teachingExclusion':'before_verified_teaching'} if prelecture_artifact(row) else {})}
         kept[key] = item
         bucket['recordings'].append(item)
     for module_id, entry in (attention or {}).items():
@@ -606,19 +752,40 @@ def build_library(recordings, weeks, components, attention=None, placement_revie
 @require_role('admin', 'staff')
 def recordings_library(request):
     try:
-        modules = module_index(read(MODULES_SQL))
-        recordings = read(RECORDINGS_SQL)
+        snapshot = read_library_snapshot()
+    except (InterfaceError, OperationalError):
+        # Do not pay another connection/statement timeout during an outage.
+        return unavailable()
+    except DatabaseError:
+        # Preserve the established partial-result paths if optional calendar
+        # storage is unavailable: the smaller reads still list saved files.
+        snapshot = None
+    try:
+        module_rows = snapshot['modules'] if snapshot is not None else read(MODULES_SQL)
+        modules = module_index(module_rows)
+        module_map = {row['module_catalogue_id']: row for row in module_rows}
+        recordings = module_details(snapshot['recordings'] if snapshot is not None else read(RECORDINGS_SQL), module_map)
         module_ids = sorted({row['module_catalogue_id'] for row in recordings})
-        weeks = read(WEEKS_SQL, [module_ids]) if module_ids else []
-        components = read(LIVE_COMPONENTS_SQL, [module_ids]) if module_ids else []
+        weeks = snapshot['weeks'] if snapshot is not None else read(WEEKS_SQL, [module_ids]) if module_ids else []
+        try:
+            component_rows = module_details(
+                expand_component_settings(snapshot['components'] if snapshot is not None
+                                          else read(LIBRARY_COMPONENTS_SQL, [module_ids])), module_map)
+            components, schedule_components, calendar_components = component_views(component_rows)
+        except DatabaseError:
+            # A calendar/schema failure must still leave saved recordings
+            # accessible through the smaller, original ownership read.
+            components = read(LIVE_COMPONENTS_SQL, [module_ids]) if module_ids else []
+            schedule_components = calendar_components = None
     except DatabaseError:
         return unavailable()
     placement_reviews = set()
     try:
         now = datetime.now(timezone.utc)
-        schedule_components = read(ATTENTION_COMPONENTS_SQL)
-        calendar_components = read(CALENDAR_COMPONENTS_SQL)
-        occurrences = read(OCCURRENCES_SQL)
+        if calendar_components is None:
+            raise DatabaseError('The calendar component read is unavailable.')
+        occurrences = module_details(expand_occurrence_links(snapshot['occurrences'] if snapshot is not None
+                                                            else read(OCCURRENCES_SQL)), module_map)
         placement_reviews = placement_review_ids(recordings, occurrences)
         confirmed_occurrences = {row['occurrence_id'] for row in recordings
                                  if row['artifact_id'] not in placement_reviews}

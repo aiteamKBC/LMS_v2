@@ -13,9 +13,12 @@ def with_aptem_status(queryset):
     # or fetching an external status separately for each learner.
     return queryset.annotate(_aptem_programme_status=RawSQL('''(
         SELECT a."Program-Status" FROM "LMS"."Aptem_users" a
-        WHERE a."ID"::numeric = CASE
+        WHERE a."ID" = CASE
             WHEN btrim("enrolment"."Created_users".aptem_id::text) ~ '^[0-9]{1,19}$'
-            THEN btrim("enrolment"."Created_users".aptem_id::text)::numeric
+            THEN CASE
+                WHEN btrim("enrolment"."Created_users".aptem_id::text)::numeric <= 9223372036854775807
+                THEN btrim("enrolment"."Created_users".aptem_id::text)::bigint
+                ELSE NULL END
             ELSE NULL END
         LIMIT 1
     )''', [], output_field=TextField()))

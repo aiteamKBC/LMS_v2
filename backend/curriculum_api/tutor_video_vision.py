@@ -46,6 +46,18 @@ def crop(frame, rect):
     return frame[y:y+h, x:x+w]
 
 
+def centered_camera(cv, background, camera, *, fraction=.6):
+    """Fit a verified view without changing its aspect ratio."""
+    height, width = background.shape[:2]
+    factor = min(width * fraction / camera.shape[1], height * fraction / camera.shape[0])
+    w = max(1, min(width, round(camera.shape[1] * factor)))
+    h = max(1, min(height, round(camera.shape[0] * factor)))
+    canvas = background.copy()
+    x, y = (width - w) // 2, (height - h) // 2
+    canvas[y:y+h, x:x+w] = cv.resize(camera, (w, h), interpolation=cv.INTER_CUBIC)
+    return canvas
+
+
 def shared_content_faces_allowed():
     """An explicit content policy; never changes participant-strip cropping."""
     return os.environ.get('TUTOR_VIDEO_ALLOW_SHARED_CONTENT_FACES', '').strip().lower() == 'true'
@@ -58,13 +70,14 @@ def validate_shared_content_receipt(receipt, *, allow_faces=False):
         raise PrivacyReview('prepared_shared_content_policy_changed')
 
 
-def _shared_layout_at(frame, rect):
+def _shared_layout_at(frame, rect, *, presenter_view=False):
     import cv2
     x, y, w, h = rect
     if frame.shape[0] < y + h or frame.shape[1] < x + w + 2:
         return False
     top = frame[:max(1, y-2), :w]
-    bottom = frame[min(frame.shape[0]-1, y+h+2):, :w]
+    footer_x = round(330*frame.shape[1]/1920) if presenter_view else 0
+    bottom = frame[min(frame.shape[0]-1, y+h+2):, footer_x:w]
     # Teams has a light separator, not a black gutter. The verified layout's
     # black gap below the large camera is a stronger boundary check.
     gap = frame[round(frame.shape[0]*0.30):round(frame.shape[0]*0.36), x+w:]
@@ -75,14 +88,24 @@ def _shared_layout_at(frame, rect):
         mask = cv2.inRange(region, (0, 0, 0), (upper, upper, upper))
         return cv2.countNonZero(mask) / (region.shape[0] * region.shape[1])
 
+    if presenter_view:
+        # The observed 16:10 desktop starts at y=40, above the full-speaker
+        # letterbox. Require visible desktop pixels there, and reject extra
+        # main-footer names rather than accepting a gallery as shared content.
+        band = frame[y+2:y+max(4, round(24*frame.shape[0]/1080)), :w]
+        extra_names = cv2.countNonZero(cv2.inRange(bottom, (161, 161, 161), (255, 255, 255)))
+        if (dark_fraction(band, 12) > .90
+                or extra_names > max(3, round(frame.shape[0]*frame.shape[1]*8/(1920*1080)))):
+            return False
     # The exact full-pixel thresholds run in OpenCV's native implementation;
     # allocating NumPy max/reduction arrays per 1080p frame dominated CPU cost.
     return (dark_fraction(top, 39) >= 0.97 and dark_fraction(bottom, 39) >= 0.95
-            and dark_fraction(gap, 44) >= 0.95 and dark_fraction(panel, 35) <= 0.50)
+            and dark_fraction(gap, 44) >= 0.95
+            and dark_fraction(panel, 12 if presenter_view else 35) <= 0.50)
 
 
 def shared_rect(frame, layout):
-    """Recognise two observed Teams share positions, keeping the same strip cut.
+    """Recognise observed Teams share positions, keeping the same strip cut.
 
     Some recordings place the 896px share 20px lower. Both variants require
     the original black top/bottom bounds and right-camera gap; an unknown
@@ -92,6 +115,9 @@ def shared_rect(frame, layout):
     for rect in ((x, y, w, h), (x, y + round(20 * frame.shape[0] / 1080), w, h)):
         if _shared_layout_at(frame, rect):
             return rect
+    tall = (x, round(40*frame.shape[0]/1080), w, round(1000*frame.shape[0]/1080))
+    if _shared_layout_at(frame, tall, presenter_view=True):
+        return tall
     return None
 
 
@@ -155,14 +181,24 @@ class CameraTracker:
         matches = [slot for slot, text in self.names.items() if text == name_key(speaker_name)]
         if len(matches) != 1 or not name_key(speaker_name):
             return False
+        refs = self.references.setdefault(speaker_id, [])
+        if refs and (len(refs) >= 5 or second - refs[0][0] > 60 or second - refs[-1][0] < 5):
+            return True
         patch, faces = self.faces(frame, matches[0])
         faces.sort(key=lambda face: face[2] * face[3], reverse=True)
         if not faces or (len(faces) > 1 and faces[0][2]*faces[0][3] < 2*faces[1][2]*faces[1][3]):
             return False
         feature = self.recognizer.feature(self.recognizer.alignCrop(patch, faces[0])).copy()
-        refs = self.references.setdefault(speaker_id, [])
-        if len(refs) < 3 and (not refs or second - refs[-1][0] >= 30):
-            refs.append((second, feature))
+        # A new pose must already match a trusted face. An unchanged name plate
+        # cannot authorize a face that failed identity verification.
+        if refs:
+            score = max(float(self.recognizer.match(ref, feature, self.cv.FaceRecognizerSF_FR_COSINE))
+                        for _, ref in refs)
+            if score < .5:
+                return False
+            if score >= .9:  # Avoid filling the bounded bank with near duplicates.
+                return True
+        refs.append((second, feature))
         return bool(refs)
 
     def similarity(self, frame, slot, speaker_id):
@@ -255,6 +291,8 @@ class CameraTracker:
             self.stats['screen_frames'] += 1
             if not camera_enabled:
                 x, y, w, h = screen
+                if abs(w/h - self.width/self.height) > .02:
+                    return centered_camera(cv, self.background, frame[y:y+h, x:x+w], fraction=1)
                 return cv.resize(frame[y:y+h, x:x+w], (self.width, self.height), interpolation=cv.INTER_CUBIC)
         # Copy a neutral template instead of broadcasting its colour over every
         # pixel again. Each output owns its pixels: a prior camera or slate must

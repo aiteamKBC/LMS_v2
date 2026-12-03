@@ -49,6 +49,68 @@ class RecordingHealthTests(TestCase):
             self.assertFalse(health.public_row(row,projection,self.now)['published'])
         self.assertTrue(health.public_row(row,{'publication':True,'playback':True,'processed':True},self.now)['published'])
 
+    def test_caption_failure_reports_the_actual_code_without_invalidating_the_ready_video(self):
+        row = self.row()
+        row.update(target_kind='coach_recording',status='ready',scope__captions_state='failed',
+            scope__captions_failure={'type':'KeyError','stage':'publication','runtime':'ecs','dispatcher':True,
+                'instance':health.hashlib.sha256(health.socket.gethostname().encode()).hexdigest()[:12],
+                'locations':['coach_api.recordings_bunny:refresh_captions:300']},
+            scope__captions_failures=3,scope__captions_next_check=(self.now+timedelta(minutes=5)).isoformat())
+        result = health.public_row(row,{'publication':True,'playback':True,'processed':True,
+            'component':True,'transcript':True,'captions':False},self.now)
+        self.assertEqual((result['status'],result['reason'],result['error_type']),('ready','code_failure','KeyError'))
+        self.assertEqual((result['stage'],result['failures'],result['retry_in_seconds']),('publication',3,300))
+        self.assertTrue(result['published']);self.assertTrue(result['current_worker_failure'])
+        self.assertFalse(result['captions_ready'])
+        row.update(scope__captions_state='ready',scope__captions_text_state='failed')
+        result=health.public_row(row,{'publication':True,'playback':True,'processed':True,
+            'component':True,'transcript':False,'captions':True},self.now)
+        self.assertEqual(result['reason'],'code_failure')
+        self.assertTrue(result['published']);self.assertTrue(result['captions_ready'])
+        self.assertFalse(result['transcript_ready'])
+
+    def test_unavailable_matching_text_is_not_reported_as_a_code_failure(self):
+        row = self.row()
+        row.update(target_kind='coach_recording',status='ready',scope__captions_state='pending')
+        result = health.public_row(row,{'publication':True,'playback':True,'processed':True},self.now)
+        self.assertEqual(result['reason'],'none')
+        self.assertTrue(result['published'])
+
+    def test_missing_camera_is_visible_without_falsifying_successful_delivery(self):
+        row=self.row();row['status']='ready'
+        row['scope__tutor_video_receipt']={'decode_verified':True,'mode':'screen_only',
+            'camera_visible_seconds':0,'evidence_reason':'no_eligible_sustained_speaker','name':'PRIVATE'}
+        projection={'publication':True,'playback':True,'processed':True,'component':True,'transcript':True,'captions':True}
+        self.assertEqual(health.public_row(row,projection,self.now)['reason'],'none')
+        result=health.public_row(row,projection,self.now,visual_diagnostics=True)
+        self.assertTrue(result['published'])
+        self.assertEqual((result['reason'],result['review_reason'],result['stage']),
+            ('privacy_review','lecturer_identity_unverified','processing'))
+        self.assertNotIn('PRIVATE',json.dumps(result))
+
+    def test_camera_absence_never_claims_that_a_source_camera_was_on(self):
+        row=self.row();row['status']='ready'
+        row['scope__tutor_video_receipt']={'decode_verified':True,'mode':'screen_only','camera_visible_seconds':0}
+        self.assertEqual(health.public_row(row,{},self.now,visual_diagnostics=True)['review_reason'],
+            'lecturer_camera_unconfirmed')
+        row['scope__live_replacement_import_id']='replacement'
+        delivered={key:True for key in ('publication','playback','processed','component','transcript','captions')}
+        pending=health.public_row(row,delivered,self.now,visual_diagnostics=True)
+        self.assertEqual(pending['reason'],'privacy_review')
+        self.assertTrue(pending['published'])
+        proven=health.public_row(row,{**delivered,'verified_replacement':True},self.now,visual_diagnostics=True)
+        self.assertEqual((proven['status'],proven['review_reason']),('replaced','verified_render_replacement'))
+        row.pop('scope__live_replacement_import_id')
+        row['target_kind']='coach_recording'
+        self.assertEqual(health.public_row(row,{},self.now,visual_diagnostics=True)['reason'],'none')
+
+    def test_verified_camera_and_unmeasured_legacy_receipt_do_not_raise_false_absence(self):
+        row=self.row();row['status']='ready'
+        for receipt in ({},{'decode_verified':False,'mode':'screen_only','camera_visible_seconds':0},
+                        {'decode_verified':True,'mode':'screen_and_tutor','camera_visible_seconds':50}):
+            row['scope__tutor_video_receipt']=receipt
+            self.assertEqual(health.public_row(row,{},self.now,visual_diagnostics=True)['reason'],'none')
+
     def test_processor_code_incident_requires_exact_deployed_source_hashes(self):
         projection={'job_state':'review_required','job_reason':'processor_code_requires_review',
             'processor_failure':{'type':'KeyError','stage':'processing','runtime':'ecs',
@@ -113,6 +175,18 @@ class RecordingHealthTests(TestCase):
         self.assertTrue(result['source_hashes'])
         self.assertNotIn('PRIVATE',json.dumps(result))
 
+    def test_old_completed_openings_do_not_fill_the_current_health_report(self):
+        self.asset.status='superseded'
+        self.asset.scope={'tutor_part_exclusion':{'published':True}}
+        self.asset.save(update_fields=['status','scope'])
+        CurriculumVideoImport.objects.filter(pk=self.asset.pk).update(updated_at=self.now-timedelta(days=2))
+        with patch.object(health,'_live_projections',return_value={}), \
+                patch.object(health,'_coach_projections',return_value={}), \
+                patch.object(health,'_discovery_health',return_value={'failed':0,'stale':0}):
+            result=health.snapshot(self.now,visual_diagnostics=True)
+        self.assertEqual(result['rows'],[])
+        self.assertFalse(result['truncated'])
+
     def test_disabling_during_an_inflight_put_cannot_be_overwritten_by_success_metadata(self):
         self.control()
         def disable(**kwargs):
@@ -143,6 +217,130 @@ class RecordingHealthTests(TestCase):
 
 
 class RecordingHealthSQLTests(TestCase):
+    def visual_chain(self):
+        from .tutor_video_policy import VERSION, binding
+        from .tutor_video_speaker import VISUAL_REVISION
+        scope={'module_id':'M','series_id':'S','occurrence_id':'O','programme_id':'P',
+               'cohort_id':'C','group_id':'G','graph_artifact_id':'GRA','tutor_video_version':VERSION}
+        source='https://graph.microsoft.com/v1.0/users/u/onlineMeetings/m/recordings/r/content'
+        def asset(extra):
+            row=CurriculumVideoImport.objects.create(target_kind='live_session',target_id='S',component_id='A',
+                source_url=source,source_at_start=source,library_id='123',collection_id='collection',
+                video_id=str(uuid.uuid4()),status='ready',fingerprint=uuid.uuid4().hex,scope={**scope,**extra})
+            row.scope['tutor_video_receipt']={'version':VERSION,'binding':binding(row),'decode_verified':True,
+                'video_id':row.video_id,'library_id':row.library_id,'collection_id':row.collection_id,
+                'source_sha256':'a'*64,'output_sha256':'b'*64,'mode':'screen_and_tutor','camera_visible_seconds':30}
+            row.scope['tutor_video_receipt']['visual_revision']=extra.get('tutor_render_revision','shared-and-verified-speaker-3')
+            row.save(update_fields=['scope']);return row
+        parent=asset({})
+        head=asset({'previous_live_import_id':str(parent.pk),'tutor_render_revision':VISUAL_REVISION})
+        parent.scope['live_replacement_import_id']=str(head.pk);parent.save(update_fields=['scope'])
+        row={'pk':parent.pk,'target_kind':'live_session','status':'ready',
+             'scope__live_replacement_import_id':str(head.pk)}
+        proof={key:True for key in ('publication','playback','processed','component','transcript','captions','eligible')}
+        return parent,head,row,proof
+
+    def test_old_render_is_terminal_only_after_its_verified_current_player_is_delivered(self):
+        parent,head,row,proof=self.visual_chain();projections={str(parent.pk):{}}
+        with patch.object(health,'_live_projections',return_value={str(head.pk):proof}) as read:
+            health._verified_replacements([row],projections)
+        self.assertTrue(projections[str(parent.pk)]['verified_replacement'])
+        read.assert_called_once()
+        public=health.public_row({**row,'created_at':timezone.now(),'updated_at':timezone.now()},
+                                projections[str(parent.pk)],timezone.now(),visual_diagnostics=True)
+        self.assertEqual((public['status'],public['review_reason']),('replaced','verified_render_replacement'))
+        self.assertFalse(public['published'])  # The retained file is not the published player.
+        self.assertEqual(health.public_row({**row,'created_at':timezone.now(),'updated_at':timezone.now()},
+            projections[str(parent.pk)],timezone.now())['status'],'ready')
+
+    def test_pending_misplaced_or_zero_camera_successor_cannot_acknowledge_an_old_render(self):
+        parent,head,row,proof=self.visual_chain()
+        for missing in ('publication','playback','processed','component','transcript','captions','eligible'):
+            with self.subTest(missing=missing),patch.object(health,'_live_projections',return_value={str(head.pk):{**proof,missing:False}}):
+                projections={};health._verified_replacements([row],projections)
+                self.assertFalse(projections.get(str(parent.pk),{}).get('verified_replacement'))
+        head.scope['tutor_video_receipt']['camera_visible_seconds']=0;head.save(update_fields=['scope'])
+        with patch.object(health,'_live_projections') as read:
+            projections={};health._verified_replacements([row],projections)
+        read.assert_not_called();self.assertEqual(projections,{})
+        head.scope['tutor_video_receipt']=['damaged'];head.save(update_fields=['scope'])
+        with patch.object(health,'_live_projections') as read:
+            projections={};health._verified_replacements([row],projections)
+        read.assert_not_called();self.assertEqual(projections,{})
+        head.status='processing';head.save(update_fields=['status'])
+        with patch.object(health,'_live_projections') as read:
+            health._verified_replacements([row],{})
+        read.assert_not_called()
+
+    def test_foreign_source_or_cycle_stays_visible_without_a_terminal_acknowledgement(self):
+        parent,head,row,proof=self.visual_chain()
+        for key,value in (('target_id','OTHER'),('source_url','https://graph.microsoft.com/other')):
+            with self.subTest(field=key):
+                previous=getattr(head,key);setattr(head,key,value);head.save(update_fields=[key])
+                with patch.object(health,'_live_projections') as read:
+                    projections={};health._verified_replacements([row],projections)
+                self.assertEqual(projections,{});read.assert_not_called()
+                setattr(head,key,previous);head.save(update_fields=[key])
+        head.scope['live_replacement_import_id']=str(parent.pk);head.save(update_fields=['scope'])
+        with patch.object(health,'_live_projections') as read:
+            projections={};health._verified_replacements([row],projections)
+        self.assertEqual(projections,{});read.assert_not_called()
+
+    def test_successor_requires_a_supported_produced_revision_and_exact_forward_acknowledgement(self):
+        parent,head,row,proof=self.visual_chain()
+        for revision in (None,'unknown','shared-and-verified-speaker-3'):
+            head.scope['tutor_video_receipt']['visual_revision']=revision;head.save(update_fields=['scope'])
+            with self.subTest(revision=revision),patch.object(health,'_live_projections') as read:
+                projections={};health._verified_replacements([row],projections)
+                self.assertEqual(projections,{});read.assert_not_called()
+        head.scope['tutor_render_revision']='shared-and-verified-speaker-3'
+        head.scope['tutor_video_receipt']['visual_revision']='shared-and-verified-speaker-4'
+        for acknowledgement in (None,'shared-and-verified-speaker-4','shared-and-verified-speaker-3'):
+            head.scope['tutor_video_receipt']['requested_visual_revision']=acknowledgement
+            head.save(update_fields=['scope'])
+            with self.subTest(acknowledgement=acknowledgement),patch.object(health,'_live_projections',return_value={str(head.pk):proof}):
+                projections={};health._verified_replacements([row],projections)
+                self.assertEqual(projections.get(str(parent.pk),{}).get('verified_replacement',False),
+                                 acknowledgement=='shared-and-verified-speaker-3')
+
+    def test_replacement_parent_survives_the_recent_window_and_current_heads_keep_priority(self):
+        parent,head,row,proof=self.visual_chain()
+        parent.scope['tutor_video_receipt'].update(mode='screen_only',camera_visible_seconds=0)
+        parent.save(update_fields=['scope'])
+        now=timezone.now()
+        CurriculumVideoImport.objects.filter(pk__in=[parent.pk,head.pk]).update(updated_at=now-timedelta(days=2))
+        def projections(rows):
+            return {str(item['pk']):proof if item['pk']==head.pk else {} for item in rows}
+        with patch.object(health,'_live_projections',side_effect=projections), \
+                patch.object(health,'_coach_projections',return_value={}), \
+                patch.object(health,'_discovery_health',return_value={'failed':0,'stale':0}):
+            result=health.snapshot(now,visual_diagnostics=True)
+        self.assertEqual([(item['id'],item['status']) for item in result['rows']],[(health.opaque(parent.pk),'replaced')])
+        # A broken old reference remains an explicit camera review.
+        parent.scope['live_replacement_import_id']='not-a-valid-id';parent.save(update_fields=['scope'])
+        CurriculumVideoImport.objects.filter(pk=parent.pk).update(updated_at=now-timedelta(days=2))
+        with patch.object(health,'_live_projections',side_effect=projections), \
+                patch.object(health,'_coach_projections',return_value={}), \
+                patch.object(health,'_discovery_health',return_value={'failed':0,'stale':0}):
+            result=health.snapshot(now,visual_diagnostics=True)
+        self.assertEqual(result['rows'][0]['reason'],'privacy_review')
+        # Historical parents cannot take a scarce row slot from current heads.
+        CurriculumVideoImport.objects.filter(pk=head.pk).update(updated_at=now)
+        with patch.object(health,'MAX_ROWS',1),patch.object(health,'_live_projections',side_effect=projections), \
+                patch.object(health,'_coach_projections',return_value={}), \
+                patch.object(health,'_discovery_health',return_value={'failed':0,'stale':0}):
+            result=health.snapshot(now,visual_diagnostics=True)
+        self.assertEqual(result['rows'][0]['id'],health.opaque(head.pk))
+        self.assertTrue(result['truncated'])
+
+    def test_every_selected_parent_can_receive_a_verified_acknowledgement(self):
+        chains=[self.visual_chain() for _ in range(33)]
+        ready={str(head.pk):proof for _,head,_,proof in chains}
+        with patch.object(health,'_live_projections',return_value=ready):
+            result={};health._verified_replacements([row for _,_,row,_ in chains],result)
+        self.assertEqual(set(result),{str(parent.pk) for parent,_,_,_ in chains})
+        self.assertTrue(all(value['verified_replacement'] for value in result.values()))
+
     def test_coach_projection_is_one_bounded_query_and_requires_the_exact_destination(self):
         if connection.vendor!='postgresql':
             self.skipTest('PostgreSQL JSONB projection is checked by the isolated PostgreSQL gate.')
@@ -165,6 +363,12 @@ class RecordingHealthSQLTests(TestCase):
                 result=health._coach_projections(rows)
             self.assertEqual(len(queries),1)
             self.assertTrue(all(result[identifier].values()))
+            rows[0]['_caption_text_saved']=False
+            pending_text=health._coach_projections(rows)[identifier]
+            self.assertFalse(pending_text['transcript'])
+            self.assertTrue(pending_text['captions']);self.assertTrue(pending_text['publication'])
+            rows[0]['_caption_text_saved']=True
+            self.assertTrue(health._coach_projections(rows)[identifier]['transcript'])
             rows[0]['collection_id']='different-collection'
             self.assertFalse(health._coach_projections(rows)[identifier]['publication'])
             with connection.cursor() as cursor:

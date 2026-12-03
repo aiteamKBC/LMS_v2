@@ -213,7 +213,10 @@ def reviews(request):
         args=(start,end,request.GET.get('coachEmail','').strip().casefold(),status,offset,search)
         options = {'review_type':kind,'pdf':pdf} if kind or pdf else {}
         if overview:
-            options['page_size'] = 200
+            page_size = int(request.GET.get('pageSize', 200))
+            if not 1 <= page_size <= 1000:
+                raise InvalidReview('Choose a review page size between 1 and 1000.')
+            options['page_size'] = page_size
         rows,next_offset = store.list_reviews(*args,**options)
         return _response({'reviews':[{'id':str(row['id']),'coachEmail':row['coach_email'],'coachName':row['coach_name'],
           'learnerId':row['learner_id'],'learnerName':row['learner_name'],'startsAt':row['starts_at'].isoformat(),

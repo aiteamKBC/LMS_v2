@@ -579,11 +579,14 @@ def forms_collection(request):
 @require_staff
 def form_detail(request, pk):
     try:
-        form = _forms_queryset().get(pk=pk)
+        forms = (_forms_queryset(prefetch=False).prefetch_related('sections__questions')
+                 if request.method == 'GET' else _forms_queryset())
+        form = forms.get(pk=pk)
     except FeedbackForm.DoesNotExist:
         return json_error('Feedback form not found.', status=404)
     if request.method == 'GET':
-        return JsonResponse({'form': form_dict(form, include_structure=True)})
+        reporting = form_report_counts([form], versioned_types=VERSIONED_FORM_TYPES, employer_type=EMPLOYER_REVIEW_FORM_TYPE)
+        return JsonResponse({'form': form_dict(form, include_structure=True, reporting=reporting[form.id])})
     if request.method == 'DELETE':
         if _form_has_history(form):
             return json_error('Forms used by a delivery or response cannot be deleted. Close the form instead.', status=409)
@@ -962,6 +965,23 @@ def responses_collection(request):
     responses = FeedbackResponse.objects.select_related(
         'form', 'delivery', 'review_delivery', 'employer_review_delivery',
         'event_recipient__event', 'rsvp_recipient__campaign__event',
+    ).only(
+        'id', 'form_id', 'delivery_id', 'review_delivery_id', 'employer_review_delivery_id',
+        'event_recipient_id', 'rsvp_recipient_id', 'learner_id', 'learner_name', 'programme',
+        'status', 'started_at', 'updated_at', 'submitted_at',
+        'form__id', 'form__title', 'form__template_key', 'form__form_type', 'form__anonymous_responses',
+        'delivery__id', 'delivery__session_title', 'delivery__starts_at', 'delivery__tutor_name', 'delivery__module_name',
+        'review_delivery__id', 'review_delivery__source_review_id', 'review_delivery__review_name',
+        'review_delivery__review_type', 'review_delivery__completed_at', 'review_delivery__assigned_at',
+        'employer_review_delivery__id', 'employer_review_delivery__source_review_id', 'employer_review_delivery__review_name',
+        'employer_review_delivery__review_type', 'employer_review_delivery__completed_at',
+        'employer_review_delivery__assigned_at', 'employer_review_delivery__learner_name',
+        'event_recipient__id', 'event_recipient__event_id', 'event_recipient__created_at',
+        'event_recipient__event__id', 'event_recipient__event__title', 'event_recipient__event__event_date', 'event_recipient__event__date',
+        'rsvp_recipient__id', 'rsvp_recipient__created_at', 'rsvp_recipient__campaign_id',
+        'rsvp_recipient__campaign__id', 'rsvp_recipient__campaign__event_id',
+        'rsvp_recipient__campaign__event__id', 'rsvp_recipient__campaign__event__title',
+        'rsvp_recipient__campaign__event__event_date', 'rsvp_recipient__campaign__event__date',
     ).prefetch_related(
         Prefetch('delivery__recipients', queryset=FeedbackDeliveryRecipient.objects.only(
             'delivery_id', 'learner_id', 'assigned_at'), to_attr='response_assignment_recipients'),
@@ -1230,6 +1250,12 @@ def insights_dashboard(request):
         family_ids = list(FeedbackForm.objects.filter(template_key=selected.template_key).values_list('id', flat=True))
     else:
         family_ids = list(FeedbackForm.objects.filter(form_type=kind).values_list('id', flat=True)) if kind else None
+    if request.GET.get('classificationsOnly') == '1':
+        return JsonResponse({'analytics': question_analytics(
+            family_ids, group_id=group, module_id=module, classification=classification,
+            classifications_only=True, **period,
+            excluded_form_title_pattern=QUALITY_DASHBOARD_HIDDEN_FORM_TITLE_PATTERN,
+        )})
     return JsonResponse({'analytics': {
         **question_analytics(family_ids, group_id=group, classification=classification, dashboard=True,
                              **({'module_id': module} if module else {}), **period,
