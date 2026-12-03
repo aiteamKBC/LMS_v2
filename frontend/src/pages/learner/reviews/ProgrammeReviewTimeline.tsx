@@ -7,6 +7,7 @@ import selection from './reviewMarkerSelection.module.css';
 export interface TimelineReview {
   id: string;
   title: string;
+  topic?: string | null;
   date: string | null;
   status: TimelineStatus;
   sequence?: number | null;
@@ -106,8 +107,8 @@ export default function ProgrammeReviewTimeline({ label, items, activeId, target
             {item.id === targetId && <span className={styles.targetBadge}>{targetLabel}</span>}
           </>;
         return <li key={item.id} className={styles.step} data-status={item.status} data-active={item.id === activeId} data-target={item.id === targetId} data-readonly={!selectable} data-selection={item.markerSelection ? 'marker' : undefined}>
-          {selectable ? <button type="button" className={`${styles.stepLink} ${selection.control}`} data-selection={item.markerSelection ? 'marker' : undefined} aria-label={`${item.title}, ${dateLabel(item.date)}, ${statusLabel}`} aria-pressed={item.id === (targetId ?? activeId)} onClick={() => onSelect?.(item.id)}>{content}</button>
-            : <div className={styles.stepLink} aria-label={`${item.title}, ${dateLabel(item.date)}, ${statusLabel}`}>{content}</div>}
+          {selectable ? <button type="button" className={`${styles.stepLink} ${selection.control}`} data-selection={item.markerSelection ? 'marker' : undefined} aria-label={`${item.title}${item.topic ? `, ${item.topic}` : ''}, ${dateLabel(item.date)}, ${statusLabel}`} aria-pressed={item.id === (targetId ?? activeId)} onClick={() => onSelect?.(item.id)}>{content}</button>
+            : <div className={styles.stepLink} aria-label={`${item.title}${item.topic ? `, ${item.topic}` : ''}, ${dateLabel(item.date)}, ${statusLabel}`}>{content}</div>}
         </li>;
       })}</ol>
     </div>

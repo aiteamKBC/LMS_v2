@@ -1,3 +1,5 @@
+import { reviewDisplayTitle } from '@/lib/reviewDisplay';
+import { ReviewTopic } from '@/components/feature/ReviewTopic';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -130,7 +132,7 @@ export function EmployerProgressReviewsTab({ employerId, kind, learnerId, employ
     {notice && <p role="status" className={styles.notice}>{notice}</p>}
     {refreshError && <p role="alert" className={styles.notice}>{refreshError}</p>}
     {booking && bookingClient && <BookingErrorBoundary resetKey={booking.eventKey} onClose={() => setBooking(null)}>
-      <MeetingBookingDialog key={booking.eventKey} session={booking} title={booking.title}
+      <MeetingBookingDialog key={booking.eventKey} session={booking} title={reviewDisplayTitle(booking)}
         learner={{ kind, id: learnerId }} rules={null} bookingClient={bookingClient}
         onClose={() => setBooking(null)} onBooked={response => {
           // Publish the saved appointment before refetching so the old card
@@ -167,8 +169,8 @@ export function EmployerProgressReviewsTab({ employerId, kind, learnerId, employ
         onSign={sign} onDownload={review ? () => review.migratedForm
           ? downloadMigratedReviewForParty(review.eventKey)
           : downloadEmployerProgressReview(employerId, kind, learnerId, review.eventKey) : undefined} />
-      : review?.importedReview ? <article className="space-y-4"><h2 className="text-lg font-semibold">{review.title}</h2><ImportedReviewSections review={review.importedReview} /></article>
-      : <article className={styles.current}><h2>{review?.title || 'Progress review'}</h2><p className={styles.help}>{review?.notes || 'The coach is preparing this review. Its form will appear here when available.'}</p></article>}
+      : review?.importedReview ? <article className="space-y-4"><h2 className="text-lg font-semibold">{reviewDisplayTitle(review)}</h2><ReviewTopic review={review} /><ImportedReviewSections review={review.importedReview} /></article>
+      : <article className={styles.current}><h2>{reviewDisplayTitle(review, 'Progress Review')}</h2><ReviewTopic review={review} /><p className={styles.help}>{review?.notes || 'The coach is preparing this review. Its form will appear here when available.'}</p></article>}
   </section>;
 
   return <div className="space-y-4">
@@ -177,7 +179,7 @@ export function EmployerProgressReviewsTab({ employerId, kind, learnerId, employ
     <ReviewsHome sessions={list.data?.events || []} definitions={list.data?.definitions} attendance={[]}
       learner={{ kind, id: learnerId }} lineManager={employerName} today={today}
       timeZone="Europe/London" loading={list.isPending} error={list.isError ? errorMessage(list.error) : ''}
-      busy={false} canAct viewerRole="employer" titleOf={event => `${event.title}${event.occurrenceNumber != null ? ` #${event.occurrenceNumber}` : ''}`}
+      busy={false} canAct viewerRole="employer" titleOf={reviewDisplayTitle}
       canSchedule={canSchedule} onOpenReview={event => openReview(event.eventKey)} onSchedule={openBooking} onAttend={() => undefined} onReport={() => undefined} />
   </div>;
 }

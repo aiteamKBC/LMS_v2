@@ -246,6 +246,8 @@ export interface CoachMeetingSummaryAction {
   owner?: string;
   dueDate?: string;
   status?: string;
+  /** Brought forward from a previous target the last review left open. */
+  carriedOver?: boolean;
 }
 
 export interface CoachMeetingSummaryPayload {
@@ -255,6 +257,12 @@ export interface CoachMeetingSummaryPayload {
   actions: CoachMeetingSummaryAction[];
   nextSteps: string[];
   support: string[];
+  strengths?: string[];
+  developmentAreas?: string[];
+  agreedTargets?: string[];
+  notAgreed?: string[];
+  /** Present only on the brief schema; absent on stored earlier summaries. */
+  previousTargets?: string[];
 }
 
 export interface CoachMeetingSummary {

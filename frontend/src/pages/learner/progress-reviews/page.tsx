@@ -1,3 +1,5 @@
+import { reviewDisplayTitle } from '@/lib/reviewDisplay';
+import { ReviewTopic } from '@/components/feature/ReviewTopic';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { ImportedReviewSection, ImportedValue } from '../reviews/imported/ImportedReviewSection';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -39,12 +41,6 @@ function formatDate(value?: string | null, long = false): string {
     : { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-function monthLabel(value?: string | null): string {
-  if (!value) return '';
-  const date = new Date(`${value}T00:00:00`);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
-}
 
 function formatTime(value?: string | null): string {
   if (!value) return '-';
@@ -59,11 +55,7 @@ function reviewDate(review?: LearnerCalendarEvent | null): string | null {
 }
 
 function progressReviewTitle(review?: LearnerCalendarEvent | null): string {
-  if (review?.importedReview) return review.importedReview.name || review.title || 'Review';
-  const occurrence = review?.occurrenceNumber ?? review?.sequence;
-  if (review?.reviewTemplateId) return `${review.title}${occurrence != null ? ` #${occurrence}` : ' — Manual Review'}`;
-  const month = monthLabel(reviewDate(review));
-  return `Progress Review${month ? ` — ${month}` : ''}${occurrence != null ? ` #${occurrence}` : ''}`;
+  return reviewDisplayTitle(review, 'Progress Review');
 }
 
 function reviewTypeLabel(review?: LearnerCalendarEvent | null): string {
@@ -489,7 +481,7 @@ export default function ProgressReviewsPage() {
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                     <div className="relative">
                       <span className={`inline-flex rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-bold text-white/80`}>{statusLabel(selected?.status)}</span>
-                      <h2 className="mt-2 text-xl font-bold text-primary-800">{progressReviewTitle(selected)}</h2>
+                      <h2 className="mt-2 text-xl font-bold text-primary-800">{progressReviewTitle(selected)}</h2><ReviewTopic review={selected} />
                       <p className="mt-1 text-sm text-foreground-500">{formatDate(reviewDate(selected), true)} at {formatTime(selected?.scheduledTime)}</p>
                     </div>
                     <div className="flex flex-wrap gap-2">

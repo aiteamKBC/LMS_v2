@@ -139,11 +139,12 @@ def body(request):
     return value
 
 
-def validate_answers(value, definition):
+def validate_answers(value, definition, *, teaching=False):
     requested=value.get('templateVersion')
     if requested is not None and (type(requested) is not int or requested!=definition['version']):
         raise store.ReviewConflict('The published form changed. Reload it to use the new questions. Your edits are still here.')
-    value['form']=clean_answers(value.get('form'),value.get('status'),definition)
+    value['form']=clean_answers(value.get('form'),value.get('status'),definition,
+                                enforce_completion_details=True, teaching=teaching)
 
 
 def selected_definition(saved, kind):

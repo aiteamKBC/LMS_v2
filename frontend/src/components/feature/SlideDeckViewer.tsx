@@ -19,8 +19,14 @@ import {
   type SlideTableCell,
 } from '@/api/slideDeck';
 
-/** Indent per outline level, in stage pixels (PowerPoint's default is 0.25"). */
+/** Indent per outline level, in stage pixels (PowerPoint's default is 0.25").
+ *  Only a fallback: a paragraph states its own margin and indent when the deck
+ *  or its master says one, which is almost always. */
 const INDENT_PX = 24;
+
+/** Line height for a paragraph whose deck leaves spacing entirely to defaults.
+ *  PowerPoint's "single" is the font's own line box, near 1.2x its size. */
+const DEFAULT_LINE_HEIGHT = 1.2;
 
 interface SlideDeckViewerProps {
   /** Called after the displayed document's first page and images are ready. */
@@ -312,11 +318,19 @@ function ShapeView({ shape }: { shape: SlideShape }) {
           />
         </svg>
       )}
-      {/* Positioned so the text paints above the outline, not under it. */}
+      {/* Positioned so the text paints above the outline, not under it, and
+          inset by the frame's own margins — PowerPoint keeps text off a
+          shape's edge, and without that gap every line gets the full width of
+          the box and wraps later than it does in the deck. */}
       <div
         style={{
           position: 'relative',
           height: '100%',
+          boxSizing: 'border-box',
+          paddingLeft: shape.padLeftPx,
+          paddingRight: shape.padRightPx,
+          paddingTop: shape.padTopPx,
+          paddingBottom: shape.padBottomPx,
           display: 'flex',
           flexDirection: 'column',
           justifyContent: justify,
@@ -394,19 +408,42 @@ function ParagraphView({ paragraph }: { paragraph: SlideParagraph }) {
       {run.text}
     </span>
   ));
+  // PowerPoint states the text's left margin and its first-line offset in the
+  // deck or on the master; the flat step per outline level is only for a deck
+  // that states neither.
+  const marginLeft = paragraph.marginLeftPx ?? paragraph.level * INDENT_PX;
+  const indent = paragraph.indentPx ?? 0;
   const style: React.CSSProperties = {
     margin: 0,
+    // The gap the author left between paragraphs. Dropping it was what made
+    // bulleted slides read as one solid block of text.
+    marginTop: paragraph.spaceBeforePx || undefined,
+    marginBottom: paragraph.spaceAfterPx || undefined,
     textAlign: paragraph.align || undefined,
-    lineHeight: paragraph.lineHeightPx ? `${paragraph.lineHeightPx}px` : (paragraph.lineSpacing || 1.25),
-    paddingLeft: paragraph.level * INDENT_PX,
+    lineHeight: paragraph.lineHeightPx
+      ? `${paragraph.lineHeightPx}px`
+      : (paragraph.lineSpacing || DEFAULT_LINE_HEIGHT),
+    paddingLeft: marginLeft,
   };
 
-  if (!paragraph.bullet) return <p style={style}>{runs}</p>;
+  // An unbulleted paragraph takes its indent on the first line only.
+  if (!paragraph.bullet) return <p style={{ ...style, textIndent: indent || undefined }}>{runs}</p>;
   // A bulleted paragraph hangs its text off the glyph, so wrapped lines line up
-  // with the first line instead of sliding back under the bullet.
+  // with the first line instead of sliding back under the bullet: PowerPoint
+  // puts the glyph at marL + indent (indent being negative) and the text at marL.
+  const hang = Math.max(-indent, 0);
   return (
-    <p style={{ ...style, display: 'flex', gap: '0.5em', textAlign: undefined }}>
-      <span aria-hidden="true" style={{ fontSize: paragraph.runs[0]?.sizePx, lineHeight: 'inherit' }}>
+    <p style={{ ...style, paddingLeft: marginLeft + indent, display: 'flex', textAlign: undefined }}>
+      <span
+        aria-hidden="true"
+        style={{
+          flex: 'none',
+          width: hang || undefined,
+          marginRight: hang ? undefined : '0.5em',
+          fontSize: paragraph.runs[0]?.sizePx,
+          lineHeight: 'inherit',
+        }}
+      >
         {paragraph.bullet}
       </span>
       <span style={{ flex: 1, textAlign: paragraph.align || undefined }}>{runs}</span>

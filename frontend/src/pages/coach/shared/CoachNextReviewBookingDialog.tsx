@@ -1,3 +1,4 @@
+import { reviewDisplayTitle } from '@/lib/reviewDisplay';
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -58,7 +59,7 @@ export function CoachNextReviewBookingDialog({ event, heading, onClose, onBooked
           <button type="button" onClick={onClose} disabled={saving} aria-label="Close booking" className="rounded-lg px-3 py-1 text-xl text-foreground-500 disabled:opacity-50">×</button>
         </div>
         <div className="space-y-4 p-5">
-          <p className="rounded-lg bg-primary-50 px-3 py-2 text-sm text-primary-900">{event.title || 'Next review'} · {event.learner || 'Learner'}</p>
+          <p className="rounded-lg bg-primary-50 px-3 py-2 text-sm text-primary-900">{reviewDisplayTitle(event, 'Next review')} · {event.learner || 'Learner'}</p>
           <div className="grid gap-4 sm:grid-cols-3">
             <label className="text-xs font-semibold text-foreground-700">Date<input type="date" required value={form.date} onChange={change => setForm(current => ({ ...current, date: change.target.value }))} className="mt-1 h-10 w-full rounded-lg border border-foreground-200 px-3 text-sm" /></label>
             <label className="text-xs font-semibold text-foreground-700">Time · UK time<input type="time" required value={form.time} onChange={change => setForm(current => ({ ...current, time: change.target.value }))} className="mt-1 h-10 w-full rounded-lg border border-foreground-200 px-3 text-sm" /></label>
