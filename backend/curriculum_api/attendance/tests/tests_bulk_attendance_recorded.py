@@ -28,18 +28,23 @@ class BulkRecordedOutcomeTests(SimpleTestCase):
         self.watched = set()
         for target, kwargs in (
             ('curriculum_api.attendance.infrastructure.recorded_outcomes.recorded_sources', {'side_effect': lambda ids: {k: v for k, v in self.sources.items() if k in ids}}),
-            ('curriculum_api.attendance.infrastructure.recorded_outcomes.register_context', {'return_value': {'live:1': {'source_id': 'OCC-1'}}}),
+            ('curriculum_api.attendance.infrastructure.recorded_outcomes.register_context', {
+                'return_value': {'live:1': {'source_id': 'OCC-1', 'learner_profile_id': 1}}}),
             ('curriculum_api.attendance.infrastructure.recorded_outcomes.manual_corrections', {'side_effect': lambda _: self.corrections}),
             ('curriculum_api.attendance.infrastructure.recorded_outcomes.LiveSessionOccurrence.objects.filter', {}),
             ('curriculum_api.recording_views.fully_watched_occurrences', {'side_effect': lambda *args: self.watched}),
             ('learner_api.recorded_attendance.timezone.now', {'return_value': NOW}),
+            ('coach_api.models.CoachAttendanceSourceAdjustment.objects.filter', {}),
         ):
             mocked = patch(target, **kwargs).start()
             self.addCleanup(patch.stopall)
-            if target.endswith('objects.filter'):
+            if target.endswith('LiveSessionOccurrence.objects.filter'):
                 mocked.return_value.values.side_effect = lambda *args: self.occurrences
             if target.endswith('fully_watched_occurrences'):
                 self.watch = mocked
+            if target.endswith('CoachAttendanceSourceAdjustment.objects.filter'):
+                mocked.return_value.values.side_effect = None
+                mocked.return_value.values.return_value = []
 
     def test_last_four_and_history_keep_raw_absence_and_scope_completion_by_identity(self):
         rows = [record(), record('kbc-key', occurrenceId=None, source='kbc'),
@@ -92,7 +97,8 @@ class BulkRecordedOutcomeTests(SimpleTestCase):
 
     def test_shared_module_manual_correction_keeps_its_exact_source_identity(self):
         self.corrections = {(17, 'microsoft-teams', 'OCC-1:shared-module')}
-        with patch.object(recorded, 'register_context', return_value={'live:1': {'source_id': 'OCC-1:shared-module'}}):
+        with patch.object(recorded, 'register_context', return_value={
+                'live:1': {'source_id': 'OCC-1:shared-module', 'learner_profile_id': 1}}):
             rows = [record()]
             self.assertEqual(recorded.apply_recorded_outcomes(rows), rows)
         self.watch.assert_not_called()

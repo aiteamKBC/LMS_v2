@@ -439,7 +439,7 @@ def _log_header_database_failure(exc, *, kind, pk, minimal, presentation):
     frame = next((f for f in reversed(traceback.extract_tb(exc.__traceback__))
                   if f.filename.startswith(_BACKEND_ROOT) and os.sep + '.venv' + os.sep not in f.filename), None)
     location = f'{os.path.relpath(frame.filename, _BACKEND_ROOT)}:{frame.lineno} in {frame.name}' if frame else 'unknown'
-    log.exception('Dashboard header database failure: variant=%s kind=%s learner_id=%s type=%s sqlstate=%s '
+    log.error('Dashboard header database failure: variant=%s kind=%s learner_id=%s type=%s sqlstate=%s '
               'schema_message=%r location=%s',
               'minimal' if minimal else 'presentation' if presentation else 'full',
               kind, pk, type(exc).__name__, sqlstate, schema_message, location)

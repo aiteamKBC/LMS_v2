@@ -1899,6 +1899,9 @@ class CoachDashboardViewTests(SimpleTestCase):
         response = unwrap(coach_dashboard)(request)
 
         self.assertEqual(response.status_code, 200)
+        freshness = json.loads(response.content)["readModel"]
+        self.assertTrue(freshness["stale"])
+        self.assertFalse(freshness["current"])
         schedule.assert_called_once_with("coach@example.com", reason="stale-cache-hit")
 
     @patch("coach_api.dashboard_cache.get_cached_coach_dashboard")
@@ -1992,7 +1995,7 @@ class CoachDashboardViewTests(SimpleTestCase):
 class CoachDashboardBackgroundRefreshTests(SimpleTestCase):
     @override_settings(COACH_DASHBOARD_SNAPSHOT_MAX_AGE=30)
     def test_only_timestamped_stale_snapshots_schedule_revalidation(self):
-        from coach_api.dashboard_refresh import snapshot_needs_refresh
+        from coach_api.dashboard_refresh import read_model_metadata, snapshot_needs_refresh
 
         now = timezone.now()
         self.assertFalse(snapshot_needs_refresh({"learners": []}, now=now))
@@ -2005,6 +2008,14 @@ class CoachDashboardBackgroundRefreshTests(SimpleTestCase):
         self.assertTrue(snapshot_needs_refresh({
             "readModel": {"version": 14, "refreshedAt": now.isoformat()},
         }, now=now))
+        fresh = read_model_metadata(
+            version=23,
+            refreshed_at=now - timedelta(seconds=10),
+            expires_at=now + timedelta(seconds=20),
+            now=now,
+        )
+        self.assertEqual((fresh["stale"], fresh["current"]), (False, True))
+        self.assertFalse(snapshot_needs_refresh({"readModel": fresh}, now=now))
 
     @patch("coach_api.dashboard_cache.cache_coach_dashboard")
     @patch("read_models.repository.put_read_model")
@@ -2017,6 +2028,7 @@ class CoachDashboardBackgroundRefreshTests(SimpleTestCase):
         put_read_model.return_value = SimpleNamespace(
             schema_version=3,
             refreshed_at=refreshed_at,
+            expires_at=refreshed_at + timedelta(seconds=30),
         )
 
         _refresh_worker("coach@example.com", "test-event")
@@ -2025,7 +2037,13 @@ class CoachDashboardBackgroundRefreshTests(SimpleTestCase):
         put_read_model.assert_called_once()
         cache_payload.assert_called_once_with(
             "coach@example.com",
-            {"learners": [], "readModel": {"version": 3, "refreshedAt": refreshed_at.isoformat()}},
+            {"learners": [], "readModel": {
+                "version": 3,
+                "refreshedAt": refreshed_at.isoformat(),
+                "expiresAt": (refreshed_at + timedelta(seconds=30)).isoformat(),
+                "stale": False,
+                "current": True,
+            }},
         )
 
     @patch("coach_api.dashboard_cache.cache.get", side_effect=ConnectionError("redis unavailable"))
@@ -2121,7 +2139,7 @@ class CoachDashboardReadModelTests(SimpleTestCase):
                      "ksb": {"completed": 498, "total": 584, "percent": 85.3, "status": "ready"}}
         mocks = {
             "fetch_caseload_dashboard_profiles": MagicMock(return_value=[row]),
-            "serialize_caseload_learner": MagicMock(return_value={
+            "serialize_caseload_dashboard_learner": MagicMock(return_value={
                 "id": "7", "otjhCompleted": 99, "otjhTarget": 999, "otjhPlanned": 999,
                 "ksbCompleted": 16, "ksbTarget": 16, "ksbProgress": 100, "ksbProgressAvailable": True,
             }),
@@ -2203,6 +2221,7 @@ class CoachDashboardReadModelTests(SimpleTestCase):
         snapshot = SimpleNamespace(
             payload={"learners": [{"id": "1"}], "meetings": {"events": []}},
             refreshed_at=timezone.now(),
+            expires_at=timezone.now() + timedelta(seconds=30),
             schema_version=CoachDashboardService.SCHEMA_VERSION,
         )
         get_read_model.return_value = snapshot
@@ -2310,13 +2329,19 @@ class CoachDashboardReadModelTests(SimpleTestCase):
 
         refreshed_at = timezone.now()
         build_live.return_value = {"learners": []}
-        put_shared.return_value = SimpleNamespace(refreshed_at=refreshed_at)
+        put_shared.return_value = SimpleNamespace(
+            refreshed_at=refreshed_at,
+            expires_at=refreshed_at + timedelta(seconds=30),
+        )
 
         payload = CoachDashboardService("coach@example.com").refresh()
 
         self.assertEqual(payload["readModel"], {
             "version": CoachDashboardService.SCHEMA_VERSION,
             "refreshedAt": refreshed_at.isoformat(),
+            "expiresAt": (refreshed_at + timedelta(seconds=30)).isoformat(),
+            "stale": False,
+            "current": True,
         })
 
 

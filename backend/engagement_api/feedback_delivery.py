@@ -327,9 +327,9 @@ def sync_post_lecture_feedback_from_attendance(*, live_session_ids=None, occurre
             SELECT a.occurrence_id,
                    a.module_catalogue_id,
                    coalesce(nullif(m.title, ''), nullif(s.module_title, ''), a.module_catalogue_id) AS module_title,
-                   coalesce(nullif(btrim(lecture_module.tutor_name), ''), '') AS lecture_tutor_name,
+                   coalesce(nullif(btrim(lecture_tutor.name), ''), '') AS lecture_tutor_name,
                    coalesce(p.programme_id::text, '') AS programme_id,
-                   coalesce(nullif(p.name, ''), m.programme_name, '') AS programme_name,
+                   coalesce(nullif(p.name, ''), '') AS programme_name,
                    coalesce(c.cohort_id::text, '') AS cohort_id,
                    coalesce(c.cohort_name, '') AS cohort_name,
                    coalesce(g.group_id::text, '') AS group_id,
@@ -347,6 +347,7 @@ def sync_post_lecture_feedback_from_attendance(*, live_session_ids=None, occurre
               JOIN curriculum.live_sessions s ON s.id = o.live_session_id
          LEFT JOIN curriculum.modules m ON m.module_catalogue_id = a.module_catalogue_id
          LEFT JOIN curriculum.modules lecture_module ON lecture_module.module_catalogue_id = s.module_catalogue_id
+         LEFT JOIN curriculum.tutors lecture_tutor ON lecture_tutor.id = lecture_module.tutor_id
          LEFT JOIN curriculum.groups g ON g.group_id = m.group_id
          LEFT JOIN curriculum.cohorts c ON c.cohort_id = g.cohort_id
          LEFT JOIN curriculum.programmes p ON p.programme_id = c.programme_id

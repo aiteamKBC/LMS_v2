@@ -29,11 +29,17 @@ class Command(BaseCommand):
         limit = max(min(int(options["limit"]), 1000), 1)
         max_age = options["max_age_seconds"]
         max_age = max(int(max_age if max_age is not None else spec.ttl_seconds), 1)
-        cutoff = timezone.now() - timedelta(seconds=max_age)
+        now = timezone.now()
+        cutoff = now - timedelta(seconds=max_age)
 
         stale_ids = list(
             ReadModel.objects.filter(model_key=spec.model_key, scope_type=spec.scope_type)
-            .filter(Q(refreshed_at__lt=cutoff) | ~Q(schema_version=spec.schema_version))
+            .filter(
+                Q(expires_at__lte=now)
+                | Q(expires_at__isnull=True, refreshed_at__lt=cutoff)
+                | ~Q(schema_version=spec.schema_version)
+                | ~Q(status=ReadModel.STATUS_READY)
+            )
             .order_by("refreshed_at")
             .values_list("scope_id", flat=True)[:limit]
         )
@@ -50,7 +56,9 @@ class Command(BaseCommand):
                     scope_id__in=discovered,
                     schema_version=spec.schema_version,
                     status=ReadModel.STATUS_READY,
-                    refreshed_at__gte=cutoff,
+                ).filter(
+                    Q(expires_at__gt=now)
+                    | Q(expires_at__isnull=True, refreshed_at__gte=cutoff)
                 ).values_list("scope_id", flat=True)
             )
             for scope_id in discovered:

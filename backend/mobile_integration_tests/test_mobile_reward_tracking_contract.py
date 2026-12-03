@@ -1,6 +1,7 @@
 """Browser timing and staff policy boundaries; synthetic identities only."""
 import json
 import os
+import types
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -171,11 +172,15 @@ class BrowserTrackingGateTests(unittest.TestCase):
         handler = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
                        and node.name == "start_time_tracking")
         handler.decorator_list = []
-        scope = {"json": json, "JsonResponse": base.JsonResponse,
+        scope = {"__name__": "learner_api._mobile_tracking_handler",
+                 "__package__": "learner_api", "json": json, "JsonResponse": base.JsonResponse,
                  "TrackingSessionError": base.TrackingSessionError,
                  "issue_tracking_session": MagicMock(return_value={"trackingToken": "synthetic"})}
         exec(compile(ast.Module(body=[handler], type_ignores=[]), str(path), "exec"), scope)
-        with override_settings(KBC_SHARED_REWARDS_READY=False):
+        access = types.ModuleType("learner_api.live_session_access")
+        access.access_refusal = lambda *args: None
+        with override_settings(KBC_SHARED_REWARDS_READY=False), \
+                patch.dict("sys.modules", {"learner_api.live_session_access": access}):
             for kind in ("commercial", "apprenticeship"):
                 request = self.factory.post(f"/learner_api/time-tracking/start/?kind={kind}&learnerId=501",
                     data=json.dumps({"activityKind": "component", "activityId": "SLIDES", "countingMode": "visible_page"}),

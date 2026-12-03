@@ -28,6 +28,8 @@ from system_audit.performance import performance_record, performance_report
     READ_MODEL_OUTBOX_ENABLED=True,
 )
 class SharedReadModelTests(TestCase):
+    databases = {"default", "enrolment"}
+
     def setUp(self):
         repository._cache_unavailable_until = 0.0
         cache.clear()
@@ -349,6 +351,29 @@ class SharedReadModelTests(TestCase):
         call_command("reconcile_read_models", model=model_key, limit=1, stdout=StringIO())
         self.assertEqual(ReadModelEvent.objects.count(), 1)
 
+    def test_reconciliation_uses_exact_expiry_even_when_refreshed_recently(self):
+        model_key = "test.exact-expiry"
+        register(ReadModelSpec(
+            model_key=model_key,
+            scope_type="coach",
+            schema_version=1,
+            ttl_seconds=3600,
+            builder=lambda scope_id: {"scope": scope_id},
+        ))
+        put_read_model(
+            model_key, "coach", "expired", {"value": 1}, schema_version=1, ttl_seconds=3600,
+        )
+        ReadModel.objects.filter(model_key=model_key).update(
+            expires_at=timezone.now() - timedelta(seconds=1),
+        )
+
+        call_command("reconcile_read_models", model=model_key, limit=10, stdout=StringIO())
+
+        self.assertEqual(
+            list(ReadModelEvent.objects.values_list("scope_id", flat=True)),
+            ["expired"],
+        )
+
     @override_settings(COACH_DASHBOARD_SHARED_READ_MODEL_ENABLED=True)
     def test_coach_reads_shared_model(self):
         from coach_api.services.dashboard.service import CoachDashboardService
@@ -360,8 +385,33 @@ class SharedReadModelTests(TestCase):
 
         payload = CoachDashboardService("coach@example.com").build()
 
-        self.assertEqual(payload["learners"], [{"id": 7}])
+        self.assertEqual([row["id"] for row in payload["learners"]], [7])
+        self.assertEqual(payload["learners"][0]["otjhRagSource"], "unavailable")
         self.assertEqual(payload["readModel"]["version"], CoachDashboardService.SCHEMA_VERSION)
+        self.assertEqual(
+            (payload["readModel"]["stale"], payload["readModel"]["current"]),
+            (False, True),
+        )
+
+    @override_settings(COACH_DASHBOARD_SHARED_READ_MODEL_ENABLED=True)
+    def test_coach_expired_shared_model_is_explicitly_stale(self):
+        from coach_api.services.dashboard.service import CoachDashboardService
+
+        put_read_model(
+            "coach.dashboard", "coach", "coach@example.com", {"learners": []},
+            schema_version=CoachDashboardService.SCHEMA_VERSION, ttl_seconds=30,
+        )
+        ReadModel.objects.filter(model_key="coach.dashboard").update(
+            expires_at=timezone.now() - timedelta(seconds=1),
+        )
+        cache.clear()
+
+        payload = CoachDashboardService("coach@example.com").build()
+
+        self.assertEqual(
+            (payload["readModel"]["stale"], payload["readModel"]["current"]),
+            (True, False),
+        )
 
     @override_settings(READ_MODEL_DUAL_WRITE_ENABLED=True)
     @patch("coach_api.services.dashboard.service.CoachDashboardService.build_live")

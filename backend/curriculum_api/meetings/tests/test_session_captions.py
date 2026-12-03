@@ -166,7 +166,7 @@ class SessionCaptionTests(TestCase):
         self.client.caption.assert_not_called()
 
     def test_shared_tutor_projection_does_not_overwrite_the_original_coach_caption_track(self):
-        from . import shared_recordings as shared
+        from curriculum_api import shared_recordings as shared
         identity = {'drive': 'drive', 'item': 'item', 'version': 'v1', 'size': 1000000}
         original = CurriculumVideoImport.objects.create(target_kind='coach_recording', target_id='coach-occurrence',
             component_id='original', fingerprint='synthetic-caption-owner', title='Synthetic original', status='ready',

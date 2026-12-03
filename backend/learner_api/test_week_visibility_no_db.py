@@ -19,7 +19,7 @@ BACKEND = Path(__file__).resolve().parent.parent
 # Every learner/coach read of curriculum.weeks that filters deleted weeks, with
 # the number of week queries it runs through the shared rule.
 READER_PATHS = {
-    'learner_api/training_plan_dashboard.py': 1,
+    'learner_api/training_plan_dashboard.py': 3,
     'learner_api/overview_week.py': 3,
     'learner_api/mobile.py': 2,
     'learner_api/learner_detail.py': 5,
@@ -30,10 +30,10 @@ READER_PATHS = {
     'learner_api/module_shift.py': 1,
     'learner_api/training_plan_document.py': 1,
     'learner_api/active_users.py': 1,
-    'coach_api/overview_modules.py': 1,
+    'coach_api/overview_modules.py': 2,
     'coach_api/otjh_ksb.py': 1,
-    'coach_api/learning_plan_projection.py': 2,
-    'coach_api/weekly_learning.py': 1,
+    'coach_api/learning_plan_projection.py': 3,
+    'coach_api/weekly_learning.py': 2,
 }
 
 CHILD_READER_PATHS = {
@@ -114,7 +114,8 @@ class WeekReaderPathTests(SimpleTestCase):
         connection.vendor = 'sqlite'
         cursor.db = connection
         weeks = [{'module': 'Module 1', 'week': 'Week 1', 'moduleId': 'MOD-1', 'weekId': 'WEEK-1'}]
-        with patch.object(detail, 'connections', {'enrolment': connection}):
+        with patch.object(detail, 'connections', {'enrolment': connection}), \
+                patch.object(detail, 'read_sql', side_effect=lambda statement, _db=None: statement):
             detail._resolve_from_master(['Module 1'], weeks, [])
         week_query = cursor.queries[1]
         self.assertIn('FROM curriculum.weeks', week_query)

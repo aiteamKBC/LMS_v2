@@ -28,7 +28,7 @@ from .student_activity_access import student_activity_available
 from .student_activity_data import (summarize_activities, read_curriculum_schedules,
                                     apply_curriculum_schedules, read_activity_sources,
                                     read_activity_source_issues)
-from . import subject_store, subject_source
+from . import canonical_learning, subject_store, subject_source
 from . import subject_cache
 import logging
 from .subject_content import (ContentUnavailable, build_material, public_quiz, as_list)

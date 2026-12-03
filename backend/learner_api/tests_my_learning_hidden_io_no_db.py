@@ -121,26 +121,29 @@ class HiddenIOTests(SimpleTestCase):
 
 
 class DuplicatedWorkTests(SimpleTestCase):
-    def test_saved_training_plan_is_decoded_once_for_both_learner_kinds(self):
+    def test_canonical_training_plan_bypasses_legacy_json_for_both_learner_kinds(self):
         saved = [{'moduleId':'M1','assignmentMode':'explicit','weeks':[{'components':[{'componentId':str(i)} for i in range(1000)]}]}]
         for kind in ('commercial','apprenticeship'):
             source = SimpleNamespace(training_plan=json.dumps(saved) if kind=='commercial' else None,
-                learning_plan=json.dumps(saved) if kind=='apprenticeship' else None,learner_type=kind)
-            original = mappers.stored_training_plan
-            with patch.object(learning_plan,'stored_training_plan',wraps=original) as direct, \
-                 patch.object(mappers,'stored_training_plan',wraps=original) as nested:
+                learning_plan=json.dumps(saved) if kind=='apprenticeship' else None, learner_type=kind,
+                _canonical_training_plan=deepcopy(saved))
+            with patch.object(learning_plan,'stored_training_plan') as direct, \
+                 patch.object(mappers,'stored_training_plan') as nested:
                 result = learning_plan.effective_training_plan(source)
             self.assertEqual(result,saved)
-            self.assertEqual(direct.call_count+nested.call_count,1)
+            direct.assert_not_called()
+            nested.assert_not_called()
 
-    def test_plan_reuse_preserves_inheritance_empty_explicit_and_next_read_freshness(self):
-        for saved, expected in ((None,['M2']),([],[]),([{'moduleId':'M1'}],['M1','M2']),
-                                ([{'moduleId':'M1','assignmentMode':'explicit'}],['M1'])):
-            source = SimpleNamespace(training_plan=deepcopy(saved),learning_plan=None,modules='',weeks='',components='')
-            with patch.object(learning_plan,'_preset_ids_for',return_value=['M2']):
-                self.assertEqual([row['moduleId'] for row in learning_plan.effective_training_plan(source)],expected)
-        source.training_plan = [{'moduleId':'M9','assignmentMode':'explicit'}]
-        self.assertEqual(learning_plan.effective_training_plan(source),source.training_plan)
+    def test_plan_reuse_preserves_canonical_empty_and_explicit_assignments(self):
+        for canonical in ([], [{'moduleId':'M1','assignmentMode':'explicit'}]):
+            source = SimpleNamespace(
+                training_plan=[{'moduleId':'LEGACY'}], learning_plan=None,
+                modules='', weeks='', components='',
+                _canonical_training_plan=deepcopy(canonical),
+            )
+            self.assertEqual(learning_plan.effective_training_plan(source), canonical)
+        source._canonical_training_plan = [{'moduleId':'M9','assignmentMode':'explicit'}]
+        self.assertEqual(learning_plan.effective_training_plan(source), source._canonical_training_plan)
 
     def test_live_credit_register_is_visited_once_across_many_modules(self):
         class CountingRows(list):

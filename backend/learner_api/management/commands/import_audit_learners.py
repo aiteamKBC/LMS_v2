@@ -119,7 +119,7 @@ class Command(BaseCommand):
         with connections["enrolment"].cursor() as cur:
             cur.execute(
                 "select name from curriculum.programmes "
-                "where coalesce(is_archived, false) = false"
+                "where lower(btrim(coalesce(status, ''))) <> 'inactive'"
             )
             return {_s(row[0]) for row in cur.fetchall() if _s(row[0])}
 

@@ -66,7 +66,7 @@ class EmployerDocumentPreviewTests(SimpleTestCase):
                     self.assertEqual(json.loads(response.content)["document"], self.snapshot)
                     self.assertEqual(response["Cache-Control"], "private, no-store")
                     self.document_readers[model].assert_called_with(
-                        pk="doc-1", learner_id=101, learner_kind=kind, status=model.STATUS_ACTIVE,
+                        pk="doc-1", enrolment_id=101, learner_kind=kind, status=model.STATUS_ACTIVE,
                     )
 
     def test_missing_or_superseded_snapshot_is_not_replaced_with_current_data(self):

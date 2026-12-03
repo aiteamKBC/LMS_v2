@@ -224,7 +224,7 @@ def fetch_state(cur) -> dict[str, Any]:
     owners = cur.execute('SELECT id,enrolment_id,programme_id,aptem_id,full_name FROM "Learner".learners WHERE aptem_id=ANY(%s)', [ROSTER]).fetchall()
     if len(owners) != len(ROSTER):
         raise ValueError("Current 20-learner scope is incomplete.")
-    periods = cur.execute('SELECT "ID"::bigint AS aptem_id,"Start-Date" AS start_date,"End-Date" AS end_date FROM "Learner"."Aptem_users" WHERE "ID"=ANY(%s)', [ROSTER]).fetchall()
+    periods = cur.execute('SELECT aptem_id,learner_start_date AS start_date,learner_end_date AS end_date FROM "Learner".learners WHERE aptem_id=ANY(%s)', [ROSTER]).fetchall()
     evidence = cur.execute('''SELECT * FROM fetching_evidence.evidence_items
                               WHERE learner_id=ANY(%s) AND evidence_status='Accepted' AND spent_time>0
                               ORDER BY learner_id,evidence_id''', [ROSTER]).fetchall()

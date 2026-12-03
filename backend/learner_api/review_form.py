@@ -133,7 +133,8 @@ def _skills_radar_context(review, learner):
     editing it would falsify what they are reviewing.
 
     KSB titles/themes come from the programme's authored profile
-    (curriculum.ksb_profiles), the same source the wizard step uses.
+    (programme standard identity plus curriculum.ksb_standard_definitions),
+    the same canonical source the wizard step uses.
     """
     if "skillsRadar" not in sections_for(review.review_type):
         return {}

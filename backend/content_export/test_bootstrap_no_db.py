@@ -58,7 +58,7 @@ class BootstrapDeletionTests(TestCase):
         def connection():
             class Reader:
                 def execute(self, query, args):
-                    return modules if "FROM curriculum.modules WHERE" in query else []
+                    return modules if "FROM curriculum.modules m" in query else []
 
             yield Reader()
 
@@ -84,8 +84,8 @@ class BootstrapDeletionTests(TestCase):
             "start_date": None,
             "end_date": None,
             "schedule_mode": "weekly",
-            "deleted_at": None,
-            "is_programme_deleted": False,
+            "status": "active",
+            "unavailable": False,
         }
         with patch("content_export.selectors.source_connection", self.source([row])):
             with patch(

@@ -951,8 +951,9 @@ describe('subject months, weeks and completion', () => {
     expect(screen.queryByRole('button', { name: 'Finish' })).not.toBeInTheDocument();
     expect(requests.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'All subjects' }));
-    expect(screen.getByRole('region', { name: 'Previous learning progress' })).toHaveTextContent('2 of 3 previous activities completed');
-    expect(screen.queryByText('2 of 3 completed')).not.toBeInTheDocument();
+    const previousProgress = screen.getByRole('region', { name: 'Previous learning progress' });
+    expect(previousProgress).toHaveTextContent('2 of 3 previous activities completed');
+    expect(within(previousProgress).queryByText('2 of 3 completed', { exact: true })).not.toBeInTheDocument();
     expect(screen.getByRole('progressbar', { name: 'Leadership KSBs achieved' })).not.toHaveAttribute('aria-valuenow');
   });
 

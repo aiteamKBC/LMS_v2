@@ -24,8 +24,8 @@ ASSIGNMENTS_SQL = '''WITH source AS (
     JOIN "Learner".learner_training_plan_modules m ON m.learner_id=l.id
 ), eligible AS (
     SELECT DISTINCT assigned.id,assigned.email,cm.module_catalogue_id
-    FROM assigned JOIN curriculum.modules cm ON cm.module_catalogue_id=assigned.module_id
-    WHERE (cm.deleted_at IS NULL OR COALESCE(cm.deleted_via_parent,'')<>'')
+    FROM assigned JOIN curriculum.modules cm ON cm.module_catalogue_id=assigned.curriculum_module_id
+    WHERE lower(btrim(coalesce(cm.status,''))) <> 'inactive'
       AND coalesce(assigned.email,'')<>''
 ) '''
 

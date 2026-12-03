@@ -119,7 +119,8 @@ class JournalSourceTests(unittest.TestCase):
                                return_value=[{'completed': 3, 'total': 7}]))
         tree = ast.parse((Path(__file__).parent / 'home_progress.py').read_text())
         functions = [n for n in tree.body if isinstance(n, ast.FunctionDef)
-                     and n.name in {'read_home_progress', 'apply_canonical_home_metrics'}]
+                     and n.name in {'read_home_progress', 'apply_canonical_home_metrics',
+                                    'apply_monthly_home_hours'}]
         connection = MagicMock()
         scope = {'__package__': 'learner_api', 'journal_sources': sources,
             'projection_stage': lambda *args: nullcontext(),
@@ -138,7 +139,15 @@ class JournalSourceTests(unittest.TestCase):
             programme_planned_hours=lambda _: 20,
             recorded_seconds=lambda row: row['actual_seconds'])
         args = (SimpleNamespace(pk=1, aptem_id=None, _canonical_profile={'id': 1}), 'commercial', [], [], [], [], date(2026, 1, 31))
-        self.assertEqual(scope['read_home_progress'](*args)['otjh']['actual'], 999)
+        snapshots = [
+            {'training_plan_totals': {'accepted_hours': 9}},
+            None,
+            None,
+        ]
+        monthly = patch('learner_api.monthly_actuals.monthly_snapshot', side_effect=snapshots)
+        self.addCleanup(monthly.stop)
+        monthly.start()
+        self.assertEqual(scope['read_home_progress'](*args)['otjh']['actual'], 9)
         metrics = {'otjh': {'actual': 8, 'planned': 10},
                    'programme': {'completed': 3, 'total': 7, 'status': 'ready'}}
         coach = scope['read_home_progress'](*args, canonical_metrics=metrics)
@@ -160,8 +169,10 @@ class JournalSourceTests(unittest.TestCase):
         from learner_api.ksb_points import point_ratio
         tree = ast.parse((Path(__file__).parent / 'canonical_learning.py').read_text())
         functions = [n for n in tree.body if isinstance(n, ast.FunctionDef)
-                     and n.name in {'counts_as_completed', 'metrics_from_records'}]
-        scope = {'recorded_seconds': lambda row: row['actual_seconds'], 'point_ratio': point_ratio}
+                     and n.name in {'is_free_course_record', 'main_programme_records',
+                                    'counts_as_completed', 'metrics_from_records'}]
+        scope = {'__package__': 'learner_api', 'recorded_seconds': lambda row: row['actual_seconds'],
+                 'point_ratio': point_ratio}
         exec(compile(ast.Module(body=functions, type_ignores=[]), 'canonical_learning.py', 'exec'), scope)
         metrics = scope['metrics_from_records']
         records = [{'accepted': True, 'actual_seconds': 3600}]

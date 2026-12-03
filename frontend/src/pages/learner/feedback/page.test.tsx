@@ -63,7 +63,7 @@ describe('learner feedback categories', () => {
     expect(screen.getByRole('option', { name: /Live Sessions Feedback/ })).toBeVisible();
     expect(screen.queryByRole('option', { name: /Wellbeing/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: /End-module Feedback/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: /Event Feedback/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /^Event Feedback$/ })).not.toBeInTheDocument();
     expect(screen.queryByText('Event feedback')).not.toBeInTheDocument();
     expect(screen.queryByText('Module midpoint')).not.toBeInTheDocument();
     expect(screen.queryByText('Module end')).not.toBeInTheDocument();
@@ -89,7 +89,7 @@ describe('learner feedback categories', () => {
     }
     await user.click(screen.getByRole('button', { name: /All feedback types/ }));
     for (const category of ['Wellbeing', 'End-module Feedback', 'Live Sessions Feedback', 'MCM Feedback', 'Progress Review Feedback', 'Event Feedback', 'General Feedback']) {
-      expect(screen.getByRole('option', { name: new RegExp(category, 'i') })).toBeVisible();
+      expect(screen.getByRole('option', { name: new RegExp(`^${category}$`, 'i') })).toBeVisible();
     }
     await user.click(screen.getByRole('option', { name: /MCM Feedback/ }));
     await user.click(within(requests).getByRole('button', { name: /Start Synthetic coaching review/ }));
@@ -131,7 +131,7 @@ describe('learner feedback categories', () => {
     expect(screen.getByRole('region', { name: 'Your feedback summary' })).toBeVisible();
 
     await user.click(typeFilter);
-    expect(screen.getByRole('option', { name: /Event Feedback/ })).toBeVisible();
+    expect(screen.getByRole('option', { name: /^Event Feedback$/ })).toBeVisible();
     await user.click(screen.getByRole('option', { name: /Live Sessions Feedback/ }));
     expect(screen.getByText('/learner/feedback?category=lecture')).toBeVisible();
     const requests = screen.getByRole('region', { name: 'All feedback requests' });

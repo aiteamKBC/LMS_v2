@@ -1253,7 +1253,7 @@ def my_learning(request,kind,pk,subject_id=None,resource=None):
     except ServiceError as error:
         return JsonResponse({'error':str(error)},status=error.status)
     except DatabaseError as exc:
-        logger.exception(
+        logger.error(
             "my_learning_query_failed kind=%s resource=%s type=%s sqlstate=%s",
             kind,
             resource or "catalogue",

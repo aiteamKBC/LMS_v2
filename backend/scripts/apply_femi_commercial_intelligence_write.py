@@ -298,7 +298,7 @@ def main() -> int:
             owners = {int(row["aptem_id"]): row for row in owners_rows}
             if len(owners) != len(aids):
                 raise ValueError("A learner owner changed or disappeared before write.")
-            periods = {int(row["aptem_id"]): row for row in cur.execute('''SELECT "ID"::bigint AS aptem_id,"Start-Date" AS start_date,"End-Date" AS end_date FROM "Learner"."Aptem_users" WHERE "ID"=ANY(%s)''', [aids]).fetchall()}
+            periods = {int(row["aptem_id"]): row for row in cur.execute('''SELECT aptem_id,learner_start_date AS start_date,learner_end_date AS end_date FROM "Learner".learners WHERE aptem_id=ANY(%s)''', [aids]).fetchall()}
             state = {"aptem": periods, "breaks": base.read_breaks(cur)}
             evidence = load_evidence(cur, sorted({int(row["evidence_id"]) for row in new_candidates + repair_candidates}))
             if len(evidence) != len(new_candidates) + len(repair_candidates):

@@ -21,7 +21,10 @@ class CompactPersonalTests(unittest.TestCase):
         self.detail['name'] = 'Synthetic Admin'
         self.detail['personalLearning'] = {'mode':'study', 'moduleId':'MOD-A', 'contentOnly':True}
         self.metadata = {'covers': {'current:MOD-A':'https://example.invalid/cover.png'},
-                         'current_subjects':[{'id':'MOD-A','title':'Module A'}], 'activity_dates':{}}
+                         'builder_subjects': {'current:MOD-A': {'id': 'MOD-A', 'title': 'Module A'}},
+                         'current_subjects':[{'id':'MOD-A','title':'Module A'}], 'activity_dates':{},
+                         'imported_courses': {}, 'replacement_courses': {},
+                         'previous_learning_groups': {}}
         self.schedule = {'modules':[{'id':'MOD-A','title':'Module A','start_date':'2027-06-07'}], 'moduleLinks':{},'generatedAt':''}
         personal = types.ModuleType('learner_api.personal_learning')
         personal.metadata = Mock(return_value=self.metadata)
@@ -35,9 +38,28 @@ class CompactPersonalTests(unittest.TestCase):
         activity.handle_activity_request = Mock(return_value=None)
         policy = types.ModuleType('learner_api.personal_learning_policy')
         policy.component_for = baseline.policy.component_for
+        my_learning = types.SimpleNamespace(
+            **baseline.PersonalLearningTests.my_learning_namespace(self))
+        learning = sys.modules['learner_api.my_learning']
+        assemble = learning.assemble_cards
+        def assemble_with_progress(*args, **kwargs):
+            cards, summary = assemble(*args, **kwargs)
+            module = args[9].get('MOD-A')
+            cards[0]['planModule'] = ({key: module.get(key) for key in (
+                'start_date', 'end_date', 'tutor_name', 'total_otjh',
+                'educational_session_count', 'programme_name', 'cohort_name',
+                'group_name')} if module else None)
+            completed = any(row.get('passed') is True for row in args[0].get('componentProgress', []))
+            if completed:
+                cards[0].update(status='Completed', progress=100, completedActivityCount=1)
+                summary['current'].update(completed=1, percent=100.0)
+            return cards, summary
+        learning.assemble_cards = assemble_with_progress
+        learning.catalogue_module_rows.return_value = {'MOD-A': self.schedule['modules'][0]}
         patcher = patch.dict(sys.modules, {'learner_api.personal_learning':personal,
             'learner_api.personal_learning_catalogue':helper, 'learner_api.personal_learning_reads':reads,
-            'learner_api.personal_learning_policy':policy, 'learner_api.personal_learning_activities':activity})
+            'learner_api.personal_learning_policy':policy, 'learner_api.personal_learning_activities':activity,
+            'learner_api.personal_learning_my_learning':my_learning})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.request.method = 'GET'

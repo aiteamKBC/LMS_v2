@@ -1,10 +1,10 @@
 """Where a KSB mapping sits in the curriculum: its component's module and week.
 
-``curriculum.ksb_mappings`` keeps ``component_id`` (foreign key, RESTRICT) and
-``standard_ksb_id``. Its module and week are its component's, and its code and
-description its standard KSB's. A write that scopes mappings by module or week
-therefore scopes them through their component. A read that wants the
-placement or the code joins them from there.
+``curriculum.ksb_component_mappings`` keeps ``component_id`` (foreign key,
+RESTRICT) and ``standard_ksb_id``. Its module and week are its component's,
+and its code and description belong to ``ksb_standard_definitions``. A write
+that scopes mappings by module or week therefore scopes them through their
+component. A read that wants placement or text joins those canonical owners.
 """
 from __future__ import annotations
 

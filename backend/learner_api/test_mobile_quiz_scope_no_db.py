@@ -23,6 +23,7 @@ class MobileQuizScopeTests(unittest.TestCase):
         connection.cursor.return_value.__enter__.return_value = self.cursor
         self.scope = {'connections': {'enrolment': connection}, 'DatabaseError': RuntimeError,
                       'logger': MagicMock(), '_s': lambda value: '' if value is None else str(value),
+                      'read_sql': lambda sql, connection: sql,
                       'visible_week_sql': lambda alias: 'true',
                       '_MODULE_ASSESSMENTS_WEEK_LABEL': 'Module assessments'}
         names = {'_resolve_week_ids', '_module_assessment_week_id', '_normalise_quiz_scope_value',
@@ -52,6 +53,10 @@ class MobileQuizScopeTests(unittest.TestCase):
             rows = [row for row in self.native_weeks if row[1] in params[0]]
         elif 'FROM curriculum.quiz_course_links' in compact:
             rows = [row for row in self.links if row[1] in params[0]]
+        elif 'FROM curriculum.record_revisions' in compact:
+            # Course links express current assignment, not proof that an
+            # authored component (or its historical revision) already exists.
+            rows = []
         elif 'AND week_id = ANY' in compact:
             rows = [row for row in self.quizzes if row[1] in params[0]]
         elif 'AND id = ANY' in compact:

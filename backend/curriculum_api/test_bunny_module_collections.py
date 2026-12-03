@@ -52,10 +52,10 @@ class ModuleCollectionTests(TestCase):
             wake.assert_called_once()
         self.assertEqual(CurriculumVideoImport.objects.filter(target_kind=folders.KIND).count(), 1)
 
-    def test_disabled_deleted_and_free_course_saves_do_not_queue(self):
+    def test_disabled_inactive_and_free_course_saves_do_not_queue(self):
         with patch.dict(os.environ, BUNNY_STREAM_ENABLED='false'):
             self.assertIsNone(self.job())
-        for values in ({'deleted_at': '2026-01-01'}, {'is_programme_deleted': True}, {'source_type': 'free_course'}):
+        for values in ({'status': 'inactive'}, {'source_type': 'free_course'}):
             self.assertIsNone(self.job(**values))
         self.assertEqual(CurriculumVideoImport.objects.count(), 0)
 

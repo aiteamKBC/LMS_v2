@@ -11,13 +11,13 @@ from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 from django.conf import settings
 
+from .canonical import active, programme_current
 from .contract import ExportError, decode_cursor, encode_cursor, revision
 from .selectors import source_connection
 
 MAX_COMPONENTS = 5000
 MAX_BODY_BYTES = 1024 * 1024
 NATIVE_ENGINE = "apprentice-native-v1"
-ACTIVE = "deleted_at IS NULL AND is_programme_deleted IS NOT TRUE AND lower(trim(coalesce(library_state,''))) <> 'library'"
 CONTENT_KEYS = frozenset(
     [
         "contentStatus",
@@ -90,34 +90,40 @@ ASSET_FIELDS = (
 
 @lru_cache(maxsize=1)
 def native_engine():
-    functions = {
-        "_norm",
-        "_split_pair_text",
-        "_looks_like_image_source",
-        "_parse_image_matching_answer",
-        "_pair_display_label",
-        "_answer_text_by_id",
-        "_grade_question",
-        "_coerce_id",
-        "_scrub_answer_key",
-        "choice_label",
-        "choice_key_error",
-        "quiz_submission_error",
+    nodes = {
+        "quiz_api/grading.py": {
+            "_norm",
+            "_split_pair_text",
+            "_looks_like_image_source",
+            "_parse_image_matching_answer",
+            "_pair_display_label",
+            "_answer_text_by_id",
+            "_grade_question",
+            "_coerce_id",
+            "IMAGE_MATCHING_KIND",
+            "IMAGE_SOURCE_PATTERN",
+        },
+        "learner_api/quizzes.py": {"_scrub_answer_key"},
+        "quiz_api/answer_keys.py": {
+            "CHOICE_TYPES",
+            "choice_label",
+            "choice_key_error",
+            "quiz_submission_error",
+        },
     }
-    constants = {"IMAGE_MATCHING_KIND", "IMAGE_SOURCE_PATTERN", "CHOICE_TYPES"}
     parts = []
-    for name in ("learner_api/quizzes.py", "quiz_api/answer_keys.py"):
+    for name, expected in nodes.items():
         tree = ast.parse(
             (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")
         )
         for node in tree.body:
-            if isinstance(node, ast.FunctionDef) and node.name in functions:
+            if isinstance(node, ast.FunctionDef) and node.name in expected:
                 parts.append((node.name, node))
             elif isinstance(node, ast.Assign) and any(
-                isinstance(t, ast.Name) and t.id in constants for t in node.targets
+                isinstance(t, ast.Name) and t.id in expected for t in node.targets
             ):
                 parts.append((node.targets[0].id, node))
-    if {key for key, _ in parts} != functions | constants:
+    if {key for key, _ in parts} != set().union(*nodes.values()):
         raise ExportError("unknown_grader_engine", 503)
     digest = hashlib.sha256(
         "\n".join(
@@ -219,29 +225,30 @@ def load_content(config, module_id):
         raise ExportError("outside_scope", 403)
     with source_connection() as conn:
         module = conn.execute(
-            """SELECT module_catalogue_id AS id, title, description,
-            programme_id, cohort_id, group_id, start_date, end_date, schedule_mode,
-            deleted_at, is_programme_deleted FROM curriculum.modules WHERE module_catalogue_id=%s""",
+            f"""SELECT m.module_catalogue_id AS id,m.title,m.description,
+            m.programme_id,m.cohort_id,m.group_id,m.start_date,m.end_date,m.schedule_mode
+            FROM curriculum.modules m LEFT JOIN curriculum.programmes p USING(programme_id)
+            WHERE m.module_catalogue_id=%s AND {programme_current()}""",
             [module_id],
         ).fetchone()
-        if not module or module["deleted_at"] or module["is_programme_deleted"]:
+        if not module:
             raise ExportError("module_unavailable", 404)
-        module.pop("deleted_at")
-        module.pop("is_programme_deleted")
         weeks = list(
             conn.execute(
                 f"""SELECT id, module_catalogue_id, week_number, title,
             summary, learning_outcomes, display_order, holiday_note_enabled, holiday_note
-            FROM curriculum.weeks WHERE module_catalogue_id=%s AND {ACTIVE} ORDER BY display_order,id LIMIT 501""",
+            FROM curriculum.weeks w WHERE module_catalogue_id=%s AND {active('w')} ORDER BY display_order,id LIMIT 501""",
                 [module_id],
             )
         )
         components = list(
             conn.execute(
-                f"""SELECT id, module_catalogue_id, week_id, type, title,
-            description, display_order, reflection_required, workplace_evidence_required,
-            tutor_validation_required, settings_json FROM curriculum.components
-            WHERE module_catalogue_id=%s AND {ACTIVE} ORDER BY week_id,display_order,id LIMIT %s""",
+                f"""SELECT c.id,c.module_catalogue_id,c.week_id,c.type,c.title,
+            c.description,c.display_order,c.reflection_required,c.workplace_evidence_required,
+            tutor_validation_required,c.settings_json FROM curriculum.components c
+            JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
+            WHERE c.module_catalogue_id=%s AND {active('c')} AND {active('w')}
+            ORDER BY c.week_id,c.display_order,c.id LIMIT %s""",
                 [module_id, MAX_COMPONENTS + 1],
             )
         )
@@ -434,14 +441,12 @@ def component_assets(config, module_id, component_id):
         raise ExportError("outside_scope", 403)
     with source_connection() as conn:
         component = conn.execute(
-            """SELECT c.type,c.settings_json FROM curriculum.components c
+            f"""SELECT c.type,c.settings_json FROM curriculum.components c
             JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id
             JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=m.module_catalogue_id
-            WHERE c.id=%s AND c.module_catalogue_id=%s AND m.deleted_at IS NULL
-            AND m.is_programme_deleted IS NOT TRUE AND c.deleted_at IS NULL AND c.is_programme_deleted IS NOT TRUE
-            AND w.deleted_at IS NULL AND w.is_programme_deleted IS NOT TRUE
-            AND lower(trim(coalesce(c.library_state,'')))<>'library'
-            AND lower(trim(coalesce(w.library_state,'')))<>'library'""",
+            LEFT JOIN curriculum.programmes p USING(programme_id)
+            WHERE c.id=%s AND c.module_catalogue_id=%s AND {programme_current()}
+            AND {active('c')} AND {active('w')}""",
             [component_id, module_id],
         ).fetchone()
     if not component:

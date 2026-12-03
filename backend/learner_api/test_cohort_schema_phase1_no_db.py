@@ -111,44 +111,40 @@ class CohortIdTests(AccessFixture):
         self.assertEqual(result, {'blocked': True, 'startDate': ''})
 
 
-class ProgrammeMatchTests(AccessFixture):
-    def test_programme_id_and_cohort_name_match_the_cohort(self):
+class MissingCohortTests(AccessFixture):
+    def test_programme_id_does_not_restore_name_based_cohort_ownership(self):
         result, calls = self.access(source(programme_id='PROG-1'), lambda sql, params: [(date(2026, 9, 1),)])
-        self.assertEqual(result, {'blocked': False, 'startDate': '2026-09-01'})
-        self.assertEqual(calls, [(
-            'SELECT start_date FROM curriculum.cohorts WHERE programme_id = %s AND cohort_name = %s '
-            'ORDER BY cohort_id LIMIT 2', ['PROG-1', 'October 2026'])])
+        self.assertEqual(result, {'blocked': False, 'startDate': '2025-01-01'})
+        self.assertEqual(calls, [])
 
-    def test_a_programme_label_is_resolved_through_curriculum_programmes(self):
+    def test_labels_do_not_restore_name_based_cohort_ownership(self):
         result, calls = self.access(source(), lambda sql, params: [(date(2026, 10, 1),)])
-        self.assertEqual(result, {'blocked': True, 'startDate': '2026-10-01'})
-        self.assertIn(SUBQUERY, calls[0][0])
-        self.assertEqual(calls[0][1], ['Marketing', 'October 2026'])
+        self.assertEqual(result, {'blocked': False, 'startDate': '2025-01-01'})
+        self.assertEqual(calls, [])
 
-    def test_an_ambiguous_cohort_name_is_blocked_and_never_aliased(self):
-        # Two cohorts share the name, e.g. two programmes with the same label.
+    def test_ambiguous_names_cannot_replace_the_individual_start_date(self):
         result, calls = self.access(source(), lambda sql, params: [(date(2026, 9, 1),), (date(2026, 8, 1),)])
-        self.assertEqual(result, {'blocked': True, 'startDate': ''})
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(result, {'blocked': False, 'startDate': '2025-01-01'})
+        self.assertEqual(calls, [])
 
-    def test_no_match_is_blocked(self):
+    def test_unmatched_labels_cannot_replace_the_individual_start_date(self):
         result, _ = self.access(source(cohort='Spring intake'), lambda sql, params: [])
-        self.assertEqual(result, {'blocked': True, 'startDate': ''})
+        self.assertEqual(result, {'blocked': False, 'startDate': '2025-01-01'})
 
-    def test_a_unique_month_alias_resolves_within_the_programme(self):
+    def test_month_aliases_are_not_placement_authority(self):
         def answer(sql, params):
             return [] if 'cohort_name = %s' in sql else [('Oct 2026', date(2026, 9, 1)), ('Nov 2026', date(2026, 11, 1))]
         result, calls = self.access(source(programme_id='PROG-1'), answer)
-        self.assertEqual(result, {'blocked': False, 'startDate': '2026-09-01'})
-        self.assertEqual(calls[1], ('SELECT cohort_name, start_date FROM curriculum.cohorts WHERE programme_id = %s',
-                                    ['PROG-1']))
+        self.assertEqual(result, {'blocked': False, 'startDate': '2025-01-01'})
+        self.assertEqual(calls, [])
 
-    def test_ambiguous_or_mismatched_month_aliases_stay_blocked(self):
+    def test_ambiguous_or_mismatched_month_aliases_are_never_queried(self):
         for rows in ([('Oct 2026', date(2026, 9, 1))] * 2, [('Oct 2025', date(2025, 9, 1))],
                      [('Oct 2026', None)], []):
             with self.subTest(rows=rows):
-                result, _ = self.access(source(), lambda sql, params, rows=rows: [] if 'cohort_name = %s' in sql else rows)
-                self.assertEqual(result, {'blocked': True, 'startDate': ''})
+                result, calls = self.access(source(), lambda sql, params, rows=rows: rows)
+                self.assertEqual(result, {'blocked': False, 'startDate': '2025-01-01'})
+                self.assertEqual(calls, [])
 
     def test_without_a_cohort_the_individual_date_applies_with_no_query(self):
         result, calls = self.access(source(cohort='', start_date='2026-09-01'), lambda sql, params: [])
@@ -164,9 +160,15 @@ class FailClosedTests(AccessFixture):
     def test_a_database_error_propagates_and_never_grants_access(self):
         def broken(sql, params):
             raise DatabaseError('column "deleted_at" does not exist')
-        for record in (source(cohort_id='COH-1'), source(programme_id='PROG-1'), source()):
-            with self.subTest(record=record), self.assertRaises(DatabaseError):
-                self.access(record, broken)
+        with self.assertRaises(DatabaseError):
+            self.access(source(cohort_id='COH-1'), broken)
+
+    def test_records_without_a_canonical_cohort_do_not_query_by_name(self):
+        for record in (source(programme_id='PROG-1'), source()):
+            with self.subTest(record=record):
+                result, calls = self.access(record, lambda *_: (_ for _ in ()).throw(DatabaseError('offline')))
+                self.assertEqual(result, {'blocked': False, 'startDate': '2025-01-01'})
+                self.assertEqual(calls, [])
 
     def test_a_failed_check_refuses_progress(self):
         from .programme_access import refusal
@@ -235,7 +237,7 @@ class CohortScheduleTests(SimpleTestCase):
                 self.assertLogs('learner_api.learner_detail', level='WARNING'):
             _apply_cohort_schedule(detail, SimpleNamespace(cohort='October 2026', programme='Marketing'))
         self.assertEqual(detail, {'cohortStartDate': '', 'gatewayStartDate': '', 'epaEndDate': '', 'epaMonths': None})
-        schedule.assert_called_once_with('October 2026', 'Marketing', '', programme_id='')
+        schedule.assert_not_called()
 
 
 class Manager:

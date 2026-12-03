@@ -87,7 +87,7 @@ def is_course_linked(file_id):
 
     try:
         return (ModuleAuthoringComponent.objects
-                .filter(deleted_at__isnull=True)
+                .exclude(status__iexact='inactive')
                 .filter(Q(settings_json__videoUrl__regex=file_id) | Q(settings_json__embedCode__regex=file_id))
                 .exists())
     except DatabaseError:

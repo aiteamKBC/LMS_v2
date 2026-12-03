@@ -24,13 +24,13 @@ describe('curriculum list cache on mount', () => {
     fetchCurriculumProgrammes.mockResolvedValue([]);
   });
 
-  it('does not force a network revalidation on the initial module read', async () => {
+  it('honours the requested module revalidation policy on the initial read', async () => {
     renderHook(() => useCurriculumModules({ compact: true, revalidate: true }));
 
     await waitFor(() => expect(fetchCurriculumModules).toHaveBeenCalled());
     expect(fetchCurriculumModules).toHaveBeenCalledWith(
       expect.any(AbortSignal),
-      expect.objectContaining({ compact: true, revalidate: false }),
+      expect.objectContaining({ compact: true, revalidate: true, skipCache: false }),
     );
   });
 

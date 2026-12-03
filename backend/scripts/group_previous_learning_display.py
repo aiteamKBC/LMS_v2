@@ -43,7 +43,9 @@ def snapshot(cur, aptem_id, course_id, module):
         JOIN curriculum.source_courses c ON c.id=m.source_course_id
         WHERE m.learner_id=%s AND c.source_course_ref=%s AND c.source_system='old_lms'
           AND m.deleted_at IS NULL AND c.deleted_at IS NULL''', [owner['id'], str(course_id)]).fetchall()
-    modules = cur.execute('SELECT module_catalogue_id FROM curriculum.modules WHERE module_catalogue_id=%s AND deleted_at IS NULL', [module]).fetchall()
+    modules = cur.execute("SELECT module_catalogue_id FROM curriculum.modules "
+                          "WHERE module_catalogue_id=%s "
+                          "AND lower(btrim(coalesce(status,''))) <> 'inactive'", [module]).fetchall()
     if len(members) != 1 or len(modules) != 1:
         raise ValueError('Owned previous course or active current module is missing.')
     result = {'owner': owner, 'membership': members[0]}

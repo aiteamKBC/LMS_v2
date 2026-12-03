@@ -99,8 +99,10 @@ class CoachContract(unittest.TestCase):
         self.source.__dict__.update(id=501, username="Synthetic learner")
         self.profiles, self.sources = Rows([self.profile]), Rows([self.source])
         self.staff_model = SimpleNamespace(objects=Rows([self.staff]))
+        self.coach = SimpleNamespace(pk=9, id=9, name="Coach", email="coach@example.test", status="active")
+        self.coach_model = SimpleNamespace(objects=Rows([self.coach]))
         models = fixture("learner_api.models", EnrolmentUser=base.Source, LearnerProfile=base.Profile,
-                         StaffUser=self.staff_model, Employer=Mock())
+                         StaffUser=self.staff_model, PlacementCoach=self.coach_model, Employer=Mock())
         fixture(PACKAGE, __path__=[str(ROOT / "learner_api")], mobile=base.mobile)
         sys.modules[PACKAGE + ".models"] = models
         source_manager = patch.object(base.Source, "all_learners", self.sources)
@@ -121,11 +123,14 @@ class CoachContract(unittest.TestCase):
         class ServiceError(Exception):
             pass
         fixture("old_otjh", __path__=[])
-        fixture("old_otjh.repository", query=Mock(side_effect=AssertionError("Unexpected database read")))
+        fixture("old_otjh.repository", query=Mock(side_effect=AssertionError("Unexpected database read")),
+                DB="default", _query_alias=SimpleNamespace(get=lambda: None))
         fixture("old_otjh.service", ServiceError=ServiceError)
         fixture(PACKAGE + ".active_users", completed_hours_value_from_progress=Mock())
         load(PACKAGE + ".monthly_log_sources", "learner_api/monthly_log_sources.py")
         fixture(PACKAGE + ".ksb_exclusions", not_excluded_sql=Mock())
+        fixture(PACKAGE + ".learner_coach_columns", owner_coach_sql=lambda alias, using:
+                f"{alias}.coach_name AS coach_name,{alias}.coach_email AS coach_email")
         fixture(PACKAGE + ".current_learning", current_records=Mock(), current_records_bulk=Mock(),
                 is_unsynchronised_direct_save=Mock(), source_payload_metadata=lambda value: value or {})
         self.canonical = load(PACKAGE + ".canonical_learning", "learner_api/canonical_learning.py")

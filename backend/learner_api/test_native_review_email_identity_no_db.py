@@ -45,7 +45,9 @@ class NativeReviewEmailIdentityTests(SimpleTestCase):
              patch('curriculum_api.review_management.infrastructure.instance_rows.list_review_instances_for_learner',
                    return_value=instances if instances is not None else [instance()]) as read, \
              patch.object(calendar, "_curriculum_cycle_events",
-                          side_effect=lambda _source, _mirror, records, **_kw: list(records)):
+                          side_effect=lambda _source, _mirror, records, **_kw: list(records)), \
+             patch('learner_api.calendar.LearnerProfile.objects') as profiles:
+            profiles.filter.return_value.exists.return_value = False
             result = calendar.coaching_events_for_learner(source, mirror)
         return result, read
 
@@ -122,7 +124,10 @@ class NativeReviewEmailIdentityTests(SimpleTestCase):
              patch.object(calendar, "review_profile_for_source", return_value=mirror), \
              patch('curriculum_api.review_management.infrastructure.instance_rows.list_review_instances_for_learner') as native, \
              patch("learner_api.imported_review_calendar.imported_events_for_learner",
-                   return_value=[{"reviewSource": "aptem", "eventKey": "imported-review:808"}]) as imported:
+                   return_value=[{"reviewSource": "aptem", "eventKey": "imported-review:808"}]) as imported, \
+             patch('learner_api.calendar.LearnerProfile.objects') as profiles, \
+             patch.object(calendar, '_email_names_another_learner', return_value=False):
+            profiles.filter.return_value.exists.return_value = False
             result = calendar.coaching_events_for_learner(source, mirror)
         self.assertEqual(result, [{"reviewSource": "aptem", "eventKey": "imported-review:808"}])
         self.assertEqual(imported.call_args.args[3], [row])

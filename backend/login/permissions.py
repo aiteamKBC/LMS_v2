@@ -629,9 +629,11 @@ def _learner_progress_gate(view, *, kwarg, query_param, body_field, allow_staff,
                 # 404, not 403 — a learner poking at another learner's id must
                 # not have its existence confirmed.
                 return JsonResponse({"error": "Not found."}, status=404)
+            request.login_account = account
             return view(request, *args, **kwargs)
 
         if allow_staff and account.role in {"admin", "staff"}:
+            request.login_account = account
             return view(request, *args, **kwargs)
 
         return _read_only_learner_view()

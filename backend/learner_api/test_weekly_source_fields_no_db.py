@@ -14,7 +14,7 @@ from django.db.models.query import QuerySet
 from django.test import RequestFactory, SimpleTestCase
 
 from . import dashboard_weekly as weekly
-from .models import EnrolmentUser
+from .models import EnrolmentUser, LearnerProfile
 from .placement_links import placement_ids
 from .test_orm_placement_fields_no_db import CompilingGet
 
@@ -91,16 +91,23 @@ class WeeklyViewTests(SimpleTestCase):
 class PlacementTests(SimpleTestCase):
     """The loaded ids feed placement resolution; names still come from the properties."""
 
-    def test_valid_ids_resolve_without_a_profile_lookup(self):
+    def test_registration_ids_do_not_replace_the_canonical_profile(self):
         with patch('learner_api.placement_links.LearnerProfile.objects') as profiles:
+            profile = SimpleNamespace(programme_id='PROG-1', cohort_id='COH-1', group_id='GRP-1')
+            profiles.using.return_value.select_related.return_value.only.return_value.get.return_value = profile
             self.assertEqual(placement_ids(source_row('commercial')),
                              {'programme_id': 'PROG-1', 'cohort_id': 'COH-1', 'group_id': 'GRP-1'})
-        profiles.using.assert_not_called()
+        profiles.using.assert_called_once_with('default')
 
     def test_null_and_missing_ids_use_only_an_agreeing_linked_profile(self):
-        for rows, expected in (([('PROG-1', 'COH-2', 'GRP-2')], ('COH-2', 'GRP-2')), ([], ('', ''))):
-            with self.subTest(rows=rows), patch('learner_api.placement_links.LearnerProfile.objects') as profiles:
-                profiles.using.return_value.filter.return_value.values_list.return_value.__getitem__.return_value = rows
+        for profile, expected in ((SimpleNamespace(programme_id='PROG-1', cohort_id='COH-2', group_id='GRP-2'),
+                                   ('COH-2', 'GRP-2')), (None, ('', ''))):
+            with self.subTest(profile=profile), patch('learner_api.placement_links.LearnerProfile.objects') as profiles:
+                lookup = profiles.using.return_value.select_related.return_value.only.return_value.get
+                if profile is None:
+                    lookup.side_effect = LearnerProfile.DoesNotExist
+                else:
+                    lookup.return_value = profile
                 ids = placement_ids(source_row('apprenticeship', cohort_id=None, group_id=None))
             self.assertEqual((ids['cohort_id'], ids['group_id']), expected)
 

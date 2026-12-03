@@ -312,7 +312,7 @@ def choose_schedule(
 def read_state(conn) -> dict[str, Any]:
     with conn.cursor() as cur:
         owners = cur.execute('SELECT id,enrolment_id,programme_id,aptem_id,full_name FROM "Learner".learners WHERE aptem_id=ANY(%s)', [ROSTER]).fetchall()
-        periods = cur.execute('SELECT "ID"::bigint AS aptem_id,"Start-Date" AS start_date,"End-Date" AS end_date FROM "Learner"."Aptem_users" WHERE "ID"=ANY(%s)', [ROSTER]).fetchall()
+        periods = cur.execute('SELECT aptem_id,learner_start_date AS start_date,learner_end_date AS end_date FROM "Learner".learners WHERE aptem_id=ANY(%s)', [ROSTER]).fetchall()
         # The report still labels the external roster by Aptem; ownership of the
         # historical rows is the current learners.id, never an external ID.
         old = cur.execute('''SELECT h.*,l.aptem_id AS aptem_id

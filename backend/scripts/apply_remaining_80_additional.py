@@ -120,7 +120,7 @@ def read_state(cur, actions: list[dict[str, Any]]) -> dict[str, Any]:
         raise ValueError("Candidate learner identity changed or is incomplete.")
     owner_ids = [int(row["id"]) for row in owners]
     aptem = cur.execute(
-        'SELECT "ID"::bigint AS aptem_id,"Start-Date" AS start_date,"End-Date" AS end_date FROM "Learner"."Aptem_users" WHERE "ID"=ANY(%s)',
+        'SELECT aptem_id,learner_start_date AS start_date,learner_end_date AS end_date FROM "Learner".learners WHERE aptem_id=ANY(%s)',
         [aids],
     ).fetchall()
     evidence = cur.execute(
@@ -129,7 +129,7 @@ def read_state(cur, actions: list[dict[str, Any]]) -> dict[str, Any]:
         [eids],
     ).fetchall()
     if len(evidence) != len(eids):
-        raise ValueError("Reviewed Evidence is missing from the Aptem mirror.")
+        raise ValueError("Reviewed Evidence is missing from the Aptem evidence source.")
     progress = cur.execute(
         'SELECT * FROM "Learner".learner_progress_entries WHERE learner_id=ANY(%s) AND deleted_at IS NULL',
         [owner_ids],

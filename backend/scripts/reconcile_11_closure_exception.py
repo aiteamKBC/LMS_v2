@@ -11,9 +11,10 @@ small, named exception:
 * an accepted Aptem evidence row with no SSOT source (a new parent/source is
   created).
 
-The Aptem mirror, Journal, Attendance and Old-LMS tables are read-only.  The
-command is read-only unless ``--apply`` is supplied with the database name and
-the exact preview fingerprint.  No hard deletes are performed.
+The Aptem evidence source, Journal, Attendance and Old-LMS tables are read-only.
+The canonical learner record supplies the eligibility period. The command is
+read-only unless ``--apply`` is supplied with the database name and the exact
+preview fingerprint. No hard deletes are performed.
 """
 from __future__ import annotations
 
@@ -130,7 +131,7 @@ def fetch_state(cur) -> dict[str, Any]:
     owners = cur.execute('SELECT id,enrolment_id,programme_id,aptem_id,full_name FROM "Learner".learners WHERE aptem_id=ANY(%s)', [ROSTER]).fetchall()
     if len(owners) != len(ROSTER):
         raise ValueError("Closure-exception learner scope is incomplete.")
-    periods = cur.execute('SELECT "ID"::bigint AS aptem_id,"Start-Date" AS start_date,"End-Date" AS end_date FROM "Learner"."Aptem_users" WHERE "ID"=ANY(%s)', [ROSTER]).fetchall()
+    periods = cur.execute('SELECT aptem_id,learner_start_date AS start_date,learner_end_date AS end_date FROM "Learner".learners WHERE aptem_id=ANY(%s)', [ROSTER]).fetchall()
     evidence = cur.execute('''SELECT e.*,coalesce(e.completed_date_override,e.completed_date,e.submission_date,e.created_date) AS evidence_date
                               FROM fetching_evidence.evidence_items e
                               WHERE learner_id=ANY(%s) AND evidence_status='Accepted' AND spent_time>0

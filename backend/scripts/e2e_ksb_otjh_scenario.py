@@ -252,8 +252,9 @@ CLEANUP_SQL = [
      'delete from "Learner".learners where id = any(%(learners)s)'),
     ('enrolment.Created_users',
      'delete from enrolment."Created_users" where id = any(%(sources)s)'),
-    ('curriculum.ksb_mappings',
-     'delete from curriculum.ksb_mappings where module_catalogue_id = any(%(modules)s)'),
+    ('curriculum.ksb_component_mappings',
+     'delete from curriculum.ksb_component_mappings where component_id in '
+     '(select id from curriculum.components where module_catalogue_id = any(%(modules)s))'),
     ('curriculum.components',
      'delete from curriculum.components where module_catalogue_id = any(%(modules)s)'),
     ('curriculum.weeks',

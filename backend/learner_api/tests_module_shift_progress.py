@@ -5,6 +5,7 @@ falling back to delivery position. Which *component* a piece of progress lands
 on is a human decision, so these cover the offer (which weeks and components
 are shown, and what is suggested) and the write (what is moved and archived).
 """
+import inspect
 import json
 from datetime import datetime, timezone as tz
 from types import SimpleNamespace
@@ -320,22 +321,16 @@ class ShiftedPlanTests(SimpleTestCase):
 
         self.assertNotIn("assignmentMode", shifted[0])
 
-    def test_legacy_json_first_shift_writer_is_retired(self):
-        with self.assertRaises(module_shift.TrainingPlanConflict) as caught:
-            module_shift._save_shifted_plan(
-                self.learner, [self.target], "MOD-A", "MOD-B",
-            )
-        self.assertEqual(caught.exception.code, "legacy_writer_retired")
+    def test_legacy_json_first_shift_writer_is_removed(self):
+        self.assertFalse(hasattr(module_shift, "_save_shifted_plan"))
         self.learner.save.assert_not_called()
 
-    def test_save_respects_a_training_plan_backed_learner(self):
+    def test_canonical_save_does_not_use_the_legacy_plan_field_as_authority(self):
         self.learner.learning_plan = None
         self.learner.training_plan = [self.source]
-
-        with self.assertRaises(module_shift.TrainingPlanConflict):
-            module_shift._save_shifted_plan(
-                self.learner, [self.target], "MOD-A", "MOD-B",
-            )
+        source = inspect.getsource(module_shift._save_canonical_shifted_plan)
+        self.assertIn("training_plan_snapshot", source)
+        self.assertNotIn("getattr(learner,", source)
         self.learner.save.assert_not_called()
 
 

@@ -1,7 +1,7 @@
 """Dashboard section contracts, authorization and paging, with no live I/O."""
 
 from copy import deepcopy
-from datetime import date
+from datetime import date, timedelta
 from inspect import unwrap
 import json
 from types import SimpleNamespace
@@ -547,7 +547,13 @@ class DashboardSectionTests(SimpleTestCase):
     @patch("coach_api.services.dashboard.sections.connections")
     def test_shared_read_model_is_projected_and_served_without_live_refresh(self, connections, _profiles, objects):
         from django.utils import timezone
-        snapshot = SimpleNamespace(payload=self.payload, schema_version=23, refreshed_at=timezone.now())
+        refreshed_at = timezone.now()
+        snapshot = SimpleNamespace(
+            payload=self.payload,
+            schema_version=23,
+            refreshed_at=refreshed_at,
+            expires_at=refreshed_at + timedelta(seconds=30),
+        )
         connections.__getitem__.return_value.vendor = "sqlite"
         objects.filter.return_value.order_by.return_value.db = "default"
         objects.filter.return_value.order_by.return_value.only.return_value.first.return_value = snapshot

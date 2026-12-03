@@ -15,7 +15,7 @@ class AttendanceHoursTests(TestCase):
         self.day = self.start.date().isoformat()
         self.owner = {'id': 1, 'enrolment_id': 11}
         self.card = {'id': 'LIVE', 'module_catalogue_id': 'MODULE',
-                     'settings_json': {'sessionDate': self.day}, 'deleted_at': None}
+                     'settings_json': {'sessionDate': self.day}, 'status': 'active'}
         self.lecture = {'learner_profile_id': 1, 'occurrence_id': 'OCC',
                         'module_catalogue_id': 'MODULE', 'module_title': 'Shared delivery',
                         'session_date': self.day, 'live_session_id': 'SERIES', 'session_number': 1,
@@ -29,8 +29,8 @@ class AttendanceHoursTests(TestCase):
     def read_facts(self, *, lectures=None, cards=None, records=None, owners=None):
         def read(sql, params):
             if 'FROM curriculum.live_session_learner_attendance' in sql:
-                self.assertEqual(list(params), [owner['id'] for owner in (owners or [self.owner])])
-                return lectures if lectures is not None else [self.lecture]
+                self.assertEqual(list(params), [owner['id'] for owner in (owners or [self.owner])] * 5)
+                return [{**row, 'row_kind': 'lecture'} for row in (lectures if lectures is not None else [self.lecture])]
             if 'FROM "Learner".learner_progress_entries p' in sql:
                 return records if records is not None else [self.saved]
             if 'FROM curriculum.components' in sql:
@@ -109,7 +109,7 @@ class AttendanceHoursTests(TestCase):
         self.assertEqual(attendance_otjh.projection([self.saved], frozen), [self.saved])
         self.assertEqual(attendance_otjh.projection([self.saved], facts, preserved_record_ids=[10]), [self.saved])
 
-    def test_deleted_date_only_card_does_not_claim_current_attendance(self):
-        facts = self.read_facts(cards=[{**self.card, 'deleted_at': self.now}])[1]
+    def test_inactive_date_only_card_does_not_claim_current_attendance(self):
+        facts = self.read_facts(cards=[{**self.card, 'status': 'inactive'}])[1]
         self.assertEqual(facts['lectures'][0]['component_ids'], [])
         self.assertEqual(facts['lectures'][0]['records'], [])

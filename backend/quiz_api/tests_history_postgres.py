@@ -74,9 +74,9 @@ def prepare_database():
             ADD COLUMN reporting_month text;
         CREATE TABLE enrolment."Created_users"(id bigint PRIMARY KEY);
         CREATE TABLE curriculum.coaches(id text PRIMARY KEY,name text,email text);
-        CREATE TABLE curriculum.components(id text PRIMARY KEY,module_catalogue_id text,settings_json jsonb,deleted_at timestamptz,is_programme_deleted boolean);
-        CREATE TABLE curriculum.modules(module_catalogue_id text PRIMARY KEY,deleted_at timestamptz);
-        CREATE TABLE curriculum.weeks(id text PRIMARY KEY,module_catalogue_id text,deleted_at timestamptz,is_programme_deleted boolean);
+        CREATE TABLE curriculum.components(id text PRIMARY KEY,module_catalogue_id text,settings_json jsonb,status text NOT NULL DEFAULT 'active');
+        CREATE TABLE curriculum.modules(module_catalogue_id text PRIMARY KEY,status text NOT NULL DEFAULT 'active');
+        CREATE TABLE curriculum.weeks(id text PRIMARY KEY,module_catalogue_id text,status text NOT NULL DEFAULT 'active');
         CREATE TABLE curriculum.week_template_components(settings_json jsonb);
         CREATE TABLE curriculum.quiz_component_links(id bigserial PRIMARY KEY,quiz_id bigint,component_id text);
         CREATE TABLE curriculum.quiz_course_links(id bigserial PRIMARY KEY,quiz_id bigint,module_catalogue_id text,week_id text,free_course_id text,free_course_week_id text)''')

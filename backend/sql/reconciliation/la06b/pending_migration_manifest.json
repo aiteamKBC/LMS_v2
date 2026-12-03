@@ -1,0 +1,134 @@
+{
+  "generated_for": {
+    "project_id": "green-term-97168878",
+    "branch_id": "br-raspy-sky-abvs8lq9",
+    "branch_name": "lms-ideal-architecture",
+    "database": "neondb",
+    "inspection_mode": "read_only",
+    "date": "2026-12-03"
+  },
+  "rules": {
+    "historical_migrations_are_immutable": true,
+    "automatic_fake_is_forbidden": true,
+    "each_recorder_adoption_requires_physical_proof": true,
+    "business_data_rewrites": false
+  },
+  "verification": {
+    "candidate_count": 32,
+    "learner_api_count": 17,
+    "curriculum_api_count": 15,
+    "all_candidate_files_present": true,
+    "all_declared_dependencies_match_current_files": true,
+    "missing_dependency_files": [],
+    "restored_historical_file": "learner_api.0041_la06b_model_state",
+    "new_forward_file": "learner_api.0042_canonical_monthly_actual_invalidation",
+    "historical_recovery_boundary": "No authentic source was found for the earlier recorded-but-absent legacy files. They are not dependencies of the current 32-candidate graph and must be handled by a reviewed canonical schema baseline, never fabricated or replayed.",
+    "first_batch": {
+      "artifact": "04_batch_1_proven_prerequisites.sql",
+      "candidate_count": 13,
+      "mode": "recorder adoption only; rehearsal defaults to ROLLBACK",
+      "migrations": [
+        "curriculum_api.0085_drop_modules_weeks_number",
+        "curriculum_api.0088_module_schedule_mode",
+        "curriculum_api.0089_free_course_content_soft_delete",
+        "curriculum_api.0089_module_week_starts_on",
+        "curriculum_api.0090_delivery_calendars",
+        "curriculum_api.0090_free_course_video_changes",
+        "curriculum_api.0091_curriculum_video_source",
+        "curriculum_api.0091_module_week_boundary_mode",
+        "curriculum_api.0092_england_only_holiday_calendars",
+        "curriculum_api.0093_official_england_holidays_only",
+        "curriculum_api.0098_merge_reconciled_curriculum_heads",
+        "learner_api.0029_monthly_actual_summary_storage",
+        "learner_api.0031_placementcoach_placementcohort_placementgroup_and_more"
+      ]
+    },
+    "first_batch_live_verification": {
+      "verified_at": "2026-12-03",
+      "branch_id": "br-raspy-sky-abvs8lq9",
+      "database": "neondb",
+      "transaction_read_only": true,
+      "recorded_count": 13,
+      "curriculum_api_count": 11,
+      "learner_api_count": 2,
+      "applied_at": "2026-12-03T12:15:03.802Z",
+      "exact_identity_match": true
+    },
+    "second_batch": {
+      "artifact": "05_batch_2_remaining_adoptions.sql",
+      "candidate_count": 18,
+      "mode": "recorder adoption only; rehearsal defaults to ROLLBACK",
+      "migrations": [
+        "learner_api.0030_monthly_actual_summary_events",
+        "learner_api.0031_attendance_monthly_target_link",
+        "learner_api.0032_subject_attempt_monthly_target_link",
+        "learner_api.0033_source_lms_actual_hours_links",
+        "learner_api.0034_assignment_monthly_target_link",
+        "learner_api.0035_source_lms_actual_hours_profile",
+        "learner_api.0036_legacy_hours_current_learner_identity",
+        "learner_api.0037_activity_revision_owner_integrity",
+        "learner_api.0038_reflection_progress_link",
+        "learner_api.0039_progress_update_revisions",
+        "learner_api.0032_canonical_ksb_state",
+        "learner_api.0033_canonical_free_course_ledger_identity",
+        "curriculum_api.0099_canonical_ksb_state",
+        "curriculum_api.0100_normalized_tutor_notifications",
+        "curriculum_api.0101_module_hours_workflows",
+        "curriculum_api.0102_merge_retained_country_calendars",
+        "learner_api.0040_merge_learner_branches",
+        "learner_api.0041_la06b_model_state"
+      ],
+      "excluded_forward_migration": "learner_api.0042_canonical_monthly_actual_invalidation",
+      "required_next_action": "Execute the targeted 0042 forward migration before application writers or refresh workers resume."
+    },
+    "deferred_dependency_frontiers": [
+      "learner_api.0030_monthly_actual_summary_events requires guarded adoption after 0029 and must be paired with forward repair 0042 in one maintenance window",
+      "learner_api.0032_canonical_ksb_state and curriculum_api.0099_canonical_ksb_state require their application verifiers after batch 1",
+      "curriculum_api.0100_normalized_tutor_notifications and curriculum_api.0101_module_hours_workflows remain outside batch 1 pending their dedicated execution batch",
+      "learner_api.0040, 0041 and 0042 remain downstream of both reconciled learner branches"
+    ]
+  },
+  "learner_api_unrecorded": [
+    {"name":"0029_monthly_actual_summary_storage","dependencies":["learner_api.0028_source_lms_alias_profile_aptem_integrity"],"operations":["RunPython install/uninstall"]},
+    {"name":"0030_monthly_actual_summary_events","dependencies":["learner_api.0029_monthly_actual_summary_storage"],"operations":["historical RunPython install/uninstall; supersede physically with 0042"]},
+    {"name":"0031_attendance_monthly_target_link","dependencies":["learner_api.0030_monthly_actual_summary_events"],"operations":["RunPython install/uninstall"]},
+    {"name":"0031_placementcoach_placementcohort_placementgroup_and_more","dependencies":["learner_api.0030_canonical_free_course_attempts"],"operations":["state-only unmanaged placement models"]},
+    {"name":"0032_canonical_ksb_state","dependencies":["curriculum_api.0098_merge_reconciled_curriculum_heads","learner_api.0031_placementcoach_placementcohort_placementgroup_and_more"],"operations":["schema verification","canonical KSB state reconciliation"]},
+    {"name":"0032_subject_attempt_monthly_target_link","dependencies":["learner_api.0031_attendance_monthly_target_link"],"operations":["RunPython install/uninstall"]},
+    {"name":"0033_canonical_free_course_ledger_identity","dependencies":["learner_api.0032_canonical_ksb_state"],"operations":["RunPython install"]},
+    {"name":"0033_source_lms_actual_hours_links","dependencies":["learner_api.0032_subject_attempt_monthly_target_link"],"operations":["RunPython install/uninstall"]},
+    {"name":"0034_assignment_monthly_target_link","dependencies":["learner_api.0033_source_lms_actual_hours_links"],"operations":["RunPython install/uninstall"]},
+    {"name":"0035_source_lms_actual_hours_profile","dependencies":["learner_api.0034_assignment_monthly_target_link"],"operations":["RunPython install/uninstall"]},
+    {"name":"0036_legacy_hours_current_learner_identity","dependencies":["learner_api.0035_source_lms_actual_hours_profile"],"operations":["RunPython install/uninstall"]},
+    {"name":"0037_activity_revision_owner_integrity","dependencies":["learner_api.0036_legacy_hours_current_learner_identity"],"operations":["RunPython install/uninstall"]},
+    {"name":"0038_reflection_progress_link","dependencies":["learner_api.0037_activity_revision_owner_integrity"],"operations":["RunPython install/uninstall"]},
+    {"name":"0039_progress_update_revisions","dependencies":["learner_api.0038_reflection_progress_link"],"operations":["RunPython install/uninstall"]},
+    {"name":"0040_merge_learner_branches","dependencies":["learner_api.0028_attendance_mode_history","learner_api.0033_canonical_free_course_ledger_identity","learner_api.0039_progress_update_revisions"],"operations":[]},
+    {"name":"0041_la06b_model_state","dependencies":["learner_api.0040_merge_learner_branches"],"operations":["SeparateDatabaseAndState; database_operations empty"]},
+    {"name":"0042_canonical_monthly_actual_invalidation","dependencies":["learner_api.0041_la06b_model_state"],"operations":["guarded forward RunPython; 27 sources; 81 triggers; Event 9/15 retirement"]}
+  ],
+  "curriculum_api_unrecorded": [
+    {"name":"0085_drop_modules_weeks_number","dependencies":["curriculum_api.0084_free_course_authoring_prerequisites"],"operations":["RunSQL forward/reverse"]},
+    {"name":"0088_module_schedule_mode","dependencies":["curriculum_api.0087_free_course_compatible_fields"],"operations":["RunPython"]},
+    {"name":"0089_free_course_content_soft_delete","dependencies":["curriculum_api.0088_module_schedule_mode"],"operations":["RunPython"]},
+    {"name":"0089_module_week_starts_on","dependencies":["curriculum_api.0088_module_schedule_mode"],"operations":["RunPython"]},
+    {"name":"0090_delivery_calendars","dependencies":["curriculum_api.0089_module_week_starts_on"],"operations":["RunPython"]},
+    {"name":"0090_free_course_video_changes","dependencies":["curriculum_api.0089_free_course_content_soft_delete"],"operations":["RunPython install/uninstall"]},
+    {"name":"0091_curriculum_video_source","dependencies":["curriculum_api.0090_free_course_video_changes"],"operations":["SeparateDatabaseAndState"]},
+    {"name":"0091_module_week_boundary_mode","dependencies":["curriculum_api.0090_delivery_calendars"],"operations":["RunPython"]},
+    {"name":"0092_england_only_holiday_calendars","dependencies":["curriculum_api.0091_module_week_boundary_mode"],"operations":[]},
+    {"name":"0093_official_england_holidays_only","dependencies":["curriculum_api.0092_england_only_holiday_calendars"],"operations":[]},
+    {"name":"0098_merge_reconciled_curriculum_heads","dependencies":["curriculum_api.0085_drop_modules_weeks_number","curriculum_api.0091_curriculum_video_source","curriculum_api.0091_module_week_boundary_mode"],"operations":[]},
+    {"name":"0099_canonical_ksb_state","dependencies":["curriculum_api.0098_merge_reconciled_curriculum_heads","learner_api.0032_canonical_ksb_state"],"operations":["schema verification","canonical KSB state reconciliation"]},
+    {"name":"0100_normalized_tutor_notifications","dependencies":["curriculum_api.0099_canonical_ksb_state"],"operations":["RunPython"]},
+    {"name":"0101_module_hours_workflows","dependencies":["curriculum_api.0100_normalized_tutor_notifications"],"operations":["RunPython"]},
+    {"name":"0102_merge_retained_country_calendars","dependencies":["curriculum_api.0101_module_hours_workflows","curriculum_api.0093_official_england_holidays_only"],"operations":[]}
+  ],
+  "recorded_update": {
+    "curriculum_api.0084_free_course_authoring_prerequisites": "recorded 2026-12-02T10:11:36.339Z"
+  },
+  "notes": [
+    "The prior LA-06B count of nine curriculum migrations predates six additional local migration files now in the working tree; the current read-only comparison finds fifteen unrecorded curriculum files.",
+    "The prior sixteen unrecorded learner files remain; 0042 is a new forward repair, bringing the current local unrecorded learner inventory to seventeen."
+  ]
+}

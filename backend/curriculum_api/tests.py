@@ -3,7 +3,7 @@ import json
 import os
 import threading
 from datetime import date, datetime, timezone
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from types import SimpleNamespace
 
 from django.db import connection
@@ -1662,10 +1662,10 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
         self.assertEqual(payload['weekStructure'][0]['sessionDurationMinutes'], 120)
 
     @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
-    def test_restore_can_give_every_week_its_own_live_session(self, _holidays):
-        # Re-attaching is the one action that finishes the job: a created series
-        # is only in front of the learner once every week has a session to open,
-        # on that week's own date.
+    def test_restore_only_creates_live_sessions_in_open_weeks(self, _holidays):
+        # The normalized calendar contract keeps authored study weeks in place,
+        # but closed weeks do not receive a live-session component when an older
+        # series is re-attached.
         self._module_with_six_saturday_weeks()
         views.authoring_upsert(views.AUTHORING_COMPONENTS_TABLE, ['id'], {
             'id': 'COMP-EXISTING',
@@ -1683,9 +1683,8 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
         )
         self.assertEqual(response.status_code, 200, response.content)
         result = response.json()
-        # Week 1 already had one; the other five were created rather than left
-        # without a session.
-        self.assertEqual(result['createdComponents'], 5)
+        # Week 1 already had one; Christmas and New Year close weeks 2-4.
+        self.assertEqual(result['createdComponents'], 2)
         self.assertEqual(result['updatedComponents'], 1)
 
         weeks = result['module']['weekStructure']
@@ -1693,20 +1692,20 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
             [component for component in week['components'] if component['type'] == 'live-session']
             for week in weeks
         ]
-        self.assertEqual([len(items) for items in live_sessions], [1, 1, 1, 1, 1, 1])
-        # A ticked holiday no longer displaces the session -- every week keeps
-        # its own Saturday, closed or not.
+        self.assertEqual([len(items) for items in live_sessions], [1, 0, 0, 0, 1, 1])
+        # Open weeks retain their authored dates; closed weeks are not shifted
+        # or compensated for at the end of the module.
         self.assertEqual(
-            [items[0]['settings']['sessionDate'] for items in live_sessions],
-            ['2026-12-12', '2026-12-19', '2026-12-26', '2027-01-02', '2027-01-09', '2027-01-16'],
+            [items[0]['settings']['sessionDate'] for items in live_sessions if items],
+            ['2026-12-12', '2027-01-09', '2027-01-16'],
         )
         # Every one of them can be joined, and the created ones say when they
         # start and how long they run.
         self.assertTrue(all(
             items[0]['settings']['liveSessionUrl'] == 'https://teams.microsoft.com/l/meetup-join/series'
-            for items in live_sessions
+            for items in live_sessions if items
         ))
-        created = live_sessions[1][0]
+        created = live_sessions[4][0]
         self.assertEqual(created['settings']['sessionTime'], '09:00')
         self.assertEqual(created['settings']['durationMinutes'], 120)
         self.assertEqual(created['expectedOtjh'], 2.0)
@@ -2061,10 +2060,15 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
             'scheduledOccurrences': [{'sessionNumber': index + 1, 'startDateTimeUtc': start,
                                       'durationMinutes': 60} for index, start in enumerate(starts)],
         }
+        options = MagicMock(return_value=(True, {}, []))
         with patch('coach_api.views.has_graph_credentials', return_value=True), \
                 patch('coach_api.views.get_graph_settings', return_value={'timezone': 'GMT Standard Time'}), \
                 patch('coach_api.views.microsoft_graph_request', side_effect=calendar) as graph, \
-                patch.object(views, 'apply_teams_meeting_options', return_value=(True, {}, [])) as options, \
+                patch.object(views, 'apply_teams_meeting_options', new=options), \
+                patch('curriculum_api.meetings.api.scheduling.apply_teams_meeting_options',
+                      new=options, create=True), \
+                patch('curriculum_api.meetings.api.meeting_command_composition.apply_teams_meeting_options',
+                      new=options), \
                 patch.object(views, 'prune_study_week_fillers', wraps=views.prune_study_week_fillers) as cleanup, \
                 patch('curriculum_api.study_week_teams.datetime') as clock:
             clock.now.return_value = datetime(2026, 12, 1, tzinfo=timezone.utc)

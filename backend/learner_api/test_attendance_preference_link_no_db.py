@@ -58,6 +58,7 @@ class AttendancePreferenceLinkTests(SimpleTestCase):
                 end_date TEXT, learner_end_date TEXT
             );
             CREATE TABLE curriculum.programmes (programme_id TEXT, name TEXT);
+            CREATE TABLE curriculum.cohorts (cohort_id TEXT, cohort_name TEXT);
             CREATE TABLE curriculum.groups (group_id TEXT, group_name TEXT);
             INSERT INTO "Learner".attendance_preferences (learner_id) VALUES (93);
             INSERT INTO "Learner".learners (id,enrolment_id,aptem_id) VALUES
