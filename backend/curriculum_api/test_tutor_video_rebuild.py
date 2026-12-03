@@ -94,6 +94,30 @@ class TutorVisualRebuildTests(TestCase):
         self.asset.scope['tutor_video_receipt']['visual_revision'] = VISUAL_REVISION
         with self.assertRaises(VideoImportError): self.queue()
 
+    def test_previous_camera_revision_can_be_upgraded_without_replacing_ready_playback(self):
+        self.asset.scope['tutor_video_receipt']['visual_revision'] = 'shared-and-verified-speaker-2'
+        self.asset.save(update_fields=['scope'])
+        replacement = self.queue()
+        self.assertEqual(replacement.scope['tutor_render_revision'], VISUAL_REVISION)
+        self.asset.refresh_from_db()
+        self.assertEqual(self.asset.status, 'ready')
+        self.assertEqual(self.asset.video_id, VIDEO)
+
+    def test_in_flight_revision_three_keeps_its_player_and_can_finish_after_revision_four_release(self):
+        child = self.queue()
+        child.scope['tutor_render_revision'] = 'shared-and-verified-speaker-3'
+        child.save(update_fields=['scope'])
+        self.asset.refresh_from_db()
+        self.assertEqual(checked_previous(child).pk, self.asset.pk)
+        self.assertEqual(replacement_import(self.asset, include_pending=False).pk, self.asset.pk)
+        child.status, child.video_id = 'ready', '33333333-3333-4333-8333-333333333333'
+        child.scope.update(tutor_video_version=VERSION, tutor_video_receipt={
+            **self.asset.scope['tutor_video_receipt'], 'binding':binding(child),
+            'video_id':child.video_id, 'visual_revision':'shared-and-verified-speaker-3'})
+        child.save()
+        self.assertTrue(processed_source(child))
+        self.assertEqual(replacement_import(self.asset, include_pending=False).pk, child.pk)
+
     def test_replacement_scope_library_collection_and_revision_cannot_be_changed(self):
         replacement = self.queue()
         for field, value in (('library_id','796471'), ('collection_id','different'), ('target_id','other-series')):

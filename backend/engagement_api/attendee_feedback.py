@@ -19,6 +19,7 @@ from login import email_azure
 from login.models import LoginAccount
 from login.security import generate_token, hash_token
 
+from . import response_emails
 from .event_feedback import MAX_ROWS, MAX_UPLOAD_BYTES, TOKEN_TTL, event_feedback_link
 from .event_emails import EVENT_LOGO_CID, event_logo_attachment
 from .attendee_emails import clean_copy, render_invitation, saved_copy
@@ -152,6 +153,7 @@ def import_attendees(form_id, preview):
 def send_pending(form_id, *, retry_failed=True):
     """Bound each batch and lock/recheck each recipient to avoid concurrent resends."""
     copy = clean_copy(saved_copy(FeedbackForm.objects.get(pk=form_id, form_type=FORM_TYPE)))
+    mail_config = response_emails.quality_mail_config()
     ids = list(FeedbackEventRecipient.objects.filter(
         form_id=form_id, learner_id='', revoked_at__isnull=True,
         invite_status__in=['pending', 'failed'] if retry_failed else ['pending'],
@@ -176,7 +178,11 @@ def send_pending(form_id, *, retry_failed=True):
             try:
                 delivered, _ = email_azure.send_mail(to=recipient.attendee_email, subject=subject,
                                                     text_body=text, html_body=html, save_to_sent=True,
-                                                    attachments=[event_logo_attachment()])
+                                                    attachments=[event_logo_attachment()],
+                                                    sender_name='KBC Quality Support',
+                                                    sender_mailbox=response_emails.QUALITY_MAILBOX,
+                                                    reply_to=response_emails.QUALITY_MAILBOX, redact_logs=True,
+                                                    **({'configuration': mail_config} if mail_config is not None else {}))
             except Exception:
                 logger.warning('Attendee invitation transport failed for recipient %s', recipient.pk)
                 delivered = False

@@ -85,16 +85,36 @@ def attribute_live_activity_records(records, credits):
 
     The ledger may retain an older or recording-card reference for the same
     occurrence. Reuse its hours without altering saved evidence or dates.
+    Signed attendance supplements have an occurrence reference but no activity
+    identity. Attribute their captured amount too; never recalculate it.
     """
+    from learner_api.monthly_log_attendance import SOURCE
+
     components = defaultdict(set)
+    captured_components = defaultdict(set)
     for credit in credits:
-        if credit.get('occurrenceId') and credit.get('componentId') and credit.get('hours', 0) > 0 and not credit.get('otjhFrozen'):
-            components[(str(credit['moduleId']), str(credit['occurrenceId']))].add(str(credit['componentId']))
+        if credit.get('occurrenceId') and credit.get('componentId') and credit.get('hours', 0) > 0:
+            mid, occurrence, cid = str(credit['moduleId']), str(credit['occurrenceId']), str(credit['componentId'])
+            captured_components[f'attendance:{occurrence}'].add((mid, occurrence, cid))
+            if not credit.get('otjhFrozen'):
+                components[(mid, occurrence)].add(cid)
     result = []
     for record in records:
         candidates = components.get((str(record.get('module_ref')), str(record.get('attendance_occurrence_id'))), set())
+        capture = record.get('attendance_row') or {}
+        captured = captured_components.get(capture.get('source_ref'), set())
         if record.get('actual_basis') == 'live_attendance_credit' and record.get('accepted') is True and len(candidates) == 1:
             result.append({**record, 'component_ref': next(iter(candidates))})
+        elif (record.get('source_system') == SOURCE and capture.get('source_system') == SOURCE
+              and str(record.get('id')) == capture.get('source_ref')
+              and record.get('accepted') is True and capture.get('accepted') is True
+              and len(captured) == 1):
+            mid, occurrence, cid = next(iter(captured))
+            if record.get('module_ref') and str(record['module_ref']) != mid:
+                result.append(record)
+            else:
+                result.append({**record, 'module_ref': mid, 'component_ref': cid,
+                               'attendance_occurrence_id': occurrence})
         else:
             result.append(record)
     return result

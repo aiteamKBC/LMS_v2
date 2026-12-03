@@ -15,7 +15,7 @@ from django.db import transaction
 from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils import timezone
 
-from .bunny_stream import BunnyStream, MissingBunnyCredential, VideoImportError, VideoUploadConflict
+from .bunny_stream import BunnyStream, MissingBunnyCredential, VideoImportError, VideoUploadConflict, library_secret
 from .models import CurriculumVideoImport
 from .tutor_video_policy import VERSION, applies, binding, instant
 
@@ -28,7 +28,7 @@ MAX_RUNNING = 6
 TERMINAL = ('uploaded', 'review_required')
 REVISION_RECOVERABLE = frozenset({'processing_retries_exhausted',
     'processor_memory_limit_or_forced_stop', 'processor_disk_space_exhausted',
-    'processor_progress_or_time_limit', 'provider_access_requires_review'})
+    'processor_progress_or_time_limit', 'provider_access_requires_review', 'processor_code_requires_review'})
 POST_ENCODE_REVIEWS = frozenset({'prepared_video_frame_metadata_changed', 'shared_content_not_confirmed'})
 
 
@@ -219,11 +219,131 @@ def resume_repaired_jobs(limit=20, *, series_ids=()):
     return recovered
 
 
+def _uploaded_publication_receipt(parent, job):
+    detail = parent.scope.get('recording_failure') or {}
+    if detail.get('http_status') or detail.get('provider_delay_seconds'):
+        return None
+    expected = binding(parent)
+    receipt = job.scope.get('receipt') or {}
+    if (parent.source_url != parent.source_at_start or not parent.source_url
+            or parent.scope.get('tutor_video_binding') != expected
+            or job.scope.get('binding') != expected or job.scope.get('version') != VERSION
+            or receipt.get('binding') != expected or receipt.get('version') != VERSION
+            or receipt.get('library_id') != parent.library_id
+            or receipt.get('collection_id') != parent.collection_id
+            or not receipt.get('video_id') or parent.video_id not in ('', receipt['video_id'])
+            or not re_full_sha(receipt.get('output_sha256')) or receipt.get('decode_verified') is not True):
+        return None
+    media_id = uuid.uuid5(uuid.NAMESPACE_URL, 'tutor-video-media:' + expected)
+    if not CurriculumVideoImport.objects.filter(pk=media_id, target_kind=MEDIA_KIND,
+            target_id=str(parent.pk), library_id=parent.library_id, collection_id=parent.collection_id,
+            video_id=receipt['video_id'], scope__tutor_video_binding=expected).exists():
+        return None
+    try:
+        if not library_secret(parent.library_id, 'API_KEY') or not library_secret(parent.library_id, 'TOKEN_KEY'):
+            return None
+    except VideoImportError:
+        return None  # An obsolete library mapping must rotate, never block peers.
+    return receipt
+
+
+def resume_uploaded_publications(limit=20, *, series_ids=()):
+    """Wake one old local-configuration failure after uploaded output exists.
+
+    No provider call, encoding, upload or publication occurs here. An explicitly
+    recorded provider cooldown, active lease, privacy hold or mismatched receipt
+    cannot use this recovery. All normal transfer/publication checks still run.
+    """
+    if os.environ.get('TUTOR_VIDEO_DISPATCH_ENABLED', '').lower() != 'true':
+        return 0
+    config = configuration() or {}
+    if config.get('enabled') is not True:
+        return 0
+    parents = CurriculumVideoImport.objects.filter(target_kind='live_session', status='failed',
+        error='Bunny Stream is not configured. Contact an administrator.',
+        scope__tutor_video_version=VERSION, scope__publication_configuration_recovery__isnull=True).filter(
+        Q(lease_until__isnull=True) | Q(lease_until__lte=timezone.now()))
+    if series_ids:
+        parents = parents.filter(target_id__in=series_ids)
+    rows = CurriculumVideoImport.objects.filter(target_kind=JOB_KIND, status=JOURNAL_STATUS,
+        scope__state='uploaded', target_id__in=[str(pk) for pk in parents.values_list('pk', flat=True)]).filter(
+        Q(scope__publication_recovery_check_after__isnull=True)
+        | Q(scope__publication_recovery_check_after__lte=timezone.now().isoformat()))
+    resumed = 0
+    for row in rows.order_by('updated_at', 'id')[:max(1, min(limit, 100))]:
+        with transaction.atomic():
+            control = CurriculumVideoImport.objects.select_for_update().get(pk=POLICY_ID, target_kind=POLICY_KIND)
+            if control.scope != config:
+                break
+            job = CurriculumVideoImport.objects.select_for_update().get(pk=row.pk)
+            check_after = instant(job.scope.get('publication_recovery_check_after'))
+            if check_after and check_after > timezone.now():
+                continue
+            parent = parents.select_for_update().filter(pk=job.target_id).first()
+            if parent is None or job.scope.get('state') != 'uploaded':
+                continue
+            if parent.scope.get('publication_configuration_recovery'):
+                continue  # One bounded wake, never an error/backoff reset loop.
+            receipt = _uploaded_publication_receipt(parent, job)
+            if receipt is None:
+                # Oldest unchecked first; rejected rows move behind the rest.
+                # A short cooldown also prevents repeated work on a small queue.
+                job.scope = {**job.scope, 'publication_recovery_check_after':
+                             (timezone.now()+timedelta(minutes=5)).isoformat()}
+                job.save(update_fields=['scope', 'updated_at'])
+                continue
+            retry = dict(parent.scope.get('recording_retry') or {})
+            previous_next_at = retry.get('next_at')
+            retry['next_at'] = timezone.now().isoformat(timespec='microseconds')
+            parent.scope = {**parent.scope, 'recording_retry': retry,
+                'publication_configuration_recovery': {'at': retry['next_at'], 'job_id': str(job.pk),
+                    'output_sha256': receipt['output_sha256'], 'previous_next_at': previous_next_at}}
+            parent.save(update_fields=['scope', 'updated_at'])
+            resumed += 1
+    return resumed
+
+
 def configuration():
     row = CurriculumVideoImport.objects.filter(pk=POLICY_ID, target_kind=POLICY_KIND).first()
     if row is not None and not isinstance(row.scope, dict):
         raise VideoImportError('The saved tutor processing policy is unreadable; no original was uploaded.')
     return dict(row.scope) if row is not None else None
+
+
+def defer_to_worker(asset):
+    """A web poll must not claim a protected recording's durable retry lease.
+
+    Only the configured dispatcher can transfer/publish these imports. Reading
+    them from an API runtime with different credentials must leave the saved
+    status, provider cooldown and publication receipt unchanged.
+    """
+    if asset.target_kind != 'live_session' or os.environ.get('TUTOR_VIDEO_DISPATCH_ENABLED', '').lower() == 'true':
+        return False
+    if asset.scope.get('tutor_video_version') == VERSION:
+        return True
+    try:
+        return applies(asset, configuration())
+    except ValueError:
+        return True  # A malformed activation cannot opt into another uploader.
+
+
+def exclude_deferred_imports(rows):
+    """Keep dispatcher-owned rows from filling the material uploader's batch."""
+    if os.environ.get('TUTOR_VIDEO_DISPATCH_ENABLED', '').lower() == 'true':
+        return rows
+    protected = Q(scope__tutor_video_version=VERSION)
+    try:
+        config = configuration()
+    except VideoImportError:
+        config = {'enabled': True}  # Malformed policy: defer all live imports.
+    if config and (config.get('enabled') is True or config.get('activated_at')):
+        cutoff = instant(config.get('activated_at'))
+        if cutoff is None:
+            deferred = rows.filter(target_kind='live_session')
+            return rows.exclude(pk__in=deferred.values('pk'))
+        protected |= Q(created_at__gte=cutoff)
+    deferred = rows.filter(target_kind='live_session').filter(protected)
+    return rows.exclude(pk__in=deferred.values('pk'))
 
 
 @lru_cache(maxsize=4)
@@ -431,6 +551,13 @@ def transfer_if_required(asset, artifact, source):
         return False
     if source != asset.source_url or source != asset.source_at_start:
         raise VideoImportError('The tutor video source changed before preparation.')
+    from .tutor_video_evidence import prelecture_exclusion
+    reviewed = prelecture_exclusion(asset)
+    if reviewed:
+        asset.status, asset.error = 'processing', ''
+        asset.scope = {**asset.scope, 'tutor_part_exclusion': {
+            'binding':binding(asset),'source_sha256':reviewed['source_sha256'],'published':False}}
+        return True  # Stay retryable until the normal publisher commits the exclusion.
     if not config or config.get('enabled') is not True:
         raise VideoImportError('Tutor video preparation is paused; no original was uploaded.')
     try:
@@ -466,7 +593,8 @@ def transfer_if_required(asset, artifact, source):
         return True
     receipt = job.scope.get('receipt', {})
     required_visual = asset.scope.get('tutor_render_revision')
-    if required_visual and receipt.get('visual_revision') != required_visual:
+    from .tutor_video_speaker import satisfies_visual_receipt
+    if required_visual and not satisfies_visual_receipt(required_visual, receipt):
         raise VideoImportError('The requested tutor visual revision has not been verified; the current player is retained.')
     media = media_for(asset)
     if (receipt.get('version') != VERSION or receipt.get('binding') != expected
@@ -567,6 +695,10 @@ def run_job(job_id):
         status = getattr(failure, 'status_code', None)
         if not reason and status in (401, 403):
             reason = 'provider_access_requires_review'
+        if not reason and isinstance(failure, MissingBunnyCredential):
+            reason = 'provider_access_requires_review'
+        if not reason and isinstance(failure, (TypeError, KeyError, AttributeError)):
+            reason = 'processor_code_requires_review'
         if not reason and status in (400, 404, 410, 413):
             reason = 'provider_request_requires_review'
         if not reason and isinstance(failure, VideoUploadConflict):
@@ -574,10 +706,13 @@ def run_job(job_id):
         if not reason and isinstance(failure, OSError) and failure.errno == errno.ENOSPC:
             reason = 'processor_disk_space_exhausted'
         from .recording_backoff import provider_delay
+        from .recording_retry import failure_details
+        from .recording_health import source_hashes
         delay = max(5 * 60 * min(job.scope.get('attempt', 1), 3), provider_delay(failure))
         update_job(job.pk, token, 'review_required' if reason else 'failed',
                    reason=reason or type(failure).__name__,
                    diagnostics=getattr(failure, 'diagnostics', {}) if reason else {},
                    encoder_completed=getattr(failure, 'encoder_completed', False) is True,
+                   failure=failure_details(failure, 'processing'), failure_source_hashes=source_hashes(),
                    retry_after=(timezone.now() + timedelta(seconds=delay)).isoformat())
         raise VideoImportError('Tutor video preparation did not complete. No original was uploaded.') from None

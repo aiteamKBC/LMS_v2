@@ -64,9 +64,10 @@ class Command(BaseCommand):
         scope_params = [requested_ids] if requested_ids else []
         if options['scheduled']:
             try:
-                from curriculum_api.tutor_video_jobs import reconcile_jobs, resume_repaired_jobs
+                from curriculum_api.tutor_video_jobs import reconcile_jobs, resume_repaired_jobs, resume_uploaded_publications
                 reconcile_jobs(limit=options['limit'], series_ids=requested_ids)
                 resume_repaired_jobs(limit=options['limit'], series_ids=requested_ids)
+                resume_uploaded_publications(limit=options['limit'], series_ids=requested_ids)
             except Exception as processor_failure:
                 logger.warning('Tutor processor reconciliation needs retry (%s).', type(processor_failure).__name__)
             # An already discovered recording must not depend on another Graph
@@ -230,6 +231,13 @@ class Command(BaseCommand):
             except Exception as people_failure:
                 logging.getLogger(__name__).warning('Teams people phase is unavailable (%s); session job outcomes are unchanged.',
                                                     type(people_failure).__name__)
+        if options['scheduled']:
+            try:
+                from curriculum_api.recording_health import publish_if_due
+                publish_if_due()
+            except Exception as health_failure:
+                logger.warning('Video worker health reporting is unavailable (%s); session outcomes are unchanged.',
+                               type(health_failure).__name__)
         if failed:
             error = CommandError('Some session jobs need retry; saved results remain available.')
             error.session_jobs_need_retry = True

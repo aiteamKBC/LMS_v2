@@ -621,3 +621,4 @@
 :global(html[data-theme="dark"]) .ksbModalClose { color: var(--coach-dark-muted); }
 :global(html[data-theme="dark"]) .ksbModalClose:hover { background: var(--coach-dark-hover); }
 :global(html[data-theme="dark"]) .ksbActivitiesTable :is(th, td) { border-color: var(--coach-dark-border); color: var(--coach-dark-text); }
+.hero { composes: workspace-page-banner from global; }

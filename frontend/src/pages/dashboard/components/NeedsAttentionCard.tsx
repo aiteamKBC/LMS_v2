@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useId } from "react";
 import Panel from "@/components/base/Panel";
 import type { HeaderNotification } from "@/components/feature/Header";
@@ -21,7 +22,7 @@ export default function NeedsAttentionCard({ notifications, onNotificationClick,
       bodyClassName="p-0"
       action={
         <div className="flex flex-wrap items-center gap-2">
-          {onRefresh ? <button type="button" disabled={loading} onClick={onRefresh} className="rounded-md border border-background-300 px-2.5 py-1 text-[12px] font-semibold text-foreground-700 disabled:opacity-50">Refresh alerts</button> : null}
+          {onRefresh ? <RecordingButton type="button" disabled={loading} onClick={onRefresh} className="rounded-md border border-background-300 px-2.5 py-1 text-[12px] font-semibold text-foreground-700 disabled:opacity-50">Refresh alerts</RecordingButton> : null}
           <span className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-2.5 py-1 text-[12px] font-semibold text-red-700">
             <i className="ri-notification-3-line text-[14px]" aria-hidden="true" />
             {loading ? 'Loading…' : error ? 'Unavailable' : `${notifications.length} ${notifications.length === 1 ? 'alert' : 'alerts'}`}
@@ -35,7 +36,7 @@ export default function NeedsAttentionCard({ notifications, onNotificationClick,
         <ul className="max-h-60 overflow-y-auto overscroll-contain divide-y divide-background-200">
           {notifications.map((notification) => (
             <li key={notification.id}>
-              <button
+              <RecordingButton variant="surface"
                 type="button"
                 onClick={() => onNotificationClick(notification)}
                 className="flex w-full items-start gap-2.5 px-4 py-3 text-left transition-colors hover:bg-background-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500"
@@ -49,7 +50,7 @@ export default function NeedsAttentionCard({ notifications, onNotificationClick,
                   {notification.meta ? <span className="mt-1 block break-words text-[11px] text-foreground-500">{notification.meta}</span> : null}
                 </span>
                 <i className="ri-arrow-right-s-line mt-1 shrink-0 text-[18px] text-foreground-400" aria-hidden="true" />
-              </button>
+              </RecordingButton>
             </li>
           ))}
         </ul>

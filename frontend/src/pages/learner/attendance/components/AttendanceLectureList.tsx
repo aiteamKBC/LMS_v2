@@ -60,6 +60,12 @@ function lectureOutcome(row: AttendanceLecture): {
 const monthKey = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(new Date(`${date}T00:00:00`).getTime()) ? date.slice(0, 7) : 'undated';
 const monthLabel = (month: string) => month === 'undated' ? 'Date not recorded' : new Date(`${month}-01T00:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 
+function sessionCountLabel(rows: AttendanceLecture[]) {
+  const additional = rows.filter(row => row.countsTowardLectureProgress === false).length;
+  const lectures = rows.length - additional;
+  return `${lectures} ${lectures === 1 ? 'lecture' : 'lectures'}${additional ? ` · ${additional} additional ${additional === 1 ? 'session' : 'sessions'}` : ''}`;
+}
+
 export default function AttendanceLectureList({ lectures, moduleId, onModuleChange, filter, onFilterChange, tabs, onOpen, onReport, onCatchup }: {
   lectures: AttendanceLecture[];
   moduleId: string; onModuleChange: (id: string) => void;
@@ -76,6 +82,7 @@ export default function AttendanceLectureList({ lectures, moduleId, onModuleChan
   const [groupByMonth, setGroupByMonth] = useState(false);
   const [monthExpansion, setMonthExpansion] = useState<Record<string, boolean>>({});
   const displayLectures = useMemo(() => lectures.filter(row => row.status !== 'cancelled'), [lectures]);
+  const hasAdditionalSessions = displayLectures.some(row => row.countsTowardLectureProgress === false);
   const months = useMemo(() => [...new Set(displayLectures.map(row => monthKey(row.date)))].sort((a, b) =>
     a === 'undated' ? 1 : b === 'undated' ? -1 : b.localeCompare(a)), [displayLectures]);
   const selectedMonth = months.includes(month) ? month : 'all';
@@ -116,10 +123,11 @@ export default function AttendanceLectureList({ lectures, moduleId, onModuleChan
 
   return <Panel className={styles.lectureList}>
       <div className={styles.listHeading}>
-        <h2><span className={styles.sectionIcon}><AppIcon className="ri-presentation-line" /></span>Lectures</h2>
+        <h2><span className={styles.sectionIcon}><AppIcon className="ri-presentation-line" /></span>{hasAdditionalSessions ? 'Lectures & additional sessions' : 'Lectures'}</h2>
         <span className={styles.headingRule} aria-hidden="true" />
         <Link to="/learner/my-learning">View all modules <span aria-hidden="true">→</span></Link>
       </div>
+      {hasAdditionalSessions && <p className={styles.rateDescription}>The register and its filters include additional sessions. Lecture progress excludes them.</p>}
       <details className={styles.filterPanel}>
         <summary><AppIcon className="ri-filter-3-line" />Search &amp; filters{hasFilters && <span className={styles.activeFilter}>Filters applied</span>}</summary>
       <div className={styles.controls}>
@@ -141,7 +149,7 @@ export default function AttendanceLectureList({ lectures, moduleId, onModuleChan
       </div>
       </details>
     <div className={styles.resultsHeader} aria-label="Lecture results">
-      <p role="status">{filtered.length} {filtered.length === 1 ? 'lecture' : 'lectures'}{groups.length > 0 && ` · ${groups.length} ${groups.length === 1 ? 'month' : 'months'}`}</p>
+      <p role="status">{sessionCountLabel(filtered)}{groups.length > 0 && ` · ${groups.length} ${groups.length === 1 ? 'month' : 'months'}`}</p>
       <div className={styles.viewControls}>
       <button type="button" className={styles.expandMonths} aria-pressed={groupByMonth} onClick={() => setGroupByMonth(value => !value)}><AppIcon className="ri-calendar-2-line" />Group by month</button>
       {groupByMonth && groups.length > 0 && <button type="button" className={styles.expandMonths}
@@ -176,7 +184,7 @@ function MonthGroup({ now, month, rows, expanded, onToggle, onOpen, onReport, on
   return <div className={styles.monthPanel}>
     <h3 className={styles.monthHeading}><button type="button" className={styles.monthToggle} aria-label={label}
       aria-expanded={expanded} aria-controls={contentId} onClick={onToggle}>
-      <span className={styles.monthIdentity}><AppIcon className="ri-calendar-2-line" /><span>{label}<span className={styles.monthCount}>{rows.length} {rows.length === 1 ? 'lecture' : 'lectures'}</span></span></span>
+      <span className={styles.monthIdentity}><AppIcon className="ri-calendar-2-line" /><span>{label}<span className={styles.monthCount}>{sessionCountLabel(rows)}</span></span></span>
       <span className={styles.monthSummary}>
         {attended > 0 && <span>{attended} attended</span>}
         {absent > 0 && <span className={styles.monthAbsent}>{absent} absent</span>}
@@ -247,7 +255,9 @@ function LectureRow({ now, row, onOpen, onReport, onCatchup }: { now: number; ro
   return <article aria-labelledby={titleId} className={styles.lectureRow} data-status={row.status}>
     <div className={styles.lectureInfo}>
       <span className={styles.lectureIcon} aria-hidden="true"><AppIcon className={row.source === 'microsoft-teams' ? 'ri-vidicon-line' : 'ri-book-open-line'} /></span>
-      <div><h4 id={titleId}>{row.title}</h4><p className={styles.moduleName}>{row.module}</p></div>
+      <div><h4 id={titleId}>{row.title}</h4><p className={styles.moduleName}>{row.module}</p>
+        {row.countsTowardLectureProgress === false && <p className={styles.additionalSession}>Additional session — excluded from lecture progress</p>}
+      </div>
     </div>
     <div className={styles.lectureDate} data-label="Date & Time">
       <time dateTime={date ? row.date : undefined}>{date?.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) || 'Date not recorded'}</time>

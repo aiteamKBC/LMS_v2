@@ -4,6 +4,8 @@ import { peekLearnerJson, readLearnerJson } from './learnerRead';
 type Count = { completed: number | null; total: number | null; percent: number | null };
 export type OverviewModule = {
   id: string; title: string; start: string; end: string;
+  /** Verified catalogue link; historical subject ids are not attendance module ids. */
+  moduleId?: string | null;
   activities: { completed: number; total: number };
   /** Employer-only My Learning counts, already deduplicated by the catalogue. */
   activityProgress?: { completed: number; total: number; percent: number };

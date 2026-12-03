@@ -64,6 +64,7 @@ const EXCLUDED_PREFIXES = [
   '/lecture-feedback',
   // Public booking pages must not call the authenticated audit endpoint.
   '/coach-booking/',
+  '/unsubscribe/monthly-learner-resources',
   // Neither must the public apprenticeship application.
   '/apprenticeship_application',
   '/learner/quiz/',

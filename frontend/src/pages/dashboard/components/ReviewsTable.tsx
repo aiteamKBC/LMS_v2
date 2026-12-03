@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import type { CheckStatus, Review, SortKey, SortState } from "@/pages/dashboard/types";
 import { fmtDate, initials } from "@/pages/dashboard/utils";
 import StatusBadge, { FormStatusPill } from "@/pages/dashboard/components/StatusBadge";
@@ -66,30 +67,30 @@ export default function ReviewsTable(props: Props) {
         {selected.length > 0 ? (
           <div className="qa-fade flex flex-wrap items-center gap-2 rounded-md bg-primary-50 px-2 py-1.5 ring-1 ring-inset ring-primary-200">
             <span className="text-[11px] font-semibold text-primary-800">{selected.length} selected</span>
-            <button
+            <RecordingButton variant="success"
               type="button"
               onClick={() => props.onBulk("Approved")}
               className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-700"
             >
               <i className="ri-check-double-line text-[12px]" aria-hidden />
               Approve
-            </button>
-            <button
+            </RecordingButton>
+            <RecordingButton variant="warning"
               type="button"
               onClick={() => props.onBulk("Needs Correction")}
               className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-orange-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-orange-700"
             >
               <i className="ri-loop-right-line text-[12px]" aria-hidden />
               Request correction
-            </button>
-            <button
+            </RecordingButton>
+            <RecordingButton variant="danger"
               type="button"
               onClick={() => props.onBulk("Rejected")}
               className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-red-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-red-700"
             >
               <i className="ri-close-line text-[12px]" aria-hidden />
               Reject
-            </button>
+            </RecordingButton>
           </div>
         ) : (
           <p className="flex items-center gap-1.5 text-[11px] text-foreground-500">
@@ -106,10 +107,10 @@ export default function ReviewsTable(props: Props) {
           </span>
           <p className="text-[13px] font-semibold text-foreground-900">We could not load the review queue</p>
           <p className="max-w-sm text-[12px] text-foreground-500">The connection to the quality service was interrupted. Your filters are preserved.</p>
-          <button type="button" onClick={props.onRetry} className="mt-1 inline-flex h-8 items-center gap-1.5 rounded-md bg-primary-500 px-3 text-[11px] font-semibold text-background-50 hover:bg-primary-600">
+          <RecordingButton variant="primary" type="button" onClick={props.onRetry} className="mt-1 inline-flex h-8 items-center gap-1.5 rounded-md bg-primary-500 px-3 text-[11px] font-semibold text-background-50 hover:bg-primary-600">
             <i className="ri-refresh-line text-[13px]" aria-hidden />
             Retry
-          </button>
+          </RecordingButton>
         </div>
       ) : (
         <>
@@ -133,10 +134,10 @@ export default function ReviewsTable(props: Props) {
                       className={cn("whitespace-nowrap border-b border-background-200 px-3 py-2 text-[10px] font-semibold uppercase tracking-wide text-foreground-500", column.className)}
                     >
                       {column.key ? (
-                        <button type="button" onClick={() => props.onSort(column.key as SortKey)} className="inline-flex items-center gap-1 hover:text-foreground-900">
+                        <RecordingButton variant="surface" type="button" onClick={() => props.onSort(column.key as SortKey)} className="inline-flex items-center gap-1 hover:text-foreground-900">
                           {column.label}
                           {sortIcon(column.key)}
-                        </button>
+                        </RecordingButton>
                       ) : (
                         column.label
                       )}
@@ -185,9 +186,9 @@ export default function ReviewsTable(props: Props) {
                                 {initials(review.learner)}
                               </span>
                               <div className="min-w-0">
-                                <button type="button" onClick={() => props.onView(review)} className="block max-w-[150px] truncate text-[12px] font-semibold text-foreground-950 hover:text-primary-700 hover:underline">
+                                <RecordingButton type="button" onClick={() => props.onView(review)} className="block max-w-[150px] truncate text-[12px] font-semibold text-foreground-950 hover:text-primary-700 hover:underline">
                                   {review.learner}
-                                </button>
+                                </RecordingButton>
                                 <span className="block text-[10px] text-foreground-400">
                                   {review.learnerId} · {review.id}
                                 </span>
@@ -227,30 +228,30 @@ export default function ReviewsTable(props: Props) {
                           </td>
                           <td className="px-3 py-2.5">
                             <div className="flex items-center justify-end gap-1">
-                              <button
+                              <RecordingButton variant="icon"
                                 type="button"
                                 onClick={() => props.onView(review)}
                                 title="View review"
                                 className="flex h-7 w-7 items-center justify-center rounded border border-background-200 text-foreground-600 hover:border-primary-300 hover:bg-primary-50 hover:text-primary-700"
                               >
                                 <i className="ri-eye-line text-[14px]" aria-hidden />
-                              </button>
-                              <button
+                              </RecordingButton>
+                              <RecordingButton variant="icon"
                                 type="button"
                                 onClick={() => props.onPreview(review)}
                                 title="Preview PDF"
                                 className="flex h-7 w-7 items-center justify-center rounded border border-background-200 text-foreground-600 hover:border-primary-300 hover:bg-primary-50 hover:text-primary-700"
                               >
                                 <i className="ri-file-pdf-2-line text-[14px]" aria-hidden />
-                              </button>
-                              <button
+                              </RecordingButton>
+                              <RecordingButton variant="icon"
                                 type="button"
                                 onClick={() => props.onDownload(review)}
                                 title="Download / print PDF"
                                 className="flex h-7 w-7 items-center justify-center rounded border border-background-200 text-foreground-600 hover:border-primary-300 hover:bg-primary-50 hover:text-primary-700"
                               >
                                 <i className="ri-download-line text-[14px]" aria-hidden />
-                              </button>
+                              </RecordingButton>
                             </div>
                           </td>
                         </tr>
@@ -266,10 +267,10 @@ export default function ReviewsTable(props: Props) {
                 </span>
                 <p className="text-[13px] font-semibold text-foreground-900">No reviews match these filters</p>
                 <p className="max-w-sm text-[12px] text-foreground-500">Try a different learner, coach, form type or status combination.</p>
-                <button type="button" onClick={props.onReset} className="mt-1 inline-flex h-8 items-center gap-1.5 rounded-md border border-background-300 px-3 text-[11px] font-semibold text-foreground-700 hover:bg-background-100">
+                <RecordingButton type="button" onClick={props.onReset} className="mt-1 inline-flex h-8 items-center gap-1.5 rounded-md border border-background-300 px-3 text-[11px] font-semibold text-foreground-700 hover:bg-background-100">
                   <i className="ri-refresh-line text-[13px]" aria-hidden />
                   Reset filters
-                </button>
+                </RecordingButton>
               </div>
             ) : null}
           </div>
@@ -298,7 +299,7 @@ export default function ReviewsTable(props: Props) {
             </div>
 
             <div className="flex items-center gap-1">
-              <button
+              <RecordingButton
                 type="button"
                 onClick={() => props.onPage(page - 1)}
                 disabled={page <= 1}
@@ -306,9 +307,9 @@ export default function ReviewsTable(props: Props) {
               >
                 <i className="ri-arrow-left-s-line text-[13px]" aria-hidden />
                 Prev
-              </button>
+              </RecordingButton>
               {Array.from({ length: pages }).map((_, index) => (
-                <button
+                <RecordingButton
                   key={index}
                   type="button"
                   onClick={() => props.onPage(index + 1)}
@@ -319,9 +320,9 @@ export default function ReviewsTable(props: Props) {
                   )}
                 >
                   {index + 1}
-                </button>
+                </RecordingButton>
               ))}
-              <button
+              <RecordingButton
                 type="button"
                 onClick={() => props.onPage(page + 1)}
                 disabled={page >= pages}
@@ -329,7 +330,7 @@ export default function ReviewsTable(props: Props) {
               >
                 Next
                 <i className="ri-arrow-right-s-line text-[13px]" aria-hidden />
-              </button>
+              </RecordingButton>
             </div>
           </div>
         </>

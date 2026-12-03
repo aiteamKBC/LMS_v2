@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useEffect, useState } from "react";
 import { FORMS_CRITERIA, REVIEWER_NAME, REVIEWER_ROLE, SESSION_STATUS_STYLES } from "@/pages/dashboard/constants";
 import type { CoachSession, CriterionState, SessionStatus } from "@/pages/dashboard/types";
@@ -110,14 +111,14 @@ export default function SessionDrawer({ session, onClose, onDecision, onToast }:
                 {session.formType} · {session.version}
               </p>
             </div>
-            <button
+            <RecordingButton variant="icon"
               type="button"
               onClick={onClose}
               className="grid size-8 flex-none cursor-pointer place-items-center rounded-md border border-background-200 text-foreground-500 hover:bg-background-100"
               aria-label="Close session panel"
             >
               <i className="ri-close-line text-[18px]" aria-hidden />
-            </button>
+            </RecordingButton>
           </div>
 
           <div className="mt-2.5 flex items-center gap-2 rounded-md bg-background-100 px-2.5 py-2">
@@ -146,7 +147,7 @@ export default function SessionDrawer({ session, onClose, onDecision, onToast }:
                 </p>
               </div>
               <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
-                <button
+                <RecordingButton
                   type="button"
                   onClick={() => {
                     setDecided(null);
@@ -156,15 +157,15 @@ export default function SessionDrawer({ session, onClose, onDecision, onToast }:
                 >
                   <i className="ri-file-list-3-line text-[14px]" aria-hidden />
                   View session details
-                </button>
-                <button
+                </RecordingButton>
+                <RecordingButton variant="primary"
                   type="button"
                   onClick={onClose}
                   className="inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md bg-primary-500 px-3 text-[11.5px] font-semibold text-background-50 hover:bg-primary-600"
                 >
                   <i className="ri-calendar-2-line text-[14px]" aria-hidden />
                   Back to calendar
-                </button>
+                </RecordingButton>
               </div>
             </div>
           ) : mode === "check" ? (
@@ -213,14 +214,14 @@ export default function SessionDrawer({ session, onClose, onDecision, onToast }:
                           <p className="truncate text-[11.5px] font-medium text-foreground-900">{file.name}</p>
                           <p className="text-[10px] text-foreground-500">{file.size}</p>
                         </div>
-                        <button
+                        <RecordingButton variant="icon"
                           type="button"
                           onClick={() => onToast(`${file.name} opened in preview`)}
                           className="grid size-7 flex-none cursor-pointer place-items-center rounded-md border border-background-200 text-foreground-600 hover:bg-background-100"
                           aria-label={`Open ${file.name}`}
                         >
                           <i className="ri-eye-line text-[14px]" aria-hidden />
-                        </button>
+                        </RecordingButton>
                       </li>
                     ))}
                   </ul>
@@ -269,7 +270,7 @@ export default function SessionDrawer({ session, onClose, onDecision, onToast }:
             {mode === "check" ? (
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
-                  <button
+                  <RecordingButton
                     type="button"
                     onClick={() => {
                       setMode("details");
@@ -279,13 +280,13 @@ export default function SessionDrawer({ session, onClose, onDecision, onToast }:
                   >
                     <i className="ri-arrow-left-line text-[13px]" aria-hidden />
                     Session details
-                  </button>
+                  </RecordingButton>
                   <span className={cn("text-[10.5px] font-medium", ready ? "text-emerald-600" : "text-foreground-500")}>
                     {ready ? "All criteria reviewed" : `${checkedCount}/${FORMS_CRITERIA.length} reviewed`}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
+                  <RecordingButton variant="primary"
                     type="button"
                     onClick={() => submit("Approved")}
                     disabled={!ready}
@@ -293,8 +294,8 @@ export default function SessionDrawer({ session, onClose, onDecision, onToast }:
                   >
                     <i className="ri-check-double-line text-[15px]" aria-hidden />
                     Approve
-                  </button>
-                  <button
+                  </RecordingButton>
+                  <RecordingButton variant="warning"
                     type="button"
                     onClick={() => submit("Needs correction")}
                     disabled={!ready}
@@ -302,8 +303,8 @@ export default function SessionDrawer({ session, onClose, onDecision, onToast }:
                   >
                     <i className="ri-loop-right-line text-[15px]" aria-hidden />
                     Correction
-                  </button>
-                  <button
+                  </RecordingButton>
+                  <RecordingButton variant="danger"
                     type="button"
                     onClick={() => submit("Rejected")}
                     disabled={!ready}
@@ -311,7 +312,7 @@ export default function SessionDrawer({ session, onClose, onDecision, onToast }:
                   >
                     <i className="ri-close-circle-line text-[15px]" aria-hidden />
                     Reject
-                  </button>
+                  </RecordingButton>
                 </div>
               </div>
             ) : canRunCheck ? (
@@ -319,7 +320,7 @@ export default function SessionDrawer({ session, onClose, onDecision, onToast }:
                 <p className="mr-auto text-[10.5px] leading-snug text-foreground-500">
                   {hasDecision ? `Last decision by ${REVIEWER_NAME} · ${session.decidedAt}` : `Reopens the check for ${REVIEWER_ROLE.toLowerCase()} review.`}
                 </p>
-                <button
+                <RecordingButton variant="primary"
                   type="button"
                   onClick={() => {
                     setStates(session.criteria);
@@ -330,7 +331,7 @@ export default function SessionDrawer({ session, onClose, onDecision, onToast }:
                 >
                   <i className="ri-clipboard-line text-[15px]" aria-hidden />
                   {hasDecision ? "Re-run quality check" : "Run quality check"}
-                </button>
+                </RecordingButton>
               </div>
             ) : (
               <p className="flex items-center gap-1.5 text-[11px] text-foreground-500">

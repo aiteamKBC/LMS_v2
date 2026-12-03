@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useMemo, useState } from "react";
 import { COACH_SESSIONS } from "@/mocks/sessions";
 import { FORM_CATEGORIES, FORM_REGISTRY } from "@/mocks/formRegistry";
@@ -130,7 +131,7 @@ export default function FormRegistryPage() {
           />
         </div>
         <div className="flex flex-wrap items-center gap-1 rounded-full border border-background-200 bg-background-100 px-1 py-1">
-          <button
+          <RecordingButton
             type="button"
             onClick={() => setCategory("all")}
             aria-pressed={category === "all"}
@@ -140,9 +141,9 @@ export default function FormRegistryPage() {
             )}
           >
             All categories
-          </button>
+          </RecordingButton>
           {FORM_CATEGORIES.map((item) => (
-            <button
+            <RecordingButton
               key={item.id}
               type="button"
               onClick={() => setCategory(item.id)}
@@ -153,7 +154,7 @@ export default function FormRegistryPage() {
               )}
             >
               {item.label}
-            </button>
+            </RecordingButton>
           ))}
         </div>
         <span className="ml-auto text-[11px] text-foreground-500">
@@ -166,7 +167,7 @@ export default function FormRegistryPage() {
           <div className="rounded-lg border border-background-200 bg-background-50 px-4 py-10 text-center">
             <i className="ri-file-search-line text-[24px] text-foreground-300" aria-hidden />
             <p className="mt-1 text-[12px] font-medium text-foreground-700">No form types match that search</p>
-            <button
+            <RecordingButton
               type="button"
               onClick={() => {
                 setQuery("");
@@ -175,7 +176,7 @@ export default function FormRegistryPage() {
               className="mt-2 cursor-pointer rounded-md border border-background-300 px-2.5 py-1 text-[11px] font-medium text-foreground-700 hover:bg-background-100"
             >
               Clear filters
-            </button>
+            </RecordingButton>
           </div>
         ) : (
           visible.map((row) => {
@@ -184,7 +185,7 @@ export default function FormRegistryPage() {
             const policyLines = describePolicy(row.policy);
             return (
               <article key={row.form.id} className="overflow-hidden rounded-lg border border-background-200 bg-background-50">
-                <button
+                <RecordingButton variant="surface"
                   type="button"
                   onClick={() => setOpenId(isOpen ? null : row.form.id)}
                   aria-expanded={isOpen}
@@ -222,7 +223,7 @@ export default function FormRegistryPage() {
                       <i className={isOpen ? "ri-arrow-up-s-line text-[15px]" : "ri-arrow-down-s-line text-[15px]"} aria-hidden />
                     </span>
                   </div>
-                </button>
+                </RecordingButton>
 
                 <div className="border-t border-background-100 px-3.5 py-2.5">
                   <div className="flex h-2 w-full overflow-hidden rounded-full bg-background-200">

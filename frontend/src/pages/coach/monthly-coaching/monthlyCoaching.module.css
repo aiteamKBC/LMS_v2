@@ -222,3 +222,4 @@
 :global(html[data-theme="dark"]) .page.page .table.table td { border-color: var(--coach-dark-border); color: var(--coach-dark-text); }
 :global(html[data-theme="dark"]) .menu button:hover,
 :global(html[data-theme="dark"]) .menu button:focus { background: var(--coach-dark-hover); }
+.banner { composes: workspace-page-banner from global; }

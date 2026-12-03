@@ -61,6 +61,7 @@ from .security import (
     normalize_email,
     register_failure,
     register_success,
+    reset_ip_exhausted,
     reset_requests_exhausted,
     user_agent,
     validate_password_strength,
@@ -255,7 +256,8 @@ def me(request):
     if account is None:
         return _error("Not authenticated.", 401, code="unauthenticated")
     try:
-        return JsonResponse({"user": identity.account_payload(account)})
+        return JsonResponse({"user": identity.account_payload(
+            account, subject=getattr(request, 'login_staff_subject', None))})
     except DatabaseError as exc:
         return _error(f"Database error: {exc}", 502)
 
@@ -376,6 +378,9 @@ def forgot_password(request):
         return _error("Enter a valid email address.", 400)
 
     try:
+        if reset_ip_exhausted(ip):
+            record(EVENT_LOGIN, email=email, succeeded=False, reason="reset_ip_throttled", ip=ip, user_agent=ua)
+            return uniform
         if reset_requests_exhausted(email):
             record(EVENT_LOGIN, email=email, succeeded=False, reason="reset_throttled", ip=ip, user_agent=ua)
             return uniform

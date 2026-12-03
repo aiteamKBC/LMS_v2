@@ -159,8 +159,23 @@ export function SessionResults({ seriesId, sessionNumber, moduleId, displayTitle
       ? aliasChoices[key]
       : String(person.suggestedLearnerProfileId || '');
   };
+  const existingLinkFor = (person: SessionPerson) => {
+    const ids = person.sourceRecordIds || [];
+    const matches = (session?.linkedIdentities || []).filter(link =>
+      !link.automatic && ids.length > 0 && ids.every(id => link.sourceRecordIds.includes(id)));
+    return matches.length === 1 ? matches[0] : undefined;
+  };
   const linkAlias = async (person: SessionPerson) => {
     const key = identityKey(person);
+    const existing = existingLinkFor(person);
+    if (existing) {
+      setEditingLink(existing);
+      setCorrectionLearner(selectedLearnerId(person) ||
+        (session?.attendanceCandidates?.some(row => row.learnerProfileId === existing.learnerProfileId)
+          ? String(existing.learnerProfileId) : ''));
+      setError('');
+      return;
+    }
     const learnerProfileId = Number(selectedLearnerId(person) || 0);
     if (!learnerProfileId) return;
     setAliasBusy(key); setError(''); setNotice(''); setNoticeKind('identity');
@@ -286,9 +301,9 @@ export function SessionResults({ seriesId, sessionNumber, moduleId, displayTitle
                   </select>
                   {person.suggestedLearnerProfileId && !Object.prototype.hasOwnProperty.call(aliasChoices, key) && <span className="mt-1 block font-normal text-primary-700">Suggested from the Teams name — confirm before linking.</span>}
                 </label>
-                <button type="button" disabled={Boolean(aliasBusy) || !selectedLearnerId(person)}
+                <button type="button" disabled={Boolean(aliasBusy) || (!selectedLearnerId(person) && !existingLinkFor(person))}
                   onClick={() => void linkAlias(person)} className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
-                  {aliasBusy === key ? 'Linking…' : 'Link identity'}
+                  {aliasBusy === key ? 'Linking…' : existingLinkFor(person) ? 'Review existing link' : 'Link identity'}
                 </button>
               </div>})}
             </div>}

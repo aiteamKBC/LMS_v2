@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { memo, Fragment, useMemo, useState } from "react";
 import Panel from "@/components/base/Panel";
 import { formatDate, formatNumber, formatPct } from "@/lib/qms";
@@ -73,7 +74,7 @@ function RegistryTable({ forms, records = [] }: RegistryTableProps) {
   }, [forms, sortKey]);
 
   const headerButton = (key: SortKey, label: string) => (
-    <button
+    <RecordingButton variant="surface"
       type="button"
       onClick={() => setSortKey(key)}
       className={`inline-flex items-center gap-1 font-label text-[10.5px] font-semibold uppercase tracking-[0.08em] transition-colors ${
@@ -86,7 +87,7 @@ function RegistryTable({ forms, records = [] }: RegistryTableProps) {
         className={`text-[12px] ${sortKey === key ? "ri-arrow-down-line" : "ri-arrow-up-down-line opacity-60"}`}
         aria-hidden="true"
       />
-    </button>
+    </RecordingButton>
   );
 
   return (
@@ -152,7 +153,7 @@ function RegistryTable({ forms, records = [] }: RegistryTableProps) {
                       {formatDate(form.latest)}
                     </td>
                     <td className="px-4 py-3 text-right sm:px-5">
-                      <button
+                      <RecordingButton
                         type="button"
                         onClick={() => setExpanded(isOpen ? null : form.id)}
                         aria-expanded={isOpen}
@@ -164,7 +165,7 @@ function RegistryTable({ forms, records = [] }: RegistryTableProps) {
                           className={`text-[12px] ${isOpen ? "ri-arrow-up-s-line" : "ri-arrow-down-s-line"}`}
                           aria-hidden="true"
                         />
-                      </button>
+                      </RecordingButton>
                     </td>
                   </tr>
                   {isOpen ? (
