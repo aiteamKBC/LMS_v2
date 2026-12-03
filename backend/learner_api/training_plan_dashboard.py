@@ -368,17 +368,17 @@ def _canonical_module_progress(records, modules, *, record_index=None):
     return result
 
 
-def plan_module_ids(cur, source, owner):
-    """Every module on the learner's plan, as the dashboard schedule lists them."""
+def plan_module_ids(cur, source, owner, *, include_history=True):
+    """Plan modules, optionally enriched with imported course memberships."""
     # Effective current assignments are authoritative for the schedule.
     # Builder metadata enriches those assignments (and supplies legacy
     # links), but a missing builder row must not hide an assigned module.
     current_module_ids = list(dict.fromkeys(_effective_plan_ids(source, request_preset_cache(source))))
     # Imported learners can have real assigned subjects in the Aptem
     # mirror without those ids ever being written to the native learning
-    # plan. Include those subjects in the same dashboard projection unless
-    # staff explicitly limited the learner to a native assignment set.
-    if owner is not None:
+    # plan. Keep those subjects in existing dashboard projections by default;
+    # current-assignment-only callers opt out of that historical enrichment.
+    if include_history and owner is not None:
         current_module_ids.extend(canonical_learning.curriculum_module_ids_for(owner))
     current_module_ids = list(dict.fromkeys(current_module_ids))
     refs = [f'current:{module_id}' for module_id in current_module_ids]
@@ -568,8 +568,9 @@ def read_upcoming(source, now=None):
     Each source keeps its own scope and eligibility rules (the ``overview``
     session SQL and review projection, and the ``home-summary`` assignment
     deadlines), limited to next Monday 00:00 up to Saturday 00:00 UK time.
-    Sessions are bounded in SQL. Every event in the window is returned, ordered
-    by its UK moment, with only the fields the card reads.
+    Sessions follow current effective assignments, as My Learning does, and
+    are bounded in SQL. Every event in the window is returned, ordered by its
+    UK moment, with only the fields the card reads.
     """
     from .overview_week import upcoming_assignment_deadlines
     from .home_session_components import upcoming_session_components
@@ -584,7 +585,9 @@ def read_upcoming(source, now=None):
     )
     events = []
     with connections['enrolment'].cursor() as cur:
-        ids, _ = plan_module_ids(cur, source, owner)
+        # A historical membership preserves past learning, but does not enrol
+        # the learner into the mapped module's current delivery sessions.
+        ids, _ = plan_module_ids(cur, source, owner, include_history=False)
         session_rows = _plan_session_rows(cur, email, ids, since=start, until=end) if ids else []
         found = _plan_session_list(session_rows)
         components = upcoming_session_components(cur, session_rows)
