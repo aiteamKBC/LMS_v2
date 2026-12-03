@@ -7,6 +7,8 @@ export type OverviewModule = {
   /** Verified catalogue link; historical subject ids are not attendance module ids. */
   moduleId?: string | null;
   activities: { completed: number; total: number };
+  /** Employer-only My Learning counts, already deduplicated by the catalogue. */
+  activityProgress?: { completed: number; total: number; percent: number };
   /** Opt-in employer summary; counts handed-in assignments independently of marking. */
   assignments?: { submitted: number; total: number;
     /** Aptem plan components shared by assigned deliveries of the same topic. */

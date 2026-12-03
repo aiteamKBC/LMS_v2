@@ -472,6 +472,40 @@ describe('employer home dashboard', () => {
     expect(api.metrics.mock.calls.some(call => call[2] === 'programme')).toBe(false);
   });
 
+  it('shows module KSB achievement on the card and its learner details even when all recorded evidence is accepted', async () => {
+    const data = dashboardOverviewFixture();
+    data.metrics.ksb = { completed: 12, total: 12, percent: 100 };
+    data.modules[0].ksb = { completed: 8, total: 15 };
+    api.learning.mockResolvedValue(data);
+    showPage('/employers/8?programme=Data%20Analysis');
+    const card = await screen.findByRole('button', { name: 'Average KSBs: 53.3%' });
+    expect(card).toHaveTextContent('1 of 1 learners');
+    expect(screen.queryByRole('button', { name: 'Average KSBs: 100%' })).not.toBeInTheDocument();
+    await userEvent.click(card);
+    const dialog = within(screen.getByRole('dialog', { name: 'Average KSBs' }));
+    expect(dialog.getByText('53.3%')).toBeVisible();
+    expect(dialog.getByText(/Learners with incomplete KSB mappings are excluded/)).toBeVisible();
+  });
+
+  it('does not turn incomplete module KSB mappings into 100% on the summary card', async () => {
+    const data = dashboardOverviewFixture();
+    data.metrics.ksb = { completed: 12, total: 12, percent: 100 };
+    data.modules[0].ksb = { completed: 8, total: 15 };
+    data.modules.push({ ...data.modules[0], id: 'current:missing', title: 'Missing mappings', ksb: null });
+    data.programme.push({ id: 'current:missing', title: 'Missing mappings', percent: 0 });
+    api.learning.mockResolvedValue(data);
+    showPage('/employers/8?programme=Data%20Analysis');
+    const chart = within(await screen.findByRole('group', { name: 'Module performance column chart' }));
+    expect(chart.getByRole('heading', { name: 'Missing mappings', level: 3 })).toBeVisible();
+    const card = screen.getByRole('button', { name: 'Average KSBs: Unavailable' });
+    expect(card).not.toHaveAttribute('aria-busy');
+    expect(card).toHaveTextContent('0 of 1 learners');
+    expect(screen.queryByRole('button', { name: 'Average KSBs: 100%' })).not.toBeInTheDocument();
+    expect(chart.getByRole('meter', { name: 'KSBs' })).toHaveAttribute('aria-valuenow', String(8 / 15 * 100));
+    await userEvent.click(card);
+    expect(within(screen.getByRole('dialog', { name: 'Average KSBs' })).getByText('Unavailable')).toBeVisible();
+  });
+
   it('shows saved Needs attention without waiting for independent module performance', async () => {
     metrics.learners['11'].risk = 'at-risk';
     api.learning.mockImplementation(() => new Promise(() => undefined));
