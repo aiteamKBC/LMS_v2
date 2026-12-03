@@ -147,7 +147,7 @@ class Command(BaseCommand):
                                                   AND pending_artifact.artifact_type IN ('recording','transcript')
                                                   AND coalesce(pending_archive.status,'')<>'ready'
                                             )))))) ''', scope_params)
-        processed, failed = 0, 0
+        processed, failed, waiting = 0, 0, 0
         job_scope = ' AND live_session_id=ANY(%s)' if requested_ids else ''
         for _ in range(max(1, min(options['limit'], 100))):
             lease = uuid.uuid4().hex
@@ -162,6 +162,7 @@ class Command(BaseCommand):
                 series_id = row[0]
                 cursor.execute("UPDATE curriculum.session_result_jobs SET state='running',started_at=now(),next_attempt_at=now(),lease_id=%s,attempts=attempts+1 WHERE live_session_id=%s", [lease, series_id])
             error = ''
+            pending_recordings = 0
             phase = 'graph_sync'
             logger.info('Session worker claimed series=%s lease=%s run=%s runtime=%s.', series_id, lease, run_id, origin)
             try:
@@ -178,7 +179,9 @@ class Command(BaseCommand):
                 if response.status_code >= 300:
                     errors.append('Teams sync could not complete.')
                 phase = 'archive'
-                errors.extend(archive_series(series_id, lease_id=lease))
+                archive = archive_series(series_id, lease_id=lease)
+                errors.extend(archive)
+                pending_recordings = len(getattr(archive, 'pending_recordings', ()))
                 try:
                     phase = 'component_links'
                     reconcile_component_links(series_id)
@@ -186,7 +189,7 @@ class Command(BaseCommand):
                     logging.getLogger(__name__).warning('Session component link repair failed: %s', type(link_failure).__name__)
                     errors.append('Curriculum recording link repair failed.')
                 error = '; '.join(errors)
-                if not error:
+                if not error and not pending_recordings:
                     phase = 'feedback'
                     sync_post_lecture_feedback(series_id)
                 # Attachment failures retain their own retry without suppressing
@@ -202,15 +205,21 @@ class Command(BaseCommand):
                 logger.warning('Session job failed series=%s lease=%s run=%s runtime=%s phase=%s error_type=%s%s.',
                                series_id, lease, run_id, origin, phase, type(failure).__name__, status_label)
                 error = f'Session processing failed during {phase} ({type(failure).__name__}{status_label}). Check worker logs.'
+            waiting_only = bool(pending_recordings and not error)
+            outcome = 'failed' if error else 'queued' if waiting_only else 'complete'
             with connections['default'].cursor() as cursor:
                 cursor.execute('''UPDATE curriculum.session_result_jobs SET state=CASE WHEN requested_at>started_at THEN 'queued' ELSE %s END,finished_at=now(),last_error=%s,
+                    attempts=CASE WHEN %s THEN greatest(attempts-1,0) ELSE attempts END,
                     next_attempt_at=CASE WHEN requested_at>started_at THEN now()
+                        WHEN %s THEN now()+interval '1 minute'
                         ELSE now()+least(interval '6 hours',interval '5 minutes'*power(2,least(attempts,6))) END
-                    WHERE live_session_id=%s AND lease_id=%s''', ['failed' if error else 'complete', error[:1500], series_id, lease])
+                    WHERE live_session_id=%s AND lease_id=%s''',
+                    [outcome, error[:1500], waiting_only, waiting_only, series_id, lease])
             processed += 1
             failed += bool(error)
+            waiting += waiting_only
             logger.info('Session worker finished series=%s lease=%s run=%s runtime=%s outcome=%s.',
-                        series_id, lease, run_id, origin, 'failed' if error else 'complete')
+                        series_id, lease, run_id, origin, outcome)
         # Captions may arrive after a recording is ready, including older lectures
         # whose normal Graph discovery is no longer due on this pass.
         try:
@@ -220,6 +229,8 @@ class Command(BaseCommand):
             logging.getLogger(__name__).warning('Pending caption check is unavailable (%s); existing session jobs are unchanged.',
                                                 type(caption_failure).__name__)
         self.stdout.write(f'Processed {processed} session jobs; {failed} need retry.')
+        if waiting:
+            self.stdout.write(f'{waiting} sessions are waiting for recording processing.')
         if options['scheduled']:
             # Same serving/scheduler worker, same service as the manual button.
             # Role failures have their own visible status and never requeue or
