@@ -149,7 +149,8 @@ def plan_module(row):
             'learning_outcomes': []}
 
 
-def attach_curriculum_slots(module_rows, by_id, week_counts, weeks_by_number=None, *, strict=False, calendar_loader=None):
+def attach_curriculum_slots(module_rows, by_id, week_counts, weeks_by_number=None, *, strict=False,
+                            calendar_loader=None, include_week_windows=False):
     """Project the Curriculum-owned Module plan without writing learner records.
 
     Canonical identity, normalized settings and effective holidays are prepared
@@ -185,6 +186,20 @@ def attach_curriculum_slots(module_rows, by_id, week_counts, weeks_by_number=Non
             log.warning('Could not plan curriculum slots for module %s.', row['id'], exc_info=True)
             plan = {}
         module['curriculumSlots'] = plan.get('slots') or []
+        if include_week_windows:
+            # Calendar modules already have one authoritative row per study
+            # week.  Weekly Learning consumes these windows for navigation;
+            # delivery slots remain intact for live-session and attendance
+            # association.  Legacy/individual planners do not expose weeks and
+            # therefore keep their established slot projection.
+            module['curriculumWeekWindows'] = plan.get('weeks') or []
+            for window in module['curriculumWeekWindows']:
+                week = weeks_by_number.get((row['id'], window.get('weekNumber')))
+                if week:
+                    window['weekId'] = week['id']
+                    window['weekTitle'] = week['title']
+                    if week.get('holidayNote') and window.get('holidays'):
+                        window['holidayNote'] = week['holidayNote']
         for slot in module['curriculumSlots']:
             study_weeks = row.get('week_boundary_mode') == 'calendar'
             if not study_weeks and (slot.get('type') != 'live-session' or not slot.get('sessionNumber')):

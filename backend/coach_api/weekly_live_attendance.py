@@ -31,10 +31,9 @@ def credit_in_week(credit, week):
             and week['startDate'] <= credit['sessionDate'] <= week['endDate'])
 
 
-def week_live_session(register, week, now):
-    """Earliest valid occurrence in this delivery week, including shared meetings."""
+def _week_session_candidates(register, week, now):
     if week['kind'] == 'reading-week':
-        return None
+        return []
     candidates = []
     for row in register:
         if row.get('module_catalogue_id') != week['moduleId'] or not row.get('scheduled_start'):
@@ -47,9 +46,52 @@ def week_live_session(register, week, now):
         day = start.astimezone(LONDON).date().isoformat()
         if week['startDate'] <= day <= week['endDate']:
             candidates.append((start, str(row.get('session_id') or ''), row))
+    return sorted(candidates, key=lambda item: item[:2])
+
+
+def aggregate_week_session_states(states):
+    """Collapse session markers without discarding any occurrence evidence.
+
+    A week is missed when any concluded session is missed, and unmarked when
+    any concluded session still lacks evidence.  Verified attendance remains
+    visible while later sessions are upcoming; an active session leads the
+    marker.  Individual occurrence rows and their attendance are not changed.
+    """
+    states = list(states)
+    if not states:
+        return {'state': 'unscheduled', 'attended': None}
+    if any(item.get('state') == 'live' for item in states):
+        return {'state': 'live', 'attended': None}
+    concluded = [item for item in states if item.get('state') != 'upcoming']
+    if not concluded:
+        return {'state': 'upcoming', 'attended': None}
+    if any(item.get('state') == 'missed' for item in concluded):
+        return {'state': 'missed', 'attended': False}
+    if any(item.get('state') in {'unmarked', 'unscheduled'} for item in concluded):
+        return {'state': 'unmarked', 'attended': None}
+    if all(item.get('state') == 'attended' for item in concluded):
+        return {'state': 'attended', 'attended': True}
+    if any(item.get('state') == 'cancelled' for item in concluded):
+        return {'state': 'cancelled', 'attended': None}
+    return {'state': concluded[0].get('state') or 'unmarked', 'attended': concluded[0].get('attended')}
+
+
+def week_attendance(register, week, now):
+    states = []
+    for start, _identity, row in _week_session_candidates(register, week, now):
+        outcome, _ = attendance_outcome(row, now)
+        state = {'present': 'attended', 'absent': 'missed', 'in_progress': 'live'}.get(outcome, outcome)
+        states.append({'state': state,
+                       'attended': True if outcome == 'present' else False if outcome == 'absent' else None})
+    return aggregate_week_session_states(states)
+
+
+def week_live_session(register, week, now):
+    """Earliest valid occurrence detail in this delivery week."""
+    candidates = _week_session_candidates(register, week, now)
     if not candidates:
         return None
-    start, identity, row = min(candidates, key=lambda item: item[:2])
+    start, identity, row = candidates[0]
     end = row.get('scheduled_end')
     end = end.replace(tzinfo=timezone.utc) if end and end.tzinfo is None else end
     outcome, _ = attendance_outcome(row, now)

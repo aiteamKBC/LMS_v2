@@ -6,7 +6,8 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from .weekly_live_attendance import (add_live_activity_hours, credit_in_week,
-                                     read_weekly_live_evidence, week_live_session)
+                                     read_weekly_live_evidence, week_live_session,
+                                     week_attendance, aggregate_week_session_states)
 
 NOW = datetime(2026, 10, 19, tzinfo=timezone.utc)
 WEEK = {'kind': 'live-session', 'moduleId': 'M1', 'startDate': '2026-10-12', 'endDate': '2026-10-18'}
@@ -35,7 +36,8 @@ class WeeklyLiveAttendanceTests(SimpleTestCase):
         credit = {'moduleId': 'M1', 'componentId': 'C1', 'occurrenceId': '', 'hours': 2.5,
                   'sessionDate': '2026-10-14', 'timeTrackingSource': 'manual_attendance'}
         with patch('learner_api.attendance_lectures.lecture_register', return_value=[]), \
-             patch('learner_api.live_session_progress.read_live_credits', return_value=[credit]) as read:
+             patch('learner_api.live_session_progress.read_live_credits', return_value=[credit]) as read, \
+             patch('learner_api.attendance_learning.with_learning_requirements', side_effect=lambda _source, rows: rows):
             rows, credits = read_weekly_live_evidence(SimpleNamespace(pk=7), {'id': 70}, ['M1'], ['M1'])
         self.assertEqual(rows, [])
         self.assertEqual(credits, [credit])
@@ -81,6 +83,31 @@ class WeeklyLiveAttendanceTests(SimpleTestCase):
                     lecture(scheduled_start=NOW+timedelta(days=1))]:
             self.assertIsNone(week_live_session([row], WEEK, NOW))
         self.assertIsNone(week_live_session([lecture()], {**WEEK, 'kind': 'reading-week'}, NOW))
+
+    def test_week_attendance_aggregates_multiple_sessions_without_mutating_records(self):
+        first = lecture(session_id='O1:M1', effective_attendance_status='present', effective_attendance=1)
+        second = lecture(session_id='O2:M1', occurrence_id='O2:M1', attendance_source_occurrence_id='O2',
+                         scheduled_start=datetime(2026, 10, 16, 8, tzinfo=timezone.utc),
+                         scheduled_end=datetime(2026, 10, 16, 10, tzinfo=timezone.utc),
+                         effective_attendance_status='absent', effective_attendance=0)
+        original = deepcopy([first, second])
+
+        # A verified completed session remains visible while the next one is
+        # still upcoming; once both conclude, any missed session leads.
+        during = week_attendance([first, second], WEEK, datetime(2026, 10, 15, tzinfo=timezone.utc))
+        after = week_attendance([first, second], WEEK, NOW)
+
+        self.assertEqual(during, {'state': 'attended', 'attended': True})
+        self.assertEqual(after, {'state': 'missed', 'attended': False})
+        self.assertEqual([first, second], original)
+        self.assertEqual(week_live_session([second, first], WEEK, NOW)['id'], 'O1:M1')
+
+    def test_week_marker_requires_every_concluded_session_to_have_evidence(self):
+        self.assertEqual(aggregate_week_session_states([
+            {'state': 'attended', 'attended': True},
+            {'state': 'unmarked', 'attended': None},
+            {'state': 'upcoming', 'attended': None},
+        ]), {'state': 'unmarked', 'attended': None})
 
     def test_full_hours_top_up_manual_credit_once_and_preserve_staff_zero(self):
         credit = {'moduleId': 'M1', 'componentId': 'C1', 'hours': 2}

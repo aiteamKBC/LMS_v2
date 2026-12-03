@@ -139,6 +139,7 @@ class WeeklyLearningTests(SimpleTestCase):
         slots = [{'slotNumber': index, 'sessionNumber': index, 'date': day, 'type': 'live-session', 'weekId': f'W{index}', 'weekTitle': f'Week {index}'}
                  for index, day in ((1, '2026-10-05'), (2, '2026-10-12'))]
         def spine(_modules, by_id, _counts, _authored, **kwargs):
+            self.assertTrue(kwargs.get('include_week_windows'))
             by_id['M1']['curriculumSlots'] = slots
             if second_module:
                 by_id['M2']['curriculumSlots'] = [{**slots[0], 'weekId': 'W9', 'date': '2027-01-04'}]
@@ -432,9 +433,10 @@ class WeeklyLearningTests(SimpleTestCase):
                 self.assertEqual(actual['selectedWeek'], expected['selectedWeek'])
                 queries = cursor.execute.call_args_list
                 marker = next(call for call in queries if 'WITH markers' in call.args[0])
-                self.assertIn('::date=%s::date', marker.args[0])
+                self.assertIn('BETWEEN %s::date AND %s::date', marker.args[0])
                 self.assertEqual(marker.args[1][1], ['M1'])
                 self.assertEqual(marker.args[1][2], selected_navigation(actual)['startDate'])
+                self.assertEqual(marker.args[1][3], selected_navigation(actual)['endDate'])
                 detail = next(call for call in queries if 'SELECT c.id,c.title' in call.args[0])
                 self.assertEqual(detail.args[1], [[actual['selectedWeek']['activities'][0]['id']]])
 
@@ -511,6 +513,46 @@ class WeeklyLearningTests(SimpleTestCase):
             self.assertEqual(result[0]['endDate'], '2026-10-25')
             self.assertEqual(result[1]['title'], 'Reading week')
             self.assertEqual(result[-1]['endDate'], '2026-11-08')
+
+    def test_calendar_multi_day_slots_project_as_canonical_study_weeks(self):
+        from curriculum_api.study_weeks import build_study_week_plan
+
+        holidays = {
+            date(2026, 12, 25): [{'id': 'H1', 'label': 'Christmas Day',
+                                  'startDate': '2026-12-25', 'endDate': '2026-12-25'}],
+            date(2026, 12, 28): [{'id': 'H2', 'label': 'Boxing Day',
+                                  'startDate': '2026-12-28', 'endDate': '2026-12-28'}],
+            date(2027, 1, 1): [{'id': 'H3', 'label': 'New Year',
+                                'startDate': '2027-01-01', 'endDate': '2027-01-01'}],
+        }
+        plan = build_study_week_plan(date(2026, 11, 23), 10, [0, 2], holidays, 'Monday', date(2027, 1, 31))
+        titles = {number: ('Reading Week' if number in {5, 6} else f'Week {number}')
+                  for number in range(1, 11)}
+        for window in plan['weeks']:
+            number = window['weekNumber']
+            window.update(weekId=f'W{number}', weekTitle=titles[number])
+
+        result = week_rows([{
+            'id': 'M1', 'title': 'Advanced Research Methods',
+            'endDate': '2027-01-31', 'curriculumSlots': plan['slots'],
+            'curriculumWeekWindows': plan['weeks'],
+        }], '2026-12-03')
+
+        self.assertEqual(len(result), 10)
+        self.assertEqual([(row['id'], row['weekId'], row['weekNumber'], row['slotNumber']) for row in result],
+                         [(f'M1:{number}', f'W{number}', number, number) for number in range(1, 11)])
+        self.assertEqual((result[0]['startDate'], result[0]['endDate']), ('2026-11-23', '2026-11-29'))
+        self.assertEqual((result[1]['startDate'], result[1]['endDate']), ('2026-11-30', '2026-12-06'))
+        self.assertEqual(result[-1]['endDate'], '2027-01-31')
+        self.assertEqual([row['weekNumber'] for row in result if row['kind'] == 'reading-week'], [5, 6])
+        self.assertEqual(len(plan['slots']), 20)
+        self.assertEqual(len(plan['sessions']), 16)
+        sessions_by_week = [[session for session in plan['sessions']
+                             if row['startDate'] <= session['date'] <= row['endDate']]
+                            for row in result]
+        self.assertEqual([len(items) for items in sessions_by_week], [2, 2, 2, 2, 0, 0, 2, 2, 2, 2])
+        self.assertEqual(sum(map(len, sessions_by_week)), 16)
+        self.assertEqual([row['weekNumber'] for row in result if row['status'] == 'current'], [2])
 
     def test_completion_keeps_any_pass_and_excludes_failed_or_unsubmitted_progress(self):
         def entry(kind, passed=None, component='C1', quiz=None, submitted=None):
