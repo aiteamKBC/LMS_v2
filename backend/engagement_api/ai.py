@@ -254,12 +254,13 @@ Editable author instructions from the builder UI:
 """
 
     try:
-        from openai import OpenAI
+        from openai import OpenAI, Timeout
     except ImportError:
         raise RuntimeError('OpenAI Python package is not installed. Run pip install -r requirments.txt.')
 
     try:
-        client = OpenAI(api_key=settings.OPENAI_API_KEY)
+        # 75 s per attempt (library default: 10 minutes); connect keeps the library's 5 s
+        client = OpenAI(api_key=settings.OPENAI_API_KEY, timeout=Timeout(75, connect=5.0))
         response = client.responses.create(
             model=settings.OPENAI_MODEL,
             input=[

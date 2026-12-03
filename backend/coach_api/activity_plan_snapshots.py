@@ -7,6 +7,7 @@ duplicate builders and stops a concurrent source change being overwritten.
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import logging
+import os
 import threading
 import time
 import uuid
@@ -176,18 +177,44 @@ def refresh_one(scope_ids=None):
         connections.close_all()
 
 
+RECONCILE_CLAIM_KEY = 'coach:activity-plan-reconcile'
+
+
+def reconcile_interval():
+    return max(int(getattr(settings, 'COACH_ACTIVITY_PLAN_RECONCILE_SECONDS', 60)), 5)
+
+
+def claim_reconcile(interval):
+    """True for exactly one process per interval across all coach tasks.
+
+    Every web process runs this worker, and reconcile() fingerprints every
+    fresh snapshot in one heavy query. The shared cache (Valkey) lets a single
+    process claim each interval; if the cache is unreachable the resilient
+    backend falls back to a per-process cache, so each process reconciles on
+    its own as before rather than never.
+    """
+    try:
+        from django.core.cache import cache
+        return bool(cache.add(RECONCILE_CLAIM_KEY, os.getpid(), timeout=interval))
+    except Exception:
+        log.warning('activity_plan_reconcile_claim_failed', exc_info=True)
+        return True
+
+
 def _run():
     from .activity_plan_reconcile import reconcile
     last_reconciled = 0
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix='activity-snapshot') as pool:
         while True:
             try:
-                if time.monotonic() - last_reconciled >= 60:
-                    try:
-                        reconcile()
-                    finally:
-                        connections.close_all()
-                        last_reconciled = time.monotonic()
+                interval = reconcile_interval()
+                if time.monotonic() - last_reconciled >= interval:
+                    last_reconciled = time.monotonic()
+                    if claim_reconcile(interval):
+                        try:
+                            reconcile()
+                        finally:
+                            connections.close_all()
                 worked = [job.result() for job in [pool.submit(refresh_one), pool.submit(refresh_one)]]
                 if any(worked):
                     continue

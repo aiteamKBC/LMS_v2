@@ -15,7 +15,7 @@ import types
 import unittest
 from collections import defaultdict
 from contextlib import contextmanager, nullcontext
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -34,7 +34,8 @@ from curriculum_api.session_media_policy import (hidden_artifact_ids, recordings
 
 def functions(path, names, namespace):
     tree = ast.parse(path.read_text(encoding='utf-8-sig'))
-    nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
+    nodes = [node for node in tree.body
+             if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in names]
     assert len(nodes) == len(names), (path, names)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), namespace)
 
@@ -1640,6 +1641,39 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.ns['result_rows'].assert_not_called()
 
+    def test_recorded_learner_session_details_preserve_pre_conversion_live_absence(self):
+        learner = types.SimpleNamespace(id=7, email='a@example.invalid')
+        self.ns['learner_series'] = Mock(return_value=(learner, {'id': 'S'}))
+        before = {'id': 'BEFORE', 'startsAt': '2026-10-06T08:00:00Z', 'endsAt': '2026-10-06T10:00:00Z',
+                  'attendance': [{'status': 'absent', 'rawStatus': 'absent'}]}
+        after = {**before, 'id': 'AFTER', 'startsAt': '2026-10-13T08:00:00Z', 'endsAt': '2026-10-13T10:00:00Z'}
+        self.ns['result_rows'] = Mock(return_value=[copy.deepcopy(before), copy.deepcopy(after)])
+        history = types.ModuleType('learner_api.live_attendance_reporting')
+        timeline = ('live', [(datetime(2026, 10, 7, tzinfo=timezone.utc), 'lazy')])
+        history.delivery_timeline = Mock(return_value=timeline)
+        pure = {'datetime': datetime, 'time': time, 'utc': timezone,
+                'timezone': types.SimpleNamespace(is_naive=lambda value: value.tzinfo is None)}
+        functions(ROOT.parent / 'learner_api/live_attendance_reporting.py', {'delivery_mode_for_session'}, pure)
+        history.delivery_mode_for_session = pure['delivery_mode_for_session']
+        recorded = types.ModuleType('learner_api.recorded_attendance')
+        recorded.saved_delivery_mode = Mock(return_value='lazy')
+        recorded.apply_recorded_attendance = Mock(side_effect=lambda rows, *_args, **_kwargs:
+            [{**rows[0], 'attendance_basis': 'awaiting_recording'}])
+        rules = types.ModuleType('learner_api.attendance_rules')
+        rules.attendance_outcome = Mock(return_value=('absent', True))
+        with patch.dict(sys.modules, {'learner_api.recorded_attendance': recorded,
+                                     'learner_api.live_attendance_reporting': history,
+                                     'learner_api.attendance_rules': rules}):
+            response = self.ns['learner_results'](self.req('learner'), kind='commercial', learner_id=7,
+                                                   series_id='S', session_number=1)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['sessions'][0], {**before, 'attendanceMode': 'live'})
+        self.assertEqual(response['sessions'][1]['attendanceMode'], 'lazy')
+        self.assertEqual(response['sessions'][1]['learningOutcome'], 'awaiting_recording')
+        history.delivery_timeline.assert_called_once_with(7)
+        recorded.apply_recorded_attendance.assert_called_once()
+        self.assertEqual(recorded.apply_recorded_attendance.call_args.args[0][0]['session_id'], 'AFTER')
+
     def test_booked_additional_join_cannot_open_a_different_session(self):
         self.ns['learner_series'] = Mock(return_value=(object(), {
             'id': 'S', 'linked_session_numbers': {1}, 'additional_meeting_access': True}))
@@ -1894,7 +1928,7 @@ class ArchiveWorkerTests(unittest.TestCase):
         reporter.update.side_effect = lambda phase, *args, **kwargs: setattr(reporter, 'phase', phase)
         if cloud_error:
             self.ns['copy_matched_recording'].side_effect = cloud_error
-        functions(ROOT / 'session_archive.py', {'archive_series'}, self.ns)
+        functions(ROOT / 'session_archive.py', {'ArchiveResult', 'archive_series'}, self.ns)
         return self.ns['archive_series']('S', lease_id='owned-lease', artifact_ids=artifact_ids), blob
 
     def test_targeted_recovery_skips_other_artifacts_and_attendance_exports(self):

@@ -20,11 +20,11 @@ export function useQualityNotifications(accountId: number | null) {
 
   useEffect(() => {
     if (accountId === null) return;
-    let active = true;
+    const controller = new AbortController();
     setState({ accountId, notifications: [], loading: true, error: '' });
-    void feedbackApi.insightsDashboard({ classification: 'negative' })
-      .then(({ analytics }) => {
-        const responses = analytics?.insights?.classification?.responses;
+    void feedbackApi.scoreClassifications({ classification: 'negative' }, controller.signal)
+      .then(report => {
+        const responses = report?.responses;
         if (!Array.isArray(responses)) throw new Error('Feedback score classifications are unavailable.');
         const notifications: HeaderNotification[] = responses
           .filter(response => response.classification === 'negative')
@@ -35,13 +35,13 @@ export function useQualityNotifications(accountId: number | null) {
             meta: [FEEDBACK_TYPE_LABELS[response.formType], response.score == null ? '' : `${Math.round(response.score)}%`, response.groupName].filter(Boolean).join(' · '),
             tone: 'red',
           }));
-        if (active) setState({ accountId, notifications, loading: false, error: '' });
+        if (!controller.signal.aborted) setState({ accountId, notifications, loading: false, error: '' });
       })
       .catch(reason => {
-        if (active) setState({ accountId, notifications: [], loading: false,
+        if (!controller.signal.aborted) setState({ accountId, notifications: [], loading: false,
           error: reason instanceof Error ? reason.message : 'Could not load quality alerts.' });
       });
-    return () => { active = false; };
+    return () => controller.abort();
   }, [accountId, revision]);
 
   const current = state?.accountId === accountId ? state : null;

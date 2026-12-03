@@ -961,6 +961,10 @@ def learner_results(request, kind, learner_id, series_id, session_number):
         # Another group's session, shown only for its recording: it is not the
         # learner's to attend, so no recorded-attendance outcome is projected.
         mode = saved_delivery_mode(learner_id) if sessions and not linked else 'live'
+        timeline = None
+        if mode == 'lazy':
+            from learner_api.live_attendance_reporting import delivery_mode_for_session, delivery_timeline
+            timeline = delivery_timeline(learner_id)
         for session in sessions:
             session['attendanceMode'] = mode
             if mode != 'lazy':
@@ -973,6 +977,11 @@ def learner_results(request, kind, learner_id, series_id, session_number):
                    'scheduled_start': instant(session.get('startsAt')),
                    'scheduled_end': instant(session.get('endsAt')),
                    'session_status': session.get('state')}
+            session['attendanceMode'] = delivery_mode_for_session(row, timeline)
+            if session['attendanceMode'] != 'lazy':
+                # The learner's current preference must not hide an earlier
+                # live absence or its recovery action in session details.
+                continue
             projected = apply_recorded_attendance([row], learner, mode=mode, kind=kind)[0]
             session['learningOutcome'] = projected.get('attendance_basis') or attendance_outcome(projected)[0]
         return JsonResponse({'sessions': sessions})
@@ -1099,7 +1108,8 @@ def queue_sync(request, series_id):
         with transaction.atomic(), connections['default'].cursor() as cursor:
             cursor.execute('''INSERT INTO curriculum.session_result_jobs(live_session_id,force_refresh) VALUES (%s,true)
                 ON CONFLICT(live_session_id) DO UPDATE SET state='queued',requested_at=now(),next_attempt_at=now(),attempts=0,last_error='',force_refresh=true
-                WHERE session_result_jobs.state NOT IN ('running','queued')''', [series_id])
+                WHERE session_result_jobs.state NOT IN ('running','queued')
+                   OR (session_result_jobs.state='queued' AND NOT session_result_jobs.force_refresh)''', [series_id])
             transaction.on_commit(lambda: start_requested_sync(series_id))
         return JsonResponse({'state': 'queued', 'message': 'Sync requested. Results will update automatically as processing completes.'}, status=202)
     except RuntimeError:

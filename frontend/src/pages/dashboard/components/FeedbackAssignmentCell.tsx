@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
 import { feedbackApi, type FeedbackQualityTicket } from '@/api/feedback';
@@ -82,12 +83,12 @@ export default function FeedbackAssignmentCell({ responseId, reviewId, ticket, a
     }
   };
 
-  if (!editing) return available ? <button ref={trigger} type="button" className={styles.assignmentButton}
+  if (!editing) return available ? <RecordingButton ref={trigger} type="button" className={styles.assignmentButton}
     disabled={!ticket || ticket.syncPending} aria-label={`Change assignment for ${ownerLabel}`}
     aria-expanded={false} title={!ticket ? `No Quality ticket is linked to this ${reviewId ? 'audit' : 'response'}.` : ticket.syncPending ? 'Finish ticket synchronization before assigning staff.' : 'Change assigned staff'}
     onClick={() => { setChoice(null); setError(''); operation.current = null; setEditing(true); }}>
     <span>{ticket ? ticket.assignedTo || 'Unassigned' : reviewId ? 'No ticket' : 'Unassigned'}</span><Pencil size={12} aria-hidden="true" />
-  </button> : <span>—</span>;
+  </RecordingButton> : <span>—</span>;
 
   const unavailable = Boolean(choice && !assignees.some(item => String(item.id) === choice));
   return <form className={styles.assignmentEditor} aria-label={`Assign ${ownerLabel}`} aria-busy={loading || saving}
@@ -108,9 +109,9 @@ export default function FeedbackAssignmentCell({ responseId, reviewId, ticket, a
     </>}
     {!loading && !detail && !error && <p>No Quality ticket is linked to this {reviewId ? 'audit' : 'response'}.</p>}
     <div className={styles.assignmentActions}>
-      <button type="submit" className={styles.button} disabled={loading || saving || !detail || detail.syncPending || !changed || unavailable}>{saving ? 'Saving…' : 'Save assignment'}</button>
-      <button ref={cancel} type="button" className={styles.button} disabled={saving} onClick={() => setEditing(false)}>Cancel</button>
-      {error && <button type="button" className={styles.button} disabled={loading || saving} onClick={() => setRetry(value => value + 1)}>Refresh options</button>}
+      <RecordingButton type="submit" className={styles.button} disabled={loading || saving || !detail || detail.syncPending || !changed || unavailable}>{saving ? 'Saving…' : 'Save assignment'}</RecordingButton>
+      <RecordingButton ref={cancel} type="button" className={styles.button} disabled={saving} onClick={() => setEditing(false)}>Cancel</RecordingButton>
+      {error && <RecordingButton type="button" className={styles.button} disabled={loading || saving} onClick={() => setRetry(value => value + 1)}>Refresh options</RecordingButton>}
     </div>
   </form>;
 }

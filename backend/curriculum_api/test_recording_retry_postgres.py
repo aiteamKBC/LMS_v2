@@ -1,18 +1,96 @@
 """Actual PostgreSQL JSON selection and simultaneous leases; providers are mocked."""
 from concurrent.futures import ThreadPoolExecutor
+import ast
+from contextlib import nullcontext
 from datetime import timedelta
+from io import StringIO
+from pathlib import Path
 from threading import Barrier, Event
+from types import SimpleNamespace
 import os
 import uuid
 from unittest import skipUnless
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from django.db import close_old_connections, connection
-from django.test import TransactionTestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 
 from .models import CurriculumVideoImport
 from . import recording_retry as retry, video_imports
 from . import tutor_video_jobs as tutor_jobs
+
+
+@skipUnless(connection.vendor == 'postgresql', 'Requires a verified disposable PostgreSQL runner.')
+class SessionQueuePostgresTests(TestCase):
+    databases = {'default'}
+
+    def setUp(self):
+        self.assertTrue(connection.settings_dict['NAME'].startswith('test_lms_gate_'))
+        with connection.cursor() as cursor:
+            cursor.execute('''CREATE TEMP TABLE session_result_jobs (
+                live_session_id text PRIMARY KEY,state text NOT NULL DEFAULT 'queued',
+                requested_at timestamptz NOT NULL DEFAULT now(),started_at timestamptz,finished_at timestamptz,
+                next_attempt_at timestamptz NOT NULL DEFAULT now(),attempts integer NOT NULL DEFAULT 0,
+                force_refresh boolean NOT NULL DEFAULT false,lease_id text,last_error text NOT NULL DEFAULT ''
+            ) ON COMMIT DROP''')
+        tree = ast.parse((Path(__file__).parent / 'session_results.py').read_text(encoding='utf-8-sig'))
+        queue = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'queue_sync')
+        self.request_sql = next(node.value for node in ast.walk(queue) if isinstance(node, ast.Constant)
+            and isinstance(node.value, str) and node.value.startswith('INSERT INTO curriculum.session_result_jobs'))
+
+    def seed(self, key, *, state='queued', force=False, due_minutes=1, age_days=1):
+        with connection.cursor() as cursor:
+            cursor.execute('''INSERT INTO pg_temp.session_result_jobs
+                (live_session_id,state,force_refresh,next_attempt_at,requested_at,attempts,last_error)
+                VALUES (%s,%s,%s,now()-%s*interval '1 minute',now()-%s*interval '1 day',3,'old error')''',
+                [key, state, force, due_minutes, age_days])
+
+    def row(self, key):
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT * FROM pg_temp.session_result_jobs WHERE live_session_id=%s', [key])
+            return cursor.fetchone()
+
+    def request(self, key):
+        with connection.cursor() as cursor:
+            cursor.execute(self.request_sql.replace('curriculum.', 'pg_temp.'), [key])
+            return cursor.rowcount
+
+    def test_waiting_batch_cannot_starve_a_later_unprocessed_session(self):
+        from .management.commands import process_session_results as worker
+        for index in range(10):
+            self.seed(f'WAIT-{index}', due_minutes=1, age_days=10)
+        self.seed('FRESH', due_minutes=2, age_days=0)
+        cursor = MagicMock()
+        cursor.__enter__.return_value = cursor
+        cursor.fetchone.return_value = None
+        with patch.object(worker, 'connections', {'default': SimpleNamespace(cursor=lambda: cursor)}), \
+                patch.object(worker, 'archive_runtime_preflight', return_value='synthetic:instance:1:s3'), \
+                patch.object(worker.transaction, 'atomic', side_effect=nullcontext), \
+                patch('curriculum_api.session_captions.sync_pending_captions'):
+            worker.Command(stdout=StringIO()).handle(limit=10, scheduled=False, provision_container=False)
+        query, params = cursor.execute.call_args.args
+        with connection.cursor() as actual:
+            actual.execute(query.replace('curriculum.', 'pg_temp.'), params)
+            self.assertEqual(actual.fetchone(), ('FRESH', False))
+
+    def test_manual_refresh_upgrades_waiting_work_without_changing_another_session(self):
+        self.seed('WAIT')
+        self.seed('OTHER')
+        other = self.row('OTHER')
+        self.assertEqual(self.request('WAIT'), 1)
+        with connection.cursor() as cursor:
+            cursor.execute('''SELECT state,force_refresh,attempts,last_error,
+                requested_at=now(),next_attempt_at=now() FROM pg_temp.session_result_jobs WHERE live_session_id='WAIT' ''')
+            self.assertEqual(cursor.fetchone(), ('queued', True, 0, '', True, True))
+        self.assertEqual(self.row('OTHER'), other)
+
+    def test_duplicate_manual_and_running_requests_keep_the_existing_job(self):
+        for state in ('queued', 'running'):
+            with self.subTest(state=state):
+                self.seed(state, state=state, force=True)
+                before = self.row(state)
+                self.assertEqual(self.request(state), 0)
+                self.assertEqual(self.row(state), before)
 
 
 @skipUnless(connection.vendor == 'postgresql', 'Requires a verified disposable PostgreSQL runner.')

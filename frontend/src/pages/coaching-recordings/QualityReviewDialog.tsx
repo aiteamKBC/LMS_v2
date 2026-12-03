@@ -1,7 +1,8 @@
+import { RecordingButton, RecordingLink, RecordingAnchor } from '@/components/feature/RecordingControls';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, FileDown, Plus, Save, Trash2, Upload } from 'lucide-react';
-import { Link } from 'react-router-dom';
+
 import { qualityContext, qualityReview, qualityPdf, qualityImageUrl, uploadQualityImage, uploadQualityEvidence, saveQualityReview, invalidateQualityReviews,
   QualityReviewError, type QualityContext, type QualityForm, type QualityReview, type QualityTemplate, type QualityReviewType, type QualityEvidenceFile } from '@/api/coachingQualityReviews';
 import { AssignmentPdfPreview } from '@/pages/learner/monthly-submission/AssignmentPdfPreview';
@@ -159,21 +160,21 @@ export default function QualityReviewDialog({ teachingLecture, eventKey = '', re
     <QualityModal title="Quality Check" onClose={close} suspended={pdfOpen} footer={<>
       <p role="status" className="text-xs text-foreground-500">{busy ? 'Saving…' : dirty ? 'Unsaved changes' : review ? `${review.status === 'completed' ? 'Completed' : 'Draft'} · Version ${review.version} saved` : 'New review · Not saved'}</p>
       <div className="flex flex-wrap gap-2">
-        {review?.status === 'completed' && <><button className={button} disabled={dirty || busy} onClick={() => void pdf()}><FileDown size={14} />Preview PDF</button><button className={button} disabled={dirty || busy} onClick={() => void pdf(true)}><FileDown size={14} />Download PDF</button></>}
-        <button className={button} disabled={busy || loading || !formType || !selected || !form} onClick={() => void save('draft')}><Save size={14} />Save draft</button>
-        <button className={`${button} bg-primary-600 text-white`} disabled={busy || loading || !formType || !selected || !form} onClick={() => void save('completed')}><Check size={14} />Complete review</button>
+        {review?.status === 'completed' && <><RecordingButton className={button} disabled={dirty || busy} onClick={() => void pdf()}><FileDown size={14} />Preview PDF</RecordingButton><RecordingButton className={button} disabled={dirty || busy} onClick={() => void pdf(true)}><FileDown size={14} />Download PDF</RecordingButton></>}
+        <RecordingButton className={button} disabled={busy || loading || !formType || !selected || !form} onClick={() => void save('draft')}><Save size={14} />Save draft</RecordingButton>
+        <RecordingButton variant="primary" className={`${button} bg-primary-600 text-white`} disabled={busy || loading || !formType || !selected || !form} onClick={() => void save('completed')}><Check size={14} />Complete review</RecordingButton>
       </div></>}>
       {loading ? <p  className="py-12 text-center text-sm"><LoadingSkeleton label="Loading the saved form…" variant="rows" /></p> : <>
         {error && <div role="alert" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{error}
-          {conflict && <button className={`${button} ml-2`} onClick={() => { if (!dirty || window.confirm('Replace your edits with the saved version?')) { invalidateQualityReviews(); setReload(value => value + 1); } }}>Reload saved version</button>}
-          {!form && <button className={`${button} ml-2`} onClick={() => setReload(value => value + 1)}>Retry form</button>}</div>}
+          {conflict && <RecordingButton className={`${button} ml-2`} onClick={() => { if (!dirty || window.confirm('Replace your edits with the saved version?')) { invalidateQualityReviews(); setReload(value => value + 1); } }}>Reload saved version</RecordingButton>}
+          {!form && <RecordingButton className={`${button} ml-2`} onClick={() => setReload(value => value + 1)}>Retry form</RecordingButton>}</div>}
         {template && form && <fieldset disabled={busy} className="min-w-0">
           {!formType && <div className="mb-4 flex items-center gap-4"><img src="/assets/kbc-logo.png" alt="Kent Business College" className="h-16 w-32 object-contain" /><p className="text-sm text-foreground-600">Select the feedback form for this observation.</p></div>}
           <section aria-label="Choose quality form" className="mb-4 space-y-3 rounded-xl border border-background-200 bg-white p-4">
-            {teachingLecture || reviewId || !choosingForm ? <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm font-semibold">{template.title}</p>{!teachingLecture && !reviewId && <button type="button" className={button} onClick={() => setChoosingForm(true)}>Choose another form</button>}</div>
+            {teachingLecture || reviewId || !choosingForm ? <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm font-semibold">{template.title}</p>{!teachingLecture && !reviewId && <RecordingButton type="button" className={button} onClick={() => setChoosingForm(true)}>Choose another form</RecordingButton>}</div>
               : <QualityFormCards value={formType} onChange={selectType} disabled={busy} />}
             <p className="text-xs text-foreground-500">{teachingLecture ? 'One teaching review for this lecture and tutor, covering the whole class.' : 'Choose the form yourself. Each form is saved independently for this learner and meeting; the calendar meeting type stays unchanged.'}</p>
-            {formType && <Link className="inline-flex text-xs font-semibold text-primary-700 underline" to={`/curriculum/quality/forms?type=${formType}`} target="_blank" rel="noopener noreferrer">Edit form template</Link>}
+            {formType && <RecordingLink className="inline-flex text-xs font-semibold text-primary-700 underline" to={`/curriculum/quality/forms?type=${formType}`} target="_blank" rel="noopener noreferrer">Edit form template</RecordingLink>}
           </section>
           {formType && <>
           <div className="mb-4 flex items-center gap-3"><img src="/assets/kbc-logo.png" alt="Kent Business College" className="h-16 w-32 object-contain" /><div><h3 className="font-bold">{template.title}</h3><p className="mt-1 text-xs text-foreground-500">Form version {template.version ?? 1}</p></div></div>
@@ -192,8 +193,8 @@ export default function QualityReviewDialog({ teachingLecture, eventKey = '', re
             </label>
             <nav aria-label="Review sections" className="hidden flex-col gap-1 rounded-xl border border-background-200 bg-white p-2 lg:flex">
               <p className="px-3 py-2 text-xs font-semibold text-foreground-500">{completed} of {template.sections.reduce((sum, item) => sum + item.criteria.length, 0)} criteria rated</p>
-              {[{ id: 'observer', title: 'Observer' }, { id: 'details', title: detailsTitle }, ...template.sections, { id: 'actions', title: template.actionsTitle || 'SMART action plan' }].map(item => <button type="button" key={item.id}
-                aria-current={section === item.id ? 'step' : undefined} onClick={() => setSection(item.id)} className={`rounded-lg px-3 py-2 text-left text-xs leading-5 ${section === item.id ? 'bg-primary-600 font-semibold text-white' : 'text-foreground-700 hover:bg-primary-50'}`}>{item.title}</button>)}
+              {[{ id: 'observer', title: 'Observer' }, { id: 'details', title: detailsTitle }, ...template.sections, { id: 'actions', title: template.actionsTitle || 'SMART action plan' }].map(item => <RecordingButton type="button" key={item.id}
+                aria-current={section === item.id ? 'step' : undefined} onClick={() => setSection(item.id)} className={`rounded-lg px-3 py-2 text-left text-xs leading-5 ${section === item.id ? 'bg-primary-600 font-semibold text-white' : 'text-foreground-700 hover:bg-primary-50'}`}>{item.title}</RecordingButton>)}
             </nav>
             <div className="min-w-0 space-y-4">
               <p className="rounded-xl border border-primary-100 bg-primary-50 p-3 text-xs leading-5 text-foreground-600">Record what you observed in this session. Use the recording, transcript and other evidence to support each judgement. No ratings are selected automatically.</p>
@@ -218,15 +219,15 @@ export default function QualityReviewDialog({ teachingLecture, eventKey = '', re
                 renderFiles={key => <QualityEvidenceFiles section={key} reviewId={review?.id} files={evidenceFiles} ids={form.attachments?.[key] ?? []} busy={busy} onUpload={attachEvidence} onRemove={(id, group) => update({ ...form, attachments: { ...form.attachments, [group]: (form.attachments?.[group] ?? []).filter(value => value !== id) } })} />}
                 renderImages={(key, label) => <section aria-label={label} className="rounded-xl border border-dashed border-primary-200 bg-white p-4">
                 <h4 className="text-sm font-semibold">{label}</h4><p className="mt-1 text-xs text-foreground-500">Save the draft before uploading. Up to two images here, 20 per review.</p>
-                <div className="mt-3 flex flex-wrap gap-3">{(form.images[key] ?? []).map(id => <div key={id} className="w-36"><a href={qualityImageUrl(review?.id ?? '', id)} target="_blank" rel="noreferrer"><img loading="lazy" className="h-24 w-36 rounded-lg border object-contain" src={qualityImageUrl(review?.id ?? '', id)} alt="Saved review screenshot" /></a><button type="button" className="mt-1 text-xs text-rose-700 underline" onClick={() => update({ ...form, images: { ...form.images, [key]: form.images[key].filter(value => value !== id) } })}>Remove from this version</button></div>)}</div>
+                <div className="mt-3 flex flex-wrap gap-3">{(form.images[key] ?? []).map(id => <div key={id} className="w-36"><RecordingAnchor variant="surface" href={qualityImageUrl(review?.id ?? '', id)} target="_blank" rel="noreferrer"><img loading="lazy" className="h-24 w-36 rounded-lg border object-contain" src={qualityImageUrl(review?.id ?? '', id)} alt="Saved review screenshot" /></RecordingAnchor><RecordingButton variant="danger" type="button" className="mt-1 text-xs text-rose-700 underline" onClick={() => update({ ...form, images: { ...form.images, [key]: form.images[key].filter(value => value !== id) } })}>Remove from this version</RecordingButton></div>)}</div>
                 <label data-quality-focus={`image:${key}`} tabIndex={-1} className={`${button} mt-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 focus-within:outline focus-within:outline-2 focus-within:outline-primary-500 ${!review || busy || (form.images[key]?.length ?? 0) >= 2 ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}><Upload size={13} />Attach screenshot<input aria-label={`Attach image: ${label}`} className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" disabled={!review || busy || (form.images[key]?.length ?? 0) >= 2} onChange={event => { void upload(event.target.files?.[0], key); event.target.value = ''; }} /></label>
               </section>} />
               {section === 'actions' && <section aria-label="SMART action plan" className="space-y-4 rounded-xl border border-background-200 bg-white p-4"><h3 className="text-lg font-bold">{template.actionsTitle || 'SMART action plan'}</h3>
                 {form.actions.map((action, index) => <div key={index} className="grid gap-3 rounded-xl border border-background-200 p-3 sm:grid-cols-2">
                   {([['action', 'Target / action (SMART)', 'text'], ['outcome', 'Planned outcome and learner impact', 'text'], ['supportedBy', 'Supported by', 'text'], ['dueDate', 'By when', 'text']] as const).map(([key, label, type]) => <label key={key} className="grid gap-1 text-xs font-semibold">{label}<input data-quality-focus={`action:${index}:${key}`} className={input} type={type} placeholder={key === 'dueDate' ? 'e.g. Next review (optional)' : undefined} maxLength={key === 'action' || key === 'outcome' ? 3000 : 300} value={action[key]} onChange={event => update({ ...form, actions: form.actions.map((row, position) => position === index ? { ...row, [key]: event.target.value } : row) })} /></label>)}
-                  <button className={`${button} justify-self-start text-rose-700`} onClick={() => update({ ...form, actions: form.actions.filter((_, position) => position !== index) })}><Trash2 size={13} />Remove action</button>
+                  <RecordingButton variant="danger" className={`${button} justify-self-start text-rose-700`} onClick={() => update({ ...form, actions: form.actions.filter((_, position) => position !== index) })}><Trash2 size={13} />Remove action</RecordingButton>
                 </div>)}
-                <button className={button} disabled={form.actions.length >= 30} onClick={() => update({ ...form, actions: [...form.actions, { action: '', outcome: '', supportedBy: '', dueDate: '' }] })}><Plus size={14} />Add action</button>
+                <RecordingButton className={button} disabled={form.actions.length >= 30} onClick={() => update({ ...form, actions: [...form.actions, { action: '', outcome: '', supportedBy: '', dueDate: '' }] })}><Plus size={14} />Add action</RecordingButton>
               </section>}
             </div>
           </div>
@@ -234,8 +235,8 @@ export default function QualityReviewDialog({ teachingLecture, eventKey = '', re
         </fieldset>}
       </>}
     </QualityModal>
-    {pdfOpen && <QualityModal title="Quality Check PDF" onClose={() => setPdfOpen(false)} top footer={<button className={`${button} bg-primary-600 text-white`} disabled={!pdfUrl} onClick={() => void pdf(true)}><FileDown size={14} />Download PDF</button>}>
-      {pdfUrl ? <AssignmentPdfPreview url={pdfUrl} scrollableZoom filename="Quality check.pdf" label="Quality Check PDF preview" /> : pdfError ? <p role="alert">{pdfError} <button className={button} onClick={() => void pdf()}>Retry PDF</button></p> : <p role="status" className="py-12 text-center">Preparing the saved review PDF…</p>}
+    {pdfOpen && <QualityModal title="Quality Check PDF" onClose={() => setPdfOpen(false)} top footer={<RecordingButton variant="primary" className={`${button} bg-primary-600 text-white`} disabled={!pdfUrl} onClick={() => void pdf(true)}><FileDown size={14} />Download PDF</RecordingButton>}>
+      {pdfUrl ? <AssignmentPdfPreview url={pdfUrl} scrollableZoom filename="Quality check.pdf" label="Quality Check PDF preview" /> : pdfError ? <p role="alert">{pdfError} <RecordingButton className={button} onClick={() => void pdf()}>Retry PDF</RecordingButton></p> : <p role="status" className="py-12 text-center">Preparing the saved review PDF…</p>}
     </QualityModal>}
   </>;
 }

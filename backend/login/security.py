@@ -34,6 +34,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import logging
 import re
 import secrets
 from datetime import timedelta
@@ -41,6 +42,8 @@ from datetime import timedelta
 from django.contrib.auth.hashers import check_password as dj_check_password
 from django.contrib.auth.hashers import make_password as dj_make_password
 from django.utils import timezone
+
+logger = logging.getLogger("request_throttle")
 
 
 # --- session lifetimes --------------------------------------------------------
@@ -107,6 +110,12 @@ THROTTLE_WINDOW = timedelta(minutes=15)
 THROTTLE_MAX_FAILURES_PER_IP = 20
 #: Reset emails per address in the window. Low: each one sends mail.
 THROTTLE_MAX_RESETS_PER_EMAIL = 3
+#: Different accounts failing to sign in from one IP in the window before that
+#: IP is refused. Counts accounts, not attempts: a shared office address where
+#: a few people mistype stays well under it; someone trying many accounts does not.
+THROTTLE_MAX_ACCOUNTS_PER_IP = 15
+#: Reset emails requested from one IP in the window (any addresses).
+THROTTLE_MAX_RESETS_PER_IP = 10
 
 
 # ---------------------------------------------------------------------------
@@ -249,7 +258,14 @@ def client_ip(request):
     if getattr(settings, "TRUST_PROXY_IP_HEADER", False):
         forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
         if forwarded:
-            candidate = forwarded.split(",")[0].strip()
+            parts = [part.strip() for part in forwarded.split(",") if part.strip()]
+            hops = getattr(settings, "TRUSTED_PROXY_HOPS", 0)
+            # Proxies append: with N trusted proxies the client is N-th from the
+            # right. Entries left of that came from the client and can be forged.
+            if hops and len(parts) >= hops:
+                candidate = parts[-hops]
+            else:
+                candidate = parts[0] if parts else ""
             try:
                 ipaddress.ip_address(candidate)
                 return candidate
@@ -335,26 +351,88 @@ def recent_failure_count(*, ip=None, email=None, event=None, window=THROTTLE_WIN
     return qs.count()
 
 
-def ip_is_throttled(ip):
-    """Whether this source has failed too often recently to be allowed another try.
+def _ip_exempt(ip):
+    from django.conf import settings
 
-    Disabled: always False. The per-IP window counted failures by *source
-    address*, and the college reaches the platform through shared egress -- one
-    office, one NAT, one address for everybody. Twenty failed attempts anywhere
-    in the building refused sign-in for every colleague behind it for fifteen
-    minutes, including people typing their password correctly, which is how it
-    was found.
-
-    Per-ACCOUNT lockout is untouched and is the control that actually matters
-    here: `register_failure`/`is_locked` still lock an individual account after
-    LOCKOUT_THRESHOLD failures with escalating backoff, so guessing one person's
-    password is no easier than before. What is lost is the defence against an
-    attacker spreading attempts thinly across MANY accounts from one source --
-    worth restoring as a per-IP limit that counts distinct accounts tried, or
-    keyed on something narrower than a shared office address, rather than as a
-    flat failure count.
-    """
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    for network in getattr(settings, "LOGIN_THROTTLE_EXEMPT_IPS", []):
+        try:
+            if address in ipaddress.ip_network(network, strict=False):
+                return True
+        except ValueError:
+            continue
     return False
+
+
+def _throttle_mode():
+    from config.request_throttle import mode
+
+    return mode()
+
+
+def failed_accounts_from_ip(ip, window=THROTTLE_WINDOW):
+    """Distinct addresses that failed to sign in from ``ip`` within ``window``."""
+    from .models import EVENT_LOGIN, LoginAudit
+
+    return (
+        LoginAudit.objects.filter(
+            created_at__gte=timezone.now() - window,
+            ip_address=ip,
+            event=EVENT_LOGIN,
+            succeeded=False,
+        )
+        .exclude(reason__in=["ip_throttled", "default_password_setup"])
+        .values("email")
+        .distinct()
+        .count()
+    )
+
+
+def ip_is_throttled(ip):
+    """Whether this source has tried too many different accounts recently.
+
+    History: a flat count of failures per IP (20 in 15 minutes) refused sign-in
+    for the whole college office, which shares one public address, so it was
+    switched off. This version counts *distinct accounts* that failed from the
+    IP (THROTTLE_MAX_ACCOUNTS_PER_IP): a few colleagues mistyping stay far below
+    it, an attacker spraying passwords across many accounts does not. Addresses
+    in LOGIN_THROTTLE_EXEMPT_IPS are never limited.
+
+    REQUEST_THROTTLE_MODE: ``off`` never limits; ``log`` only logs what it would
+    have refused; ``enforce`` refuses. Per-account lockout (register_failure /
+    is_locked) is separate and always on.
+    """
+    current = _throttle_mode()
+    if current == "off" or not ip or _ip_exempt(ip):
+        return False
+    accounts = failed_accounts_from_ip(ip)
+    if accounts < THROTTLE_MAX_ACCOUNTS_PER_IP:
+        return False
+    logger.warning(
+        "Request throttle %s: rule=sign_in_ip ip=%s accounts=%s",
+        "blocked" if current == "enforce" else "would block", ip, accounts,
+    )
+    return current == "enforce"
+
+
+def reset_ip_exhausted(ip):
+    """Whether this source has requested too many reset emails recently (any addresses)."""
+    current = _throttle_mode()
+    if current == "off" or not ip or _ip_exempt(ip):
+        return False
+    from .models import EVENT_RESET_REQUESTED
+
+    count = recent_failure_count(ip=ip, event=EVENT_RESET_REQUESTED, only_failures=False)
+    if count < THROTTLE_MAX_RESETS_PER_IP:
+        return False
+    logger.warning(
+        "Request throttle %s: rule=reset_ip ip=%s requests=%s",
+        "blocked" if current == "enforce" else "would block", ip, count,
+    )
+    return current == "enforce"
 
 
 def reset_requests_exhausted(email):

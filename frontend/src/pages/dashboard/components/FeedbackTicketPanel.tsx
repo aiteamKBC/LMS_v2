@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useEffect, useRef, useState } from 'react';
 import { feedbackApi, type FeedbackQualityTicket, type FeedbackQualityTicketAction, type FeedbackQualityTicketStatus } from '@/api/feedback';
 import { qualityReviewTicketDetail, updateQualityReviewTicket } from '@/api/coachingQualityReviews';
@@ -80,9 +81,9 @@ export default function FeedbackTicketPanel({ responseId, reviewId, onSaved, onD
   return <section aria-label="Quality ticket management" className="space-y-4 rounded-xl border border-primary-200 bg-background-50 p-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h3 className="text-sm font-bold text-foreground-950">Quality ticket {ticket?.publicId || ''}</h3>
-      <button type="button" className={button} disabled={saving || loading} onClick={() => {
+      <RecordingButton type="button" className={button} disabled={saving || loading} onClick={() => {
         if (!dirty || window.confirm('Refresh the saved status and assignment? Your internal note will be kept.')) setRetry(value => value + 1);
-      }}>Refresh ticket</button>
+      }}>Refresh ticket</RecordingButton>
     </div>
     {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-xs text-red-800">{error} Your unsaved note has been kept.</p>}
     {loading ? <p role="status" className="text-xs text-foreground-600">Loading ticket…</p> : ticket ? <>
@@ -90,7 +91,7 @@ export default function FeedbackTicketPanel({ responseId, reviewId, onSaved, onD
         {ticket.automationPending
           ? ticket.automationError || `${reviewId ? 'Your audit' : 'Your feedback'} is saved. Automatic Quality ticket creation/synchronization is pending.`
           : 'The Ticketing system accepted a status change. Its LMS update still needs confirmation.'}
-        <button type="button" className={`${button} ml-2`} disabled={saving} onClick={() => void save({ action: 'sync' })}>Retry synchronization</button>
+        <RecordingButton type="button" className={`${button} ml-2`} disabled={saving} onClick={() => void save({ action: 'sync' })}>Retry synchronization</RecordingButton>
       </div>}
       <fieldset disabled={saving || ticket.syncPending} className="grid gap-4 disabled:opacity-60 sm:grid-cols-2">
         <div className="space-y-2"><label htmlFor="feedback-ticket-status" className="text-xs font-semibold text-foreground-700">Ticket status</label>
@@ -98,7 +99,7 @@ export default function FeedbackTicketPanel({ responseId, reviewId, onSaved, onD
             {!allowedStatuses.some(value => value === ticket.status) && <option value={ticket.status}>{ticket.status}</option>}
             {allowedStatuses.map(value => <option key={value} value={value}>{value}</option>)}
           </select>
-          <button type="button" className={button} disabled={status === ticket.status} onClick={() => void save({ action: 'status', status: status as FeedbackQualityTicketStatus })}>Save status</button>
+          <RecordingButton type="button" className={button} disabled={status === ticket.status} onClick={() => void save({ action: 'status', status: status as FeedbackQualityTicketStatus })}>Save status</RecordingButton>
         </div>
         <div className="space-y-2"><label htmlFor="feedback-ticket-assignee" className="text-xs font-semibold text-foreground-700">Assigned staff member</label>
           <select id="feedback-ticket-assignee" className={field} value={assignee} onChange={event => setAssignee(event.target.value)}>
@@ -107,8 +108,8 @@ export default function FeedbackTicketPanel({ responseId, reviewId, onSaved, onD
             {assignees.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
           {ticket.assignedAccountId == null && ticket.assignedTo && <p className="text-xs text-foreground-600">Currently assigned to {ticket.assignedTo}</p>}
-          <button type="button" className={button} disabled={assignee === (ticket.assignedAccountId == null ? '' : String(ticket.assignedAccountId)) && !ticket.assignedTo}
-            onClick={() => void save({ action: 'assign', accountId: assignee ? Number(assignee) : null })}>Save assignment</button>
+          <RecordingButton type="button" className={button} disabled={assignee === (ticket.assignedAccountId == null ? '' : String(ticket.assignedAccountId)) && !ticket.assignedTo}
+            onClick={() => void save({ action: 'assign', accountId: assignee ? Number(assignee) : null })}>Save assignment</RecordingButton>
         </div>
       </fieldset>
       <div className="border-t border-background-200 pt-4">
@@ -120,7 +121,7 @@ export default function FeedbackTicketPanel({ responseId, reviewId, onSaved, onD
         </li>)}</ul>
         <label htmlFor="feedback-ticket-note" className="sr-only">New internal note</label>
         <textarea id="feedback-ticket-note" value={note} maxLength={4000} rows={3} className={field} placeholder="Add an internal follow-up note…" disabled={saving || ticket.syncPending} onChange={event => setNote(event.target.value)} />
-        <button type="button" className={`${button} mt-2`} disabled={saving || ticket.syncPending || !note.trim()} onClick={() => void save({ action: 'note', body: note.trim() })}>{saving ? 'Saving…' : 'Add internal note'}</button>
+        <RecordingButton type="button" className={`${button} mt-2`} disabled={saving || ticket.syncPending || !note.trim()} onClick={() => void save({ action: 'note', body: note.trim() })}>{saving ? 'Saving…' : 'Add internal note'}</RecordingButton>
       </div>
     </> : !error && <p className="text-xs text-foreground-600">No Quality ticket is linked to this {reviewId ? 'audit' : 'response'}.</p>}
   </section>;

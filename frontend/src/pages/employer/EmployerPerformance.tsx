@@ -51,7 +51,9 @@ export function EmployerPerformanceCards({ employerId, learners, records, attend
         <small>{performanceLoading ? 'Loading performance' : summary.performance.available ? `Average of ${summary.performance.available} performance indicators` : 'No performance data available'}</small>
       </article>
     </section>
-    {selected && <EmployerStatDialog title={selected.label} caption="Progress for the learners in your current filters. Unavailable records are excluded from each indicator."
+    {selected && <EmployerStatDialog title={selected.label} caption={selected.field === 'ksb'
+      ? 'Activity KSB points achieved across all assigned modules for the learners in your current filters. Learners with incomplete KSB mappings are excluded.'
+      : 'Progress for the learners in your current filters. Unavailable records are excluded from each indicator.'}
       emptyMessage="No learners to show." onClose={() => setOpen(null)} rows={summary.rows.map(row => {
         const field = selected.field;
         const learnerReviews = reviews[learnerKey(row.learner)];

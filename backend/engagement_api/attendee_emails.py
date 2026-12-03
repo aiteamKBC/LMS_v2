@@ -6,7 +6,7 @@ from django.db import DatabaseError
 from django.http import JsonResponse
 from django.template.loader import render_to_string
 
-from login import email_azure
+from .response_emails import QUALITY_MAILBOX
 from .event_emails import EVENT_LOGO_CID, event_logo_attachment
 from .event_feedback import TOKEN_TTL
 from .helpers import json_body, json_error
@@ -75,9 +75,8 @@ def email_setting(request, pk):
         return json_error('Method not allowed.', status=405)
     try:
         if request.method == 'GET':
-            sender = email_azure.mail_config()['sender']
             return JsonResponse({'setting': saved_copy(form), 'templates': TEMPLATES,
-                                 'sender': sender, 'replyTo': sender})
+                                 'sender': QUALITY_MAILBOX, 'replyTo': QUALITY_MAILBOX})
         payload = json_body(request)
         copy = clean_copy(payload)
         if request.method == 'PATCH':

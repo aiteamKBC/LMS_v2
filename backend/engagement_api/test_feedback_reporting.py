@@ -1,0 +1,246 @@
+"""Compact reporting parity on synthetic, isolated in-memory records."""
+from datetime import datetime, timezone
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.apps import apps
+from django.db import connection
+from django.test import RequestFactory
+from django.test.utils import CaptureQueriesContext
+
+from . import feedback
+from .feedback_analytics import question_analytics
+from .feedback_insights import submission_period
+from .models import FeedbackAnswer, FeedbackForm, FeedbackQuestion, FeedbackResponse, FeedbackSection
+
+
+class FeedbackReportingTests(unittest.TestCase):
+    def setUp(self):
+        assert connection.vendor == 'sqlite' and connection.settings_dict['NAME'] == ':memory:'
+        with connection.cursor() as cursor:
+            for model in reversed(list(apps.get_app_config('engagement_api').get_models())):
+                cursor.execute(f'DELETE FROM {connection.ops.quote_name(model._meta.db_table)}')
+        self.form = FeedbackForm.objects.create(title='Synthetic session feedback', form_type='post_lecture',
+            status='published', created_by='Synthetic reviewer', group_id='g1', module_catalogue_id='m1',
+            version=1, is_current=False)
+        section = FeedbackSection.objects.create(form=self.form, title='Experience')
+        self.questions = [
+            FeedbackQuestion.objects.create(section=section, question_type='rating', question_text='Rating',
+                config={'analytics': {'importance': 'critical'}}),
+            FeedbackQuestion.objects.create(section=section, question_type='number', question_text='Lower is better',
+                config={'analytics': {'importance': 'low', 'scoring': 'lower', 'scoreMin': 0, 'scoreMax': 100}}),
+            FeedbackQuestion.objects.create(section=section, question_type='rating', question_text='Excluded',
+                config={'analytics': {'includeInOverall': False}}),
+            FeedbackQuestion.objects.create(section=section, question_type='long_text', question_text='Comment'),
+        ]
+        self.positive = self.add_response('positive', [5, 0, 1, 'Good'])
+        self.neutral = self.add_response('neutral', [4, 100, 5, 'Okay'])
+        self.negative = self.add_response('negative', [1, 0, 5, 'Concern'])
+        self.unscored = self.add_response('unscored', [None, None, None, 'Narrative only'])
+        self.unanswered = self.add_response('unanswered', [])
+        self.add_response('outside', [1, 100], at='2026-10-26T00:00:00+00:00')
+        self.add_response('draft', [1, 100], completed=False)
+        # Current versions must not hide completed responses to older versions.
+        FeedbackForm.objects.create(title=self.form.title, form_type='post_lecture', status='published',
+            created_by='Synthetic reviewer', template_key=self.form.template_key, version=2)
+        self.period = submission_period('2026-10-25', '2026-10-25')
+        self.scope = {'excluded_form_title_pattern': feedback.QUALITY_DASHBOARD_HIDDEN_FORM_TITLE_PATTERN}
+
+    def add_response(self, learner, values, *, form=None, at='2026-10-25T00:30:00+00:00', completed=True):
+        form = form or self.form
+        # Bypass submission automation: this fixture creates saved evidence only.
+        response = FeedbackResponse.objects.create(form=form, learner_id=learner,
+            learner_name=f'Synthetic {learner}', status='in_progress', submitted_at=datetime.fromisoformat(at))
+        if completed:
+            FeedbackResponse.objects.filter(pk=response.pk).update(status='completed')
+        FeedbackAnswer.objects.bulk_create([
+            FeedbackAnswer(response=response, question=question, answer=value)
+            for question, value in zip(self.questions, values) if value is not None
+        ])
+        return response
+
+    def reports(self, **filters):
+        scope = {**self.scope, **self.period, **filters}
+        full = question_analytics(dashboard=True, **scope)['insights']['classification']
+        compact = question_analytics(classifications_only=True, **scope)['insights']['classification']
+        self.assertEqual(compact, full)
+        return compact
+
+    def test_classifications_match_full_report_with_weighting_zero_answers_and_historical_forms(self):
+        report = self.reports()
+        self.assertEqual((report['positive'], report['neutral'], report['negative'], report['unscored']), (1, 1, 1, 2))
+        scores = {row['responseId']: row['score'] for row in report['responses']}
+        self.assertEqual(scores[self.negative.pk], 20)
+        self.assertEqual(scores[self.neutral.pk], 60)
+        self.assertEqual(scores[self.positive.pk], 100)
+
+    def test_each_class_filter_and_empty_result_match_full_report(self):
+        for classification in ('positive', 'neutral', 'negative', 'unscored'):
+            with self.subTest(classification=classification):
+                report = self.reports(classification=classification)
+                self.assertTrue(all(row['classification'] == classification for row in report['responses']))
+        self.assertEqual(self.reports(group_id='missing')['total'], 0)
+
+    def test_scopes_anonymity_and_hidden_forms_match_full_report(self):
+        other = FeedbackForm.objects.create(title='Synthetic employer feedback',
+            form_type='post_progress_review_employer', anonymous_responses=True, status='published',
+            created_by='Synthetic reviewer', group_id='g2', module_catalogue_id='m2')
+        self.add_response('employer', [], form=other)
+        hidden = FeedbackForm.objects.create(title='Hidden (T)', status='published', created_by='Synthetic reviewer')
+        self.add_response('hidden', [], form=hidden)
+        self.assertEqual(self.reports(group_id='g1', module_id='m1')['total'], 5)
+        report = self.reports(group_id='g2', module_id='m2')
+        self.assertEqual(report['total'], 1)
+        self.assertEqual(report['responses'][0]['respondent'], 'Anonymous employer')
+        self.assertNotIn(hidden.pk, {row['formId'] for row in self.reports()['responses']})
+
+    def test_dst_period_boundaries_preserve_the_business_calendar_day(self):
+        included = self.add_response('at-start', [1, 100], at='2026-10-24T23:00:00+00:00')
+        excluded = self.add_response('before-start', [1, 100], at='2026-10-24T22:59:59+00:00')
+        ids = {row['responseId'] for row in self.reports()['responses']}
+        self.assertIn(included.pk, ids)
+        self.assertNotIn(excluded.pk, ids)
+
+    def test_compact_report_uses_fewer_queries_and_never_writes(self):
+        with CaptureQueriesContext(connection) as full:
+            question_analytics(dashboard=True, **self.scope, **self.period)
+        with CaptureQueriesContext(connection) as compact:
+            question_analytics(classifications_only=True, **self.scope, **self.period)
+        self.assertLess(len(compact), len(full))
+        self.assertEqual(len(compact), 3)  # responses, questions and submitted answers
+        self.assertTrue(all(row['sql'].lstrip().upper().startswith('SELECT') for row in compact))
+
+    def test_compact_report_does_not_transfer_form_instructions_or_assignment_metadata(self):
+        FeedbackForm.objects.filter(pk=self.form.pk).update(instructions='unused large text ' * 2000)
+        with CaptureQueriesContext(connection) as captured:
+            compact = question_analytics(classifications_only=True, **self.scope, **self.period)
+        self.assertEqual(len(captured), 3)
+        for query in captured:
+            projection = query['sql'].split(' FROM ', 1)[0]
+            self.assertNotIn('"instructions"', projection)
+            self.assertNotIn('"attendance_reference"', projection)
+        self.assertEqual(compact['insights']['classification'], self.reports())
+
+    def test_form_counters_match_existing_rules_without_join_multiplication(self):
+        from .models import (Event, FeedbackAssignment, FeedbackDelivery, FeedbackDeliveryRecipient,
+                             FeedbackReviewDelivery, FeedbackEmployerReviewDelivery, FeedbackEventCampaign,
+                             FeedbackEventRecipient)
+        from .form_reporting import form_report_counts
+        current = FeedbackForm.objects.get(template_key=self.form.template_key, is_current=True)
+        employer = FeedbackForm.objects.create(title='Employer', form_type='post_progress_review_employer', created_by='Staff')
+        event_form = FeedbackForm.objects.create(title='Event', form_type='post_event', created_by='Staff')
+        for form, target in ((self.form, 'same'), (current, 'same'), (current, 'second')):
+            FeedbackAssignment.objects.create(form=form, target_type='learner', target_id=target, assigned_by='Staff')
+        for index, form in enumerate((self.form, current)):
+            delivery = FeedbackDelivery.objects.create(form=form, occurrence_key=f'synthetic-{index}',
+                module_catalogue_id='module', available_at=datetime.now(timezone.utc))
+            for learner in ('active-a', 'active-b'):
+                FeedbackDeliveryRecipient.objects.create(delivery=delivery, learner_id=learner)
+            FeedbackDeliveryRecipient.objects.create(delivery=delivery, learner_id='revoked', revoked_at=datetime.now(timezone.utc))
+            FeedbackReviewDelivery.objects.create(form=form, source_review_id=index, learner_id='review',
+                review_type='PR', completed_at=datetime.now(timezone.utc))
+        FeedbackEmployerReviewDelivery.objects.create(form=employer, source_review_id=50, learner_id='employer',
+            review_type='PR', completed_at=datetime.now(timezone.utc))
+        FeedbackReviewDelivery.objects.create(form=employer, source_review_id=51, learner_id='ignored',
+            review_type='PR', completed_at=datetime.now(timezone.utc))
+        event = Event.objects.create(title='Synthetic event', description='', date='2 Dec 2026', time='',
+            location='Online', type='online', organizer='Staff')
+        for _ in range(2):
+            FeedbackEventCampaign.objects.create(event=event, form=event_form, created_by='Staff')
+        FeedbackEventRecipient.objects.create(event=event, attendee_name='Guest', attendee_email='guest@example.test')
+        FeedbackEventRecipient.objects.create(event=event, attendee_name='Revoked', attendee_email='revoked@example.test',
+            revoked_at=datetime.now(timezone.utc))
+        forms = [self.form, current, employer, event_form]
+        expected = {form.id: feedback.form_dict(form) for form in forms}
+        with CaptureQueriesContext(connection) as captured:
+            counts = form_report_counts(forms, versioned_types=feedback.VERSIONED_FORM_TYPES,
+                                        employer_type=feedback.EMPLOYER_REVIEW_FORM_TYPE)
+        self.assertEqual(len(captured), 3)
+        for form in forms:
+            self.assertEqual(counts[form.id]['assigned'], expected[form.id]['assignedCount'])
+            self.assertEqual(counts[form.id]['started'], expected[form.id]['startedCount'])
+            self.assertEqual(counts[form.id]['completed'], expected[form.id]['responseCount'])
+            if form.form_type in feedback.VERSIONED_FORM_TYPES:
+                self.assertEqual(counts[form.id]['history'], feedback._form_has_history(form))
+        self.assertEqual(counts[current.id]['assigned'], 8)
+        self.assertEqual(counts[employer.id]['assigned'], 1)
+        self.assertEqual(counts[event_form.id]['assigned'], 1)
+        self.add_response('new-completed', [], form=current)
+        refreshed = form_report_counts([current], versioned_types=feedback.VERSIONED_FORM_TYPES,
+                                       employer_type=feedback.EMPLOYER_REVIEW_FORM_TYPE)
+        self.assertEqual(refreshed[current.id]['completed'], counts[current.id]['completed'] + 1)
+
+    def test_form_detail_preserves_the_structure_and_counts_with_bounded_reads(self):
+        expected = feedback.form_dict(feedback._forms_queryset().get(pk=self.form.pk), include_structure=True)
+        with patch('engagement_api.permissions.authenticate_request', return_value=SimpleNamespace(role='staff')), \
+                CaptureQueriesContext(connection) as captured:
+            response = feedback.form_detail(RequestFactory().get('/'), self.form.pk)
+        self.assertEqual(json.loads(response.content)['form'], expected)
+        self.assertLessEqual(len(captured), 6)
+
+    def test_forms_collection_preserves_counts_and_sync_with_five_reads(self):
+        expected = [feedback.form_dict(form) for form in feedback._forms_queryset(current_only=True, prefetch=False)]
+        with patch('engagement_api.permissions.authenticate_request', return_value=SimpleNamespace(role='staff')), \
+                patch.object(feedback, 'sync_module_feedback') as synchronize, CaptureQueriesContext(connection) as captured:
+            response = feedback.forms_collection(RequestFactory().get('/'))
+        synchronize.assert_called_once_with()
+        self.assertEqual(json.loads(response.content)['forms'], expected)
+        self.assertEqual(len(captured), 5)
+
+    def test_response_list_keeps_all_metadata_without_loading_form_instructions(self):
+        with patch('engagement_api.permissions.authenticate_request', return_value=SimpleNamespace(role='staff')), \
+                CaptureQueriesContext(connection) as captured:
+            response = feedback.responses_collection(RequestFactory().get('/'))
+        rows = json.loads(response.content)['responses']
+        self.assertEqual(len(rows), FeedbackResponse.objects.count())
+        row = next(item for item in rows if item['id'] == self.negative.pk)
+        self.assertEqual((row['learnerName'], row['formTitle'], row['status']),
+                         (self.negative.learner_name, self.form.title, 'completed'))
+        self.assertEqual(row['activity'], {'kind': 'lecture', 'title': 'Lecture details not recorded', 'date': None, 'tutorName': ''})
+        self.assertIsNone(row['assignedAt'])
+        self.assertEqual(len(captured), 2)
+        self.assertNotIn('"instructions"', captured[0]['sql'].split(' FROM ', 1)[0])
+
+    def test_all_learner_assignment_is_counted_once_per_template_family(self):
+        from .models import FeedbackAssignment
+        from .form_reporting import form_report_counts
+        current = FeedbackForm.objects.get(template_key=self.form.template_key, is_current=True)
+        for form in (self.form, current):
+            FeedbackAssignment.objects.create(form=form, target_type='all_learners', assigned_by='Staff')
+        with patch('engagement_api.form_reporting.EnrolmentUser.all_learners.count', return_value=17) as count:
+            result = form_report_counts([current], versioned_types=feedback.VERSIONED_FORM_TYPES,
+                                        employer_type=feedback.EMPLOYER_REVIEW_FORM_TYPE)
+        count.assert_called_once_with()
+        self.assertEqual(result[current.id]['assigned'], 17)
+
+    def test_compact_endpoint_skips_dashboard_directories_and_keeps_staff_gate(self):
+        factory = RequestFactory()
+        params = {'classificationsOnly': '1', 'submittedFrom': '2026-10-25', 'submittedTo': '2026-10-25',
+                  'classification': 'negative', 'groupId': 'g1', 'moduleId': 'm1'}
+        with patch('engagement_api.permissions.authenticate_request', return_value=SimpleNamespace(role='staff')), \
+                patch('engagement_api.feedback_analytics.dashboard_groups') as groups, \
+                patch('engagement_api.feedback_analytics.dashboard_modules') as modules:
+            response = feedback.insights_dashboard(factory.get('/', params))
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)['analytics']
+        self.assertEqual(set(data), {'insights'})
+        self.assertEqual(data['insights']['classification']['negative'], 1)
+        groups.assert_not_called()
+        modules.assert_not_called()
+        for role in ('learner', 'employer', None):
+            with self.subTest(role=role), patch('engagement_api.permissions.authenticate_request',
+                    return_value=SimpleNamespace(role=role) if role else None):
+                self.assertEqual(feedback.insights_dashboard(factory.get('/', params)).status_code, 403 if role else 401)
+
+    def test_compact_endpoint_keeps_validation_and_full_endpoint_keeps_existing_fields(self):
+        with patch('engagement_api.permissions.authenticate_request', return_value=SimpleNamespace(role='staff')):
+            for params in ({'classification': 'invalid'}, {'submittedFrom': 'invalid'}, {'formId': '-1'}):
+                with self.subTest(params=params):
+                    self.assertEqual(feedback.insights_dashboard(RequestFactory().get('/',
+                        {**params, 'classificationsOnly': '1'})).status_code, 400)
+            response = feedback.insights_dashboard(RequestFactory().get('/'))
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue({'questionMetrics', 'overallScore', 'insights', 'coverage', 'groups', 'modules'}.issubset(
+            json.loads(response.content)['analytics']))
