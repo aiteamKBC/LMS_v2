@@ -31,6 +31,7 @@ export default function QualityReviewDialog({ teachingLecture, eventKey = '', re
   const [requestedType, setRequestedType] = useState<QualityReviewType | undefined>(teachingLecture ? 'FORM_TEACHING' : undefined), [formType, setFormType] = useState<QualityReviewType | ''>('');
   const [evidenceFiles, setEvidenceFiles] = useState<QualityEvidenceFile[]>([]);
   const [choosingForm, setChoosingForm] = useState(true);
+  const sessionReview = Boolean(teachingLecture || review?.scope === 'teaching' || (!review && formType === 'FORM_TEACHING'));
   const currentReview = useRef(review); currentReview.current = review;
   const pdfObject = useRef(''), requestKey = useRef({ body: '', id: '' });
   const alive = useRef(true);
@@ -55,7 +56,7 @@ export default function QualityReviewDialog({ teachingLecture, eventKey = '', re
     };
     void (teachingLecture ? teachingQualityContext(teachingLecture, controller.signal).then(value => accept(value.review, value.template, value, 'FORM_TEACHING'))
       : reviewId ? qualityReview(reviewId, controller.signal, requestedType).then(value => accept(value.review, value.template, undefined, value.reviewType))
-      : withReference(token => qualityContext(eventKey, token, learner, controller.signal, requestedType), controller.signal).then(value => accept(requestedType ? value.review : null, value.template, value)))
+      : withReference(token => qualityContext(eventKey, token, requestedType === 'FORM_TEACHING' ? '' : learner, controller.signal, requestedType), controller.signal).then(value => accept(requestedType ? value.review : null, value.template, value)))
       .catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'The form could not be loaded.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -68,11 +69,11 @@ export default function QualityReviewDialog({ teachingLecture, eventKey = '', re
   const close = () => { if (!busy && (!dirty || window.confirm('Discard the unsaved changes to this review?'))) onClose(); };
   const update = (next: QualityForm) => { setForm(next); setError(''); };
   const save = async (status: 'draft' | 'completed') => {
-    if (!form || !template || !formType || busy || (!teachingLecture && !(review?.learner?.id || learner))) return;
+    if (!form || !template || !formType || busy || (!sessionReview && !(review?.learner?.id || learner))) return;
     const issue = status === 'completed' ? qualityCompletionIssue(template, form) : '';
     if (issue) { setError(issue); return; }
     const common = { templateVersion: template.version ?? 1, expectedVersion: review?.version ?? 0, status, form };
-    const payload = { ...common, reviewType: formType, learnerId: review?.learner?.id || learner };
+    const payload = { ...common, reviewType: formType, ...(sessionReview ? {} : { learnerId: review?.learner?.id || learner }) };
     const body = JSON.stringify(payload);
     if (requestKey.current.body !== body) requestKey.current = { body, id: crypto.randomUUID() };
     setBusy(true); setError(''); setConflict(false);
@@ -93,7 +94,7 @@ export default function QualityReviewDialog({ teachingLecture, eventKey = '', re
     finally { setBusy(false); }
   };
   const attachEvidence = async (file: File, key: string) => {
-    if (!form || !formType || (!teachingLecture && !(review?.learner?.id || learner))) { setError('Choose a learner and form before attaching evidence.'); return false; }
+    if (!form || !formType || (!sessionReview && !(review?.learner?.id || learner))) { setError('Choose a learner and form before attaching evidence.'); return false; }
     if (!file.size || file.size > 25 * 1024 * 1024) { setError('Choose a non-empty evidence file up to 25 MB.'); return false; }
     let saved = currentReview.current;
     if (!saved) saved = await save('draft') ?? null;
@@ -128,18 +129,18 @@ export default function QualityReviewDialog({ teachingLecture, eventKey = '', re
     finally { setBusy(false); }
   };
   const completed = template?.sections.flatMap(item => item.criteria).filter(item => (item.type || 'rating') === 'rating' ? Boolean(form?.criteria[item.id]?.rating) : item.type === 'image' ? Boolean(form?.images[item.id]?.length) : item.type === 'file' ? Boolean(form?.attachments?.[item.id]?.length) : form?.answers?.[item.id] != null && form.answers[item.id] !== '' && (!Array.isArray(form.answers[item.id]) || (form.answers[item.id] as string[]).length > 0)).length ?? 0;
-  const selected = teachingLecture || review?.learner || context?.learners.find(item => item.id === learner);
-  const selectedLearnerName = teachingLecture ? 'Whole lecture' : review?.learner?.name ?? context?.learners.find(item => item.id === learner)?.name ?? 'Not selected';
+  const selected = sessionReview || review?.learner || context?.learners.find(item => item.id === learner);
+  const selectedLearnerName = sessionReview ? teachingLecture ? 'Whole lecture' : 'Whole session' : review?.learner?.name ?? context?.learners.find(item => item.id === learner)?.name ?? 'Not selected';
   const observer = review?.reviewer ?? context?.observer;
   const observerChecks = [
     { label: 'Observer identity', detail: observer?.name || 'No signed-in observer returned', passed: Boolean(observer?.name) },
-    { label: 'Learner data link', detail: selectedLearnerName === 'Not selected' ? 'No learner is linked' : selectedLearnerName, passed: selectedLearnerName !== 'Not selected' },
+    { label: sessionReview ? 'Session scope' : 'Learner data link', detail: selectedLearnerName === 'Not selected' ? 'No learner is linked' : selectedLearnerName, passed: selectedLearnerName !== 'Not selected' },
     { label: 'Quality form', detail: template?.title || 'No quality form loaded', passed: Boolean(formType && template) },
     { label: 'Required review data', detail: form && template && !qualityCompletionIssue(template, form) ? 'All required answers and evidence are present' : 'Some required answers or evidence are missing', passed: Boolean(form && template && !qualityCompletionIssue(template, form)) },
   ];
   const observerReady = observerChecks.every(item => item.passed);
   const lecture = review?.lecture ?? context?.snapshot.lecture;
-  const detailsTitle = teachingLecture ? 'Session and evidence details' : 'Learner and evidence details';
+  const detailsTitle = sessionReview ? 'Session and evidence details' : 'Learner and evidence details';
   const meeting = review?.meeting ?? context?.snapshot.meeting, coach = review?.coach ?? context?.snapshot.coach;
   const selectType = (kind: QualityReviewType) => {
     if (kind === formType || busy || (dirty && !window.confirm('Discard these unsaved answers and open the other quality form? Saved reviews and PDFs will remain available.'))) return;
@@ -163,15 +164,15 @@ export default function QualityReviewDialog({ teachingLecture, eventKey = '', re
           <section aria-label="Choose quality form" className="mb-4 space-y-3 rounded-xl border border-background-200 bg-white p-4">
             {teachingLecture || reviewId || !choosingForm ? <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm font-semibold">{template.title}</p>{!teachingLecture && !reviewId && <RecordingButton type="button" className={button} onClick={() => setChoosingForm(true)}>Choose another form</RecordingButton>}</div>
               : <QualityFormCards value={formType} onChange={selectType} disabled={busy} />}
-            <p className="text-xs text-foreground-500">{teachingLecture ? 'One teaching review for this lecture and tutor, covering the whole class.' : 'Choose the form yourself. Each form is saved independently for this learner and meeting; the calendar meeting type stays unchanged.'}</p>
+            <p className="text-xs text-foreground-500">{sessionReview ? 'One teaching review for this session and tutor, covering the whole class.' : 'Choose the form yourself. Each form is saved independently for this learner and meeting; the calendar meeting type stays unchanged.'}</p>
             {formType && <RecordingLink className="inline-flex text-xs font-semibold text-primary-700 underline" to={`/curriculum/quality/forms?type=${formType}`} target="_blank" rel="noopener noreferrer">Edit form template</RecordingLink>}
           </section>
           {formType && <>
           <div className="mb-4 flex items-center gap-3"><img src="/assets/kbc-logo.png" alt="Kent Business College" className="h-16 w-32 object-contain" /><div><h3 className="font-bold">{template.title}</h3><p className="mt-1 text-xs text-foreground-500">Form version {template.version ?? 1}</p></div></div>
           <section aria-label="Review context" className="mb-4 grid gap-3 rounded-xl border border-background-200 bg-white p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            <div><p className="text-xs text-foreground-500">{teachingLecture ? 'Tutor observed' : 'Coach / tutor observed'}</p><p className="mt-1 font-semibold">{coach?.name}</p></div>
+            <div><p className="text-xs text-foreground-500">{sessionReview ? 'Tutor observed' : 'Coach / tutor observed'}</p><p className="mt-1 font-semibold">{coach?.name}</p></div>
             <div><p className="text-xs text-foreground-500">Observer</p><p className="mt-1 font-semibold">{review?.reviewer.name ?? context?.observer.name}</p></div>
-            {teachingLecture ? <div><p className="text-xs text-foreground-500">Cohort / group</p><p className="mt-1 font-semibold">{[lecture?.cohort, lecture?.group].filter(Boolean).join(' / ') || 'Whole lecture'}</p></div> : <label className="grid gap-1 text-xs text-foreground-600">Learner{review ? <span className="mt-1 text-sm font-semibold">{review.learner?.name}</span> : <RecordingSelect ariaLabel="Review learner" value={learner} disabled={busy} onChange={value => {
+            {sessionReview ? <div><p className="text-xs text-foreground-500">Cohort / group</p><p className="mt-1 font-semibold">{[lecture?.cohort, lecture?.group].filter(Boolean).join(' / ') || selectedLearnerName}</p></div> : <label className="grid gap-1 text-xs text-foreground-600">Learner{review ? <span className="mt-1 text-sm font-semibold">{review.learner?.name}</span> : <RecordingSelect ariaLabel="Review learner" value={learner} disabled={busy} onChange={value => {
               if (!dirty || window.confirm('Discard this unsaved form and choose another learner?')) setLearner(value);
             }} options={[{ value: '', label: 'Choose one learner' }, ...(context?.learners.map(row => ({ value: row.id, label: row.name })) ?? [])]} />}</label>}
             <div className="min-w-0"><p className="text-xs text-foreground-500">Meeting</p><p className="mt-1 break-words text-xs font-medium">{meeting?.title}</p><p className="mt-1 text-xs text-foreground-500">{meeting && meetingDate(meeting.startsAt, timeZone)}</p></div>
@@ -197,7 +198,7 @@ export default function QualityReviewDialog({ teachingLecture, eventKey = '', re
               </section>}
               {section === 'details' && <section aria-label={detailsTitle} className="space-y-4 rounded-xl border border-background-200 bg-white p-4">
                 <h3 className="font-bold">{detailsTitle}</h3>
-                <div className="grid gap-4 sm:grid-cols-2">{([['employer', 'Employer', 'text'], ['programme', 'Programme / standard', 'text'], ['activityDate', 'Activity date', 'date'], ['startDate', 'Start date', 'date'], ['endDate', 'Planned end date', 'date']] as const).filter(([key]) => !teachingLecture || key === 'programme' || key === 'activityDate').map(([key, label, type]) =>
+                <div className="grid gap-4 sm:grid-cols-2">{([['employer', 'Employer', 'text'], ['programme', 'Programme / standard', 'text'], ['activityDate', 'Activity date', 'date'], ['startDate', 'Start date', 'date'], ['endDate', 'Planned end date', 'date']] as const).filter(([key]) => !sessionReview || key === 'programme' || key === 'activityDate').map(([key, label, type]) =>
                   <label key={key} className="grid gap-1 text-xs font-semibold">{label}<input className={input} type={type} maxLength={300} value={form.header[key]} onChange={event => update({ ...form, header: { ...form.header, [key]: event.target.value } })} /></label>)}</div>
                 <fieldset><legend className="mb-2 text-sm font-semibold">Evidence you relied on</legend><p className="mb-3 text-xs text-foreground-500">Select the sources you reviewed. Add page numbers or video times in each criterion’s evidence.</p>
                   <div className="flex flex-wrap gap-3">{[['recording', 'Recording'], ['transcript', 'Transcript'], ['ai', 'AI analysis'], ['portfolio', 'LMS / portfolio'], ['other', 'Other evidence']].map(([key, label]) =>
