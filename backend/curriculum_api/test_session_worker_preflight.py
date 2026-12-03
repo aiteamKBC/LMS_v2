@@ -1,7 +1,9 @@
 """Real preflight with mocked credentials: no AWS calls or queue writes."""
 from io import StringIO
+from contextlib import nullcontext
 from unittest.mock import Mock,patch
 from django.core.management.base import CommandError
+from django.http import JsonResponse
 from django.test import SimpleTestCase,override_settings
 from .session_worker_preflight import archive_runtime_preflight
 
@@ -42,3 +44,86 @@ class WorkerArchivePreflightTests(SimpleTestCase):
         with patch('boto3.Session')as session,self.assertLogs('curriculum_api.session_worker_preflight',level='WARNING'):
             with self.assertRaisesMessage(CommandError,'ValueError'):archive_runtime_preflight()
         session.assert_not_called()
+
+
+class WorkerRecordingWaitTests(SimpleTestCase):
+    """Run the real command flow; queue SQL and all providers are test doubles."""
+
+    def run_batch(self, archive, *, graph_errors=(), attachment_errors=()):
+        from .management.commands import process_session_results as worker
+        cursor = Mock()
+        connection = Mock()
+        connection.cursor.return_value.__enter__ = Mock(return_value=cursor)
+        connection.cursor.return_value.__exit__ = Mock(return_value=False)
+        cursor.fetchone.return_value = ('SERIES', False)
+        output = StringIO()
+        error = None
+        with patch.object(worker, 'archive_runtime_preflight', return_value='synthetic:instance:1:s3'), \
+             patch.object(worker, 'connections', {'default': connection}), \
+             patch.object(worker.transaction, 'atomic', side_effect=nullcontext), \
+             patch.object(worker, 'archive_series', return_value=archive), \
+             patch.object(worker, 'reconcile_component_links'), \
+             patch.object(worker, 'sync_post_lecture_feedback') as feedback, \
+             patch('curriculum_api.views.curriculum_teams_meeting_artifacts',
+                   return_value=JsonResponse({'errors': list(graph_errors)})), \
+             patch('curriculum_api.session_attachment_import.sync_series_attachments',
+                   return_value=list(attachment_errors)), \
+             patch('curriculum_api.session_captions.sync_pending_captions'):
+            try:
+                worker.Command(stdout=output).handle(limit=1, scheduled=False,
+                    provision_container=False, live_session_ids=['SERIES'])
+            except CommandError as failure:
+                error = failure
+        updates = [call.args for call in cursor.execute.call_args_list
+                   if 'SET state=CASE' in call.args[0]]
+        self.assertEqual(len(updates), 1)
+        return updates[0], feedback, output.getvalue(), error
+
+    def test_waiting_video_is_queued_without_a_failure_or_completion_side_effect(self):
+        from .session_archive import ArchiveResult
+        (sql, params), feedback, output, error = self.run_batch(
+            ArchiveResult(pending_recordings=['RECORDING']))
+        self.assertIsNone(error)
+        self.assertEqual(params[:4], ['queued', '', True, True])
+        feedback.assert_not_called()
+        self.assertIn('1 sessions are waiting for recording processing.', output)
+
+    def test_real_graph_error_stays_failed_while_a_video_is_waiting(self):
+        from .session_archive import ArchiveResult
+        (sql, params), feedback, output, error = self.run_batch(
+            ArchiveResult(pending_recordings=['RECORDING']),
+            graph_errors=['recording: HTTP 404 private provider detail'])
+        self.assertIsInstance(error, CommandError)
+        self.assertEqual(params[:4], ['failed', 'Recording sync failed (HTTP 404)', False, False])
+        self.assertNotIn('private provider detail', params[1])
+        feedback.assert_not_called()
+
+    def test_real_archive_failure_stays_failed_even_with_pending_work(self):
+        from .session_archive import ArchiveResult
+        (sql, params), feedback, output, error = self.run_batch(
+            ArchiveResult(['The prepared video needs review.'], pending_recordings=['OTHER']))
+        self.assertIsInstance(error, CommandError)
+        self.assertEqual(params[:4], ['failed', 'The prepared video needs review.', False, False])
+        feedback.assert_not_called()
+
+    def test_attachment_failure_is_not_hidden_by_a_waiting_recording(self):
+        from .session_archive import ArchiveResult
+        (sql, params), feedback, output, error = self.run_batch(
+            ArchiveResult(pending_recordings=['RECORDING']), attachment_errors=['Attachment import failed.'])
+        self.assertIsInstance(error, CommandError)
+        self.assertEqual(params[0], 'failed')
+        self.assertIn('Attachment import failed.', params[1])
+        feedback.assert_not_called()
+
+    def test_completed_archive_keeps_existing_completion_and_feedback(self):
+        from .session_archive import ArchiveResult
+        (sql, params), feedback, output, error = self.run_batch(ArchiveResult())
+        self.assertIsNone(error)
+        self.assertEqual(params[:4], ['complete', '', False, False])
+        feedback.assert_called_once_with('SERIES')
+
+    def test_existing_plain_error_list_remains_supported(self):
+        (sql, params), feedback, output, error = self.run_batch([])
+        self.assertIsNone(error)
+        self.assertEqual(params[0], 'complete')
+        feedback.assert_called_once_with('SERIES')
