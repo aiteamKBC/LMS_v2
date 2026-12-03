@@ -73,6 +73,12 @@ def public_row(row, projection, now, *, visual_diagnostics=False):
         failure = row['scope__captions_failure']
         retry = {'failures':row.get('scope__captions_failures',0),
                  'next_at':row.get('scope__captions_next_check')}
+    source_text_missing = (row['target_kind']=='coach_recording' and row['status']=='ready'
+        and not caption_failure and row.get('scope__captions_state')=='pending'
+        and row.get('scope__captions_reason') in ('waiting_matching_transcript','shared_source_pending'))
+    if source_text_missing:
+        failure = {}  # A stale transfer exception is not the cause of absent source text.
+        retry = {'next_at':row.get('scope__captions_next_check')}
     status = row['status'] if row['status'] in ('queued','processing','uploading','failed','ready') else 'unknown'
     excluded = visual_diagnostics and projection.get('reviewed_exclusion') is True
     replaced = (visual_diagnostics and row['target_kind']=='live_session' and status=='ready'
@@ -90,6 +96,8 @@ def public_row(row, projection, now, *, visual_diagnostics=False):
                   or row.get('error')=='Bunny Stream is not configured. Contact an administrator.'
                   else 'provider' if http in (408,429) or http>=500 or error_type in ('TimeoutError','ConnectionError')
                   else 'source_unavailable' if http in (404,410) else 'code_failure')
+    if source_text_missing and _seconds(now,row['created_at'])>=86400:
+        reason='source_unavailable'
     job_reason=projection.get('job_reason')
     if projection.get('job_state')=='review_required':
         reason='privacy_review'  # Diagnosis may propose a PR; it cannot release held media.
@@ -124,7 +132,7 @@ def public_row(row, projection, now, *, visual_diagnostics=False):
     except (ValueError,TypeError,OverflowError):failures=0
     return {'id':opaque(row['pk']),'kind':'tutor' if row['target_kind']=='live_session' else 'coach',
         'status':status,'reason':reason,'error_type':error_type,'http_status':http,
-        'stage':'processing' if visual_reason else failure.get('stage') if failure.get('stage') in ('transfer','publication','processing') else 'unknown',
+        'stage':'processing' if visual_reason else 'publication' if source_text_missing else failure.get('stage') if failure.get('stage') in ('transfer','publication','processing') else 'unknown',
         'locations':locations,'review_reason':'prelecture_excluded' if excluded else 'verified_render_replacement' if replaced else visual_reason or (job_reason if job_reason in REVIEW_REASONS else 'unknown'),
         'current_worker_failure':bool(failure.get('runtime')=='ecs' and (processor_code or
             failure.get('dispatcher') is True and failure.get('instance')==hashlib.sha256(socket.gethostname().encode()).hexdigest()[:12])),
@@ -145,8 +153,10 @@ def _live_projections(rows):
              AND a.metadata->'lmsBunnyRecording'->>'videoId'=p.video_id
              AND a.metadata->'lmsBunnyRecording'->>'libraryId'=p.library_id
              AND a.metadata->'lmsBunnyRecording'->>'collectionId'=p.collection_id
-             AND r.status='ready' AND r.container='bunny-stream'
-             AND r.blob_name=p.library_id||'/'||p.video_id) AS publication,
+             AND r.status='ready' AND ((r.container='bunny-stream'
+              AND r.blob_name=p.library_id||'/'||p.video_id)
+              OR (p.scope->>'tutor_video_version' IS NULL AND p.library_id<>%s
+               AND r.container=%s AND nullif(r.blob_name,'') IS NOT NULL))) AS publication,
             (p.video_id<>'' AND ((p.scope->>'tutor_video_version' IS NULL AND p.library_id<>%s)
              OR (p.scope->>'live_playback_verified_video_id'=p.video_id
               AND p.scope->>'live_playback_verified_library_id'=p.library_id))) AS playback,
@@ -186,7 +196,8 @@ def _live_projections(rows):
             LEFT JOIN curriculum.session_result_archive r ON r.artifact_id=a.id
             LEFT JOIN curriculum_video_import j ON j.target_kind='tutor_video_job' AND j.target_id=p.id::text
              AND j.scope->>'binding'=p.scope->>'tutor_video_binding'
-            WHERE p.id=ANY(%s::uuid[]) AND a.artifact_type='recording' ''',[live_library_id(),ids])
+            WHERE p.id=ANY(%s::uuid[]) AND a.artifact_type='recording' ''',
+            [live_library_id(),os.environ.get('AZURE_SESSION_RECORDINGS_CONTAINER','session-recordings'),live_library_id(),ids])
         return {str(identifier):dict(zip(('publication','playback','component','transcript','captions','job_state','job_reason',
                 'processed','eligible','processor_failure','processor_source_hashes'),values))
                 for identifier,*values in cursor.fetchall()}
@@ -298,7 +309,7 @@ def snapshot(now=None, *, visual_diagnostics=False):
         scope__microsoft_captions_vtt__startswith='WEBVTT',then=Value(True)),default=Value(False)))
     values=list(rows.order_by('retained_priority','status','updated_at','pk').values('pk','target_kind','status','created_at','updated_at',
         'library_id','collection_id','video_id','scope__recording_failure','scope__recording_retry',
-        'scope__evidence_job','scope__graph_artifact_id','scope__playback_verified_video_id','scope__captions_state',
+        'scope__evidence_job','scope__graph_artifact_id','scope__playback_verified_video_id','scope__captions_state','scope__captions_reason',
         'scope__captions_failure','scope__captions_failures','scope__captions_next_check','scope__captions_text_state','_caption_text_saved',
         'scope__tutor_video_receipt','scope__live_replacement_import_id','error')[:MAX_ROWS+1])
     truncated=len(values)>MAX_ROWS

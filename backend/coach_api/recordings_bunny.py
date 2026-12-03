@@ -276,16 +276,72 @@ def _saved_caption_text(scope):
     return text if text.startswith('WEBVTT') else None
 
 
+def _missing_caption_delay(artifact, now):
+    if not isinstance(artifact, dict):
+        return 3600
+    finish = _instant(artifact.get('end_datetime'))
+    if not finish or finish > now:
+        return 3600
+    age = (now - finish).total_seconds()
+    return 300 if age < 3600 else 3600 if age < 86400 else 21600
+
+
+def _wake_caption_references(asset, now):
+    """The original has verified text: let its exact shared players copy it now."""
+    missing = (Q(scope__microsoft_captions_vtt__isnull=True) | Q(scope__microsoft_captions_vtt=None)
+               | ~Q(scope__microsoft_captions_vtt__startswith='WEBVTT'))
+    rows = CurriculumVideoImport.objects.filter(target_kind=KIND, status='ready',
+        library_id=asset.library_id, video_id=asset.video_id,
+        scope__shared_recording_owner_id=str(asset.pk)).filter(
+        ~Q(scope__captions_state='ready') | missing).exclude(pk=asset.pk)
+    # Advance only the retry clock. Each reference still runs reference_owner's
+    # source/occurrence checks before copying text or acknowledging completion.
+    after = None
+    while True:
+        with transaction.atomic():
+            page = list((rows.filter(pk__gt=after) if after is not None else rows)
+                        .select_for_update().order_by('pk')[:100])
+            if not page:
+                return
+            for reference in page:
+                reference.scope = {**reference.scope, 'captions_next_check': now.isoformat()}
+            CurriculumVideoImport.objects.bulk_update(page, ['scope'], batch_size=100)
+            after = page[-1].pk
+
+
+def _save_caption_scope(asset, expected, updated):
+    """Do not replace a newer wake-up or concurrent identity/scope update."""
+    destination = {name:getattr(asset,name) for name in ('target_id','component_id','source_url',
+        'source_at_start','library_id','collection_id','video_id')}
+    states = ('queued','processing','uploading','ready')
+    saved = CurriculumVideoImport.objects.filter(pk=asset.pk, target_kind=KIND, status__in=states, **destination,
+        scope=expected).update(scope=updated, updated_at=timezone.now())
+    if saved:
+        asset.scope = dict(updated)
+        return True
+    # Leave the winner's durable retry clock intact. The next ordinary worker
+    # pass re-reads the verified owner; no provider or media work is repeated here.
+    current = CurriculumVideoImport.objects.get(pk=asset.pk)
+    if current.status in states and all(getattr(current,key)==value for key,value in destination.items()):
+        # transfer() can have verified readiness in memory before process()
+        # persists it. A text-journal race must not undo that media decision.
+        asset.scope = dict(current.scope)
+    else:
+        asset.refresh_from_db()
+    return False
+
+
 def refresh_captions(asset, *, job=None, artifact=None, client=None):
     """Late transcripts retry independently; never invalidate a playable video."""
     from .recordings_transcripts import recording_captions
     from curriculum_api.shared_recordings import is_reference, reference_owner
+    expected_scope = dict(asset.scope)
     saved_text = _saved_caption_text(asset.scope)
     has_text = bool(saved_text)
     if asset.scope.get('captions_state') == 'ready' and (not is_reference(asset) or has_text):
         if saved_text and saved_text != asset.scope.get('microsoft_captions_vtt'):
-            asset.scope = {**asset.scope, 'microsoft_captions_vtt': saved_text, 'captions_text_state': 'ready'}
-            asset.save(update_fields=['scope', 'updated_at'])
+            _save_caption_scope(asset, expected_scope,
+                {**asset.scope, 'microsoft_captions_vtt': saved_text, 'captions_text_state': 'ready'})
         return
     failure = None
     content = None
@@ -316,8 +372,10 @@ def refresh_captions(asset, *, job=None, artifact=None, client=None):
         else:
             content = saved_text or recording_captions(calendar_record(job.context), job, artifact)
             if content:
-                asset.scope = {**asset.scope, 'microsoft_captions_vtt': content}
-                asset.save(update_fields=['scope', 'updated_at'])
+                if not _save_caption_scope(asset, expected_scope,
+                        {**asset.scope, 'microsoft_captions_vtt': content}):
+                    return
+                expected_scope = dict(asset.scope)
             if content:
                 (client or BunnyStream(asset.library_id)).caption(asset.video_id, content, label='English (Microsoft Teams)')
             state = 'ready' if content else 'pending'
@@ -327,7 +385,8 @@ def refresh_captions(asset, *, job=None, artifact=None, client=None):
         state = 'ready' if track_ready else 'failed'
         reason = 'caption_delivery_failed'
     scope = dict(asset.scope)
-    delay = 3600
+    now = timezone.now()
+    delay = _missing_caption_delay(artifact, now) if not content and artifact else 3600
     if failure is not None:
         from curriculum_api.recording_retry import failure_details
         from curriculum_api.recording_backoff import retry_delay
@@ -339,10 +398,18 @@ def refresh_captions(asset, *, job=None, artifact=None, client=None):
         scope.pop('captions_failure', None)
         scope.pop('captions_failures', None)
     text_state = 'ready' if content else 'failed' if failure is not None else 'pending'
-    asset.scope = {**scope, 'captions_state': state, 'captions_reason': reason, 'captions_text_state': text_state,
-                   'captions_checked_at': timezone.now().isoformat(),
-                   'captions_next_check': (timezone.now() + timedelta(seconds=delay)).isoformat()}
-    asset.save(update_fields=['scope', 'updated_at'])
+    updated_scope = {**scope, 'captions_state': state, 'captions_reason': reason, 'captions_text_state': text_state,
+                   'captions_checked_at': now.isoformat(),
+                   'captions_next_check': (now + timedelta(seconds=delay)).isoformat()}
+    if not _save_caption_scope(asset, expected_scope, updated_scope):
+        return
+    if content and state == 'ready' and not is_reference(asset):
+        try:
+            _wake_caption_references(asset, now)
+        except Exception as error:
+            # Their existing durable clocks still retry; a failed optimization
+            # must not invalidate this original's confirmed provider track.
+            log.warning('Caption reference clocks will resume normally (%s).', type(error).__name__)
 
 
 def saved_transcript(record, job):
