@@ -145,11 +145,12 @@ def body(request):
     return value
 
 
-def validate_answers(value, definition):
+def validate_answers(value, definition, *, teaching=False):
     requested=value.get('templateVersion')
     if requested is not None and (type(requested) is not int or requested!=definition['version']):
         raise store.ReviewConflict('The published form changed. Reload it to use the new questions. Your edits are still here.')
-    value['form']=clean_answers(value.get('form'),value.get('status'),definition)
+    value['form']=clean_answers(value.get('form'),value.get('status'),definition,
+                                enforce_completion_details=True, teaching=teaching)
 
 
 def selected_definition(saved, kind):
@@ -240,7 +241,7 @@ def reviews(request):
     kind=value.get('reviewType',saved_type(existing) if existing else data['snapshot'].get('reviewType',''))
     data['snapshot']['reviewType']=kind
     definition=selected_definition(existing,kind)
-    validate_answers(value,definition)
+    validate_answers(value,definition,teaching=data['snapshot'].get('scope') == 'teaching')
     saved = store.save_review({**data['snapshot'],'definition':definition,'form':value['form'],'status':value['status'],
       'reviewer':request.quality_actor},expected=value['expectedVersion'],request_id=value['requestId'],actor=request.quality_actor['id'])
     return _response({'review':saved,'document':document_state(saved),'ticketSync':ticket_state(saved)},201)
@@ -266,7 +267,7 @@ def review_detail(request,review_id):
         if saved_type(saved).startswith('FORM_') and kind!=saved_type(saved):
             raise InvalidReview('A saved review keeps its form. Start another review from the meeting to use a different form.')
         definition=selected_definition(saved,kind)
-        validate_answers(value,definition)
+        validate_answers(value,definition,teaching=saved.get('scope') == 'teaching')
         snapshot = {key:saved[key] for key in ('templateId','identity','coach','meeting','learner')}
         if saved.get('scope') == 'teaching':
             snapshot['scope'] = 'teaching'

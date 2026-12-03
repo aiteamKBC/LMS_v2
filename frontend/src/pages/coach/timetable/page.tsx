@@ -1,3 +1,4 @@
+import { reviewDisplayTitle, reviewDisplayLabel } from '@/lib/reviewDisplay';
 import { LoadingControl, LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { ukOffsetForDate } from '@/lib/timeZones';
 import { canRescheduleReconciledReview, isImportedPersonalSupportPlan } from '../shared/resolvedReviewRows';
@@ -767,7 +768,8 @@ function formatCompactDate(value?: string | null) {
 }
 
 function sourceSessionLabel(event: TimetableEvent) {
-  if (!isSchedulableSource(event.source)) return event.title;
+  if (reviewDisplayLabel(event)) return reviewDisplayTitle(event);
+  if (!isSchedulableSource(event.source)) return reviewDisplayTitle(event);
   const baseLabel = eventSourceLabel(event.source);
   if (event.source === 'catch-up') return event.schedulerOnly ? 'New Catch-up Session' : baseLabel;
   return event.sequence ? `${baseLabel} ${event.sequence}` : baseLabel;
@@ -2732,7 +2734,7 @@ export default function CoachTimetablePage() {
           <div className="space-y-4">
             {selectedEvent && !scheduleModalOpen && !createSessionOpen && !progressReviewCompletionEvent && (
               <CalendarEventDialog
-                title={selectedEvent.title}
+                title={reviewDisplayTitle(selectedEvent)}
                 onClose={() => { if (!eventActionBusy) setSelectedEvent(null); }}
                 badges={<>
                   <span className="rounded-full px-2.5 py-1" style={{ backgroundColor: calendarColors.meetingTypes[getMeetingTypeKey(selectedEvent)].background, color: calendarColors.meetingTypes[getMeetingTypeKey(selectedEvent)].accent }}>{meetingTypeLabelForEvent(selectedEvent)}</span>
@@ -2893,7 +2895,7 @@ export default function CoachTimetablePage() {
                         <AppIcon className="ri-survey-line"></AppIcon>
                       </span>
                       <div className="flex-1">
-                        <p className="text-xs font-bold text-secondary-900">{selectedEvent.title} form</p>
+                        <p className="text-xs font-bold text-secondary-900">{reviewDisplayTitle(selectedEvent)} form</p>
                         <p className="mt-1 text-[12px] text-secondary-700">{selectedEvent.reviewSource === 'aptem' ? 'Open this migrated review to book its LMS meeting and work on the approved form.' : 'The questions for this review come from Curriculum. Answers save as you go and can be finished later.'}</p>
                       </div>
                       <button

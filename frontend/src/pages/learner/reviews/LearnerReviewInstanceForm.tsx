@@ -1,3 +1,5 @@
+import { reviewDisplayTitle } from '@/lib/reviewDisplay';
+import { ReviewTopic } from '@/components/feature/ReviewTopic';
 import { useLearnerReviewInstance, type LearnerReviewInstanceState } from './LearnerReviewInstanceForm.helpers';
 export type { LearnerReviewInstanceState } from './LearnerReviewInstanceForm.helpers';
 import { renderImportedSection } from './imported/renderImportedSection';
@@ -5,6 +7,8 @@ import { ImportedValue } from './imported/ImportedReviewSection';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { ReviewFormRenderer } from '@/components/reviews/ReviewFormRenderer';
+import { McmPlanningSection } from '@/components/reviews/McmPlanningSection';
+import { mcmPlanningFields, planningDisplayFields, reviewPlanningFields } from '@/components/reviews/McmPlanningSection.helpers';
 import { computeMissingRequiredFieldsForRole, computeVisibleRequiredFields, computeVisibleWritableFieldIds, computeWritableFieldIds } from "@/components/reviews/ReviewFormRenderer.helpers";
 import { ReviewSignatures } from '@/components/reviews/ReviewSignatures';
 import { ReviewPdfDownload } from '@/components/reviews/ReviewPdfDownload';
@@ -239,11 +243,10 @@ export function LearnerReviewInstanceForm({
     <section className="space-y-3" data-testid="learner-review-instance-form">
       <div className="rounded-2xl border border-primary-100 bg-primary-50/70 px-4 py-3.5">
         <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-primary-600">Review</p>
-        {/* The Review Template's own name is the title. The Review Type only
-            classifies/routes the occurrence and is never displayed here. */}
         <h2 className="mt-0.5 text-sm font-bold text-foreground-900" data-testid="learner-review-instance-title">
-          {definition.template.name}{!personalSupportForm && <> #{definition.instance?.occurrenceNumber || definition.occurrenceNumber}</>}
+          {reviewDisplayTitle(definition, 'Review', !personalSupportForm)}
         </h2>
+        <ReviewTopic review={definition} />
         <p className="mt-1 text-xs text-primary-800">
           <AppIcon className="ri-information-line mr-1.5" />
           {personalSupportForm ? signatureFreePersonalSupport ? 'Save your answers to complete the plan once all required questions are answered.' : 'Saving all required answers sends the plan for the selected signatures.' : "Review your coach's notes and the agreed next steps."}
@@ -335,8 +338,23 @@ export function LearnerReviewInstanceForm({
 
       <ReviewFormRenderer
         sections={definition.sections}
-        renderSectionContent={definition.source === 'aptem' && viewerRole === 'participant'
-          ? (section, renderFields) => renderImportedSection(section, answers, renderFields) : undefined}
+        renderSectionContent={definition.mcmPlanning || definition.reviewPlanning ? (section, renderFields) => {
+          const imported = definition.source === 'aptem';
+          const fields = imported ? reviewPlanningFields(section, definition.template.reviewFamily) : mcmPlanningFields(section);
+          const planning = (definition.mcmPlanning || definition.reviewPlanning)!;
+          const renderRemaining = (remaining: typeof section.fields) => imported
+            ? renderImportedSection({ ...section, fields: remaining }, answers, renderFields)
+            : renderFields(remaining);
+          return fields ? <><McmPlanningSection planning={planning} targets={planning.targets}
+              previousOutcomes={planning.previousOutcomes} readOnly
+              reviewLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'Progress Review' : 'MCM'}
+              periodLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'next review' : 'next month'}
+              onTargetsChange={() => undefined} onOutcomeChange={() => undefined} />
+              {renderRemaining(planningDisplayFields(section, fields.preserveOriginal ? section.fields : section.fields.filter(field => field.id !== fields.focus.id && field.id !== fields.evidence?.id)))}</>
+          : renderRemaining(section.fields);
+        }
+          : definition.source === 'aptem' && viewerRole === 'participant'
+            ? (section, renderFields) => renderImportedSection(section, answers, renderFields) : undefined}
         renderFieldInput={definition.source === 'aptem' && viewerRole === 'participant'
           ? (field, context) => context.readOnly ? <ImportedValue value={context.value} label={field.title} fieldType={field.fieldType} /> : undefined
           : undefined}

@@ -1,3 +1,5 @@
+import { ReviewTopic } from '@/components/feature/ReviewTopic';
+import { reviewDisplayTitle } from '@/lib/reviewDisplay';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { ukOffsetForDate } from '@/lib/timeZones';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -61,12 +63,7 @@ function isMeetingDetailEvent(event: CoachCalendarEvent) {
 }
 
 function meetingDisplayTitle(event: CoachCalendarEvent, isProgressReview: boolean) {
-  const fallback = isProgressReview ? 'Progress Review' : 'Monthly Coaching Meeting';
-  const title = event.title || fallback;
-  const occurrence = event.occurrenceNumber ?? event.sequence;
-  if (!['mcr', 'progress-review'].includes(event.source || '') || /\s#\d+$/i.test(title)) return title;
-  if (occurrence == null) return `${title} — Manual Review`;
-  return `${title} #${occurrence}`;
+  return reviewDisplayTitle(event, isProgressReview ? 'Progress Review' : 'Monthly Coaching Meeting');
 }
 
 function HeaderFact({ icon, text }: { icon: string; text: string }) {
@@ -622,6 +619,7 @@ export default function CoachMeetingDetail() {
               )}
             />
 
+            <ReviewTopic review={event} />
             <MeetingProgress status={event.status} />
 
             {importedReviewError ? <Panel>

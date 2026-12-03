@@ -131,10 +131,11 @@ class TeachingSessionQualityTests(SimpleTestCase):
         self.assertEqual(json.loads(api.review_context(self.request()).content)['review'], first)
         changed = deepcopy(first['form'])
         changed['answers']['session-context'] = 'Updated whole-class observation.'
-        response = api.review_detail(self.request('put', expectedVersion=1, form=changed), first['id'])
+        response = api.review_detail(self.request('put', expectedVersion=1, form=changed, status='completed'), first['id'])
         self.assertEqual(response.status_code, 200, response.content)
         second = json.loads(response.content)['review']
         self.assertEqual(second['version'], 2)
+        self.assertEqual(second['status'], 'completed')
         self.assertEqual(second['scope'], 'teaching')
         self.assertEqual(second['meeting'], first['meeting'])
         self.assertIsNone(second['learner'])

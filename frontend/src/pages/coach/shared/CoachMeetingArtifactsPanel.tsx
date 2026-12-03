@@ -170,6 +170,14 @@ function normalizeSummaryPayload(summary: CoachMeetingSummaryPayload | undefined
     actions: Array.isArray(summary?.actions) ? summary!.actions : [],
     nextSteps: Array.isArray(summary?.nextSteps) ? summary!.nextSteps : [],
     support: Array.isArray(summary?.support) ? summary!.support : [],
+    ...(Array.isArray(summary?.strengths) ? { strengths: summary.strengths } : {}),
+    ...(Array.isArray(summary?.developmentAreas) ? { developmentAreas: summary.developmentAreas } : {}),
+    ...(Array.isArray(summary?.agreedTargets) ? { agreedTargets: summary.agreedTargets } : {}),
+    ...(Array.isArray(summary?.notAgreed) ? { notAgreed: summary.notAgreed } : {}),
+    // Carried through an edit on purpose: dropping it would take the summary
+    // out of the brief schema, losing its length caps and its outstanding
+    // previous targets on the next save.
+    ...(Array.isArray(summary?.previousTargets) ? { previousTargets: summary.previousTargets } : {}),
   };
 }
 
@@ -364,12 +372,16 @@ function MeetingSummaryCard({
         {editing ? (
           <div className="grid gap-4">
             <SummaryListEditor label="Key points" values={draft.keyPoints} placeholder="Add a key discussion point" onChange={(keyPoints) => setDraft({ ...draft, keyPoints })} />
+            {draft.strengths !== undefined && <SummaryListEditor label="Strengths" values={draft.strengths} placeholder="Add an evidenced strength" onChange={(strengths) => setDraft({ ...draft, strengths })} />}
+            {draft.developmentAreas !== undefined && <SummaryListEditor label="Areas for development" values={draft.developmentAreas} placeholder="Add an area discussed for development" onChange={(developmentAreas) => setDraft({ ...draft, developmentAreas })} />}
+            {draft.agreedTargets !== undefined && <SummaryListEditor label="Agreed targets" values={draft.agreedTargets} placeholder="Add a target accepted by learner and coach" onChange={(agreedTargets) => setDraft({ ...draft, agreedTargets })} />}
+            {draft.notAgreed !== undefined && <SummaryListEditor label="Not agreed / withdrawn" values={draft.notAgreed} placeholder="Record a rejected or withdrawn item" onChange={(notAgreed) => setDraft({ ...draft, notAgreed })} />}
             <SummaryListEditor label="Next steps" values={draft.nextSteps} placeholder="Add a next step" onChange={(nextSteps) => setDraft({ ...draft, nextSteps })} />
             <SummaryListEditor label="Support" values={draft.support} placeholder="Add support note" onChange={(support) => setDraft({ ...draft, support })} />
             <div>
-              <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-foreground-500">Agreed actions</p>
+              <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-foreground-500">Action plan</p>
               <div className="space-y-2">
-                {(draft.actions.length ? draft.actions : [{ title: '', owner: 'Learner', dueDate: '', status: 'To do' }]).map((action, index, rows) => (
+                {(draft.actions.length ? draft.actions : [{ title: '', owner: 'Not agreed', dueDate: 'Not agreed', status: 'Proposed' }]).map((action, index, rows) => (
                   <div key={`action-${index}`} className="grid gap-2 rounded-lg border border-background-200 bg-background-50 p-2 md:grid-cols-[1fr_120px_110px_90px_auto]">
                     <input value={action.title} onChange={(event) => {
                       const next = [...rows];
@@ -396,7 +408,7 @@ function MeetingSummaryCard({
                     </button>
                   </div>
                 ))}
-                <button type="button" onClick={() => setDraft({ ...draft, actions: [...draft.actions, { title: '', owner: 'Learner', dueDate: '', status: 'To do' }] })} className="inline-flex items-center gap-1 rounded-lg border border-primary-200 bg-primary-50 px-2.5 py-1.5 text-[12px] font-bold text-primary-700">
+                <button type="button" onClick={() => setDraft({ ...draft, actions: [...draft.actions, { title: '', owner: 'Not agreed', dueDate: 'Not agreed', status: 'Proposed' }] })} className="inline-flex items-center gap-1 rounded-lg border border-primary-200 bg-primary-50 px-2.5 py-1.5 text-[12px] font-bold text-primary-700">
                   <AppIcon className="ri-add-line"></AppIcon>
                   Add action
                 </button>
@@ -419,15 +431,28 @@ function MeetingSummaryCard({
               </div>
             ) : null}
 
+            {([
+              ['Strengths', visibleSummary.strengths],
+              ['Areas for development', visibleSummary.developmentAreas],
+              ['Agreed targets', visibleSummary.agreedTargets],
+              ['Not agreed / withdrawn', visibleSummary.notAgreed],
+            ] as const).map(([label, values]) => values !== undefined && (values.length > 0 || label === 'Agreed targets') ? (
+              <div key={label}>
+                <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-foreground-500">{label}</p>
+                <ul className="list-disc space-y-1 pl-5 text-[12px] leading-5 text-foreground-700">
+                  {(values.length ? values : ['No agreed target found in the available transcript.']).map((value, index) => <li key={index}>{value}</li>)}
+                </ul>
+              </div>
+            ) : null)}
             {visibleSummary.actions.length > 0 ? (
               <div>
-                <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-foreground-500">Agreed actions</p>
+                <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-foreground-500">Action plan</p>
                 <div className="overflow-hidden rounded-lg border border-background-200">
                   {visibleSummary.actions.map((action, index) => (
                     <div key={`${action.title}-${index}`} className="grid gap-2 border-b border-background-100 bg-white p-3 last:border-b-0 md:grid-cols-[1fr_auto_auto]">
-                      <p className="text-[12px] font-semibold leading-5 text-foreground-800">{action.title}</p>
-                      <span className="rounded-full bg-primary-50 px-2 py-1 text-[11px] font-bold text-primary-700">{action.owner || 'Learner'}</span>
-                      <span className="rounded-full bg-background-100 px-2 py-1 text-[11px] font-bold text-foreground-600">{action.dueDate || action.status || 'To do'}</span>
+                      <p className="text-[12px] font-semibold leading-5 text-foreground-800">{action.status ? `${action.status}: ` : ''}{action.title}</p>
+                      <span className="rounded-full bg-primary-50 px-2 py-1 text-[11px] font-bold text-primary-700">{action.owner || 'Not agreed'}</span>
+                      <span className="rounded-full bg-background-100 px-2 py-1 text-[11px] font-bold text-foreground-600">{action.dueDate || 'Not agreed'}</span>
                     </div>
                   ))}
                 </div>

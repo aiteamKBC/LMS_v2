@@ -47,6 +47,9 @@ describe('Whole-session teaching audits from the Quality calendar', () => {
     expect(qualityContext).toHaveBeenLastCalledWith('event', 'signed', '', expect.any(AbortSignal), 'FORM_TEACHING');
     expect(screen.queryByRole('combobox', { name: 'Review learner' })).not.toBeInTheDocument();
     expect(screen.getByText('Whole session')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Session and evidence details' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Programme / standard' }), { target: { value: 'Synthetic programme' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Recording' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await screen.findByText('Draft · Version 1 saved');
     expect(vi.mocked(saveQualityReview).mock.calls[0][0]).not.toHaveProperty('learnerId');
