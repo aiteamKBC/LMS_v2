@@ -11,7 +11,8 @@ from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
 from learner_api.weekly_display import display_policies, display_weeks, default_week
 from .weekly_live_attendance import (read_weekly_live_evidence, credit_in_week,
                                      week_live_session, add_live_activity_hours,
-                                     attribute_live_activity_records)
+                                     attribute_live_activity_records, week_attendance,
+                                     aggregate_week_session_states)
 
 BUSINESS_ZONE = ZoneInfo('Europe/London')
 VISIBLE_WEEK = visible_week_sql('weeks')
@@ -86,10 +87,45 @@ def week_rows(modules, today):
     result = []
     for module in modules:
         slots = module.get('curriculumSlots', [])
+        windows = module.get('curriculumWeekWindows', [])
+        if windows:
+            slots_by_week = defaultdict(list)
+            for slot in slots:
+                slots_by_week[slot.get('weekNumber')].append(slot)
+            for index, window in enumerate(windows, 1):
+                week_number = window.get('weekNumber') or index
+                week_slots = slots_by_week.get(week_number, [])
+                reading = bool(window.get('holidayWeek')) or bool(week_slots) and all(
+                    slot.get('type') == 'reading-week' for slot in week_slots)
+                result.append({
+                    'id': f"{module['id']}:{week_number}",
+                    'moduleId': module['id'], 'moduleTitle': module['title'],
+                    'weekId': window.get('weekId'), 'weekNumber': week_number,
+                    # Calendar-week navigation is canonical week navigation.
+                    # This preserves every single-day route and removes the
+                    # ambiguous second-slot IDs from multi-day weeks.
+                    'slotNumber': week_number,
+                    'kind': 'reading-week' if reading else 'live-session',
+                    'title': window.get('weekTitle') or ('Reading week' if reading else f'Week {week_number}'),
+                    'startDate': window['startDate'], 'endDate': window['endDate'],
+                    'status': ('upcoming' if window['startDate'] > today else
+                               'past' if window['endDate'] < today else 'current'),
+                    'progress': 0, 'completedActivities': 0, 'totalActivities': 0,
+                    'attended': None, 'sessionState': 'unscheduled',
+                    'holidayNote': window.get('holidayNote') or '',
+                    'holidays': [{key: value for key, value in holiday.items()
+                                  if key in {'id', 'label', 'startDate', 'endDate'}}
+                                 for holiday in window.get('holidays') or []],
+                })
+            continue
         for index, slot in enumerate(slots):
             start = slot['date'][:10]
             end = (date.fromisoformat(slots[index + 1]['date'][:10]) - timedelta(days=1)
-                   if index + 1 < len(slots) else date.fromisoformat(start) + timedelta(days=6)).isoformat()
+                   if index + 1 < len(slots) else date.fromisoformat(start) + timedelta(days=6))
+            module_end = module.get('endDate') or module.get('end_date')
+            if module_end:
+                end = min(end, date.fromisoformat(str(module_end)[:10]))
+            end = end.isoformat()
             result.append({'id': f"{module['id']}:{slot['slotNumber']}",
                            'moduleId': module['id'], 'moduleTitle': module['title'],
                            'weekId': slot.get('weekId'), 'weekNumber': slot.get('sessionNumber') or slot['slotNumber'],
@@ -191,9 +227,12 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
             authored.setdefault((mid, row['week_number']), {
                 'id': row['id'], 'title': clean_text(row['title']), 'learningOutcomes': [],
                 'holidayNote': clean_text(row['holiday_note']) if row['holiday_note_enabled'] else ''})
-        spine = {row['id']: {'id': row['id'], 'title': clean_text(row['title'])} for row in modules}
+        spine = {row['id']: {'id': row['id'], 'title': clean_text(row['title']),
+                             'endDate': str(row['end_date'])[:10] if row.get('end_date') else None}
+                 for row in modules}
         calendar_options = {'strict': True}
-        attach_curriculum_slots([row for row in modules if row['id'] in schedule_ids], spine, counts, authored, **calendar_options)
+        attach_curriculum_slots([row for row in modules if row['id'] in schedule_ids], spine, counts, authored,
+                                include_week_windows=True, **calendar_options)
         # Match learnerHeaderPlan's default module ordering/window selection.
         candidates = sorted([row for row in modules if spine[row['id']].get('curriculumSlots')],
                             key=lambda row: (str(row['start_date'] or '9999'), row['title'], row['id']))
@@ -333,7 +372,9 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
             week['progress'] = round(week['completedActivities'] / len(items) * 100, 2) if items else 0
         # Only compact attendance markers are read across the navigator; the
         # selected occurrence's URL/title/timestamps are loaded separately below.
-        marker_date_filter = '' if include_weeks else " AND (coalesce(o.scheduled_start,s.start_datetime) AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/London')::date=%s::date"
+        marker_date_filter = '' if include_weeks else """ AND
+              (coalesce(o.scheduled_start,s.start_datetime) AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/London')::date
+              BETWEEN %s::date AND %s::date"""
         marker_details = ''' ,s.id AS session_id,s.module_catalogue_id AS module_id,s.module_title,
               s.start_datetime,s.duration_minutes,s.join_url AS series_join_url,s.status AS series_status,
               o.id AS occurrence_id,o.scheduled_start,o.scheduled_end,o.join_url'''
@@ -355,7 +396,8 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
               SELECT *, (start AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/London')::date AS day FROM markers WHERE start IS NOT NULL
             ) SELECT DISTINCT ON (module_catalogue_id,day) module_catalogue_id,day,attended,start,finish,status{selected_marker_details}
               FROM dated ORDER BY module_catalogue_id,day,start''',
-              [str(source.email or '').strip().lower(), schedule_ids] + ([] if include_weeks else [selected['startDate']]))
+              [str(source.email or '').strip().lower(), schedule_ids] +
+              ([] if include_weeks else [selected['startDate'], selected['endDate']]))
         marker_rows = rows(cur)
         markers = {}
         navigation = {}
@@ -366,6 +408,25 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
                 'sessionDurationMinutes': (finish - start).total_seconds() / 60 if finish else None}
             markers[(row['module_catalogue_id'], row['day'].isoformat())] = derived_session(
                 row['start'], row['finish'], row['status'], row['attended'], now)
+        # A calendar study week may contain several delivery occurrences.  The
+        # rail carries one aggregate marker, while marker_rows remains intact
+        # for the selected occurrence detail below.
+        for week in weeks:
+            if week['kind'] == 'reading-week':
+                continue
+            matching = [row for row in marker_rows if row['module_catalogue_id'] == week['moduleId']
+                        and week['startDate'] <= row['day'].isoformat() <= week['endDate']]
+            if not matching:
+                continue
+            key = (week['moduleId'], week['startDate'])
+            markers[key] = aggregate_week_session_states(
+                derived_session(row['start'], row['finish'], row['status'], row['attended'], now)
+                for row in matching)
+            first = min(matching, key=lambda row: (row['start'], str(row.get('session_id') or '')))
+            start, finish = first['start'], first['finish']
+            navigation[key] = {
+                'sessionStart': (start.replace(tzinfo=timezone.utc) if start.tzinfo is None else start).isoformat(),
+                'sessionDurationMinutes': (finish - start).total_seconds() / 60 if finish else None}
         if module_navigation and include_weeks:
             # Shared deliveries may have generated slots and no local series.
             # Read their compact schedule to preserve picker membership without
@@ -375,7 +436,7 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
                     session = week_live_session(scheduled, week, now)
                     if session:
                         markers.setdefault((week['moduleId'], week['startDate']),
-                            {'state': session['sessionState'], 'attended': session['attended']})
+                            week_attendance(scheduled, week, now))
         register_by_module = defaultdict(list)
         for row in register:
             register_by_module[row.get('module_catalogue_id')].append(row)
@@ -385,7 +446,7 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
             canonical_sessions[week['id']] = canonical_session
             if canonical_session:
                 key = (week['moduleId'], week['startDate'])
-                markers[key] = {'state': canonical_session['sessionState'], 'attended': canonical_session['attended']}
+                markers[key] = week_attendance(register_by_module[week['moduleId']], week, now)
                 navigation[key] = {'sessionStart': canonical_session['start'],
                                    'sessionDurationMinutes': canonical_session['durationMinutes']}
             marker = markers.get((week['moduleId'], week['startDate'])) if week['kind'] != 'reading-week' else None
@@ -455,17 +516,17 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
         live = None
         if selected['kind'] != 'reading-week':
             sessions = [row for row in marker_rows if row['module_catalogue_id'] == selected['moduleId']
-                        and row['day'].isoformat() == selected['startDate']]
+                        and selected['startDate'] <= row['day'].isoformat() <= selected['endDate']]
             if sessions:
-                session = plan_session(sessions[0])
+                row = min(sessions, key=lambda item: (item['start'], str(item.get('session_id') or '')))
+                session = plan_session(row)
                 instant = datetime.fromisoformat(session['start'])
                 start = instant.astimezone(BUSINESS_ZONE)
-                end = sessions[0].get('scheduled_end')
+                end = row.get('scheduled_end')
                 if end and end.tzinfo is None:
                     end = end.replace(tzinfo=timezone.utc)
                 end = end.astimezone(BUSINESS_ZONE) if end else (instant + timedelta(minutes=session['minutes'])).astimezone(BUSINESS_ZONE) if session['minutes'] else None
                 state = derived_session(instant, end, session['status'], session['attended'], now)
-                selected['sessionState'], selected['attended'] = state['state'], state['attended']
                 live = {'id': session['id'], 'title': session['title'], 'date': start.date().isoformat(),
                         'startTime': start.strftime('%H:%M'), 'endTime': end.strftime('%H:%M') if end else None,
                         'start': session['start'], 'durationMinutes': session['minutes'], 'status': state['status'],
@@ -473,7 +534,6 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
         canonical_session = canonical_sessions.get(selected['id'])
         if canonical_session:
             live = canonical_session
-            selected['sessionState'], selected['attended'] = live['sessionState'], live['attended']
     codes = {code for item in activities for code in item['ksbCodes']}
     achieved = {code for item in activities if item['status'] == 'completed' for code in item['ksbCodes']}
     planned = sum(item['expectedHours'] or 0 for item in activities)
