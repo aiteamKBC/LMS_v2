@@ -30,6 +30,11 @@ class CaptionRetryTests(SimpleTestCase):
         self.owner = self.enterContext(patch('curriculum_api.shared_recordings.reference_owner'))
         self.client = Mock()
         self.wake = self.enterContext(patch('coach_api.recordings_bunny._wake_caption_references'))
+        def save_caption_scope(asset, expected, updated):
+            asset.scope = dict(updated)
+            asset.save(update_fields=['scope','updated_at'])
+            return True
+        self.journal = self.enterContext(patch('coach_api.recordings_bunny._save_caption_scope',side_effect=save_caption_scope))
 
     def refresh(self):
         from coach_api.recordings_bunny import refresh_captions
@@ -179,6 +184,56 @@ class CaptionRetryTests(SimpleTestCase):
 
 
 class CaptionQueueTests(TestCase):
+    def test_caption_journal_does_not_undo_verified_transfer_before_its_final_save(self):
+        import uuid
+        from curriculum_api.models import CurriculumVideoImport
+        from coach_api.recordings_bunny import _save_caption_scope
+        asset=CurriculumVideoImport.objects.create(target_kind='coach_recording',status='uploading',
+            fingerprint=uuid.uuid4().hex,video_id='verified-video',scope={'captions_state':'pending'})
+        asset.status='ready'
+        before=dict(asset.scope)
+        self.assertTrue(_save_caption_scope(asset,before,{**before,'microsoft_captions_vtt':'WEBVTT\n\nVerified'}))
+        self.assertEqual(asset.status,'ready')
+        self.assertEqual(CurriculumVideoImport.objects.get(pk=asset.pk).status,'uploading')
+        before=dict(asset.scope)
+        current=CurriculumVideoImport.objects.get(pk=asset.pk)
+        current.scope['unrelated']='newer';current.save(update_fields=['scope'])
+        self.assertFalse(_save_caption_scope(asset,before,{**before,'captions_state':'ready'}))
+        self.assertEqual(asset.status,'ready');self.assertEqual(asset.scope['unrelated'],'newer')
+
+    def test_stale_refresh_cannot_overwrite_an_owner_wakeup_or_unrelated_scope(self):
+        import uuid
+        from django.utils import timezone as clock
+        from curriculum_api.models import CurriculumVideoImport
+        from coach_api.recordings_bunny import _save_caption_scope,_wake_caption_references
+        now=clock.now();later=(now+timedelta(hours=6)).isoformat()
+        def asset(scope):
+            return CurriculumVideoImport.objects.create(target_kind='coach_recording',status='ready',
+                fingerprint=uuid.uuid4().hex,library_id='10',video_id='same-video',scope=scope)
+        original=asset({'captions_state':'ready','microsoft_captions_vtt':'WEBVTT\n\nVerified'})
+        linked=asset({'shared_recording_owner_id':str(original.pk),'captions_state':'pending','captions_next_check':later})
+        stale=dict(linked.scope)
+        _wake_caption_references(original,now)
+        current=CurriculumVideoImport.objects.get(pk=linked.pk)
+        current.scope['unrelated']={'keep':'newer update'};current.save(update_fields=['scope'])
+        self.assertFalse(_save_caption_scope(linked,stale,{**stale,'captions_next_check':later}))
+        self.assertEqual(linked.scope['captions_next_check'],now.isoformat())
+        self.assertEqual(linked.scope['unrelated'],{'keep':'newer update'})
+        fresh=dict(linked.scope)
+        self.assertTrue(_save_caption_scope(linked,fresh,{**fresh,'captions_state':'ready'}))
+        self.assertEqual(linked.scope['unrelated'],{'keep':'newer update'})
+
+    def test_changed_caption_destination_cannot_receive_stale_completion(self):
+        import uuid
+        from curriculum_api.models import CurriculumVideoImport
+        from coach_api.recordings_bunny import _save_caption_scope
+        asset=CurriculumVideoImport.objects.create(target_kind='coach_recording',status='ready',
+            fingerprint=uuid.uuid4().hex,video_id='before',scope={'captions_state':'pending'})
+        before=dict(asset.scope)
+        CurriculumVideoImport.objects.filter(pk=asset.pk).update(video_id='after')
+        self.assertFalse(_save_caption_scope(asset,before,{'captions_state':'ready'}))
+        self.assertEqual(asset.video_id,'after');self.assertEqual(asset.scope,before)
+
     def test_ready_original_wakes_only_its_incomplete_shared_players_without_replacing_scope(self):
         import uuid
         from django.utils import timezone as clock
