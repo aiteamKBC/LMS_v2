@@ -22,6 +22,14 @@ def snapshot():
 
 
 class IncidentTests(unittest.TestCase):
+    def test_ready_video_caption_bug_needs_repeated_failures_before_paid_code_repair(self):
+        value=snapshot();row=value['rows'][0]
+        row.update(status='ready',published=True,component_linked=True,transcript_ready=True,
+                   captions_ready=False,age_seconds=86400,failures=1)
+        self.assertFalse(next(iter(incidents.group_incidents(value).values()))['can_propose'])
+        row['failures']=3
+        self.assertTrue(next(iter(incidents.group_incidents(value).values()))['can_propose'])
+
     def test_verified_render_replacement_resolves_the_retained_file_without_fake_publication(self):
         value=snapshot();row=value['rows'][0]
         row.update(status='replaced',reason='none',review_reason='verified_render_replacement',

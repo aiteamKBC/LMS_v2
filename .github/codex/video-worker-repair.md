@@ -30,6 +30,11 @@ Codex repairs source; ONLY THE REAL WORKER returns the videos after deployment.
 5. Prefer resuming an already verified uploaded receipt. Never re-encode or
    upload merely to get past a publication error. Never mark an import ready,
    clear a hold/lease, alter a policy, or call a local publisher/dispatcher.
+   A ready video can still have a caption-publication code failure. Repeated
+   sanitized caption diagnostics authorize a source fix, not another video
+   encode/upload. Missing matching Microsoft text is not a code defect. Keep
+   any existing panel transcript and provider caption track; shared references
+   must retain verified text without overwriting the owner's track.
 
 6. A `privacy_review` packet authorizes diagnosis and a tested source proposal
    only. `lecturer_identity_unverified` means a delivered recording has no

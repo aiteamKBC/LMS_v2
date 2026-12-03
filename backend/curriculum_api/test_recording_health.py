@@ -49,6 +49,27 @@ class RecordingHealthTests(TestCase):
             self.assertFalse(health.public_row(row,projection,self.now)['published'])
         self.assertTrue(health.public_row(row,{'publication':True,'playback':True,'processed':True},self.now)['published'])
 
+    def test_caption_failure_reports_the_actual_code_without_invalidating_the_ready_video(self):
+        row = self.row()
+        row.update(target_kind='coach_recording',status='ready',scope__captions_state='failed',
+            scope__captions_failure={'type':'KeyError','stage':'publication','runtime':'ecs','dispatcher':True,
+                'instance':health.hashlib.sha256(health.socket.gethostname().encode()).hexdigest()[:12],
+                'locations':['coach_api.recordings_bunny:refresh_captions:300']},
+            scope__captions_failures=3,scope__captions_next_check=(self.now+timedelta(minutes=5)).isoformat())
+        result = health.public_row(row,{'publication':True,'playback':True,'processed':True,
+            'component':True,'transcript':True,'captions':False},self.now)
+        self.assertEqual((result['status'],result['reason'],result['error_type']),('ready','code_failure','KeyError'))
+        self.assertEqual((result['stage'],result['failures'],result['retry_in_seconds']),('publication',3,300))
+        self.assertTrue(result['published']);self.assertTrue(result['current_worker_failure'])
+        self.assertFalse(result['captions_ready'])
+
+    def test_unavailable_matching_text_is_not_reported_as_a_code_failure(self):
+        row = self.row()
+        row.update(target_kind='coach_recording',status='ready',scope__captions_state='pending')
+        result = health.public_row(row,{'publication':True,'playback':True,'processed':True},self.now)
+        self.assertEqual(result['reason'],'none')
+        self.assertTrue(result['published'])
+
     def test_missing_camera_is_visible_without_falsifying_successful_delivery(self):
         row=self.row();row['status']='ready'
         row['scope__tutor_video_receipt']={'decode_verified':True,'mode':'screen_only',
