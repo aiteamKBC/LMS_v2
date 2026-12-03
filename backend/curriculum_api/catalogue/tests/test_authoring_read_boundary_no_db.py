@@ -24,7 +24,7 @@ SNAPSHOT = json.loads((Path(__file__).parents[2] / 'catalogue/tests/fixtures/leg
 # status and last save instead of 'published' and a blank date. Asserted by
 # test_projected_rows_carry_the_module_rows_own_status_and_last_save.
 APPROVED_ROW_ADDITIONS = {
-    'authoring_modules_as_training_rows': ('updated_at',),
+    'authoring_modules_as_training_rows': ('updated_at', 'tutor_id', 'tutor_email'),
     'authoring_modules_as_catalogue_rows': ('status', 'updated_at'),
 }
 

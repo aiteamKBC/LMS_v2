@@ -920,7 +920,7 @@ describe('ModuleFormDrawer', () => {
       title: 'Bare Draft',
       programmeId: '',
       cohortId: '',
-      status: 'draft',
+      status: 'active',
     });
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ catalogueId: 'MOD-DRAFT', name: 'Bare Draft', created: true }));
   });

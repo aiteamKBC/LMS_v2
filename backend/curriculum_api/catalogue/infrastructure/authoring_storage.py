@@ -17,6 +17,7 @@ from curriculum_api.catalogue.infrastructure.authoring_schema_runtime import GRO
 from curriculum_api.catalogue.infrastructure.authoring_schema_runtime import ensure_module_authoring_tables
 from curriculum_api.catalogue.infrastructure.cache_composition import log_curriculum_storage
 from curriculum_api.catalogue.infrastructure.course_storage_reads import with_course_storage
+from curriculum_api.catalogue.infrastructure.database_reads import AUTHORING_COMPONENTS_TABLE
 from curriculum_api.catalogue.infrastructure.database_reads import AUTHORING_KSB_MAPPINGS_TABLE
 from curriculum_api.catalogue.infrastructure.database_reads import AUTHORING_MODULES_TABLE
 from curriculum_api.catalogue.infrastructure.database_reads import CURRICULUM_SCHEMA
@@ -35,6 +36,9 @@ from curriculum_api.meetings.domain.read_contracts import LIVE_SESSION_OCCURRENC
 from datetime import datetime
 from django.db import DatabaseError
 from django.db import connection
+from contextlib import nullcontext
+from django.db import transaction
+from curriculum_api.catalogue.infrastructure.quiz_component_links import sync_component_quiz_links
 
 
 def filtered_payload(table, payload, allow_null_columns=None):
@@ -70,41 +74,50 @@ def update_rows(table, where_sql, where_params, payload, allow_null_columns=None
     )
 
 
+def _component_link_transaction(table):
+    """Component row and its quiz link commit together; other tables are untouched."""
+    return transaction.atomic() if table == AUTHORING_COMPONENTS_TABLE else nullcontext()
+
+
 @with_course_storage
 def authoring_upsert(table, key_columns, payload, allow_null_columns=None):
     from curriculum_api.catalogue.infrastructure.authoring_writes import authoring_upsert as implementation
     def save_free_row(*args, **kwargs):
         from curriculum_api.catalogue.infrastructure.course_storage_writes import upsert as operation
         return operation(*args, **kwargs)
-    return implementation(
-        table, key_columns, payload, allow_null_columns,
-        AUTHORING_MODULES_TABLE=AUTHORING_MODULES_TABLE,
-        COHORT_AUTHORING_DETAILS_TABLE=COHORT_AUTHORING_DETAILS_TABLE,
-        GROUPS_TABLE=GROUPS_TABLE,
-        LIVE_SESSION_OCCURRENCES_TABLE=LIVE_SESSION_OCCURRENCES_TABLE,
-        SOFT_DELETE_COLUMNS=SOFT_DELETE_COLUMNS,
-        authoring_fetch_all=authoring_fetch_all,
-        authoring_table_name=authoring_table_name,
-        calendar_holidays=calendar_holidays,
-        clean_str=clean_str,
-        column_names=column_names,
-        connection=connection,
-        curriculum_names=curriculum_names,
-        datetime=datetime,
-        ensure_module_authoring_tables=ensure_module_authoring_tables,
-        group_coaches=group_coaches,
-        log_curriculum_storage=log_curriculum_storage,
-        note_live_rows=note_live_rows,
-        note_previous_content_modules=note_previous_content_modules,
-        quote_ident=quote_ident,
-        rows_as_dicts=rows_as_dicts,
-        save_free_row=save_free_row,
-        versioning=versioning,
-        write_shape=write_shape,
-        written_rows=written_rows,
-        AUTHORING_KSB_MAPPINGS_TABLE=AUTHORING_KSB_MAPPINGS_TABLE,
-        reuse_mapping_rows=reuse_mapping_rows,
-    )
+    with _component_link_transaction(table):
+        result = implementation(
+            table, key_columns, payload, allow_null_columns,
+            AUTHORING_MODULES_TABLE=AUTHORING_MODULES_TABLE,
+            COHORT_AUTHORING_DETAILS_TABLE=COHORT_AUTHORING_DETAILS_TABLE,
+            GROUPS_TABLE=GROUPS_TABLE,
+            LIVE_SESSION_OCCURRENCES_TABLE=LIVE_SESSION_OCCURRENCES_TABLE,
+            SOFT_DELETE_COLUMNS=SOFT_DELETE_COLUMNS,
+            authoring_fetch_all=authoring_fetch_all,
+            authoring_table_name=authoring_table_name,
+            calendar_holidays=calendar_holidays,
+            clean_str=clean_str,
+            column_names=column_names,
+            connection=connection,
+            curriculum_names=curriculum_names,
+            datetime=datetime,
+            ensure_module_authoring_tables=ensure_module_authoring_tables,
+            group_coaches=group_coaches,
+            log_curriculum_storage=log_curriculum_storage,
+            note_live_rows=note_live_rows,
+            note_previous_content_modules=note_previous_content_modules,
+            quote_ident=quote_ident,
+            rows_as_dicts=rows_as_dicts,
+            save_free_row=save_free_row,
+            versioning=versioning,
+            write_shape=write_shape,
+            written_rows=written_rows,
+            AUTHORING_KSB_MAPPINGS_TABLE=AUTHORING_KSB_MAPPINGS_TABLE,
+            reuse_mapping_rows=reuse_mapping_rows,
+        )
+        if table == AUTHORING_COMPONENTS_TABLE:
+            sync_component_quiz_links([payload])
+        return result
 
 
 
@@ -114,27 +127,31 @@ def authoring_bulk_upsert(table, key_columns, payloads, batch_size=100):
     def save_free_row(*args, **kwargs):
         from curriculum_api.catalogue.infrastructure.course_storage_writes import upsert as operation
         return operation(*args, **kwargs)
-    return implementation(
-        table, key_columns, payloads, batch_size,
-        AUTHORING_KSB_MAPPINGS_TABLE=AUTHORING_KSB_MAPPINGS_TABLE,
-        SOFT_DELETE_COLUMNS=SOFT_DELETE_COLUMNS,
-        authoring_table_name=authoring_table_name,
-        column_names=column_names,
-        connection=connection,
-        curriculum_names=curriculum_names,
-        datetime=datetime,
-        ensure_module_authoring_tables=ensure_module_authoring_tables,
-        ksb_mapping_placement=ksb_mapping_placement,
-        log_curriculum_storage=log_curriculum_storage,
-        note_live_rows=note_live_rows,
-        note_previous_content_modules=note_previous_content_modules,
-        quote_ident=quote_ident,
-        rows_as_dicts=rows_as_dicts,
-        save_free_row=save_free_row,
-        versioning=versioning,
-        write_shape=write_shape,
-        written_rows=written_rows,
-    )
+    with _component_link_transaction(table):
+        result = implementation(
+            table, key_columns, payloads, batch_size,
+            AUTHORING_KSB_MAPPINGS_TABLE=AUTHORING_KSB_MAPPINGS_TABLE,
+            SOFT_DELETE_COLUMNS=SOFT_DELETE_COLUMNS,
+            authoring_table_name=authoring_table_name,
+            column_names=column_names,
+            connection=connection,
+            curriculum_names=curriculum_names,
+            datetime=datetime,
+            ensure_module_authoring_tables=ensure_module_authoring_tables,
+            ksb_mapping_placement=ksb_mapping_placement,
+            log_curriculum_storage=log_curriculum_storage,
+            note_live_rows=note_live_rows,
+            note_previous_content_modules=note_previous_content_modules,
+            quote_ident=quote_ident,
+            rows_as_dicts=rows_as_dicts,
+            save_free_row=save_free_row,
+            versioning=versioning,
+            write_shape=write_shape,
+            written_rows=written_rows,
+        )
+        if table == AUTHORING_COMPONENTS_TABLE:
+            sync_component_quiz_links(payloads)
+        return result
 
 
 def update_authoring_rows(table, where_sql, where_params, payload):

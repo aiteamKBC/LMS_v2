@@ -39,7 +39,7 @@ class Command(BaseCommand):
             JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
             LEFT JOIN curriculum.session_result_archive r ON r.artifact_id=a.id AND r.occurrence_id=o.id
             WHERE a.artifact_type='transcript' AND coalesce(a.graph_artifact_id,'')<>''
-              AND m.deleted_at IS NULL AND NOT coalesce(m.is_programme_deleted,false)
+              AND lower(btrim(coalesce(m.status,''))) <> 'inactive'
               AND s.status NOT IN ('cancelled','deleted','superseded','failed')
               AND o.status NOT IN ('cancelled','deleted','superseded')
               AND (coalesce(r.status,'')<>'ready' OR nullif(btrim(r.transcript_text),'') IS NULL)'''

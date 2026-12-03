@@ -62,18 +62,6 @@ def _ledger_row(staff_id, key, *, lock=False):
         return next(iter(_rows(cursor)), None)
 
 
-def _idempotency_available():
-    """Whether the create replay ledger exists on this database.
-
-    The new curriculum database has no curriculum.free_course_authoring_idempotency
-    table, and the owner keeps it that way (no new tables). Without it a create
-    still runs in one transaction; it only loses replay of a retried request.
-    """
-    with connection.cursor() as cursor:
-        cursor.execute("select to_regclass('curriculum.free_course_authoring_idempotency') is not null")
-        return bool(cursor.fetchone()[0])
-
-
 def _purge_expired_idempotency():
     """Bound lazy retention cleanup to avoid an unbounded delete on a request."""
     with connection.cursor() as cursor:
@@ -96,12 +84,29 @@ def _dependency_counts(course_id, week_ids, component_ids):
             quiz_links = cursor.fetchone()[0]
             cursor.execute('select count(*) from curriculum.quizzes where free_course_week_id=any(%s::varchar[])', [week_ids])
             quizzes = cursor.fetchone()[0]
-        component_progress = 0
+        component_progress = component_placements = 0
         if component_ids:
             cursor.execute('select count(*) from "Learner".learner_free_course_progress where component_ref=any(%s::varchar[])', [component_ids])
             component_progress = cursor.fetchone()[0]
+            # Typed placements, active and historical: the FK is ON DELETE RESTRICT,
+            # so an unlinked placement still blocks deleting its component.
+            cursor.execute('select count(*) from curriculum.quiz_free_component_links where component_id=any(%s::varchar[])', [component_ids])
+            component_placements = cursor.fetchone()[0]
     return {"assignments": assignments, "progress": progress, "componentProgress": component_progress,
-            "quizLinks": quiz_links, "quizzes": quizzes}
+            "quizLinks": quiz_links, "quizzes": quizzes, "quizPlacements": component_placements}
+
+
+def _linked_components(component_ids):
+    """Components with an active typed quiz placement, the source of truth."""
+    if not component_ids:
+        return []
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "select component_id from curriculum.quiz_free_component_links "
+            "where unlinked_at is null and component_id=any(%s::varchar[]) order by component_id",
+            [list(component_ids)],
+        )
+        return [row[0] for row in cursor.fetchall()]
 
 
 def _update_row(cursor, table, ident, existing, values):

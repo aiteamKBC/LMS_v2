@@ -41,7 +41,7 @@ def historical_schedule(source, now, legacy_rows=()):
                 JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
                 WHERE s.module_catalogue_id=ANY(%s) AND o.scheduled_end>%s
                   AND (o.scheduled_start AT TIME ZONE %s)::date=ANY(%s)
-                  AND m.deleted_at IS NULL AND NOT coalesce(m.is_programme_deleted,false)
+                  AND lower(btrim(coalesce(m.status,''))) <> 'inactive'
                   AND lower(btrim(s.status)) NOT IN ('cancelled','canceled','deleted','failed','superseded')
                   AND lower(btrim(o.status)) NOT IN ('cancelled','canceled','deleted','failed','superseded')
                 ORDER BY o.scheduled_start,o.id''', [modules, now, timezone.get_current_timezone_name(), days])
@@ -63,9 +63,8 @@ def page_components(rows):
                 'legacySettings',c.settings_json->'legacySettings') AS settings_json
             FROM curriculum.components c
             LEFT JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
-            WHERE c.module_catalogue_id=ANY(%s) AND c.type='live_session' AND c.deleted_at IS NULL
-              AND NOT c.is_programme_deleted AND (w.id IS NULL OR
-                (w.deleted_at IS NULL AND NOT w.is_programme_deleted))
+            WHERE c.module_catalogue_id=ANY(%s) AND c.type='live_session' AND lower(btrim(coalesce(c.status,''))) <> 'inactive'
+              AND (w.id IS NULL OR (lower(btrim(coalesce(w.status,''))) <> 'inactive'))
             ORDER BY c.display_order,c.id''', [modules])
         components = canonical.dict_rows(cursor)
     result = defaultdict(list)

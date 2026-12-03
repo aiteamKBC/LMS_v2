@@ -31,6 +31,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 
 from . import views
+from .catalogue.application.read_errors import CatalogueReadUnavailable
 from .placed_learner_counts import placed_learner_counts
 
 
@@ -82,7 +83,15 @@ def archive_records():
         views.ensure_program_config_archive_columns()
         cohort_rows = views.authoring_fetch_all(views.COHORT_AUTHORING_DETAILS_TABLE)
         group_rows = views.authoring_fetch_all(views.GROUPS_TABLE)
-        module_rows = views.safe_authoring_module_rows()
+        # Every column but ksb_remap_report: nothing the archive returns reads
+        # it, and it is most of the table's size (~450 KB of ~565 KB on the new
+        # database). Same failure contract as safe_authoring_module_rows().
+        try:
+            module_rows = views.authoring_fetch_all(
+                views.AUTHORING_MODULES_TABLE, exclude_columns=['ksb_remap_report'],
+            )
+        except Exception as exc:
+            raise CatalogueReadUnavailable('Module catalogue is unavailable. Please retry.') from exc
 
         is_archived = views.curriculum_row_is_archived
         # When, why and with which parent each was archived: history's record

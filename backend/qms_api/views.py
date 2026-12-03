@@ -146,7 +146,7 @@ def _lms_summary_context(learner_ids):
     from learner_api.models import EnrolmentUser
 
     learners = list(EnrolmentUser.all_learners.filter(id__in=ids).only(
-        "id", "username", "email", "programme_status", "programme", "cohort",
+        "id", "username", "email", "programme_status",
         "learner_type", "reference_number", "coach_name", "coach_email",
         "learner_start_date", "learner_end_date", "start_date", "end_date",
         "apprenticeship_end_date",
@@ -192,7 +192,7 @@ def _lms_context(learner_ids):
         from learner_api.models import EnrolmentUser, LearnerProfile
 
         learners = list(EnrolmentUser.all_learners.filter(id__in=ids).only(
-            "id", "username", "email", "programme_status", "programme", "cohort",
+            "id", "username", "email", "programme_status",
             "learner_type", "reference_number", "coach_name", "coach_email", "aptem_id",
             "learner_start_date", "learner_end_date", "start_date", "end_date",
             "apprenticeship_end_date",
@@ -413,7 +413,9 @@ def _lms_context(learner_ids):
             with connections["default"].cursor() as cursor:
                 cursor.execute(
                     f"SELECT cohort_id, apprenticeship_end_date, apprenticeship_end_override "
-                    f"FROM curriculum.cohorts WHERE cohort_id IN ({placeholders}) AND deleted_at IS NULL",
+                    # Archived cohorts are status 'inactive'; the table has no deleted_at.
+                    f"FROM curriculum.cohorts WHERE cohort_id IN ({placeholders}) "
+                    f"AND coalesce(status, 'active') <> 'inactive'",
                     list(cohort_ids),
                 )
                 cohort_dates = {
@@ -888,7 +890,7 @@ def _sync_created_users(month_key, actor):
         learners = list(EnrolmentUser.all_learners.only(
             "id", "learner_type", "username", "email", "reference_number", "date_of_birth",
             "programme_status", "learner_start_date", "learner_end_date", "start_date", "end_date",
-            "practical_period_end_date", "apprenticeship_end_date", "programme", "cohort",
+            "practical_period_end_date", "apprenticeship_end_date",
         ))
         existing_ids = {str(value) for value in DeepDiveRecord.objects.filter(lms_learner_id__isnull=False).values_list("lms_learner_id", flat=True)}
         month_start = timezone.localtime().replace(day=1, hour=0, minute=0, second=0, microsecond=0)

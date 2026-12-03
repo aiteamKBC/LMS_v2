@@ -207,8 +207,8 @@ def load(conn, module_id):
         FROM curriculum.components c LEFT JOIN curriculum.weeks w
         ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
         WHERE c.module_catalogue_id=ANY(%s) AND c.type IN ('live_session','recording_placeholder')
-        AND c.deleted_at IS NULL AND c.is_programme_deleted IS NOT TRUE
-        AND (w.id IS NULL OR (w.deleted_at IS NULL AND w.is_programme_deleted IS NOT TRUE))
+        AND lower(btrim(coalesce(c.status,'')))<>'inactive'
+        AND (w.id IS NULL OR (lower(btrim(coalesce(w.status,'')))<>'inactive'))
         ORDER BY w.display_order,w.week_number,w.id,c.display_order,c.id LIMIT 10001""",
             [[owner, module_id]],
         )

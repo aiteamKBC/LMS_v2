@@ -126,6 +126,12 @@ export default function QuestionBankPage() {
   const [targetQuizId, setTargetQuizId] = useState('');
   const [addingQuestion, setAddingQuestion] = useState(false);
   const requestSequence = useRef(0);
+  // The copy-to-quiz picker's list of every quiz (~5,400, ~1 MB) does not change
+  // with the page or filters, so pages never carry it (quizzes=0); it is read
+  // once, when the copy dialog first opens.
+  const haveQuizList = useRef(false);
+  const [quizListLoading, setQuizListLoading] = useState(false);
+  const [quizListError, setQuizListError] = useState('');
 
   const loadQuestionBank = useCallback(async (background = false, signal?: AbortSignal) => {
     const sequence = ++requestSequence.current;
@@ -138,6 +144,7 @@ export default function QuestionBankPage() {
     params.set('type', typeFilter);
     params.set('status', statusFilter);
     if (bankSearch.trim()) params.set('search', bankSearch.trim());
+    params.set('quizzes', '0');
 
     try {
       const response = await fetch(`/quiz_api/question-bank/?${params.toString()}`, { signal });
@@ -145,13 +152,13 @@ export default function QuestionBankPage() {
       if (!(response.headers.get('content-type') || '').includes('application/json')) {
         throw new Error('Could not load question bank: the server returned an unexpected response.');
       }
-      const data: QuestionBankData = await response.json();
+      const data: Omit<QuestionBankData, 'quizzes'> & { quizzes?: QuestionBankQuiz[] } = await response.json();
       if (!data || !Array.isArray(data.questions) || !Array.isArray(data.programmes)
-          || !Array.isArray(data.quizzes) || typeof data.totalQuestions !== 'number') {
+          || typeof data.totalQuestions !== 'number') {
         throw new Error('Could not load question bank: the response was incomplete.');
       }
       if (sequence !== requestSequence.current || signal?.aborted) return;
-      setQuestionBank(data);
+      setQuestionBank(prev => ({ ...data, quizzes: prev?.quizzes ?? [] }));
     } catch (err) {
       if (sequence === requestSequence.current && !signal?.aborted && (err as DOMException).name !== 'AbortError') {
         setBankError(err instanceof Error ? err.message : 'Could not load question bank');
@@ -237,10 +244,32 @@ export default function QuestionBankPage() {
       }));
   }, [availableTargetQuizzes]);
 
-  const openAddToQuiz = (question: QuestionBankQuestion) => {
-    const options = (questionBank?.quizzes ?? [])
-      .filter(quiz => quiz.programmeKey === question.programmeKey && quiz.id !== question.quizId);
+  const loadQuizList = async (): Promise<QuestionBankQuiz[] | null> => {
+    setQuizListLoading(true);
+    setQuizListError('');
+    try {
+      const response = await fetch('/quiz_api/question-bank/?page=1&view=quizzes');
+      if (!response.ok) throw new Error(`Could not load the quiz list (${response.status}). Please try again.`);
+      const data: { quizzes?: QuestionBankQuiz[] } = await response.json();
+      if (!Array.isArray(data?.quizzes)) throw new Error('Could not load the quiz list: the response was incomplete.');
+      const list = data.quizzes;
+      haveQuizList.current = true;
+      setQuestionBank(prev => prev ? { ...prev, quizzes: list } : prev);
+      return list;
+    } catch (err) {
+      setQuizListError(err instanceof Error ? err.message : 'Could not load the quiz list');
+      return null;
+    } finally {
+      setQuizListLoading(false);
+    }
+  };
+
+  const openAddToQuiz = async (question: QuestionBankQuestion) => {
     setSelectedQuestion(question);
+    setTargetQuizId('');
+    const list = haveQuizList.current ? (questionBank?.quizzes ?? []) : await loadQuizList();
+    if (!list) return;
+    const options = list.filter(quiz => quiz.programmeKey === question.programmeKey && quiz.id !== question.quizId);
     setTargetQuizId(options[0] ? String(options[0].id) : '');
   };
 
@@ -463,7 +492,7 @@ export default function QuestionBankPage() {
                                 {hasKsbTag && <span className="inline-flex w-fit items-center gap-1 rounded-md bg-[#eefcf7] px-2 py-1 text-[10px] font-bold uppercase text-emerald-700"><AppIcon className="ri-price-tag-3-line text-[11px]"></AppIcon>KSB tagged</span>}
                                 <span className={`inline-flex w-fit items-center gap-1 rounded-md px-2 py-1 text-[10px] font-bold uppercase ${statusClasses(question.quizStatus)}`}><AppIcon className={`${statusIcon(question.quizStatus)} text-[11px]`}></AppIcon>{statusLabel(question.quizStatus)}</span>
                                 <span className="inline-flex w-fit items-center gap-1 rounded-md bg-[#e8edf4] px-2 py-1 text-[10px] font-bold uppercase text-[#526173]"><AppIcon className="ri-list-check-2-line text-[11px]"></AppIcon>{questionLabel(question.questionType)}</span>
-                                <button type="button" onClick={() => openAddToQuiz(question)} className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-[#5b2dbb] px-3 text-xs font-semibold text-white hover:bg-[#4c1d95] transition-smooth">
+                                <button type="button" onClick={() => void openAddToQuiz(question)} className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-[#5b2dbb] px-3 text-xs font-semibold text-white hover:bg-[#4c1d95] transition-smooth">
                                   <AppIcon className="ri-add-line text-sm"></AppIcon>Add to quiz
                                 </button>
                               </div>
@@ -536,7 +565,15 @@ export default function QuestionBankPage() {
                   </div>
                 </div>
 
-                {targetQuizOptions.length > 0 ? (
+                {quizListLoading ? (
+                  <div className="rounded-xl border border-[#e2e8f0] bg-[#f8fafc] p-4 text-sm text-[#647083]" aria-live="polite">
+                    Loading the quizzes in this programme…
+                  </div>
+                ) : quizListError ? (
+                  <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700" role="alert">
+                    {quizListError}
+                  </div>
+                ) : targetQuizOptions.length > 0 ? (
                   <div className="space-y-3">
                     <div>
                       <label className="block text-xs font-semibold text-foreground-600 mb-2">Available quizzes to add this question to</label>

@@ -5414,7 +5414,7 @@ export function fetchTutorAssignmentEmailStatus(moduleIds: string[], tutorId: st
 }
 
 export interface TutorNotificationOptions {
-  tutors: { id: string; name: string }[];
+  tutors: { id: string; name: string; email?: string | null }[];
   assignments: { moduleId: string; tutorId: string }[];
 }
 

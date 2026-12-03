@@ -60,6 +60,7 @@ def live_rows(
 ):
     if not module_ids:
         return [], []
+    CALENDAR_LINK_SETTINGS = ('liveSessionUrl', 'teamsMeetingUrl', 'liveSessionLinkOverride', 'extraTeamsMeetingUrl')
     slots = ','.join(['%s'] * len(module_ids))
     where = f'module_catalogue_id in ({slots})'
     weeks = authoring_fetch_all(
@@ -74,9 +75,23 @@ def live_rows(
         # so legacy fallback and explicit clearing retain their existing meaning.
         # The projection runs in SQL: large attendees/options/content settings
         # never cross the database connection just to draw a calendar.
-        fields = ', '.join(quote_ident(column) for column in columns)
+        #
+        # Join links: the calendar only asks whether one is present (meeting
+        # scope, booked series, additional meeting) and never shows or compares
+        # the URL itself, so a non-blank link is sent as the marker '1'. Any
+        # other value (null, blank, non-string) passes through untouched, which
+        # keeps clean_str()'s truthiness exactly as before. On the new database
+        # this is ~370 KB of the read that the session list never displays.
+        fields = ', '.join(
+            "case when live_sessions_link ~ '\\S' then '1' else live_sessions_link end as live_sessions_link"
+            if column == 'live_sessions_link' else quote_ident(column)
+            for column in columns
+        )
         settings = """coalesce((
-            select jsonb_object_agg(setting.key, setting.value)
+            select jsonb_object_agg(setting.key, case
+                when setting.key = ANY(%s) and jsonb_typeof(setting.value) = 'string'
+                     and (setting.value #>> '{}') ~ '\\S'
+                then '"1"'::jsonb else setting.value end)
             from jsonb_each(case when jsonb_typeof(settings_json::jsonb) = 'object'
                 then settings_json::jsonb else '{}'::jsonb end) setting
             where setting.key = ANY(%s)
@@ -86,7 +101,7 @@ def live_rows(
             from {learning_read_table(AUTHORING_COMPONENTS_TABLE)}
             where {where} and {LIVE_SESSION_TYPE_SQL}
             order by module_catalogue_id, week_id, display_order, id
-        ''', [list(CALENDAR_SETTINGS), *module_ids])
+        ''', [list(CALENDAR_LINK_SETTINGS), list(CALENDAR_SETTINGS), *module_ids])
     else:
         components = authoring_fetch_all(
             AUTHORING_COMPONENTS_TABLE,

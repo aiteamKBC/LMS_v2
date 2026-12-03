@@ -188,6 +188,7 @@ export function ModuleFormDrawer({
   onSaved,
   onSavingChange,
   storedStructure,
+  scopeWarning,
 }: {
   open: boolean;
   /** Present when editing; absent when creating. */
@@ -213,6 +214,12 @@ export function ModuleFormDrawer({
    * Module Builder). With it, a save that resizes the weeks says so first.
    */
   storedStructure?: () => StoredWeekStructure | null;
+  /**
+   * Set by a caller whose cohort, group or holiday read failed: the lists above
+   * are then incomplete, not empty, and the form says so instead of passing
+   * silence off as "no holidays" or "no cohorts".
+   */
+  scopeWarning?: string;
 }) {
   const isFreeCourse = freeCourse || module?.isFreeCourse === true;
   const [pricing, setPricing] = useState({ isForSale: false, price: '' });
@@ -241,7 +248,7 @@ export function ModuleFormDrawer({
   const [startDate, setStartDate] = useState('');
   const [targetEndDate, setTargetEndDate] = useState('');
   const [tutor, setTutor] = useState('');
-  const [notificationTutors, setNotificationTutors] = useState<{ id: string; name: string }[]>([]);
+  const [notificationTutors, setNotificationTutors] = useState<{ id: string; name: string; email?: string | null }[]>([]);
   const [notificationTutorId, setNotificationTutorId] = useState('');
   const [notificationError, setNotificationError] = useState('');
   const [notificationRevision, setNotificationRevision] = useState(0);
@@ -516,7 +523,7 @@ export function ModuleFormDrawer({
       // A new module inside a cohort starts when the cohort does â€” the same
       // default the backend falls back to when no start date is sent.
       tutor: normaliseKey(storedTutor) === UNASSIGNED ? '' : storedTutor,
-      status: cleanText(record?.status) || 'draft',
+      status: cleanText(record?.status) || 'active',
       description: visibleNotes(record?.notes),
       color: record?.color || parentGroup?.color || '#2563eb',
       coverImage: cleanText(record?.coverImage),
@@ -955,6 +962,13 @@ export function ModuleFormDrawer({
   // drawer would be wrong the moment anyone saved from anywhere else, and gone
   // the moment the drawer closed.
   const selectedTutorName = cleanText(tutor);
+  // What the save sends for the tutor: the chosen person's email, so two
+  // tutors who share a display name cannot be confused. The name stands only
+  // when the picker has no email for that person.
+  const selectedTutorRecord = notificationTutors.find(item => item.id === notificationTutorId);
+  const tutorIdentity = selectedTutorRecord && cleanText(selectedTutorRecord.name) === selectedTutorName
+    ? cleanText(selectedTutorRecord.email) || tutor
+    : tutor;
   // Deliveries that already exist and could therefore already have been
   // emailed: the one this drawer edits, plus the module's other deliveries (one
   // row per group it runs for).
@@ -1332,7 +1346,7 @@ export function ModuleFormDrawer({
         allowTutorConflict: overrideGroupIds.current.has(group.id)
           || (sameIdentifier(group.id, primaryGroupId) && Boolean(tutorClash) && !checkingTutors)
           || undefined,
-        tutor: tutor || undefined,
+        tutor: tutorIdentity || undefined,
         weeklySchedule: groupSchedule,
         scheduleMode: custom ? 'custom' : 'group',
         weekStartsOn: usesCalendarWeeks ? weekStartsOn : custom && weekStartsOn ? weekStartsOn : null,
@@ -1409,7 +1423,7 @@ export function ModuleFormDrawer({
           // silently rewrite this module's own calendar window.
           startDate: startDate || undefined,
           endDate: endDate || undefined,
-          tutor,
+          tutor: tutorIdentity,
           allowTutorConflict: overrideGroupIds.current.has(primaryGroupId || module.id)
             || (Boolean(tutorClash) && !checkingTutors) || undefined,
           programmeId: programme ? programmeIdentity(programme) : programmeId || undefined,
@@ -1583,7 +1597,7 @@ export function ModuleFormDrawer({
         sessionsNumber: sessions,
         startDate: startDate || '',
         endDate: endDate || '',
-        status: 'draft',
+        status: 'active',
         coverImage,
       });
       if (!chained) onClose();
@@ -1653,6 +1667,12 @@ export function ModuleFormDrawer({
       dirty={dirty || moduleHours.dirty}
     >
       <CoEditNotice notices={coEdit.notices} onDismiss={coEdit.dismiss} />
+      {scopeWarning && (
+        <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] font-semibold text-amber-800">
+          <AppIcon className="ri-alert-line mt-0.5 shrink-0 text-sm"></AppIcon>
+          <span>{scopeWarning}</span>
+        </div>
+      )}
       {!isFreeCourse && !module && !lockGroup && !chained && (
         <FormField as="group" label="When to assign" hint={
           assignMode === 'later'

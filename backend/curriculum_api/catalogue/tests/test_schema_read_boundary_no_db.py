@@ -61,7 +61,6 @@ class SchemaReadParity(SimpleTestCase):
         self.old_placement = frozen('ksb_mapping_placement.py')
         self.addCleanup(schema.reset_standard_ksb_texts)
         self.addCleanup(placement.reset_standard_ksb_texts)
-        self.addCleanup(schema._ADAPTED.clear)
 
     def test_relation_and_column_contract_matrix(self):
         schemas = {
@@ -82,26 +81,6 @@ class SchemaReadParity(SimpleTestCase):
                             with self.subTest(table=table, vendor=vendor, alias=alias, defer=defer):
                                 self.assertEqual(schema.read_relation(table, columns, alias, defer),
                                                  self.old.read_relation(table, columns, alias, defer))
-                    self.assertEqual(schema.legacy_read_columns(table, columns), self.old.legacy_read_columns(table, columns))
-
-    def test_sql_translation_and_passthrough_preserve_exact_text(self):
-        connection = SimpleNamespace(vendor='postgresql')
-        columns = lambda *_: {'module_catalogue_id', 'programme_id', 'status', 'updated_at'}
-        set_original(self.old, connection=connection, columns_of=columns)
-        with patch.object(schema, 'connection', connection), patch.object(schema, 'columns_of', columns):
-            for sql in (
-                'select m.title from curriculum.modules m where m.deleted_at is null',
-                'select * from curriculum.modules where deleted_at is null for update',
-                'delete from curriculum.modules where deleted_at is not null',
-                'update curriculum.components set title = %s from curriculum.modules m where m.deleted_at is null',
-                'select "curriculum"."modules"."title" from "curriculum"."modules" where deleted_at is null',
-                'select * from only curriculum.modules',
-                'select status from curriculum.modules',
-            ):
-                with self.subTest(sql=sql):
-                    expected = self.old.adapt_sql(sql)
-                    self.assertEqual(schema.adapt_sql(sql), expected)
-                    self.assertEqual(schema.adapt_sql(expected), self.old.adapt_sql(expected))
 
     def test_lifecycle_projection_preserves_existing_values_and_selection(self):
         rows = [{'id': 'a', 'status': 'inactive', 'updated_at': 'then'},

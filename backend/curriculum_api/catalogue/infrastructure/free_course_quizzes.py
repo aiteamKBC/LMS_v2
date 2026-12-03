@@ -6,6 +6,7 @@ from quiz_api.models import QuizPackage, QuizQuestion
 from ..domain.free_course_authoring import MutationError
 from ..domain.free_course_quizzes import owned_component, canonical_link_required
 from .free_course_writer_mode import CANONICAL, require_mode, _catalogue_lock
+from .free_course_rows import linked_settings_sql
 
 
 def atomic():
@@ -24,7 +25,7 @@ def _owned_component(course_id, week_id, component_id, *, lock=False):
     suffix = " for update" if lock else ""
     with connection.cursor() as cursor:
         cursor.execute(
-            "select c.id,c.type,c.settings_json,w.id,w.title,fc.course_name "
+            "select c.id,c.type," + linked_settings_sql("c") + ",w.id,w.title,fc.course_name "
             "from curriculum.free_programme_components c "
             "join curriculum.free_course_weeks w on w.id=c.free_module_id "
             "join curriculum.free_courses fc on fc.id=w.course_id "
@@ -117,12 +118,15 @@ def unlink_component(component_id, settings, quiz_id, course_id, week_id):
         cursor.execute("update curriculum.free_programme_components set settings_json=%s::jsonb,updated_at=%s where id=%s", [json.dumps(settings), timezone.now(), component_id])
         cursor.execute('''UPDATE curriculum.quiz_free_component_links SET unlinked_at=CURRENT_TIMESTAMP
             WHERE quiz_id=%s AND component_id=%s AND unlinked_at IS NULL''', [quiz_id, component_id])
-        # Another component in the same week may still use this definition.
+        # Another component in the same week may still use this definition;
+        # the typed placement table decides, not the compatibility JSON.
         cursor.execute('''DELETE FROM curriculum.quiz_course_links WHERE quiz_id=%s
             AND free_course_id=%s AND free_course_week_id=%s AND NOT EXISTS (
-              SELECT 1 FROM curriculum.free_programme_components c
-              WHERE c.free_module_id=%s AND c.settings_json->>'linkedQuizId'=%s)''',
-            [quiz_id, course_id, week_id, week_id, str(quiz_id)])
+              SELECT 1 FROM curriculum.quiz_free_component_links p
+              JOIN curriculum.free_programme_components c ON c.id=p.component_id
+              WHERE p.quiz_id=%s AND p.unlinked_at IS NULL
+                AND c.free_module_id=%s)''',
+            [quiz_id, course_id, week_id, quiz_id, week_id])
 
 
 def publication_questions(quiz_id):

@@ -123,10 +123,8 @@ def _live_projections(rows):
               AND p.scope->>'live_playback_verified_library_id'=p.library_id))) AS playback,
             EXISTS(SELECT 1 FROM curriculum.components cmp JOIN curriculum.weeks w
              ON w.id=cmp.week_id AND w.module_catalogue_id=cmp.module_catalogue_id
-             WHERE cmp.module_catalogue_id=s.module_catalogue_id AND cmp.deleted_at IS NULL
-             AND w.deleted_at IS NULL AND NOT coalesce(cmp.is_programme_deleted,false)
-             AND NOT coalesce(w.is_programme_deleted,false)
-             AND coalesce(cmp.library_state,'')<>'library' AND coalesce(w.library_state,'')<>'library'
+             WHERE cmp.module_catalogue_id=s.module_catalogue_id AND lower(btrim(coalesce(cmp.status,''))) <> 'inactive'
+             AND lower(btrim(coalesce(w.status,''))) <> 'inactive'
              AND (cmp.settings_json->>'teamsOccurrenceId'=o.id OR
                (cmp.settings_json->>'teamsLiveSessionId'=s.id
                 AND cmp.settings_json->>'teamsSessionNumber'=o.session_number::text))) AS component,
@@ -144,7 +142,7 @@ def _live_projections(rows):
               AND p.scope->'tutor_video_receipt'->>'library_id'=p.library_id
               AND p.scope->'tutor_video_receipt'->>'collection_id'=p.collection_id)) AS processed,
             CASE WHEN m.module_catalogue_id IS NULL THEN NULL ELSE
-             (m.deleted_at IS NULL AND NOT coalesce(m.is_programme_deleted,false)
+             (lower(btrim(coalesce(m.status,''))) <> 'inactive'
               AND s.status NOT IN ('deleted','cancelled','superseded','failed')
               AND o.status NOT IN ('deleted','cancelled','superseded')
               AND lower(coalesce(pr.status,'')) NOT IN ('archived','deleted')) END AS eligible,

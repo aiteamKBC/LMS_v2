@@ -723,6 +723,13 @@ function ModuleBuilderContent() {
   // module form, so it is fetched the first time that drawer opens rather than
   // on every Module Builder load.
   const [moduleFormScope, setModuleFormScope] = useState<{ cohorts: CurriculumCohort[]; groups: CurriculumGroup[]; holidays: CurriculumHoliday[] }>({ cohorts: [], groups: [], holidays: [] });
+  const [moduleFormScopeFailed, setModuleFormScopeFailed] = useState(false);
+  const [moduleHolidaysFailed, setModuleHolidaysFailed] = useState(false);
+  // Said on the form itself: an unread list must not pass for an empty one.
+  const moduleFormScopeWarning = [
+    moduleFormScopeFailed ? 'Cohorts and groups could not be loaded, so the lists below may be incomplete.' : '',
+    moduleHolidaysFailed ? 'Holidays could not be loaded, so session dates are not checked against them.' : '',
+  ].filter(Boolean).join(' ') + (moduleFormScopeFailed || moduleHolidaysFailed ? ' Close and reopen the form to try again.' : '');
   const [openingModule, setOpeningModule] = useState<{ title: string; mode: 'builder' | 'settings' } | null>(null);
   const [openingModuleComplete, setOpeningModuleComplete] = useState(false);
   const [duplicatingModule, setDuplicatingModule] = useState<ModuleCatalogueItem | null>(null);
@@ -999,6 +1006,9 @@ function ModuleBuilderContent() {
   const [scopeGroups, setScopeGroups] = useState<CurriculumGroup[]>([]);
   // Settled either way — a failed load must not hold the cascade below forever.
   const [scopeLoaded, setScopeLoaded] = useState(false);
+  // A failed read is not "this programme has no cohorts": the filters say the
+  // list could not be loaded, and keep the cohort/group a link asked for.
+  const [scopeLoadFailed, setScopeLoadFailed] = useState(false);
   useEffect(() => {
     let active = true;
     fetchCurriculumDeliveryScope()
@@ -1006,8 +1016,9 @@ function ModuleBuilderContent() {
         if (!active) return;
         setScopeCohorts(scope.cohorts);
         setScopeGroups(scope.groups);
+        setScopeLoadFailed(false);
       })
-      .catch(() => {})
+      .catch(() => { if (active) setScopeLoadFailed(true); })
       .finally(() => { if (active) setScopeLoaded(true); });
     return () => { active = false; };
   }, []);
@@ -1186,15 +1197,20 @@ function ModuleBuilderContent() {
     let active = true;
     void Promise.all([
       fetchCurriculumDeliveryScope().catch(() => null),
-      fetchCurriculumHolidays().catch(() => [] as CurriculumHoliday[]),
+      fetchCurriculumHolidays().catch(() => null),
     ]).then(([overview, holidays]) => {
       if (!active) return;
-      moduleFormScopeLoadedRef.current = true;
-      setModuleFormScope({
-        cohorts: overview?.cohorts || [],
-        groups: overview?.groups || [],
-        holidays,
-      });
+      // Only a complete read is remembered; a failed one is retried the next
+      // time the form opens, and never stands in for an empty list.
+      moduleFormScopeLoadedRef.current = Boolean(overview && holidays);
+      setModuleFormScopeFailed(!overview);
+      if (holidays) setModuleHolidaysFailed(false);
+      else setModuleHolidaysFailed(current => current || !moduleHolidaysLoadedRef.current);
+      setModuleFormScope(current => ({
+        cohorts: overview ? overview.cohorts : current.cohorts,
+        groups: overview ? overview.groups : current.groups,
+        holidays: holidays || current.holidays,
+      }));
     });
     return () => { active = false; };
   }, [moduleFormOpen]);
@@ -1214,10 +1230,17 @@ function ModuleBuilderContent() {
     let active = true;
     moduleHolidaysLoadedRef.current = true;
     void fetchCurriculumHolidays()
-      .then(holidays => { if (active) setModuleFormScope(current => ({ ...current, holidays })); })
+      .then(holidays => {
+        if (!active) return;
+        setModuleFormScope(current => ({ ...current, holidays }));
+        setModuleHolidaysFailed(false);
+      })
       // Left unloaded rather than remembered as empty: a failed read must not
       // make every clash below read as an unnamed one for the rest of the visit.
-      .catch(() => { moduleHolidaysLoadedRef.current = false; });
+      .catch(() => {
+        moduleHolidaysLoadedRef.current = false;
+        if (active) setModuleHolidaysFailed(true);
+      });
     return () => { active = false; };
   }, [holidayScopeWanted]);
 
@@ -1431,13 +1454,13 @@ function ModuleBuilderContent() {
     && Boolean(requestedProgramme)
     && (loading || !curriculumProgrammes.length || Boolean(requestedProgrammeOption));
   useEffect(() => {
-    if (!scopeLoaded || programmeRestorePending) return;
+    if (!scopeLoaded || scopeLoadFailed || programmeRestorePending) return;
     if (cohortFilter && !cohortFilterOptions.some(option => option.value === cohortFilter)) setCohortFilter('');
-  }, [cohortFilter, cohortFilterOptions, programmeRestorePending, scopeLoaded]);
+  }, [cohortFilter, cohortFilterOptions, programmeRestorePending, scopeLoadFailed, scopeLoaded]);
   useEffect(() => {
-    if (!scopeLoaded || programmeRestorePending) return;
+    if (!scopeLoaded || scopeLoadFailed || programmeRestorePending) return;
     if (groupFilter && !groupFilterOptions.some(option => option.value === groupFilter)) setGroupFilter('');
-  }, [groupFilter, groupFilterOptions, programmeRestorePending, scopeLoaded]);
+  }, [groupFilter, groupFilterOptions, programmeRestorePending, scopeLoadFailed, scopeLoaded]);
 
   useEffect(() => {
     if (!filtersTouchedRef.current) return;
@@ -3881,6 +3904,7 @@ function ModuleBuilderContent() {
           cohorts={moduleFormScope.cohorts}
           groups={moduleFormScope.groups}
           holidays={moduleFormScope.holidays}
+          scopeWarning={moduleFormScopeWarning || undefined}
           tutorNames={tutorNames}
           onClose={closePlacementForm}
           storedStructure={storedStructureForPlacement}
@@ -4216,7 +4240,8 @@ function ModuleBuilderContent() {
                 options={cohortFilterOptions}
                 placeholder={cohortFilterOptions.length
                   ? 'All cohorts'
-                  : programmeFilter === 'All' ? 'Choose programme first' : 'No cohorts in this programme'}
+                  : programmeFilter === 'All' ? 'Choose programme first'
+                    : scopeLoadFailed ? 'Cohorts could not be loaded' : 'No cohorts in this programme'}
                 clearable
                 size="sm"
                 className="min-w-0 w-full 2xl:col-span-2"
@@ -4229,7 +4254,8 @@ function ModuleBuilderContent() {
                 options={groupFilterOptions}
                 placeholder={groupFilterOptions.length
                   ? 'All groups'
-                  : !cohortFilter ? 'Choose cohort first' : 'No groups in this cohort'}
+                  : !cohortFilter ? 'Choose cohort first'
+                    : scopeLoadFailed ? 'Groups could not be loaded' : 'No groups in this cohort'}
                 clearable
                 size="sm"
                 className="min-w-0 w-full 2xl:col-span-2"
@@ -4388,6 +4414,7 @@ function ModuleBuilderContent() {
           cohorts={moduleFormScope.cohorts}
           groups={moduleFormScope.groups}
           holidays={moduleFormScope.holidays}
+          scopeWarning={moduleFormScopeWarning || undefined}
           tutorNames={tutorNames}
           onClose={closeCreateDrawer}
           onSaved={saved => {
@@ -4409,6 +4436,7 @@ function ModuleBuilderContent() {
           cohorts={moduleFormScope.cohorts}
           groups={moduleFormScope.groups}
           holidays={moduleFormScope.holidays}
+          scopeWarning={moduleFormScopeWarning || undefined}
           tutorNames={tutorNames}
           onClose={closePlacementForm}
           storedStructure={storedStructureForPlacement}
@@ -7728,7 +7756,7 @@ function moduleShellForOpening(catalogueId: string, title: string): ModuleCatalo
     programmeName: '',
     title,
     description: '',
-    status: 'draft',
+    status: 'active',
     weeks: 0,
     totalOtjh: 0,
     ksbCount: 0,

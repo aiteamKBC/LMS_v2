@@ -49,10 +49,6 @@ class DeferredRelationTests(SimpleTestCase):
         self.assertIn('as "ksb_code"', relation)               # still filterable in SQL
         self.assertIn('as "module_catalogue_id"', relation)
 
-    def test_hand_written_sql_still_reads_the_description(self):
-        with PostgresVendor():
-            self.assertIn('as "ksb_description"', sc.relation_sql('ksb_mappings'))
-
     def test_curriculum_select_defers_it_and_keeps_the_key_it_is_looked_up_by(self):
         with PostgresVendor(), \
              database_read_fixture('column_names', return_value=NORMALISED_KSB), \

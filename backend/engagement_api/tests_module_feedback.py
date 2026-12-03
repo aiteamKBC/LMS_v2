@@ -48,25 +48,25 @@ class ModuleFeedbackSourceTests(SimpleTestCase):
             db.executescript('''
                 ATTACH DATABASE ':memory:' AS curriculum;
                 CREATE TABLE curriculum.programmes
-                    (programme_id text, name text, deleted_at text, is_archived integer, status text);
+                    (programme_id text, name text, status text);
                 CREATE TABLE curriculum.cohorts
-                    (cohort_id text, programme_id text, cohort_name text, deleted_at text, status text);
+                    (cohort_id text, programme_id text, cohort_name text, status text);
                 CREATE TABLE curriculum.groups
-                    (group_id text, cohort_id text, group_name text, deleted_at text, is_programme_deleted integer);
+                    (group_id text, cohort_id text, group_name text, status text);
                 CREATE TABLE curriculum.modules
                     (module_catalogue_id text, title text, start_date text, end_date text,
-                     group_id text, deleted_at text, is_programme_deleted integer);
-                INSERT INTO curriculum.programmes VALUES ('P', 'Programme', NULL, 0, 'active');
-                INSERT INTO curriculum.programmes VALUES ('P2', 'Archived', NULL, 1, 'active');
-                INSERT INTO curriculum.cohorts VALUES ('C', 'P', 'Cohort', NULL, 'active');
-                INSERT INTO curriculum.cohorts VALUES ('C2', 'P2', 'Cohort 2', NULL, 'active');
-                INSERT INTO curriculum.groups VALUES ('G', 'C', 'Group', NULL, 0);
-                INSERT INTO curriculum.groups VALUES ('G2', 'C2', 'Group 2', NULL, 0);
-                INSERT INTO curriculum.modules VALUES ('valid', 'Valid', '2026-10-01', '2026-10-31', 'G', NULL, 0);
-                INSERT INTO curriculum.modules VALUES ('undated', 'Undated', '2026-10-01', NULL, 'G', NULL, 0);
-                INSERT INTO curriculum.modules VALUES ('reversed', 'Reversed', '2026-10-31', '2026-10-01', 'G', NULL, 0);
-                INSERT INTO curriculum.modules VALUES ('archived-parent', 'Archived', '2026-10-01', '2026-10-31', 'G2', NULL, 0);
-                INSERT INTO curriculum.modules VALUES ('deleted', 'Deleted', '2026-10-01', '2026-10-31', 'G', '2026-10-10', 0);
+                     group_id text, status text);
+                INSERT INTO curriculum.programmes VALUES ('P', 'Programme', 'active');
+                INSERT INTO curriculum.programmes VALUES ('P2', 'Archived', 'inactive');
+                INSERT INTO curriculum.cohorts VALUES ('C', 'P', 'Cohort', 'active');
+                INSERT INTO curriculum.cohorts VALUES ('C2', 'P2', 'Cohort 2', 'active');
+                INSERT INTO curriculum.groups VALUES ('G', 'C', 'Group', 'active');
+                INSERT INTO curriculum.groups VALUES ('G2', 'C2', 'Group 2', 'active');
+                INSERT INTO curriculum.modules VALUES ('valid', 'Valid', '2026-10-01', '2026-10-31', 'G', 'active');
+                INSERT INTO curriculum.modules VALUES ('undated', 'Undated', '2026-10-01', NULL, 'G', 'active');
+                INSERT INTO curriculum.modules VALUES ('reversed', 'Reversed', '2026-10-31', '2026-10-01', 'G', 'active');
+                INSERT INTO curriculum.modules VALUES ('archived-parent', 'Archived', '2026-10-01', '2026-10-31', 'G2', 'active');
+                INSERT INTO curriculum.modules VALUES ('deleted', 'Deleted', '2026-10-01', '2026-10-31', 'G', 'inactive');
             ''')
             with mock.patch.object(modules, 'connection', SimpleNamespace(cursor=lambda: closing(db.cursor()))):
                 rows = modules.active_modules()

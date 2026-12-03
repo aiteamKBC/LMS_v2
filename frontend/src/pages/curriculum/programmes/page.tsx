@@ -13,7 +13,6 @@ import { formatProgrammeLevel, sortEntities, PROGRAMME_SORT_OPTIONS } from '@/pa
 import { SelectMenu } from '@/components/feature/SelectField';
 import { showCurriculumAlert, showCurriculumConfirm } from '@/components/feature/CurriculumSweetAlert';
 import { useCurriculumProgrammes } from '@/hooks/useCurriculumProgrammes';
-import { useProgrammeKsbStats, withProgrammeKsbStats } from '@/hooks/useProgrammeKsbStats';
 import { curriculumNavItems } from '@/mocks/navigation';
 import { formatHoursMinutes } from '@/lib/format';
 import {
@@ -390,16 +389,10 @@ function CurriculumProgrammesContent() {
   // archive page, which is the one place they are shown now, so asking for them
   // here would only be a payload nothing renders.
   const { programmes: listedProgrammes, loading, error, reload, removeProgramme, markProgrammeArchived, upsertProgramme } = useCurriculumProgrammes({ visibility: 'operational', revalidate: true });
-  // The cards' KSB numbers arrive after the cards do. They are the most
-  // expensive thing on this screen by a wide margin -- one read of the whole
-  // authoring tree per programme -- and they used to be computed inside the list
-  // payload, which is shared with /curriculum/overview/ and /curriculum/modules/
-  // and so held up the Module Builder too. See useProgrammeKsbStats.
-  const programmeKsbStats = useProgrammeKsbStats(listedProgrammes, { visibility: 'operational' });
-  const programmes = useMemo(
-    () => listedProgrammes.map(programme => withProgrammeKsbStats(programme, programmeKsbStats)),
-    [listedProgrammes, programmeKsbStats],
-  );
+  // No per-programme KSB stats here: nothing on this screen shows them since the
+  // card bar and the "KSB progress" stat were removed, and /programmes/ksb-stats/
+  // was its most expensive read. The Archive and Reports pages still use it.
+  const programmes = listedProgrammes;
   // The learner-count chips reload when their refresh key changes. Keyed on the
   // row the server sent, not the merged one above: each arriving KSB stat makes
   // a new merged object, and keying on that re-fetched every card's counts once
@@ -563,30 +556,6 @@ function CurriculumProgrammesContent() {
     });
     return lookup;
   }, [programmeSourceOverrides, standards, standardsState, visibleProgrammes]);
-  const programmesWithKsb = visibleProgrammes.filter(programme => (
-    Boolean(programmeKsbSources.get(programme.sourceId || programme.id)?.value) && programme.ksbTotal > 0
-  ));
-  const averageKsbCoverage = programmesWithKsb.length
-    ? Math.round(programmesWithKsb.reduce((sum, programme) => sum + ((programme.ksbMapped / programme.ksbTotal) * 100), 0) / programmesWithKsb.length)
-    : 0;
-  // Learner-consumed KSB progress across every visible programme. Weighted by
-  // achieved/expected weight rather than averaging percentages, so a programme
-  // with 40 learners is not given the same say as one with 1.
-  const learnerKsbTotals = visibleProgrammes.reduce(
-    (totals, programme) => ({
-      consumed: totals.consumed + (programme.learnerKsbConsumedWeight || 0),
-      expected: totals.expected + (programme.learnerKsbExpectedWeight || 0),
-    }),
-    { consumed: 0, expected: 0 },
-  );
-  const averageLearnerKsbProgress = learnerKsbTotals.expected > 0
-    ? Math.min(100, Math.round((learnerKsbTotals.consumed / learnerKsbTotals.expected) * 100))
-    : 0;
-  // The figures above are only true once every programme's numbers are in. A
-  // card still loading, or one whose read failed, contributes placeholder
-  // zeros, so the total is not shown as a number until they are all real.
-  const ksbStatsLoadingCount = visibleProgrammes.filter(programme => programme.ksbStatsState === 'loading').length;
-  const ksbStatsFailedCount = visibleProgrammes.filter(programme => programme.ksbStatsState === 'unavailable').length;
   // Every learner whose profile names the programme, in any status (withdrawn
   // and non-starters included) -- the same total as the cards' All chip, so it
   // is called a record count, not an allocation.
@@ -936,22 +905,10 @@ function CurriculumProgrammesContent() {
                 </button>
               </div>
             </div>
-            <div className="curriculum-programme-hero-stats relative mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="curriculum-programme-hero-stats relative mt-6 grid grid-cols-2 gap-3 lg:grid-cols-3">
               <DashboardStat icon="ri-layout-masonry-line" label="Actual programmes" value={String(totalProgrammes)} detail={`${totalModules} modules connected`} />
               <DashboardStat icon="ri-calendar-event-line" label="Cohorts" value={String(totalCohorts)} detail={`${totalLearners} learners on record`} />
               <DashboardStat icon="ri-stack-line" label="Programme modules" value={String(totalModules)} detail="Modules linked to a programme" />
-              <DashboardStat
-                icon="ri-node-tree"
-                label="KSB progress"
-                value={ksbStatsFailedCount || ksbStatsLoadingCount ? '—' : `${averageLearnerKsbProgress}%`}
-                detail={ksbStatsFailedCount
-                  ? `${ksbStatsFailedCount} ${ksbStatsFailedCount === 1 ? 'programme’s' : 'programmes’'} KSB figures could not be read`
-                  : ksbStatsLoadingCount
-                    ? 'Loading KSB figures…'
-                    : learnerKsbTotals.expected > 0
-                      ? `Learner-evidenced · ${averageKsbCoverage}% mapped`
-                      : programmesWithKsb.length ? `${averageKsbCoverage}% mapped, no learner progress yet` : 'No mapped KSBs yet'}
-              />
             </div>
           </div>
         </section>
@@ -1088,17 +1045,6 @@ function CurriculumProgrammesContent() {
               // work left is authoring its codes, not picking a different one.
               const ksbSourceIsMissing = hasAppliedKsbSource && appliedSource.unresolved === 'missing';
               const ksbSourceIsEmpty = hasAppliedKsbSource && (appliedSource.ksbCount < 1 || ksbSourceIsMissing);
-              const mappingCoverage = hasAppliedKsbSource && prog.ksbTotal > 0 ? Math.round((prog.ksbMapped / prog.ksbTotal) * 100) : 0;
-              // Learner-declared KSB achievement, hydrated from the programme
-              // stats response after the card itself has rendered.
-              const learnerKsbProgress = Math.max(0, Math.min(100, Math.round(prog.learnerKsbAchievementPercentage ?? prog.learnerKsbProgressPercentage ?? 0)));
-              const learnerKsbLearnerCount = prog.learnerKsbLearnerCount || 0;
-              const learnerKsbAchievedCount = prog.learnerKsbAchievedCount || 0;
-              const learnerKsbTargetCount = prog.learnerKsbTargetCount || ((prog.learnerKsbCodesTotal || 0) * learnerKsbLearnerCount);
-              const learnerKsbMappedCount = prog.learnerKsbCodesTotal || 0;
-              const learnerKsbStandardCount = prog.ksbTotal || 0;
-              const learnerKsbUnmappedCount = Math.max(learnerKsbStandardCount - learnerKsbMappedCount, 0);
-              const hasLearnerKsbDenominator = (prog.learnerKsbExpectedWeight || 0) > 0 && learnerKsbLearnerCount > 0;
               const cardColor = normaliseHex(prog.color || '#6941c6');
               const isDraftProgramme = programmeIsDraft(prog);
               // Clicking the card opens the programme it names. It used to start
@@ -1307,71 +1253,6 @@ function CurriculumProgrammesContent() {
                   <Metric label="Modules" value={String(prog.modules)} onOpen={openTab('design')} hint={`Open the ${prog.modules} modules of ${prog.name}`} />
                   <Metric label="Weeks" value={`${prog.weeks}`} onOpen={openTab('design')} hint={`Open the module plan of ${prog.name}`} />
                   <div className="col-span-2 py-1 sm:col-span-5"><p className="mb-1 text-[9px] uppercase text-foreground-400">Learners</p><LearnerStatusCounts target={{ scope: 'programme', id: prog.sourceId || prog.id, name: prog.name }} refreshKey={listedProgrammeById.get(prog.id) ?? prog} /></div>
-                  {prog.ksbStatsState === 'loading' || prog.ksbStatsState === 'unavailable' ? (
-                    <div
-                      className="col-span-2 rounded-lg px-1 py-0.5 sm:col-span-5"
-                      role={prog.ksbStatsState === 'loading' ? 'status' : undefined}
-                    >
-                      <p className="text-[9px] text-foreground-400 uppercase">Learner KSB Achievement</p>
-                      {prog.ksbStatsState === 'loading' ? (
-                        <p className="mt-0.5 text-[10px] font-semibold text-foreground-500">Loading KSB figures…</p>
-                      ) : (
-                        <div className="mt-0.5 flex items-center justify-between gap-2">
-                          <p className="text-[10px] font-semibold text-red-700">
-                            <AppIcon className="ri-error-warning-line mr-1 align-[-1px]" aria-hidden="true"></AppIcon>
-                            {prog.ksbStatsError || 'The KSB figures could not be read just now.'}
-                          </p>
-                          <button
-                            type="button"
-                            onClick={event => { event.stopPropagation(); programmeKsbStats.retry(String(prog.sourceId || prog.id)); }}
-                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-700 transition-smooth hover:bg-red-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-300"
-                            aria-label={`Retry loading the KSB figures for ${prog.name}`}
-                          >
-                            <AppIcon className="ri-refresh-line" aria-hidden="true"></AppIcon>
-                            Retry
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                  <button
-                    type="button"
-                    onClick={openTab('coverage', 'achievement')}
-                    title={`Open learner KSB achievement for ${prog.name}. The applied source contains ${learnerKsbStandardCount} total KSBs; ${learnerKsbMappedCount} are mapped to programme components and ${learnerKsbUnmappedCount} are not mapped.`}
-                    className="col-span-2 rounded-lg px-1 py-0.5 text-left transition-smooth hover:bg-primary-100/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300 sm:col-span-5"
-                  >
-                    <div className="flex items-baseline justify-between gap-2">
-                      <p className="text-[9px] text-foreground-400 uppercase">Learner KSB Achievement</p>
-                      <div className="text-right text-[9px] font-semibold leading-4 text-foreground-400">
-                        <p>{hasLearnerKsbDenominator
-                          ? `${learnerKsbAchievedCount} achieved / ${learnerKsbTargetCount} possible`
-                          : `Mapping ${hasAppliedKsbSource ? `${mappingCoverage}%` : 'not applied'}`}</p>
-                        <p title="The applied KSB source is the full standard; mapped KSBs are the codes connected to programme components and used in learner achievement.">
-                          {learnerKsbLearnerCount} learners · {learnerKsbMappedCount} mapped of {learnerKsbStandardCount} total KSBs
-                          {learnerKsbUnmappedCount > 0 ? ` · ${learnerKsbUnmappedCount} not mapped` : ''}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 mt-0.5">
-                      <div className="flex-1 h-1.5 bg-background-200 rounded-full overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${!hasLearnerKsbDenominator ? 'bg-background-300' : learnerKsbProgress >= 100 ? 'bg-emerald-500' : learnerKsbProgress >= 70 ? 'bg-primary-500' : learnerKsbProgress > 0 ? 'bg-amber-500' : 'bg-background-300'}`}
-                          style={{ width: `${hasLearnerKsbDenominator ? learnerKsbProgress : 0}%` }}
-                        ></div>
-                      </div>
-                      <span
-                        className="text-[10px] font-semibold"
-                        title={hasLearnerKsbDenominator
-                          ? `${learnerKsbProgress}% of learner/KSB targets achieved (${learnerKsbAchievedCount} achieved out of ${learnerKsbTargetCount} possible). Each learner/KSB pair counts once when the learner declares that KSB in a submitted or accepted reflection, or completes a mapped KSB activity.`
-                          : 'Each learner/KSB pair counts once when the learner declares that KSB in a submitted or accepted reflection, or completes a mapped KSB activity.'}
-                      >
-                        {hasLearnerKsbDenominator
-                          ? `${learnerKsbProgress}% achieved`
-                          : learnerKsbLearnerCount === 0 ? 'No learners' : 'Needs mapping'}
-                      </span>
-                    </div>
-                  </button>
-                  )}
                 </div>
                 {prog.description && <p className="mb-2.5 line-clamp-2 text-[12px] leading-5 text-foreground-500">{prog.description}</p>}
                 {/* Two tiers, because six equal chips gave the reader nothing to

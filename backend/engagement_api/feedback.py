@@ -315,13 +315,10 @@ def _curriculum_scope_options():
                     on c.cohort_id = g.cohort_id
                 inner join "curriculum"."programmes" p
                     on p.programme_id = c.programme_id
-                where p.deleted_at is null
-                  and c.deleted_at is null
-                  and g.deleted_at is null
-                  and m.deleted_at is null
-                  and coalesce(p.is_archived, false) = false
-                  and coalesce(g.is_programme_deleted, false) = false
-                  and coalesce(m.is_programme_deleted, false) = false
+                where lower(btrim(coalesce(p.status,''))) <> 'inactive'
+                  and lower(btrim(coalesce(c.status,''))) <> 'inactive'
+                  and lower(btrim(coalesce(g.status,''))) <> 'inactive'
+                  and lower(btrim(coalesce(m.status,''))) <> 'inactive'
                   and lower(coalesce(p.status, 'active')) <> 'archived'
                   and lower(coalesce(c.status, 'active')) <> 'archived'
                 order by p.name, c.cohort_name, g.group_name, m.title

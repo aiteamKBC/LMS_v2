@@ -19,7 +19,7 @@ def current_recording(asset):
         WHERE a.id=%s AND a.occurrence_id=%s AND s.id=%s AND a.artifact_type='recording'
           AND s.module_catalogue_id=%s AND coalesce(m.programme_id,'')=%s
           AND coalesce(m.cohort_id,'')=%s AND coalesce(m.group_id,'')=%s
-          AND m.deleted_at IS NULL AND NOT coalesce(m.is_programme_deleted,false)
+          AND lower(btrim(coalesce(m.status,''))) <> 'inactive'
           AND s.status NOT IN ('deleted','cancelled','superseded','failed')
           AND o.status NOT IN ('deleted','cancelled','superseded')''',
         [asset.component_id, asset.scope['occurrence_id'], asset.target_id, asset.scope['module_id'],

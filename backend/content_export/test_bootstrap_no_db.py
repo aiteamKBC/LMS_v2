@@ -84,8 +84,7 @@ class BootstrapDeletionTests(TestCase):
             "start_date": None,
             "end_date": None,
             "schedule_mode": "weekly",
-            "deleted_at": None,
-            "is_programme_deleted": False,
+            "status": "active",
         }
         with patch("content_export.selectors.source_connection", self.source([row])):
             with patch(

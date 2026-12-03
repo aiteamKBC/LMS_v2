@@ -97,85 +97,39 @@ def ksb_items(conn, module, component):
     if not items:
         items = list(
             conn.execute(
-                """SELECT ksb_code AS code FROM curriculum.ksb_mappings
-            WHERE component_id=%s AND deleted_at IS NULL AND is_programme_deleted IS NOT TRUE
-            AND ksb_code IS NOT NULL AND ksb_code<>'' ORDER BY ksb_code LIMIT 1001""",
+                """SELECT d.ksb_code AS code FROM curriculum.ksb_component_mappings m
+            JOIN curriculum.ksb_standard_definitions d ON d.id=m.standard_ksb_id
+            WHERE m.component_id=%s AND m.status='active'
+            AND d.ksb_code IS NOT NULL AND d.ksb_code<>'' ORDER BY d.ksb_code LIMIT 1001""",
                 [component["id"]],
             )
         )
-    programme_id = module.get("programme_id") or ""
-    programme_name = module.get("programme_name") or ""
-    selected = conn.execute(
-        """SELECT ksb_profile_source_id FROM curriculum.programmes
-        WHERE (%s<>'' AND programme_id=%s) OR name=%s OR %s LIKE name || ' %%'
-        ORDER BY CASE WHEN %s<>'' AND programme_id=%s THEN 0 WHEN name=%s THEN 1 ELSE 2 END,
-        updated_at DESC NULLS LAST LIMIT 1""",
-        [
-            programme_id,
-            programme_id,
-            programme_name,
-            programme_name,
-            programme_id,
-            programme_id,
-            programme_name,
-        ],
-    ).fetchone()
-    source_id = str(
-        (selected or {}).get("ksb_profile_source_id")
-        or module.get("ksb_profile_source_id")
-        or ""
-    ).strip()
-    if source_id.lower().startswith("profile:"):
-        source_id = source_id.split(":", 1)[1].strip()
+    # A programme takes its KSBs from its apprenticeship standard, chosen by
+    # programme_id alone (never by name).
     chosen = []
-    if source_id.lower().startswith("standard:"):
-        identifier = source_id.split(":", 1)[1].strip().lower()
+    programme_id = module.get("programme_id") or ""
+    if programme_id:
         chosen = list(
             conn.execute(
-                """SELECT ksb_code AS code,ksb_description AS description,ksb_type AS type
-            FROM curriculum.standard_ksbs WHERE lower(standard_ref)=%s
-            OR trim(both '-' from lower(regexp_replace(standard_ref||'-v'||standard_version,'[^a-zA-Z0-9]+','-','g')))=%s
-            OR trim(both '-' from lower(regexp_replace(standard_title,'[^a-zA-Z0-9]+','-','g')))=%s
-            ORDER BY standard_ref,standard_version,ksb_type,ksb_code,id LIMIT 1001""",
-                [identifier] * 3,
+                """SELECT d.ksb_code AS code,d.ksb_description AS description,d.ksb_type AS type
+            FROM curriculum.programmes p
+            JOIN curriculum.ksb_standard_definitions d
+              ON d.standard_ref=p.standard_ref AND d.standard_version=p.standard_version
+            WHERE p.programme_id=%s AND d.ksb_code IS NOT NULL AND d.ksb_code<>''
+            ORDER BY d.ksb_type,d.ksb_code,d.id LIMIT 1001""",
+                [programme_id],
             )
         )
-    elif source_id:
-        profile = conn.execute(
-            """SELECT ksb_items FROM curriculum.ksb_profiles WHERE id=%s OR ksb_profile_id=%s
-            ORDER BY coalesce(is_active,true) DESC,updated_at DESC NULLS LAST LIMIT 1""",
-            [source_id, source_id],
-        ).fetchone()
-        chosen = (profile or {}).get("ksb_items") or []
-    if not chosen:
-        profile = conn.execute(
-            """SELECT ksb_items FROM curriculum.ksb_profiles
-        WHERE coalesce(is_active,true) AND ((%s<>'' AND programme_ids @> to_jsonb(%s::text))
-        OR (%s<>'' AND programme_ids @> to_jsonb(%s::text)))
-        ORDER BY CASE WHEN %s<>'' AND programme_ids @> to_jsonb(%s::text) THEN 0 ELSE 1 END,
-        updated_at DESC NULLS LAST LIMIT 1""",
-            [
-                programme_id,
-                programme_id,
-                programme_name,
-                programme_name,
-                programme_id,
-                programme_id,
-            ],
-        ).fetchone()
-        chosen = (profile or {}).get("ksb_items") or []
-    if isinstance(chosen, str):
-        try:
-            chosen = json.loads(chosen)
-        except (TypeError, ValueError):
-            chosen = []
     if not chosen:
         chosen = list(
             conn.execute(
-                """SELECT DISTINCT ON (upper(ksb_code)) upper(ksb_code) AS code,ksb_description AS description
-            FROM curriculum.ksb_mappings WHERE module_catalogue_id=%s AND ksb_code IS NOT NULL AND ksb_code<>''
-            ORDER BY upper(ksb_code),CASE classification WHEN 'main' THEN 0 WHEN 'secondary' THEN 1 WHEN 'possible' THEN 2 ELSE 3 END,
-            weight DESC,ksb_description LIMIT 1001""",
+                """SELECT DISTINCT ON (upper(d.ksb_code)) upper(d.ksb_code) AS code,d.ksb_description AS description
+            FROM curriculum.ksb_component_mappings m
+            JOIN curriculum.ksb_standard_definitions d ON d.id=m.standard_ksb_id
+            JOIN curriculum.components c ON c.id=m.component_id
+            WHERE c.module_catalogue_id=%s AND m.status='active' AND d.ksb_code IS NOT NULL AND d.ksb_code<>''
+            ORDER BY upper(d.ksb_code),CASE m.classification WHEN 'main' THEN 0 WHEN 'secondary' THEN 1 WHEN 'possible' THEN 2 ELSE 3 END,
+            m.weight DESC,d.ksb_description LIMIT 1001""",
                 [module["id"]],
             )
         )

@@ -28,6 +28,7 @@ from .content import (
     sign_asset,
 )
 from .contract import ExportConfig, ExportError, decode_cursor, encode_cursor, revision
+from curriculum_api.canonical_read_sql import component_ksb_mappings_sql
 from .selectors import source_connection
 from .views import response
 
@@ -117,17 +118,20 @@ def catalogue(config):
                 ON o.live_session_id=s.id AND lower(o.status) NOT IN ('cancelled','canceled','deleted','superseded','failed')
                 WHERE lower(s.status) NOT IN ('cancelled','canceled','deleted','superseded','failed')
                 GROUP BY s.module_catalogue_id
-            ) SELECT m.module_catalogue_id AS id,m.title,m.description,m.module_overview,
-                m.programme_id,coalesce(nullif(m.programme_name,''),p.name,'') AS programme_name,
-                p.level AS programme_level,m.cohort_id,m.cohort_name,m.group_id,m.group_name,
+            ) SELECT m.module_catalogue_id AS id,m.title,m.description,
+                m.programme_id,coalesce(p.name,'') AS programme_name,
+                p.level AS programme_level,m.cohort_id,c.cohort_name,m.group_id,g.group_name,
                 m.source_type,m.source_id,m.start_date,m.end_date,m.schedule_mode,m.cover_image_url,m.teams_shared_source_module_id,
-                m.tutor_name,m.is_for_sale,m.price,m.currency,m.updated_at,
-                m.deleted_at,m.is_programme_deleted,coalesce(p.is_archived,false) AS programme_archived,
+                t.name AS tutor_name,m.is_for_sale,m.price,m.currency,m.updated_at,
+                m.status AS module_status,p.status AS programme_status,
                 coalesce(ws.n,0) AS week_count,coalesce(cs.n,0) AS component_count,
                 coalesce(cs.types,ARRAY[]::text[]) AS component_types,
                 coalesce(ss.session_count,0) AS session_count,
                 coalesce(ss.future_occurrence_count,0) AS future_occurrence_count
-            FROM curriculum.modules m LEFT JOIN curriculum.programmes p USING(programme_id)
+            FROM curriculum.modules m LEFT JOIN curriculum.programmes p ON p.programme_id=m.programme_id
+            LEFT JOIN curriculum.cohorts c ON c.cohort_id=m.cohort_id
+            LEFT JOIN curriculum.groups g ON g.group_id=m.group_id
+            LEFT JOIN curriculum.tutors t ON t.id=m.tutor_id
             LEFT JOIN ws USING(module_catalogue_id) LEFT JOIN cs USING(module_catalogue_id)
             LEFT JOIN ss ON ss.module_catalogue_id=coalesce(nullif(m.teams_shared_source_module_id,''),m.module_catalogue_id)
             {scope} ORDER BY m.module_catalogue_id LIMIT 10001
@@ -145,13 +149,12 @@ def catalogue(config):
         raise ExportError("catalogue_budget_exceeded", 413)
     result = []
     for row in rows:
-        row["source_present"] = not bool(
-            row.pop("deleted_at")
-            or row.pop("is_programme_deleted")
-            or row.pop("programme_archived")
-        )
+        hidden = [
+            str(row.pop(key) or "").strip().lower() == "inactive"
+            for key in ("module_status", "programme_status")
+        ]
+        row["source_present"] = not any(hidden)
         row["description"] = str(row.get("description") or "")[:20000]
-        row["module_overview"] = str(row.get("module_overview") or "")[:20000]
         row["cover_image_url"] = canonical_url(row.get("cover_image_url"))
         result.append(_json(row))
     result.extend(legacy_rows)
@@ -210,12 +213,13 @@ def catalogue_page(config, limit=100, cursor="", known_revision=""):
 
 def module_row(conn, module_id):
     row = conn.execute(
-        """SELECT module_catalogue_id AS id,title,description,programme_id,
-        programme_name,cohort_id,group_id,start_date,end_date,schedule_mode,
-        teams_shared_source_module_id,calendar_policy,ksb_profile_source_id FROM curriculum.modules m
-        WHERE module_catalogue_id=%s AND deleted_at IS NULL AND is_programme_deleted IS NOT TRUE
+        """SELECT m.module_catalogue_id AS id,m.title,m.description,m.programme_id,
+        coalesce(p.name,'') AS programme_name,m.cohort_id,m.group_id,m.start_date,m.end_date,m.schedule_mode,
+        m.teams_shared_source_module_id FROM curriculum.modules m
+        LEFT JOIN curriculum.programmes p ON p.programme_id=m.programme_id
+        WHERE m.module_catalogue_id=%s AND lower(btrim(coalesce(m.status,'')))<>'inactive'
         AND NOT EXISTS (SELECT 1 FROM curriculum.programmes p WHERE p.programme_id=m.programme_id
-            AND (p.deleted_at IS NOT NULL OR p.is_archived IS TRUE))""",
+            AND lower(btrim(coalesce(p.status,'')))='inactive')""",
         [module_id],
     ).fetchone()
     if not row:
@@ -228,16 +232,15 @@ def components(conn, module_id, component_id=None):
     params = [module_id, component_id] if component_id is not None else [module_id]
     rows = list(
         conn.execute(
-            """SELECT c.id,c.module_catalogue_id,c.week_id,c.type,c.title,c.description,
-        c.display_order,c.reflection_required,c."Reflection_Question" AS reflection_question,c.ksb_mappings,
+            f"""SELECT c.id,c.module_catalogue_id,c.week_id,c.type,c.title,c.description,
+        c.display_order,c.reflection_required,c."Reflection_Question" AS reflection_question,
+        {component_ksb_mappings_sql('c')} AS ksb_mappings,
         c.workplace_evidence_required,c.tutor_validation_required,
         c.coach_validation_required,c.expected_otjh,
         c.settings_json,c.updated_at FROM curriculum.components c JOIN curriculum.weeks w
         ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
-        WHERE c.module_catalogue_id=%s AND c.deleted_at IS NULL AND c.is_programme_deleted IS NOT TRUE
-        AND w.deleted_at IS NULL AND w.is_programme_deleted IS NOT TRUE
-        AND lower(trim(coalesce(c.library_state,'')))<>'library'
-        AND lower(trim(coalesce(w.library_state,'')))<>'library'"""
+        WHERE c.module_catalogue_id=%s AND lower(btrim(coalesce(c.status,'')))<>'inactive'
+        AND lower(btrim(coalesce(w.status,'')))<>'inactive'"""
             + extra
             + " ORDER BY c.week_id,c.display_order,c.id LIMIT 10001",
             params,

@@ -26,13 +26,19 @@ class StaffReadContracts(unittest.TestCase):
     def test_complete_original_bodies_preserved(self):
         count = 0
         for name, entry in SNAPSHOT.items():
-            if 'module' not in entry or name == 'build_curriculum_tutor_profile_collection':
+            if 'module' not in entry or name in ('build_curriculum_tutor_profile_collection', 'assigned_modules_for_staff', 'serialize_staff_profile', 'staff_profile_assignment_ids'):
+                # assigned_modules_for_staff: deliberate correction -- a tutor's
+                # modules match by the tutor email derived from modules.tutor_id,
+                # not by a display name two tutors may share. Executable cases:
+                # test_staff_profiles_boundary_no_db.TutorModuleMatchingTests.
+                # serialize_staff_profile only passes the profile's email through;
+                # staff_profile_assignment_ids applies the same email-first rule.
                 continue
             old = ast.parse(entry['source']).body[0]
             new = functions(ROOT.parent.parent.joinpath(*entry['module'].split('.')).with_suffix('.py'))[name]
             self.assertEqual([ast.dump(n) for n in old.body], [ast.dump(n) for n in new.body], name)
             count += 1
-        self.assertEqual(count, 23)
+        self.assertEqual(count, 20)
 
     def test_public_signatures_decorators_and_shared_writer_reader_preserved(self):
         current = functions(ROOT.parent / 'views.py')

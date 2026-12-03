@@ -49,11 +49,10 @@ def active_modules():
                            JOIN curriculum.groups g ON g.group_id = m.group_id
                            JOIN curriculum.cohorts c ON c.cohort_id = g.cohort_id
                            JOIN curriculum.programmes p ON p.programme_id = c.programme_id
-                          WHERE m.deleted_at IS NULL AND g.deleted_at IS NULL
-                            AND c.deleted_at IS NULL AND p.deleted_at IS NULL
-                            AND COALESCE(m.is_programme_deleted, false) = false
-                            AND COALESCE(g.is_programme_deleted, false) = false
-                            AND COALESCE(p.is_archived, false) = false
+                          WHERE lower(trim(coalesce(m.status,''))) <> 'inactive'
+                            AND lower(trim(coalesce(g.status,''))) <> 'inactive'
+                            AND lower(trim(coalesce(c.status,''))) <> 'inactive'
+                            AND lower(trim(coalesce(p.status,''))) <> 'inactive'
                             AND m.start_date IS NOT NULL AND m.end_date IS NOT NULL
                             AND m.end_date >= m.start_date
                             AND lower(COALESCE(c.status, 'active')) <> 'archived'

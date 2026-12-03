@@ -86,6 +86,10 @@ def authoring_modules_as_training_rows(
             'updated_at': module.get('updated_at'),
             'sessions_number': module.get('sessions_number') or 0,
             'Tutor_name': module.get('tutor_name') or '',
+            # Derived from modules.tutor_id (curriculum.tutors): the identity a
+            # tutor's profile matches on, where two tutors may share a name.
+            'tutor_id': module.get('tutor_id'),
+            'tutor_email': module.get('tutor_email') or '',
             'coach_name': group.get('coach_name') or '',
             'Starting_date_lable': cohort.get('start_date') or module.get('start_date'),
             'start_date': module.get('start_date') or cohort.get('start_date'),

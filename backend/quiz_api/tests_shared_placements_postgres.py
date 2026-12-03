@@ -93,6 +93,37 @@ class SharedPlacementPostgresTests(unittest.TestCase):
         self.link()
         self.assertTrue(execute('SELECT unlinked_at IS NULL FROM curriculum.quiz_free_component_links WHERE quiz_id=%s',[self.quiz.pk])[0][0])
 
+    def test_unlink_keeps_course_link_while_another_typed_placement_is_active(self):
+        other = uuid4().hex
+        execute('INSERT INTO curriculum.free_programme_components(id,free_module_id) VALUES(%s,%s)', [other,self.week])
+        self.link()
+        with transaction.atomic():
+            storage.link_component(self.quiz.pk,self.course,self.week,{'componentId':other,'settings':{}})
+        # The other component's JSON is cleared: only the typed placement keeps the week using the quiz.
+        execute("UPDATE curriculum.free_programme_components SET settings_json='{}' WHERE id=%s", [other])
+        course_link = 'SELECT count(*) FROM curriculum.quiz_course_links WHERE quiz_id=%s AND free_course_week_id=%s'
+        with transaction.atomic():
+            storage.unlink_component(self.component,{},self.quiz.pk,self.course,self.week)
+        self.assertEqual(execute(course_link,[self.quiz.pk,self.week])[0][0],1)
+        with transaction.atomic():
+            storage.unlink_component(other,{},self.quiz.pk,self.course,self.week)
+        self.assertEqual(execute(course_link,[self.quiz.pk,self.week])[0][0],0)
+
+    def test_course_delete_counts_historical_placement_that_blocks_component_delete(self):
+        from curriculum_api.catalogue.infrastructure import free_course_commands as commands
+        self.link()
+        with transaction.atomic():
+            storage.unlink_component(self.component,{},self.quiz.pk,self.course,self.week)
+        # JSON no longer names the quiz, so the old linkedQuizId check would let the delete through.
+        self.assertIsNone(execute('SELECT settings_json->>%s FROM curriculum.free_programme_components WHERE id=%s',
+                                  ['linkedQuizId',self.component])[0][0])
+        counts = commands._dependency_counts(self.course,[self.week],[self.component])
+        self.assertEqual(counts['quizPlacements'],1)
+        self.assertTrue(any(counts.values()))
+        # Proves why: the RESTRICT FK refuses the component delete the guard now prevents.
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            execute('DELETE FROM curriculum.free_programme_components WHERE id=%s', [self.component])
+
     def test_existing_free_course_owner_cannot_be_silently_moved(self):
         with self.assertRaises(MutationError):
             assert_owner('OTHER-WEEK','',self.week)
@@ -329,3 +360,59 @@ class SharedPlacementPostgresTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             free_course_attempts.save(learner.pk,self.course,self.component,first_id,
                 definition,{'1':11},{'grade':0,'passed':False})
+
+
+class MainComponentLinkSyncTests(unittest.TestCase):
+    """The writer keeps quiz_component_links in step with settings.linkedQuizId."""
+
+    def setUp(self):
+        from curriculum_api.catalogue.infrastructure import quiz_component_links
+        self.sync = quiz_component_links.sync_component_quiz_links
+        self.component = 'COMP-' + uuid4().hex
+        self.quiz = QuizPackage.objects.create(title='Main link quiz', week_id='W', status='published')
+        self.other = QuizPackage.objects.create(title='Other main link quiz', week_id='W', status='published')
+        execute('INSERT INTO curriculum.components(id,module_catalogue_id,type) VALUES(%s,%s,%s)',
+                [self.component, 'MAIN-MODULE', 'quiz'])
+        self.addCleanup(execute, 'DELETE FROM curriculum.quiz_component_links WHERE component_id=%s', [self.component])
+        self.addCleanup(execute, 'DELETE FROM curriculum.components WHERE id=%s', [self.component])
+
+    def rows(self, component=None):
+        return execute('SELECT quiz_id FROM curriculum.quiz_component_links WHERE component_id=%s ORDER BY quiz_id',
+                       [component or self.component])
+
+    def payload(self, value, component=None):
+        return {'id': component or self.component, 'settings_json': json.dumps({'linkedQuizId': value})}
+
+    def test_link_is_written_once_even_when_saved_repeatedly(self):
+        for _ in range(3):
+            self.sync([self.payload(str(self.quiz.pk))])
+        self.assertEqual(self.rows(), [(self.quiz.pk,)])
+
+    def test_relinking_replaces_the_previous_quiz(self):
+        self.sync([self.payload(str(self.quiz.pk))])
+        self.sync([self.payload(str(self.other.pk))])
+        self.assertEqual(self.rows(), [(self.other.pk,)])
+
+    def test_explicit_clear_unlinks_but_keeps_the_quiz(self):
+        self.sync([self.payload(str(self.quiz.pk))])
+        self.sync([self.payload('')])
+        self.assertEqual(self.rows(), [])
+        self.assertTrue(QuizPackage.objects.filter(pk=self.quiz.pk).exists())
+
+    def test_absent_key_or_malformed_value_leaves_the_table_alone(self):
+        self.sync([self.payload(str(self.quiz.pk))])
+        self.sync([{'id': self.component, 'settings_json': json.dumps({'other': 1})}])
+        self.sync([{'id': self.component}])
+        self.sync([self.payload('not-a-number')])
+        self.assertEqual(self.rows(), [(self.quiz.pk,)])
+
+    def test_unknown_quiz_is_not_linked_and_does_not_unlink_the_current_one(self):
+        self.sync([self.payload(str(self.quiz.pk))])
+        self.sync([self.payload('999999999')])
+        self.assertEqual(self.rows(), [(self.quiz.pk,)])
+
+    def test_free_course_component_is_never_written_to_the_main_table(self):
+        free = 'FREECOMP-' + uuid4().hex
+        self.sync([self.payload(str(self.quiz.pk), component=free)])
+        self.assertEqual(self.rows(free), [])
+

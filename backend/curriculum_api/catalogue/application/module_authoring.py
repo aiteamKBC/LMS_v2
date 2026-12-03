@@ -290,7 +290,10 @@ def save_module_authoring_structure(
         tutor_email = clean_str(existing_module_row.get('tutor_email'))
     else:
         tutor_name = canonical_staff_assignment_name('tutor', raw_tutor)
-        tutor_email = resolve_staff_assignment_email('tutor', tutor_name) if tutor_name else ''
+        # The email from the same directory row the name came from: the raw
+        # value may be an id or email, and re-resolving by the name alone picks
+        # the first of two tutors who share it.
+        tutor_email = resolve_staff_assignment_email('tutor', raw_tutor) if tutor_name else ''
     session_week_day = payload.get('weekDays') or payload.get('sessionWeekDay') or payload.get('session_week_day') or payload.get('deliveryDays') or delivery_metadata.get('weekDays') or delivery_metadata.get('deliveryDays') or existing_module_row.get('session_week_day')
     session_start_time = payload.get('startTime') or payload.get('sessionStartTime') or payload.get('session_start_time') or delivery_metadata.get('startTime') or delivery_metadata.get('start_time') or existing_module_row.get('session_start_time')
     session_end_time = payload.get('endTime') or payload.get('sessionEndTime') or payload.get('session_end_time') or delivery_metadata.get('endTime') or delivery_metadata.get('end_time') or existing_module_row.get('session_end_time')

@@ -46,7 +46,7 @@ def source_connection():
 
 
 MODULE_FIELDS = """module_catalogue_id, programme_id, cohort_id, group_id, title,
-    start_date, end_date, schedule_mode, deleted_at, is_programme_deleted"""
+    start_date, end_date, schedule_mode, status"""
 
 
 def inventory(config):
@@ -66,8 +66,7 @@ def inventory(config):
             r["module_catalogue_id"]: r
             for r in conn.execute(
                 """
-            SELECT module_catalogue_id, count(*) FILTER (WHERE deleted_at IS NULL
-                AND is_programme_deleted IS NOT TRUE AND lower(trim(coalesce(library_state,''))) <> 'library') AS count,
+            SELECT module_catalogue_id, count(*) FILTER (WHERE lower(btrim(coalesce(status,''))) <> 'inactive') AS count,
                 md5(string_agg(md5(to_jsonb(w)::text), '' ORDER BY id)) AS fingerprint
             FROM curriculum.weeks w WHERE module_catalogue_id=ANY(%s) GROUP BY module_catalogue_id
             """,
@@ -78,10 +77,8 @@ def inventory(config):
             r["module_catalogue_id"]: r
             for r in conn.execute(
                 """
-            SELECT module_catalogue_id, count(*) FILTER (WHERE deleted_at IS NULL
-                AND is_programme_deleted IS NOT TRUE AND lower(trim(coalesce(library_state,''))) <> 'library') AS count,
-                coalesce(array_agg(DISTINCT type ORDER BY type) FILTER (WHERE deleted_at IS NULL
-                AND is_programme_deleted IS NOT TRUE AND lower(trim(coalesce(library_state,''))) <> 'library'), '{}') AS types,
+            SELECT module_catalogue_id, count(*) FILTER (WHERE lower(btrim(coalesce(status,''))) <> 'inactive') AS count,
+                coalesce(array_agg(DISTINCT type ORDER BY type) FILTER (WHERE lower(btrim(coalesce(status,''))) <> 'inactive'), '{}') AS types,
                 md5(string_agg(md5(to_jsonb(c)::text), '' ORDER BY id)) AS fingerprint
             FROM curriculum.components c WHERE module_catalogue_id=ANY(%s) GROUP BY module_catalogue_id
             """,
@@ -94,7 +91,7 @@ def inventory(config):
                 """
             WITH linked AS (SELECT DISTINCT module_catalogue_id, settings_json->>'linkedQuizId' AS quiz_id
                 FROM curriculum.components WHERE module_catalogue_id=ANY(%s)
-                AND deleted_at IS NULL AND is_programme_deleted IS NOT TRUE AND type='quiz')
+                AND lower(btrim(coalesce(status,''))) <> 'inactive' AND type='quiz')
             SELECT l.module_catalogue_id, md5(string_agg(md5(to_jsonb(q)::text || coalesce((
                 SELECT md5(string_agg(md5(to_jsonb(qq)::text || coalesce((
                     SELECT md5(string_agg(md5(to_jsonb(a)::text),'' ORDER BY a.id))
@@ -129,10 +126,7 @@ def inventory(config):
         component = components.get(key, {})
         payload = json.loads(json.dumps(module, default=str))
         payload.pop("module_catalogue_id")
-        deleted = bool(
-            payload.pop("deleted_at") or payload.pop("is_programme_deleted", False)
-        )
-        payload.pop("is_programme_deleted", None)
+        deleted = str(payload.pop("status", "") or "").strip().lower() == "inactive"
         payload.update(
             week_count=week.get("count", 0),
             component_count=component.get("count", 0),

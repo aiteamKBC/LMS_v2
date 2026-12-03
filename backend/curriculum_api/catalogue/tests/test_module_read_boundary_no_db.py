@@ -22,7 +22,9 @@ SNAPSHOT = json.loads((Path(__file__).parents[2] / 'catalogue/tests/fixtures/leg
 # 'published' and a blank lastUpdated for every module. They are now the module
 # row's own lifecycle status and updated_at, asserted by
 # test_status_and_last_save_come_from_the_module_row; parity covers the rest.
-ROW_FACTS = ('status', 'authoringStatus', 'lastUpdated')
+# tutorId/tutorEmail: the module's tutor by modules.tutor_id, which a tutor's
+# profile matches on (two tutors may share a display name).
+ROW_FACTS = ('status', 'authoringStatus', 'lastUpdated', 'tutorId', 'tutorEmail')
 
 
 def without_row_facts(modules):

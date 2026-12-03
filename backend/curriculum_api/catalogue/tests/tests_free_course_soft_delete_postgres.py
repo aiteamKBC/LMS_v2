@@ -214,15 +214,20 @@ class FreeCourseSoftDeletePostgresTests(SimpleTestCase):
 
     def test_permanent_course_delete_checks_archived_legacy_quiz_references(self):
         quiz_id = self.query("INSERT INTO curriculum.quizzes (title,status,week_id) VALUES ('Legacy quiz','published','NORMAL-WEEK') RETURNING id")[0][0]
+        component_id = self.second['components'][0]['id']
         self.query("UPDATE curriculum.free_programme_components SET settings_json=jsonb_build_object('linkedQuizId',%s::text) WHERE id=%s",
-                   [str(quiz_id), self.second['components'][0]['id']])
+                   [str(quiz_id), component_id])
+        # The typed placement is the source of truth; a historical one (like quiz 2517) still blocks the delete.
+        self.query("INSERT INTO curriculum.quiz_free_component_links (quiz_id,component_id,unlinked_at) VALUES (%s,%s,now())",
+                   [quiz_id, component_id])
         self.document = documents.course_document(self.course_id, read_snapshot=False)
         self.save(deletedWeekIds=[self.second['freeCourseWeekId']],
-                  deletedComponentIds=[self.second['components'][0]['id']])
+                  deletedComponentIds=[component_id])
         with self.assertRaises(mutations.MutationError) as caught:
             mutations.delete_course(self.course_id, {'expectedRevision': self.document['revision']})
         self.assertEqual(caught.exception.code, 'dependent_records')
-        self.assertEqual(caught.exception.details['dependencies']['linkedComponents'], [self.second['components'][0]['id']])
+        self.assertEqual(caught.exception.details['dependencies']['quizPlacements'], 1)
+        self.assertEqual(caught.exception.details['dependencies']['linkedComponents'], [])
 
     def test_course_without_dependencies_can_be_deleted_including_archived_content(self):
         self.replace_video()

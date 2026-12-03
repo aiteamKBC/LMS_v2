@@ -17,7 +17,8 @@ from .selectors import source_connection
 MAX_COMPONENTS = 5000
 MAX_BODY_BYTES = 1024 * 1024
 NATIVE_ENGINE = "apprentice-native-v1"
-ACTIVE = "deleted_at IS NULL AND is_programme_deleted IS NOT TRUE AND lower(trim(coalesce(library_state,''))) <> 'library'"
+# The schema keeps one lifecycle column; only the explicit 'inactive' value hides a row.
+ACTIVE = "lower(btrim(coalesce(status,''))) <> 'inactive'"
 CONTENT_KEYS = frozenset(
     [
         "contentStatus",
@@ -106,7 +107,10 @@ def native_engine():
     }
     constants = {"IMAGE_MATCHING_KIND", "IMAGE_SOURCE_PATTERN", "CHOICE_TYPES"}
     parts = []
-    for name in ("learner_api/quizzes.py", "quiz_api/answer_keys.py"):
+    # The grading functions live in the shared quiz_api.grading module; the
+    # fingerprint must cover them or the exported engine version would not
+    # change when grading does.
+    for name in ("learner_api/quizzes.py", "quiz_api/answer_keys.py", "quiz_api/grading.py"):
         tree = ast.parse(
             (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")
         )
@@ -221,13 +225,12 @@ def load_content(config, module_id):
         module = conn.execute(
             """SELECT module_catalogue_id AS id, title, description,
             programme_id, cohort_id, group_id, start_date, end_date, schedule_mode,
-            deleted_at, is_programme_deleted FROM curriculum.modules WHERE module_catalogue_id=%s""",
+            status FROM curriculum.modules WHERE module_catalogue_id=%s""",
             [module_id],
         ).fetchone()
-        if not module or module["deleted_at"] or module["is_programme_deleted"]:
+        if not module or str(module["status"] or "").strip().lower() == "inactive":
             raise ExportError("module_unavailable", 404)
-        module.pop("deleted_at")
-        module.pop("is_programme_deleted")
+        module.pop("status")
         weeks = list(
             conn.execute(
                 f"""SELECT id, module_catalogue_id, week_number, title,
@@ -437,11 +440,10 @@ def component_assets(config, module_id, component_id):
             """SELECT c.type,c.settings_json FROM curriculum.components c
             JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id
             JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=m.module_catalogue_id
-            WHERE c.id=%s AND c.module_catalogue_id=%s AND m.deleted_at IS NULL
-            AND m.is_programme_deleted IS NOT TRUE AND c.deleted_at IS NULL AND c.is_programme_deleted IS NOT TRUE
-            AND w.deleted_at IS NULL AND w.is_programme_deleted IS NOT TRUE
-            AND lower(trim(coalesce(c.library_state,'')))<>'library'
-            AND lower(trim(coalesce(w.library_state,'')))<>'library'""",
+            WHERE c.id=%s AND c.module_catalogue_id=%s
+            AND lower(btrim(coalesce(m.status,'')))<>'inactive'
+            AND lower(btrim(coalesce(c.status,'')))<>'inactive'
+            AND lower(btrim(coalesce(w.status,'')))<>'inactive'""",
             [component_id, module_id],
         ).fetchone()
     if not component:

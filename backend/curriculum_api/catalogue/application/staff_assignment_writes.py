@@ -18,7 +18,7 @@ def save_staffing_assignment(
     update_group_fields(group_id, updates)
 
     next_tutor = canonical_staff_assignment_name('tutor', payload.get('tutor')) if 'tutor' in payload else ''
-    next_tutor_email = resolve_staff_assignment_email('tutor', next_tutor) if next_tutor else ''
+    next_tutor_email = resolve_staff_assignment_email('tutor', payload.get('tutor')) if next_tutor else ''
     if 'tutor' in payload:
         for module_id in module_assignment_ids:
             update_authoring_rows(AUTHORING_MODULES_TABLE, 'module_catalogue_id = %s', [module_id], {

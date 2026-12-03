@@ -195,6 +195,8 @@ def build_modules(
             'endDate': end_date,
             'author': '',
             'tutor': row.get('Tutor_name') or '',
+            'tutorId': clean_str(row.get('tutor_id')),
+            'tutorEmail': clean_str(row.get('tutor_email')),
             'coach': row.get('coach_name') or '',
             'lastUpdated': format_date(row.get('updated_at')),
             'color': meta.get('module_color') or (catalogue or {}).get('Module_colour') or '#6941c6',

@@ -1740,11 +1740,12 @@ def training_plan_options(request):
             # quiz_api.views.training_plan_options' simplest fallback query.
             cursor.execute(
                 '''
-                select programme_name, title, programme_id
-                from curriculum.modules
-                where coalesce(trim(programme_name), '') <> ''
-                  and coalesce(trim(title), '') <> ''
-                order by programme_name, title
+                select p.name as programme_name, m.title, m.programme_id
+                from curriculum.modules m
+                join curriculum.programmes p on p.programme_id = m.programme_id
+                where coalesce(trim(p.name), '') <> ''
+                  and coalesce(trim(m.title), '') <> ''
+                order by p.name, m.title
                 '''
             )
             rows = cursor.fetchall()

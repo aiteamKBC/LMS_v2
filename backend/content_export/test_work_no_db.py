@@ -25,15 +25,9 @@ class Connection:
     def __init__(
         self,
         *,
-        programme_source="",
-        explicit=None,
-        active=None,
         mappings=None,
         standard=None,
     ):
-        self.programme_source = programme_source
-        self.explicit = explicit
-        self.active = active
         self.mappings = mappings or []
         self.standard = standard or []
         self.sql = []
@@ -47,14 +41,8 @@ class Connection:
         )
         self.sql.append(query)
         if "FROM curriculum.programmes" in query:
-            return Rows([{"ksb_profile_source_id": self.programme_source}])
-        if "FROM curriculum.standard_ksbs" in query:
             return Rows(self.standard)
-        if "FROM curriculum.ksb_profiles WHERE id=" in query:
-            return Rows([{"ksb_items": self.explicit}] if self.explicit else [])
-        if "FROM curriculum.ksb_profiles" in query:
-            return Rows([{"ksb_items": self.active}] if self.active else [])
-        if "FROM curriculum.ksb_mappings" in query:
+        if "FROM curriculum.ksb_mappings" in query or "FROM curriculum.ksb_component_mappings" in query:
             return Rows(self.mappings)
         raise AssertionError("Unexpected SQL")
 
@@ -63,30 +51,28 @@ class WorkRequirementsTests(unittest.TestCase):
     def setUp(self):
         self.module = {"id": "m1", "programme_id": "p1", "programme_name": "Programme"}
 
-    def test_explicit_archived_profile_beats_active_name_match_and_unions_component_codes(
-        self,
-    ):
+    def test_programme_standard_ksbs_are_unioned_with_component_codes(self):
         conn = Connection(
-            programme_source="profile:profile1",
-            explicit=[
-                {"code": "1", "type": "Knowledge", "description": "Chosen profile"}
-            ],
-            active=[{"code": "K99"}],
+            standard=[{"code": "1", "type": "Knowledge", "description": "Standard"}],
+            mappings=[{"code": "S9"}],
         )
         rows = work.ksb_items(
             conn, self.module, {"id": "c1", "ksb_mappings": [{"code": "S1"}]}
         )
         self.assertEqual({r["code"] for r in rows}, {"K1", "S1"})
-        self.assertFalse(any("coalesce(is_active,true) AND" in sql for sql in conn.sql))
+        self.assertFalse(any("ksb_profiles" in sql for sql in conn.sql))
+        self.assertTrue(all("programme_id=%s" in sql for sql in conn.sql if "curriculum.programmes" in sql))
 
-    def test_standard_and_component_table_fallback_use_only_authored_curriculum(self):
-        conn = Connection(
-            programme_source="standard:st123-v1-0",
-            standard=[{"code": "K2", "description": "Standard"}],
-            mappings=[{"code": "S2"}],
-        )
+    def test_module_mappings_are_used_when_the_programme_has_no_standard(self):
+        conn = Connection(mappings=[{"code": "S2"}])
         rows = work.ksb_items(conn, self.module, {"id": "c1"})
-        self.assertEqual({r["code"] for r in rows}, {"K2", "S2"})
+        self.assertEqual({r["code"] for r in rows}, {"S2"})
+
+    def test_a_module_without_a_programme_never_reads_a_standard(self):
+        conn = Connection(standard=[{"code": "K3"}], mappings=[{"code": "S3"}])
+        rows = work.ksb_items(conn, {"id": "m1"}, {"id": "c1"})
+        self.assertEqual({r["code"] for r in rows}, {"S3"})
+        self.assertFalse(any("curriculum.programmes" in sql for sql in conn.sql))
 
     def test_topics_keep_authored_ids_and_resources_are_resolved_to_asset_ids(self):
         settings = {
