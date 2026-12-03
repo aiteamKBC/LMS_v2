@@ -270,35 +270,51 @@ def transfer(asset):
         refresh_captions(asset, job=job, artifact=artifact, client=client)
 
 
+def _saved_caption_text(scope):
+    content = scope.get('microsoft_captions_vtt')
+    text = content.lstrip('\ufeff \t\r\n') if isinstance(content, str) else ''
+    return text if text.startswith('WEBVTT') else None
+
+
 def refresh_captions(asset, *, job=None, artifact=None, client=None):
     """Late transcripts retry independently; never invalidate a playable video."""
     from .recordings_transcripts import recording_captions
-    if asset.scope.get('captions_state') == 'ready':
+    from curriculum_api.shared_recordings import is_reference, reference_owner
+    saved_text = _saved_caption_text(asset.scope)
+    has_text = bool(saved_text)
+    if asset.scope.get('captions_state') == 'ready' and (not is_reference(asset) or has_text):
+        if saved_text and saved_text != asset.scope.get('microsoft_captions_vtt'):
+            asset.scope = {**asset.scope, 'microsoft_captions_vtt': saved_text, 'captions_text_state': 'ready'}
+            asset.save(update_fields=['scope', 'updated_at'])
         return
     failure = None
+    content = None
+    track_ready = False
     try:
         job = job or CoachingRecordingJob.objects.get(pk=asset.scope['evidence_job'])
         if job.context != asset.scope['context'] or job.owner_email != asset.scope['owner_email']:
             raise VideoImportError('The caption occurrence identity changed.')
         artifact = artifact or next(item for item in job.result.get('artifacts', [])
             if item['graph_artifact_id'] == asset.scope['graph_artifact_id'])
-        from curriculum_api.shared_recordings import is_reference, reference_owner
         if is_reference(asset):
             owner = reference_owner(asset)
             ready = (owner.scope.get('captions_state') == 'ready'
                      or owner.scope.get('lmsEnglishCaptions', {}).get('state') in ('ready', 'retained'))
+            track_ready = ready
             state = 'ready' if ready else 'pending'
             asset.scope = {**asset.scope, 'captions_source_import_id': str(owner.pk)}
-            content = asset.scope.get('microsoft_captions_vtt') or owner.scope.get('microsoft_captions_vtt')
-            if not content and ready:
+            content = saved_text or _saved_caption_text(owner.scope)
+            same_endpoint = bool(job.result.get('base') and owner.scope.get('microsoft_base') == job.result['base'])
+            if not content and (ready or not same_endpoint):
                 # Legacy owners can have a provider track without a local VTT.
-                # Retain this occurrence's existing verified text fallback.
+                # Another verified endpoint may also have its own matching text.
+                # Retain both existing occurrence-verified text fallbacks.
                 content = recording_captions(calendar_record(job.context), job, artifact)
             if content:
                 asset.scope = {**asset.scope, 'microsoft_captions_vtt': content}
             reason = '' if ready else 'shared_source_pending'
         else:
-            content = asset.scope.get('microsoft_captions_vtt') or recording_captions(calendar_record(job.context), job, artifact)
+            content = saved_text or recording_captions(calendar_record(job.context), job, artifact)
             if content:
                 asset.scope = {**asset.scope, 'microsoft_captions_vtt': content}
                 asset.save(update_fields=['scope', 'updated_at'])
@@ -308,7 +324,7 @@ def refresh_captions(asset, *, job=None, artifact=None, client=None):
             reason = '' if content else 'waiting_matching_transcript'
     except Exception as error:
         failure = error
-        state = 'failed'
+        state = 'ready' if track_ready else 'failed'
         reason = 'caption_delivery_failed'
     scope = dict(asset.scope)
     delay = 3600
@@ -322,7 +338,8 @@ def refresh_captions(asset, *, job=None, artifact=None, client=None):
     else:
         scope.pop('captions_failure', None)
         scope.pop('captions_failures', None)
-    asset.scope = {**scope, 'captions_state': state, 'captions_reason': reason,
+    text_state = 'ready' if content else 'failed' if failure is not None else 'pending'
+    asset.scope = {**scope, 'captions_state': state, 'captions_reason': reason, 'captions_text_state': text_state,
                    'captions_checked_at': timezone.now().isoformat(),
                    'captions_next_check': (timezone.now() + timedelta(seconds=delay)).isoformat()}
     asset.save(update_fields=['scope', 'updated_at'])
@@ -403,8 +420,19 @@ def run_pending(limit=10):
         if run_one(('calendar', 'evidence'), **options) is None:
             break
     checked = retry_recordings(limit=limit, kinds=(KIND,))
-    captions = CurriculumVideoImport.objects.filter(target_kind=KIND, status='ready').exclude(scope__captions_state='ready').filter(
-        Q(scope__captions_next_check__isnull=True) | Q(scope__captions_next_check__lte=now.isoformat())).order_by('updated_at')[:limit]
+    captions = caption_candidates(limit=limit, now=now)
     for row in captions:
         refresh_captions(row)
     return checked
+
+
+def caption_candidates(*, limit, now):
+    """Ready legacy references can still lack their downloadable timed text."""
+    missing_text = (Q(scope__microsoft_captions_vtt__isnull=True) | Q(scope__microsoft_captions_vtt=None)
+                    | ~Q(scope__microsoft_captions_vtt__startswith='WEBVTT'))
+    legacy_reference = (Q(scope__captions_source_import_id__isnull=False)
+                        & ~Q(scope__captions_source_import_id=None)
+                        & ~Q(scope__captions_source_import_id='') & missing_text)
+    work = (Q(scope__captions_state__isnull=True) | ~Q(scope__captions_state='ready') | legacy_reference)
+    return CurriculumVideoImport.objects.filter(target_kind=KIND, status='ready').filter(work).filter(
+        Q(scope__captions_next_check__isnull=True) | Q(scope__captions_next_check__lte=now.isoformat())).order_by('updated_at')[:limit]

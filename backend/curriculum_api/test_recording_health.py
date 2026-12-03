@@ -62,6 +62,12 @@ class RecordingHealthTests(TestCase):
         self.assertEqual((result['stage'],result['failures'],result['retry_in_seconds']),('publication',3,300))
         self.assertTrue(result['published']);self.assertTrue(result['current_worker_failure'])
         self.assertFalse(result['captions_ready'])
+        row.update(scope__captions_state='ready',scope__captions_text_state='failed')
+        result=health.public_row(row,{'publication':True,'playback':True,'processed':True,
+            'component':True,'transcript':False,'captions':True},self.now)
+        self.assertEqual(result['reason'],'code_failure')
+        self.assertTrue(result['published']);self.assertTrue(result['captions_ready'])
+        self.assertFalse(result['transcript_ready'])
 
     def test_unavailable_matching_text_is_not_reported_as_a_code_failure(self):
         row = self.row()
@@ -357,6 +363,12 @@ class RecordingHealthSQLTests(TestCase):
                 result=health._coach_projections(rows)
             self.assertEqual(len(queries),1)
             self.assertTrue(all(result[identifier].values()))
+            rows[0]['_caption_text_saved']=False
+            pending_text=health._coach_projections(rows)[identifier]
+            self.assertFalse(pending_text['transcript'])
+            self.assertTrue(pending_text['captions']);self.assertTrue(pending_text['publication'])
+            rows[0]['_caption_text_saved']=True
+            self.assertTrue(health._coach_projections(rows)[identifier]['transcript'])
             rows[0]['collection_id']='different-collection'
             self.assertFalse(health._coach_projections(rows)[identifier]['publication'])
             with connection.cursor() as cursor:

@@ -126,6 +126,8 @@ def collect(gh):
         state['delivery']=delivery_counts(snapshot,state['ids'])
         if not state['overflow'] and confirmed_delivery(snapshot,state['ids']):
             state['phase']='resolved';gh.save(issue['number'],state,close=True)
+        elif key not in groups:
+            gh.save(issue['number'],state)
     dispatched=False
     for key,group in groups.items():
         if key in existing:issue,state=existing[key]

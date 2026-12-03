@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
 from django.core.cache import cache
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 
 from coach_api import recordings_transcripts as transport, recordings_evidence as evidence
 from coach_api.recordings_calendar_media import calendar_context, calendar_record
@@ -21,7 +21,7 @@ class CaptionRetryTests(SimpleTestCase):
         self.context = calendar_context('coach@example.invalid', 'event', START, END)
         self.artifact = {'graph_artifact_id': 'recording'}
         self.job = SimpleNamespace(context=self.context, owner_email='coach@example.invalid',
-                                   result={'artifacts': [self.artifact]})
+                                   result={'artifacts': [self.artifact], 'base': 'users/source/onlineMeetings/source'})
         self.asset = SimpleNamespace(pk='synthetic-import', status='ready', video_id='existing-video',
             library_id='existing-library', scope={'context': self.context, 'owner_email': self.job.owner_email,
                 'graph_artifact_id': 'recording'}, save=Mock())
@@ -56,11 +56,52 @@ class CaptionRetryTests(SimpleTestCase):
 
     def test_shared_reference_waits_for_its_verified_owner_without_polling_microsoft(self):
         self.reference.return_value = True
-        self.owner.return_value = SimpleNamespace(pk='original-owner', scope={})
+        self.owner.return_value = SimpleNamespace(pk='original-owner', scope={'microsoft_base': self.job.result['base']})
         self.refresh()
         self.assertEqual(self.asset.scope['captions_state'], 'pending')
         self.assertEqual(self.asset.scope['captions_reason'], 'shared_source_pending')
         self.read.assert_not_called(); self.client.caption.assert_not_called()
+
+    def test_legacy_ready_reference_recovers_downloadable_text_from_verified_owner(self):
+        self.asset.scope['captions_state'] = 'ready'
+        self.reference.return_value = True
+        content = 'WEBVTT\n\nSynthetic recovered source'
+        self.owner.return_value = SimpleNamespace(pk='original-owner',scope={
+            'captions_state':'ready','microsoft_captions_vtt':content})
+        self.refresh()
+        self.assertEqual(self.asset.scope['microsoft_captions_vtt'],content)
+        self.assertEqual(self.asset.scope['captions_text_state'],'ready')
+        self.read.assert_not_called();self.client.caption.assert_not_called()
+
+    def test_legacy_ready_track_stays_ready_when_its_missing_text_read_needs_retry(self):
+        self.asset.scope['captions_state'] = 'ready'
+        self.reference.return_value = True
+        self.owner.return_value = SimpleNamespace(pk='original-owner',scope={'captions_state':'ready'})
+        self.read.side_effect = TimeoutError('PRIVATE')
+        self.refresh()
+        self.assertEqual(self.asset.scope['captions_state'],'ready')
+        self.assertEqual(self.asset.scope['captions_text_state'],'failed')
+        self.assertEqual(self.asset.scope['captions_failure']['type'],'TimeoutError')
+        self.client.caption.assert_not_called()
+
+    def test_legacy_cached_header_is_normalized_once_instead_of_starving_the_queue(self):
+        self.asset.scope.update(captions_state='ready',microsoft_captions_vtt=' \nWEBVTT\n\nSynthetic')
+        self.reference.return_value = True
+        self.refresh()
+        self.assertTrue(self.asset.scope['microsoft_captions_vtt'].startswith('WEBVTT'))
+        self.asset.save.assert_called_once()
+        self.read.assert_not_called();self.client.caption.assert_not_called()
+
+    def test_shared_reference_keeps_matching_text_from_a_different_verified_endpoint(self):
+        self.reference.return_value = True
+        self.owner.return_value = SimpleNamespace(pk='original-owner', scope={'microsoft_base': 'users/other/onlineMeetings/other'})
+        content = 'WEBVTT\n\nSynthetic own verified text'
+        self.read.return_value = content
+        self.refresh()
+        self.read.assert_called_once()
+        self.assertEqual(self.asset.scope['microsoft_captions_vtt'], content)
+        self.assertEqual(self.asset.scope['captions_state'], 'pending')
+        self.client.caption.assert_not_called()
 
     def test_unverified_reference_cannot_inherit_ready_captions(self):
         self.reference.return_value = True
@@ -99,6 +140,29 @@ class CaptionRetryTests(SimpleTestCase):
         retry = datetime.fromisoformat(self.asset.scope['captions_next_check'])
         self.assertGreaterEqual((retry-before).total_seconds(), 7200)
         self.assertEqual(self.asset.status, 'ready')
+
+
+class CaptionQueueTests(TestCase):
+    def test_ready_reference_without_text_remains_due_but_owners_and_complete_text_do_not(self):
+        import uuid
+        from django.utils import timezone as django_timezone
+        from curriculum_api.models import CurriculumVideoImport
+        from coach_api.recordings_bunny import caption_candidates
+        now=django_timezone.now()
+        def asset(scope):
+            return CurriculumVideoImport.objects.create(target_kind='coach_recording',status='ready',
+                fingerprint=uuid.uuid4().hex,scope=scope)
+        legacy=asset({'captions_state':'ready','captions_source_import_id':'verified-owner'})
+        ordinary=asset({'captions_state':'pending'})
+        owner=asset({'captions_state':'ready'})
+        null_owner=asset({'captions_state':'ready','captions_source_import_id':None})
+        complete=asset({'captions_state':'ready','captions_source_import_id':'verified-owner',
+                        'microsoft_captions_vtt':'WEBVTT\n\nSynthetic'})
+        waiting=asset({'captions_state':'ready','captions_source_import_id':'verified-owner',
+                       'captions_next_check':now.replace(year=now.year+1).isoformat()})
+        rows=list(caption_candidates(limit=10,now=now))
+        self.assertEqual({row.pk for row in rows},{legacy.pk,ordinary.pk})
+        self.assertTrue({owner.pk,null_owner.pk,complete.pk,waiting.pk}.isdisjoint({row.pk for row in rows}))
 
 
 class TranscriptReadTests(SimpleTestCase):

@@ -59,6 +59,15 @@ class ControlTests(unittest.TestCase):
         current['delivery']['video_ready']='PRIVATE'
         self.assertNotIn('delivery',parse_state(render_state(current)))
 
+    def test_absent_tracked_rows_persist_unverified_counters_without_closing_the_incident(self):
+        current=state();current['phase']='needs_human'
+        value=snapshot();value['rows']=[]
+        gh=FakeGitHub([current]);self.collect(gh,value)
+        self.assertEqual(gh.states[1]['delivery'],{'observed':0,'not_in_snapshot':1,
+            'video_ready':0,'transcript_missing':0,'captions_missing':0})
+        self.assertEqual(len(gh.saved),1)
+        self.assertEqual(gh.closed,[]);self.assertEqual(gh.dispatched,[])
+
     def setUp(self):
         enabled=patch.dict(os.environ,VIDEO_WORKER_CODEX_ENABLED='true')
         enabled.start();self.addCleanup(enabled.stop)
