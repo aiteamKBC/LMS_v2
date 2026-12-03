@@ -241,7 +241,7 @@ def reviews(request):
     kind=value.get('reviewType',saved_type(existing) if existing else data['snapshot'].get('reviewType',''))
     data['snapshot']['reviewType']=kind
     definition=selected_definition(existing,kind)
-    validate_answers(value,definition)
+    validate_answers(value,definition,teaching=data['snapshot'].get('scope') == 'teaching')
     saved = store.save_review({**data['snapshot'],'definition':definition,'form':value['form'],'status':value['status'],
       'reviewer':request.quality_actor},expected=value['expectedVersion'],request_id=value['requestId'],actor=request.quality_actor['id'])
     return _response({'review':saved,'document':document_state(saved),'ticketSync':ticket_state(saved)},201)
@@ -267,7 +267,7 @@ def review_detail(request,review_id):
         if saved_type(saved).startswith('FORM_') and kind!=saved_type(saved):
             raise InvalidReview('A saved review keeps its form. Start another review from the meeting to use a different form.')
         definition=selected_definition(saved,kind)
-        validate_answers(value,definition)
+        validate_answers(value,definition,teaching=saved.get('scope') == 'teaching')
         snapshot = {key:saved[key] for key in ('templateId','identity','coach','meeting','learner')}
         if saved.get('scope') == 'teaching':
             snapshot['scope'] = 'teaching'
