@@ -558,6 +558,15 @@
   display: none;
 }
 
+.measureNote {
+  margin: .25rem 0 0;
+  font-size: .7rem;
+  line-height: 1.4;
+  color: inherit;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
 :global(.learner-dashboard) .measureRingItem small,
 :global(.learner-dashboard) .programmeProgressCard .note {
   display: none;

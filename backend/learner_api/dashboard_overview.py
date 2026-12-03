@@ -248,6 +248,7 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
         historical = historical_hours.get(module['id'][7:], []) if module['id'].startswith('legacy:') else []
         actual = entry['hours']['actual'] if entry else sum(historical) if historical else None
         chart_modules.append({'id': module['id'], 'title': module['title'], 'start': module['start'], 'end': module['end'],
+            'moduleId': str(module['moduleId']) if module['moduleId'] is not None else None,
             'activities': {'completed': module['done'], 'total': module['activityCount']},
             'attendance': attendance_by_module[module['id']],
             'hours': {'actual': actual, 'planned': module['detail'].get('total_otjh')},

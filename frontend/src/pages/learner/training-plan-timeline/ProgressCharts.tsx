@@ -50,7 +50,7 @@ const percentage = (value: number | null) => value == null ? 'N/A' : `${value}%`
 const hourNumber = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 1 });
 // Compact dashboard captions: the "X / Y" part of each measure's existing
 // detail text plus a unit. Details without a count are shown unchanged.
-const measureUnits: Record<string, string> = { Attendance: 'sessions', Activities: 'activities', Hours: 'hours', KSBs: 'KSB points' };
+const measureUnits: Record<string, string> = { Attendance: 'sessions', 'Lecture progress': 'lectures in the plan', Activities: 'activities', Hours: 'hours', KSBs: 'KSB points' };
 function measureCount(label: string, detail: string) {
   const match = detail.match(/^([\d.,]+ \/ [\d.,]+)/);
   return match ? { count: match[1], unit: measureUnits[label] || '' } : { count: detail, unit: '' };
@@ -68,6 +68,7 @@ function ProgressMeasureRings({ measures, label }: { measures: ModuleMeasure[]; 
         <strong>{measure.label}</strong>
         <small>{measure.detail}</small>
         <span className={styles.measureCount}><b>{count}</b>{unit ? <em>{unit}</em> : null}</span>
+        {measure.note && <p className={styles.measureNote}>{measure.note}</p>}
       </div>;
     })}
   </div>;

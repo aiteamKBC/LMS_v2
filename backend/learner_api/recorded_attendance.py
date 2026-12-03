@@ -31,6 +31,13 @@ def apply_recorded_attendance(rows, source, *, mode=None, kind=None, watched=Non
         return rows
     if (mode if mode is not None else saved_delivery_mode(source.id)) != 'lazy':
         return rows
+    from .live_attendance_reporting import delivery_mode_for_session, delivery_timeline
+    timeline = delivery_timeline(source.id)
+    # Current Recorded delivery does not replace earlier live obligations.
+    # Use the same saved periods and due-time boundary as live reporting.
+    candidates = [row for row in candidates if delivery_mode_for_session(row, timeline) == 'lazy']
+    if not candidates:
+        return rows
     def evidence_id(row):
         # Legacy KBC rows have no verified recording occurrence association.
         if row.get('source') != 'microsoft-teams':
