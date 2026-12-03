@@ -193,10 +193,7 @@ class CanonicalModuleRosterBatchTests(SimpleTestCase):
 
 class LegacyWriterClosureTests(SimpleTestCase):
     def test_active_profile_sync_never_reconstructs_plan_from_legacy_json(self):
-        hydration = inspect.getsource(active_users.hydrate_source_training_plan)
-        self.assertIn("raise ValidationError", hydration)
-        self.assertNotIn("get_training_plan", hydration)
-        self.assertNotIn(".save(", hydration)
+        self.assertFalse(hasattr(active_users, "hydrate_source_training_plan"))
         source = inspect.getsource(active_users.sync_active_user)
         self.assertNotIn("hydrate_source_training_plan", source)
         self.assertNotIn("replace_training_plan", source)
@@ -217,10 +214,8 @@ class LegacyWriterClosureTests(SimpleTestCase):
         self.assertIn("sync_learning_plan_mirror(source, strict=True)", source)
         self.assertNotIn("get_training_plan", source)
 
-    def test_legacy_module_shift_writer_fails_closed(self):
-        with self.assertRaises(TrainingPlanConflict) as caught:
-            module_shift._save_shifted_plan(
-                SimpleNamespace(), [], "MOD-A", "MOD-B"
-            )
-        self.assertEqual(caught.exception.code, "legacy_writer_retired")
+    def test_legacy_module_shift_writer_is_not_exported(self):
+        self.assertFalse(hasattr(module_shift, "_save_shifted_plan"))
+        source = inspect.getsource(module_shift.module_shift)
+        self.assertIn("_save_canonical_shifted_plan", source)
 

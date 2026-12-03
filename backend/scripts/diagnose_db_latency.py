@@ -125,7 +125,7 @@ for label, target in (('pooled', pooled_host), ('direct', direct_host)):
         for query_label, sql in (
             ('cache epoch row', 'select epoch from curriculum.cache_epoch where id = 1'),
             ('modules index', 'select module_catalogue_id, programme_id, cohort_id, group_id, title, start_date, end_date from curriculum.modules'),
-            ('groups', 'select * from curriculum.groups order by programme_name, cohort_name, group_name'),
+            ('groups', 'select * from curriculum.groups order by programme_id, cohort_id, group_name'),
             ('weeks outline', 'select id, module_catalogue_id, display_order, week_number, title from curriculum.weeks'),
         ):
             walls = []

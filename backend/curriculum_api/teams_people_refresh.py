@@ -175,7 +175,7 @@ def refresh_additional_component_people(v, series, values):
         return False
     with connection.cursor() as cursor:
         cursor.execute(f'''SELECT id, settings_json FROM {v.authoring_table_name(v.AUTHORING_COMPONENTS_TABLE)}
-            WHERE module_catalogue_id=%s AND deleted_at IS NULL AND NOT coalesce(is_programme_deleted,false)
+            WHERE module_catalogue_id=%s AND lower(btrim(coalesce(status,''))) <> 'inactive'
               AND settings_json->>'extraTeamsLiveSessionId'=%s FOR UPDATE''',
                        [series['module_catalogue_id'], series['id']])
         rows = cursor.fetchall()
@@ -279,10 +279,10 @@ def sync_due_people(*, limit=10, series_ids=()):
             JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
             WHERE (s.status='active' OR (s.status='week-meeting' AND s.meeting_type='week-additional'
               AND EXISTS (SELECT 1 FROM curriculum.components c
-                WHERE c.module_catalogue_id=s.module_catalogue_id AND c.deleted_at IS NULL
-                  AND NOT coalesce(c.is_programme_deleted,false)
+                WHERE c.module_catalogue_id=s.module_catalogue_id
+                  AND lower(btrim(coalesce(c.status,''))) <> 'inactive'
                   AND c.settings_json->>'extraTeamsLiveSessionId'=s.id)))
-              AND m.deleted_at IS NULL AND NOT coalesce(m.is_programme_deleted,false)
+              AND lower(btrim(coalesce(m.status,''))) <> 'inactive'
               AND coalesce(s.online_meeting_id,'')<>'' AND coalesce(s.join_url,'')<>''
               AND (%s OR s.id=ANY(%s)) ORDER BY s.id''', [not bool(series_ids), list(series_ids)])
         ids = [row[0] for row in cursor.fetchall()]

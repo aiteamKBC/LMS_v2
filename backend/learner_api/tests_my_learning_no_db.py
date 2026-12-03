@@ -564,13 +564,18 @@ class MyLearningIdentityProjectionTests(SimpleTestCase):
 
     def test_compact_catalogue_requests_required_allocations_without_extra_master_lookups(self):
         from . import weekly_learning as weekly
-        source = SimpleNamespace(id=7, programme='', cohort='', group='')
+        source = SimpleNamespace(id=7, programme='', cohort='', group='',
+            _canonical_training_plan=[{'moduleId': 'M1', 'weeks': [
+                {'weekId': 'W1', 'components': [{'componentId': 'C1'}]},
+            ]}])
         components = [component(expectedOtjh=0.5)]
         with patch('learner_api.learner_detail._resolve_from_master', return_value=(['One'], [], components)) as resolve, \
              patch('learner_api.learner_detail._append_week_quizzes', side_effect=lambda w,c,**kw: (w,c)), \
              patch('learner_api.learner_detail._annotate_otjh') as annotate, \
              patch('learner_api.live_session_access.annotate_access', side_effect=lambda s,c: c), \
-             patch.object(weekly, 'get_training_plan', return_value=[]):
+             patch.object(weekly, 'get_training_plan', return_value=[]), \
+             patch('learner_api.identity.learner_profile_for_source',
+                   return_value=SimpleNamespace(pk=9, enrolment_id=7)):
             result = weekly.build_learning_content_summary(source, 7, assigned_modules=[{'moduleId': 'M1'}],
                 identities_only=True, preserve_legacy=True, strict=True, resolved_metadata={}, progress=([], [], []))
         self.assertTrue(resolve.call_args.kwargs['expected_otjh'])

@@ -355,6 +355,7 @@ class LiveSessionProgressTests(SimpleTestCase):
         with patch('learner_api.training_plan_dashboard.connections', {'enrolment': connection}), \
              patch('learner_api.training_plan_dashboard.LearnerProfile') as profiles, \
              patch('learner_api.training_plan_dashboard.plan_module_ids', return_value=(['M1'], {})), \
+             patch('learner_api.weekly_calendar.prepare_weekly_calendars', side_effect=lambda rows: list(rows)), \
              patch('learner_api.training_plan_dashboard._canonical_actual_rows', return_value=[]), \
              patch('learner_api.training_plan_dashboard.rows', side_effect=[[module], [], []] * 2), \
              patch('learner_api.calendar.coaching_events_for_learner', return_value=[]), \

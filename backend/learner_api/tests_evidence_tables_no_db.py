@@ -1,6 +1,7 @@
 """Evidence uploads must not run DDL against an already complete schema."""
 from unittest.mock import MagicMock, patch
 
+from django.db import ProgrammingError
 from django.test import SimpleTestCase
 
 from . import evidence_tables
@@ -14,16 +15,12 @@ class SchemaCursor:
 
     def execute(self, statement, params=None):
         self.calls.append(statement)
-        if 'to_regclass' in statement:
-            self.result = (True, True)
-        elif 'information_schema.columns' in statement:
+        if 'information_schema.columns' in statement:
             self.result = [
-                (table, column)
-                for table, columns in evidence_tables._REQUIRED_COLUMNS.items()
-                for column in columns if column != self.missing_column
+                (column,)
+                for column in evidence_tables.REQUIRED_COLUMNS
+                if column != self.missing_column
             ]
-        elif 'pg_indexes' in statement:
-            self.result = [(name,) for name in evidence_tables._REQUIRED_INDEXES]
 
     def fetchone(self):
         return self.result
@@ -50,11 +47,12 @@ class EvidenceTableReadinessTests(SimpleTestCase):
         cursor = SchemaCursor()
         self.run_with_cursor(cursor)
         self.assertTrue(evidence_tables._READY)
-        self.assertEqual(len(cursor.calls), 3)
+        self.assertEqual(len(cursor.calls), 1)
         self.assertTrue(all(statement.lstrip().lower().startswith('select') for statement in cursor.calls))
 
-    def test_missing_column_keeps_existing_bootstrap_path(self):
+    def test_missing_column_fails_without_running_schema_ddl(self):
         cursor = SchemaCursor(missing_column='progress_entry_id')
-        self.run_with_cursor(cursor)
-        self.assertTrue(evidence_tables._READY)
-        self.assertTrue(any(statement.lstrip().lower().startswith('alter table') for statement in cursor.calls))
+        with self.assertRaisesRegex(ProgrammingError, 'missing columns: progress_entry_id'):
+            self.run_with_cursor(cursor)
+        self.assertFalse(evidence_tables._READY)
+        self.assertTrue(all(statement.lstrip().lower().startswith('select') for statement in cursor.calls))

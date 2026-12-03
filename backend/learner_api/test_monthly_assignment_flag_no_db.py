@@ -43,7 +43,9 @@ class LearnerPayloadTests(SimpleTestCase):
             [],  # Quiz links.
             [],  # Authored KSB mappings.
         ]
-        with patch('learner_api.learner_detail.connections', {'enrolment': connection}):
+        with patch('learner_api.learner_detail.connections', {'enrolment': connection}), \
+                patch('learner_api.learner_detail.read_sql',
+                      side_effect=lambda statement, _db=None: statement):
             return _resolve_from_master([], [], [], assigned_modules=[MODULE])[2][0]
 
     def test_learner_title_replaces_the_curriculum_title_and_the_flag_is_exposed(self):

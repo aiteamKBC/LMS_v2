@@ -164,7 +164,7 @@ class PublicLectureFeedbackTests(SimpleTestCase):
             self.assertIs(public._claim_recipient(target, learner), recipient)
         self.assertIsNotNone(recipient.public_claimed_at)
         query.get_or_create.assert_called_once()
-        self.assertEqual(query.get_or_create.call_args.kwargs['learner_id'], '17')
+        self.assertEqual(query.get_or_create.call_args.kwargs['enrolment_id'], '17')
         self.assertEqual(query.get_or_create.call_args.kwargs['delivery'], target)
         recipient.save.assert_called_once_with(update_fields=['public_claimed_at', 'revoked_at'])
 
@@ -232,11 +232,14 @@ class PublicLectureFeedbackTests(SimpleTestCase):
         own = SimpleNamespace(module_catalogue_id='MOD-1', group_id='GROUP-1')
         other = SimpleNamespace(module_catalogue_id='MOD-2', group_id='GROUP-2')
         missing_group = SimpleNamespace(module_catalogue_id='MOD-3', group_id='')
+        queryset = mock.Mock()
+        queryset.exclude.return_value = [own, other, missing_group]
         with (mock.patch.object(public, 'assigned_active_module_ids', return_value={'MOD-1', 'MOD-2'}),
-              mock.patch.object(public.ModuleAuthoringModule.objects, 'filter', return_value=[own, other, missing_group]) as modules):
+              mock.patch.object(public.ModuleAuthoringModule.objects, 'filter', return_value=queryset) as modules):
             self.assertEqual(public._eligible_modules(learner), {'MOD-1': own, 'MOD-2': other})
         self.assertEqual(modules.call_args.kwargs['module_catalogue_id__in'], {'MOD-1', 'MOD-2'})
         self.assertNotIn('group_id', modules.call_args.kwargs)
+        queryset.exclude.assert_called_once_with(status__iexact='inactive')
 
     def test_cross_group_assigned_lecture_opens_in_final_hour(self):
         now = datetime(2026, 11, 5, 10, 30, tzinfo=timezone.utc)
@@ -250,10 +253,12 @@ class PublicLectureFeedbackTests(SimpleTestCase):
         request = self.factory.post('/engagement_api/feedback/public-lecture/',
                                     data=json.dumps({'action': 'discover', 'email': 'learner@example.test'}),
                                     content_type='application/json')
+        queryset = mock.Mock()
+        queryset.exclude.return_value = [module]
         with (mock.patch.object(public.timezone, 'now', return_value=now),
               mock.patch.object(public, '_learner_for_email', return_value=learner),
               mock.patch.object(public, 'assigned_active_module_ids', return_value={'MOD-1'}),
-              mock.patch.object(public.ModuleAuthoringModule.objects, 'filter', return_value=[module]),
+              mock.patch.object(public.ModuleAuthoringModule.objects, 'filter', return_value=queryset),
               mock.patch.object(public, '_current_lecture', return_value=(occurrence, SimpleNamespace(), module)),
               mock.patch.object(public, '_ensure_current_delivery', return_value=target)):
             result = public.public_lecture_access(request)
@@ -270,9 +275,11 @@ class PublicLectureFeedbackTests(SimpleTestCase):
         request = self.factory.post('/engagement_api/feedback/public-lecture/',
                                     data=json.dumps({'action': 'discover', 'email': 'learner@example.test'}),
                                     content_type='application/json')
+        queryset = mock.Mock()
+        queryset.exclude.return_value = [module]
         with (mock.patch.object(public, '_learner_for_email', return_value=learner),
               mock.patch.object(public, 'assigned_active_module_ids', return_value={'MOD-1'}),
-              mock.patch.object(public.ModuleAuthoringModule.objects, 'filter', return_value=[module]),
+              mock.patch.object(public.ModuleAuthoringModule.objects, 'filter', return_value=queryset),
               mock.patch.object(public, '_current_lecture', return_value=None),
               mock.patch.object(public.FeedbackDelivery.objects, 'select_related', return_value=deliveries),
               mock.patch.object(public, 'lecture_after_form_creation', return_value=True)):

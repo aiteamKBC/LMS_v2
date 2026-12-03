@@ -49,9 +49,8 @@ def _eligible_modules(learner):
     if not assigned:
         return {}
     modules = ModuleAuthoringModule.objects.filter(
-        module_catalogue_id__in=assigned, deleted_at__isnull=True,
-        is_programme_deleted=False,
-    )
+        module_catalogue_id__in=assigned,
+    ).exclude(status__iexact='inactive')
     # The module catalogue ID already identifies its delivery group. An
     # explicit learning-plan assignment may point to a module outside the
     # learner's home group; the delivery must still match the module's group.

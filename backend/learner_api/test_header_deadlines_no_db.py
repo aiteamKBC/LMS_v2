@@ -1,10 +1,19 @@
 """Narrow Header reads must retain the canonical assignment scheduling rule."""
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from django.test import SimpleTestCase
 from . import overview_week as week
 from .builder_activity_dates import read_builder_activity_dates
+
+
+def project_weeks(_module, _group, weeks):
+    start = date(2026, 10, 5)
+    for offset, week in enumerate(weeks):
+        week_start = start + timedelta(days=offset * 7)
+        week['studyWeekStartDate'] = week_start.isoformat()
+        week['studyWeekEndDate'] = (week_start + timedelta(days=6)).isoformat()
+    return weeks
 
 
 class HeaderDeadlineTests(SimpleTestCase):
@@ -18,7 +27,11 @@ class HeaderDeadlineTests(SimpleTestCase):
                 [assignment, ('V1', 'M1', 'W1', 'Video', 'video', {}),
                  ('L1', 'M1', 'W2', 'Session', 'live_session', {'teamsSessionNumber': 3})],
             ]
-            with patch('curriculum_api.views.cohort_selected_holidays_by_cohort', return_value={'C1': []}):
+            with patch('curriculum_api.views.cohort_selected_holidays_by_cohort', return_value={'C1': []}), \
+                    patch('learner_api.weekly_calendar.prepare_weekly_calendars',
+                          side_effect=lambda rows: list(rows)), \
+                    patch('curriculum_api.delivery_calendar.project_module_session_plan_to_weeks',
+                          side_effect=project_weeks):
                 result = read_builder_activity_dates(cursor, ['M1'], components=components)
             return result, cursor
         legacy, _ = read(None)

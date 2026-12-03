@@ -57,13 +57,11 @@ COMPONENT_ORDER = 'c.module_catalogue_id,c.display_order,c.id'
 
 # Opt-in metadata only: legacy module projections keep their original rules.
 # Shared with My Learning's already-resolved catalogue, without reading bodies.
-STUDY_WEEK_SCHEDULE_SQL = """CASE WHEN to_jsonb(m)->>'week_boundary_mode'='calendar'
+STUDY_WEEK_SCHEDULE_SQL = """CASE WHEN m.week_boundary_mode='calendar'
     THEN jsonb_build_object(
-        'week_boundary_mode','calendar', 'week_starts_on',to_jsonb(m)->'week_starts_on',
-        'weeks_number',to_jsonb(m)->'weeks_number', 'end_date',m.end_date,
-        'schedule_mode',to_jsonb(m)->'schedule_mode',
-        'weekly_schedule',to_jsonb(m)->'weekly_schedule',
-        'session_holidays',to_jsonb(m)->'session_holidays',
+        'week_boundary_mode','calendar', 'week_starts_on',m.week_starts_on,
+        'end_date',m.end_date, 'schedule_mode',m.schedule_mode,
+        'weekly_schedule',m.weekly_schedule,
         'calendar_country_code',m.calendar_country_code,
         'observe_public_holidays',m.observe_public_holidays,
         'weekend_days_mode',m.weekend_days_mode,'weekend_days',m.weekend_days)
@@ -145,7 +143,7 @@ def read_builder_activity_dates(cursor, module_ids, components=None, *, resolved
         module_fields = ('module_catalogue_id', 'start_date', 'sessions_number',
                          'session_week_day', 'session_start_time', 'session_end_time', 'cohort_id', 'session_overrides', 'study_schedule')
         cursor.execute(f'''SELECT module_catalogue_id,start_date,sessions_number,
-            session_week_day,session_start_time,session_end_time,cohort_id,to_jsonb(m)->'session_overrides',
+            session_week_day,session_start_time,session_end_time,cohort_id,m.session_overrides,
             {STUDY_WEEK_SCHEDULE_SQL} AS study_schedule
             FROM curriculum.modules m WHERE module_catalogue_id=ANY(%s)''', [module_ids])
         modules = {str(row[0]): dict(zip(module_fields, row)) for row in cursor.fetchall()}

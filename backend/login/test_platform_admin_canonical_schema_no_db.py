@@ -4,22 +4,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.core.management.base import CommandError
-from django.apps import apps
-from django.db.migrations.autodetector import MigrationAutodetector
-from django.db.migrations.loader import MigrationLoader
-from django.db.migrations.questioner import NonInteractiveMigrationQuestioner
-from django.db.migrations.state import ProjectState
 from django.test import SimpleTestCase
 
 from coach_api import views as coach_views
 from learner_api import models
-from learner_api.management.commands import (
-    apply_coach_rag_column,
-    apply_epa_milestone_columns,
-    apply_weekly_quizzes_column,
-    backfill_cohort_dates,
-)
 from login import platform_admin
 
 
@@ -43,19 +31,18 @@ class CanonicalAdminSchemaTests(SimpleTestCase):
         for removed in ("Active_users", "Unactive_users"):
             self.assertNotIn(removed, inspect.getsource(platform_admin))
 
-    def test_removed_orm_models_are_abstract_historical_state_only(self):
-        self.assertTrue(models.ActiveUser._meta.abstract)
-        self.assertTrue(models.UnactiveUser._meta.abstract)
-        self.assertTrue(models.LearnerAbsence._meta.abstract)
+    def test_removed_orm_models_have_no_runtime_declarations(self):
+        for name in ("ActiveUser", "UnactiveUser", "LearnerAbsence"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(models, name))
 
-    def test_abstract_historical_models_do_not_change_migration_state(self):
-        loader = MigrationLoader(None, ignore_no_migrations=True)
-        changes = MigrationAutodetector(
-            loader.project_state(),
-            ProjectState.from_apps(apps),
-            NonInteractiveMigrationQuestioner(),
-        ).changes(graph=loader.graph)
-        self.assertEqual(changes.get("learner_api", []), [])
+    def test_removed_runtime_models_remain_in_immutable_historical_state(self):
+        migration = (
+            Path(models.__file__).parent / "migrations" / "0001_initial.py"
+        ).read_text(encoding="utf-8")
+        for name in ("ActiveUser", "UnactiveUser", "LearnerAbsence"):
+            with self.subTest(name=name):
+                self.assertIn(f"name='{name}'", migration)
 
     def test_coach_absence_adapter_uses_only_the_canonical_register(self):
         canonical = {
@@ -113,26 +100,50 @@ class CanonicalAdminSchemaTests(SimpleTestCase):
             "history_by_id": {7: contract["history"]},
         })
 
-    def test_removed_mirror_management_commands_fail_before_database_access(self):
-        commands = (
-            apply_coach_rag_column.Command,
-            apply_epa_milestone_columns.Command,
-            apply_weekly_quizzes_column.Command,
-            backfill_cohort_dates.Command,
+    def test_removed_mirror_management_commands_are_not_discoverable(self):
+        commands = Path(models.__file__).parent / "management" / "commands"
+        retired = (
+            "apply_coach_rag_column.py",
+            "apply_epa_milestone_columns.py",
+            "apply_weekly_quizzes_column.py",
+            "backfill_cohort_dates.py",
         )
-        for command_type in commands:
-            with self.subTest(command=command_type.__module__), self.assertRaises(CommandError):
-                command_type().handle(dry_run=True)
+        for name in retired:
+            with self.subTest(command=name):
+                self.assertFalse((commands / name).exists())
 
-    def test_no_management_command_queries_removed_learner_aptem_relation(self):
+    def test_no_maintenance_entry_point_queries_removed_learner_aptem_relation(self):
         backend = Path(__file__).resolve().parents[1]
         needle = '"Learner".' + '"Aptem_users"'
-        commands = backend / "learner_api" / "management" / "commands"
         offenders = [
-            path.name for path in commands.glob("*.py")
+            str(path.relative_to(backend))
+            for root in (
+                backend / "learner_api" / "management" / "commands",
+                backend / "scripts",
+            )
+            for path in root.glob("*.py")
+            if not path.name.startswith(("test_", "tests_"))
             if needle in path.read_text(encoding="utf-8", errors="ignore")
         ]
         self.assertEqual(offenders, [])
+        reconciliations = (
+            "apply_additional_hours_approved_candidates.py",
+            "apply_femi_commercial_intelligence_write.py",
+            "apply_remaining_80_additional.py",
+            "reconcile_11_closure_exception.py",
+            "reconcile_additional_hours_social_media.py",
+            "reconcile_current_20_evidence.py",
+            "reconcile_femi_commercial_intelligence_dryrun.py",
+            "reconcile_old_lms_missing_ssot.py",
+            "reconcile_sharon_ai_group.py",
+            "reconcile_social_media_groups.py",
+            "redistribute_54_activity_timestamps.py",
+        )
+        for name in reconciliations:
+            with self.subTest(script=name):
+                source = (backend / "scripts" / name).read_text(encoding="utf-8")
+                self.assertIn("learner_start_date AS start_date", source)
+                self.assertIn("learner_end_date AS end_date", source)
 
     def test_no_reachable_runtime_source_contains_removed_relation_queries(self):
         backend = Path(__file__).resolve().parents[1]

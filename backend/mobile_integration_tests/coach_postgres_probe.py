@@ -34,6 +34,7 @@ class Profile(models.Model):
     full_name = models.TextField()
     learner_type = models.TextField()
     programme = models.TextField()
+    programme_id = models.TextField()
     cohort = models.TextField()
     cohort_id = models.TextField()
     lifecycle_status = models.TextField()
@@ -88,7 +89,13 @@ try:
     sys.modules["learner_api.models"].StaffUser = Staff
     fixture("learner_api.journal_sources", enabled=lambda: False)
     load("learner_api.ksb_points", "learner_api/ksb_points.py")
-    fixture(PACKAGE + ".canonical_hours", pending_hour_records=lambda owners: {})
+    fixture(PACKAGE + ".canonical_hours", pending_hour_records=lambda owners: {},
+            full_hour_projection_ids=lambda owners: set())
+    fixture("learner_api.attendance_otjh",
+            read_bulk=lambda owners, read: {int(owner["id"]): {
+                "protected": {}, "lectures": [], "frozen_rows": []} for owner in owners},
+            aggregate_delta=lambda facts, pending: 0)
+    fixture("coach_api.migrated_otjh", planned_hours_bulk=lambda owners: {})
     canonical = load(PACKAGE + ".canonical_learning_pg", "learner_api/canonical_learning.py")
     def query(sql, params):
         with connection.cursor() as cursor:
@@ -104,16 +111,24 @@ try:
             assert cursor.fetchone()[0] == 0, "Fixture database must be empty"
             cursor.execute('CREATE SCHEMA "Learner"')
             cursor.execute('CREATE SCHEMA enrolment')
+            cursor.execute('CREATE SCHEMA curriculum')
+            cursor.execute('''CREATE TABLE curriculum.programmes(
+                programme_id TEXT PRIMARY KEY,name TEXT)''')
+            cursor.execute("INSERT INTO curriculum.programmes VALUES ('P','Programme')")
             cursor.execute('''CREATE TABLE "Learner".learners(id BIGINT PRIMARY KEY,enrolment_id BIGINT,
                 full_name TEXT,learner_type TEXT,programme TEXT,cohort TEXT,cohort_id TEXT,lifecycle_status TEXT,
                 coach_email TEXT,coach_name TEXT,aptem_id BIGINT,programme_id TEXT,email TEXT,
-                start_date DATE,end_date DATE)''')
+                start_date DATE,end_date DATE,planned_hours NUMERIC,
+                learner_start_date DATE,learner_end_date DATE)''')
             cursor.execute('''CREATE TABLE enrolment."Created_users"(id BIGINT PRIMARY KEY,"Username" TEXT,
                 learner_type TEXT,"Email" TEXT,aptem_id BIGINT,"Planned_hours" NUMERIC)''')
             cursor.execute('''CREATE TABLE enrolment."Staff_users"(id BIGINT PRIMARY KEY,username TEXT,
                 email TEXT,access TEXT,access_extra TEXT)''')
             cursor.execute('''CREATE TABLE "Learner".learner_progress_entries(id BIGINT PRIMARY KEY,
-                learner_id BIGINT,actual_seconds NUMERIC,accepted BOOLEAN,deleted_at TIMESTAMPTZ)''')
+                learner_id BIGINT,actual_seconds NUMERIC,accepted BOOLEAN,deleted_at TIMESTAMPTZ,
+                free_course_ref TEXT,free_component_ref TEXT)''')
+            cursor.execute('''CREATE TABLE "Learner".progress_transfer_requests(
+                id BIGINT PRIMARY KEY,enrolment_id BIGINT)''')
             cursor.execute('''CREATE TABLE "Learner".learner_monthly_targets(id BIGINT PRIMARY KEY,
                 learner_id BIGINT,report_month DATE,target_hours NUMERIC,programme_profile_id TEXT,
                 enrolment_id BIGINT,programme_id TEXT,updated_at TIMESTAMPTZ)''')
@@ -124,9 +139,9 @@ try:
                 (502,'Learner B','commercial','b@example.test',42,999),
                 (503,'Wrong bridge','apprenticeship','wrong@example.test',43,999)''')
             cursor.execute('''INSERT INTO "Learner".learners VALUES
-                (991,501,'Learner A','apprenticeship','P','Class','CLASS','active',' coach@EXAMPLE.test ','Coach',41,'P','a@example.test','2026-01-01','2026-12-31'),
-                (992,502,'Learner B','commercial','P','Class','CLASS','active','other@example.test','Other',42,'P','b@example.test','2026-01-01','2026-12-31'),
-                (993,503,'Wrong bridge','apprenticeship','P','Class','CLASS','active','coach@example.test','Coach',43,'P','different@example.test','2026-01-01','2026-12-31')''')
+                (991,501,'Learner A','apprenticeship','P','Class','CLASS','active',' coach@EXAMPLE.test ','Coach',41,'P','a@example.test','2026-01-01','2026-12-31',NULL,NULL,NULL),
+                (992,502,'Learner B','commercial','P','Class','CLASS','active','other@example.test','Other',42,'P','b@example.test','2026-01-01','2026-12-31',NULL,NULL,NULL),
+                (993,503,'Wrong bridge','apprenticeship','P','Class','CLASS','active','coach@example.test','Coach',43,'P','different@example.test','2026-01-01','2026-12-31',NULL,NULL,NULL)''')
             cursor.execute('''INSERT INTO "Learner".learner_progress_entries VALUES
                 (1,991,3600,true,NULL),(2,991,7200,false,NULL),(3,992,18000,true,NULL),
                 (4,991,90000,true,now()),(5,991,'NaN',true,NULL)''')
@@ -149,7 +164,8 @@ try:
         for handler in ("learner", "catalogue", "progress"):
             assert get(handler, profile_id=992).status_code == 404
             assert get(handler, profile_id=501).status_code == 404
-            assert get(handler, profile_id=993).status_code == 404
+            mismatched = get(handler, profile_id=993)
+            assert mismatched.status_code == 404, (handler, mismatched.status_code, mismatched.content)
         with patch.object(base.mobile, "LearnerProfile", Profile):
             data = get("catalogue", profile_id=991)
             assert data.status_code == 200, data.content

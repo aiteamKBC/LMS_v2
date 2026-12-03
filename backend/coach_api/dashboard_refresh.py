@@ -2,13 +2,55 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from django.conf import settings
 from django.utils import timezone
 
 from login.security import normalize_email
 
 from .read_model import enqueue_coach_dashboard_refresh
+
+
+def _timestamp(value):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return timezone.make_aware(parsed) if timezone.is_naive(parsed) else parsed
+    except (TypeError, ValueError):
+        return None
+
+
+def read_model_metadata(*, version: int, refreshed_at, expires_at=None, now: datetime | None = None) -> dict:
+    """Public freshness contract for a persistent Dashboard projection."""
+    refreshed = _timestamp(refreshed_at)
+    expires = _timestamp(expires_at)
+    current = now or timezone.now()
+    if expires is None and refreshed is not None:
+        max_age = max(int(getattr(settings, "COACH_DASHBOARD_SNAPSHOT_MAX_AGE", 30)), 1)
+        expires = refreshed + timedelta(seconds=max_age)
+    stale = bool(expires is not None and expires <= current)
+    return {
+        "version": version,
+        "refreshedAt": refreshed.isoformat() if refreshed is not None else None,
+        "expiresAt": expires.isoformat() if expires is not None else None,
+        "stale": stale,
+        "current": not stale,
+    }
+
+
+def annotate_snapshot_freshness(payload: dict, *, now: datetime | None = None) -> dict:
+    """Re-evaluate cached metadata so an expired payload is never called current."""
+    read_model = payload.get("readModel")
+    if not isinstance(read_model, dict) or not read_model.get("refreshedAt"):
+        return payload
+    payload["readModel"] = read_model_metadata(
+        version=read_model.get("version"),
+        refreshed_at=read_model.get("refreshedAt"),
+        expires_at=read_model.get("expiresAt"),
+        now=now,
+    )
+    return payload
 
 
 def snapshot_needs_refresh(payload: dict, *, now: datetime | None = None) -> bool:
@@ -23,19 +65,21 @@ def snapshot_needs_refresh(payload: dict, *, now: datetime | None = None) -> boo
                 return True
         except (TypeError, ValueError, ImportError):
             return True
+    if read_model.get("stale") is True or read_model.get("current") is False:
+        return True
+    current = now or timezone.now()
+    expires_at = _timestamp(read_model.get("expiresAt"))
+    if expires_at is not None and expires_at <= current:
+        return True
     refreshed_at = read_model.get("refreshedAt")
     if not refreshed_at:
         # Only the persistent read model owns this timestamp. Other compatible
         # payloads (including tests and a just-computed legacy response) should
         # not accidentally start a refresh worker.
         return False
-    try:
-        refreshed = datetime.fromisoformat(str(refreshed_at).replace("Z", "+00:00"))
-        if timezone.is_naive(refreshed):
-            refreshed = timezone.make_aware(refreshed)
-    except (TypeError, ValueError):
+    refreshed = _timestamp(refreshed_at)
+    if refreshed is None:
         return True
-    current = now or timezone.now()
     max_age = max(int(getattr(settings, "COACH_DASHBOARD_SNAPSHOT_MAX_AGE", 30)), 1)
     return (current - refreshed).total_seconds() >= max_age
 
@@ -72,8 +116,9 @@ def _refresh_worker(coach_identity: str, reason: str) -> None:
     )
     response = dict(payload)
     if value is not None:
-        response["readModel"] = {
-            "version": value.schema_version,
-            "refreshedAt": value.refreshed_at.isoformat(),
-        }
+        response["readModel"] = read_model_metadata(
+            version=value.schema_version,
+            refreshed_at=value.refreshed_at,
+            expires_at=value.expires_at,
+        )
     dashboard_cache.cache_coach_dashboard(canonical, response)

@@ -39,8 +39,8 @@ class Command(BaseCommand):
                 continue
             scope = asset.scope
             components = read('''SELECT id,week_id FROM curriculum.components
-                WHERE module_catalogue_id=%s AND deleted_at IS NULL AND NOT coalesce(is_programme_deleted,false)
-                  AND coalesce(library_state,'')<>'library'
+                WHERE module_catalogue_id=%s
+                  AND lower(btrim(coalesce(status,''))) <> 'inactive'
                   AND (settings_json->>'teamsOccurrenceId'=%s OR
                        (settings_json->>'teamsLiveSessionId'=%s AND settings_json->>'teamsSessionNumber'=%s))''',
                 [scope.get('module_id'), scope.get('occurrence_id'), asset.target_id, str(scope.get('session_number') or '')])

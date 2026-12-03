@@ -9,10 +9,10 @@ The cleaned database branch (``NEW_ENDPOINT_URL``) normalised ``curriculum``:
   ``group_name``, ``tutor_name``/``tutor_email``, ``coach_name``,
   ``module_ids``, ``group_ids``, ``assigned_*_ids`` ...) were dropped in favour
   of keys: ``modules.tutor_id -> tutors``, ``group_coaches -> groups, coaches`` (a group may have several);
-* ``ksb_mappings`` keeps ``component_id`` + ``ksb_id`` and points at
-  ``ksb_standard_definitions`` (``standard_ksb_id``) for the code and description; its
-  module and week come from the component, and ``components.ksb_mappings``
-  (the JSON copy) is gone;
+* ``ksb_component_mappings`` keeps ``component_id`` and
+  ``standard_ksb_id``; ``ksb_standard_definitions`` owns code/description and
+  standard version, while module/week placement comes from the component;
+  the old mapping relation and component JSON copy are gone;
 * cohort holiday choices live in ``cohort_calendar_holidays``.
 
 Agreed behaviour (2026-11-07): archive/delete == ``status = 'inactive'``,

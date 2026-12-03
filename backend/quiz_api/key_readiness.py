@@ -6,24 +6,24 @@ LINKED_QUIZ_IDS_SQL = """
 SELECT btrim(c.settings_json->>'linkedQuizId') AS quiz_ref
 FROM curriculum.components c
 JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id
-WHERE c.deleted_at IS NULL AND NOT coalesce(c.is_programme_deleted,false)
-  AND m.deleted_at IS NULL
+WHERE lower(btrim(coalesce(c.status,''))) <> 'inactive'
+  AND lower(btrim(coalesce(m.status,''))) <> 'inactive'
 UNION
 SELECT l.quiz_id::text FROM curriculum.quiz_component_links l
 JOIN curriculum.components c ON c.id=l.component_id
 JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id
-WHERE c.deleted_at IS NULL AND NOT coalesce(c.is_programme_deleted,false)
-  AND m.deleted_at IS NULL
+WHERE lower(btrim(coalesce(c.status,''))) <> 'inactive'
+  AND lower(btrim(coalesce(m.status,''))) <> 'inactive'
 UNION
 SELECT l.quiz_id::text FROM curriculum.quiz_course_links l
 JOIN curriculum.modules m ON m.module_catalogue_id=l.module_catalogue_id
-WHERE m.deleted_at IS NULL
+WHERE lower(btrim(coalesce(m.status,''))) <> 'inactive'
 UNION
 SELECT q.id::text FROM curriculum.quizzes q
 JOIN curriculum.weeks w ON w.id=q.week_id
 JOIN curriculum.modules m ON m.module_catalogue_id=w.module_catalogue_id
-WHERE w.deleted_at IS NULL AND NOT coalesce(w.is_programme_deleted,false)
-  AND m.deleted_at IS NULL
+WHERE lower(btrim(coalesce(w.status,''))) <> 'inactive'
+  AND lower(btrim(coalesce(m.status,''))) <> 'inactive'
 UNION
 SELECT btrim(settings_json->>'linkedQuizId')
 FROM curriculum.week_template_components

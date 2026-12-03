@@ -24,13 +24,18 @@ def relation(source_activity_sql=None):
         raise ValueError('Expected a trusted source activity column.')
     scope = f'AND (n.source_activity_id={source_activity_sql} OR n.source_activity_id IS NULL)' if source_activity_sql else ''
     return f'''(WITH candidates AS (
-        SELECT n.legacy_activity_id,n.legacy_ksb_code,n.mapping_status,
+        SELECT n.legacy_activity_id,n.legacy_ksb_code,
+            CASE WHEN bool_or(n.mapping_status='verified' AND n.standard_ksb_id IS NOT NULL)
+                 THEN 'verified'
+                 WHEN bool_or(n.mapping_status='ambiguous_or_incompatible')
+                 THEN 'ambiguous_or_incompatible' ELSE 'unresolved' END AS mapping_status,
             min(n.id) AS ordinal,
             count(DISTINCT n.standard_ksb_id) AS definitions,
-            bool_and(coalesce(s.id IS NOT NULL AND source_a.id IS NOT NULL
+            coalesce(bool_and(coalesce(s.id IS NOT NULL AND source_a.id IS NOT NULL
                 AND source_a.source_material_id=n.legacy_activity_id
                 AND p.standard_ref=s.standard_ref
-                AND p.standard_version=s.standard_version,false)) IS TRUE AS compatible,
+                AND p.standard_version=s.standard_version,false))
+                FILTER (WHERE n.standard_ksb_id IS NOT NULL),false) IS TRUE AS compatible,
             min(s.id) AS definition_id,min(s.ksb_code) AS code,
             min(s.ksb_description) AS description,min(s.ksb_type) AS kind,
             min(s.standard_ref) AS standard_ref,min(s.standard_version) AS standard_version,
@@ -41,7 +46,7 @@ def relation(source_activity_sql=None):
         LEFT JOIN curriculum.source_courses c ON c.id=source_a.source_course_id
         LEFT JOIN curriculum.programmes p ON p.programme_id=c.curriculum_programme_ref
         WHERE true {scope}
-        GROUP BY n.legacy_activity_id,n.legacy_ksb_code,n.mapping_status
+        GROUP BY n.legacy_activity_id,n.legacy_ksb_code
     ), metadata AS (
         SELECT legacy_activity_id,max(version) AS version,min(created_by) AS created_by,
             (array_agg(updated_by ORDER BY updated_at DESC,id DESC))[1] AS updated_by,

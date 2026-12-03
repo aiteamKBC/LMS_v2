@@ -167,7 +167,9 @@ class Fixture(SimpleTestCase):
             'learner_api.monthly_submission.effective_training_plan': lambda _source: list(self.assigned),
             'learner_api.learner_detail.install_canonical_training_plan': lambda source, _profile: (
                 setattr(source, '_canonical_training_plan', list(self.assigned)) or list(self.assigned)),
-            'learner_api.monthly_submission.install_canonical_training_plan': lambda source, _profile=None: (
+            'learner_api.learner_detail.install_canonical_training_plan_progress': lambda source, _profile: (
+                setattr(source, '_canonical_training_plan', list(self.assigned)) or list(self.assigned)),
+            'learner_api.monthly_submission.install_canonical_training_plan_modules': lambda source, _profile=None: (
                 setattr(source, '_canonical_training_plan', list(self.assigned)) or list(self.assigned)),
             'learner_api.learner_detail._otjh_by_component_id': lambda components: dict(OTJH),
             'learner_api.learner_detail._otjh_by_legacy_title': lambda components: {},
@@ -189,7 +191,7 @@ class Fixture(SimpleTestCase):
                 weeks, components + [component('Q1', kind='quiz', isQuiz=True)]),
             'learner_api.learner_detail._live_otjh_snapshot': lambda *args: None,
             'learner_api.learner_detail.retain_quiz_progress': lambda detail, **kwargs: detail,
-            'learner_api.teams_attendance.annotate_attendance_completion': lambda components, _profile: components,
+            'learner_api.teams_attendance.annotate_attendance_completion': lambda components, _profile, **kwargs: components,
             'learner_api.replacement_learning.annotate_replacement_learning': lambda components, _pk: components,
             'learner_api.live_session_progress.read_live_credits': lambda *args, **kwargs: [],
             'learner_api.active_users.current_curriculum_ksb_items_for_learner': lambda *args, **kwargs: [],
@@ -201,7 +203,6 @@ class Fixture(SimpleTestCase):
             stack.enter_context(patch(target, new))
         # GET-side repairs: any call fails the test, on either path.
         for target in ('learner_api.learner_detail.advance_learner',
-                       'learner_api.learner_detail.hydrate_source_training_plan',
                        'learner_api.learner_detail.persist_live_otjh_snapshot',
                        'learner_api.active_users.refresh_learner_ksb_snapshot'):
             stack.enter_context(patch(target, side_effect=AssertionError(f'{target} ran on a GET')))
@@ -350,7 +351,7 @@ class NoWriteTests(Fixture):
             self.assertIs(kwargs.get('heal'), False)
 
     def test_the_module_does_not_reach_learner_detail_writers(self):
-        for name in ('build_learner_detail', 'advance_learner', 'hydrate_source_training_plan',
+        for name in ('build_learner_detail', 'advance_learner',
                      'persist_live_otjh_snapshot', 'refresh_learner_ksb_snapshot', '_active_profile_for_source'):
             self.assertFalse(hasattr(monthly, name), name)
 
@@ -528,6 +529,8 @@ class DatesFixture(SimpleTestCase):
             'learner_api.student_activity._effective_current_subjects': subjects,
             'learner_api.student_activity.connections': connections,
             'learner_api.monthly_submission.connections': connections,
+            'learner_api.weekly_calendar.prepare_weekly_calendars': lambda rows: list(rows),
+            'curriculum_api.delivery_calendar.project_module_session_plan_to_weeks': lambda *args, **kwargs: None,
             'curriculum_api.views.cohort_selected_holidays_by_cohort': lambda ids: HOLIDAYS,
             # subject-covers' other readers, which the dates endpoint never calls.
             'learner_api.subject_store.ready': lambda cursor: False,

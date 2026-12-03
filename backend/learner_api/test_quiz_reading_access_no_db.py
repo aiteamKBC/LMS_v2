@@ -87,7 +87,6 @@ class QuizReadingLinkedAdminTests(SimpleTestCase):
              patch.object(quiz_reading, "tracking_session_already_used", return_value=False), \
              patch.object(quiz_reading.transaction, "atomic", return_value=nullcontext()), \
              patch.object(quiz_reading, "LearnerProgressEntry") as entry, \
-             patch.object(quiz_reading, "completed_hours_from_progress", return_value=1), \
              patch.object(quiz_reading.timezone, "now", return_value=started):
             entry.objects.using.return_value.select_for_update.return_value.get.return_value = row
             read = self.request(method="GET")
@@ -96,7 +95,7 @@ class QuizReadingLinkedAdminTests(SimpleTestCase):
         self.assertEqual(complete.status_code, 200)
         self.assertTrue(json.loads(complete.content)["completed"])
         row.save.assert_called_once()
-        profile.save.assert_called_once()
+        profile.save.assert_not_called()
 
     def test_admin_cannot_generate_for_another_learner(self):
         with patch.object(quiz_reading, "_request_context") as context, \

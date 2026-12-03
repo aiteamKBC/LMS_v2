@@ -45,8 +45,10 @@ class Database:
             return [dict(row) for row in self.owners]
         if 'to_regclass' in text:
             return [{'name': None}]
-        if 'accepted IS TRUE' in text and 'GROUP BY learner_id' in text:
+        if 'accepted IS TRUE' in text and 'GROUP BY' in text and 'learner_id' in text:
             return [{'learner_id': 30, 'actual_seconds': 36000}]
+        if 'AS row_kind' in text:
+            return []
         if 'learner_monthly_targets' in text:
             return [dict(row) for row in TARGETS]
         return []

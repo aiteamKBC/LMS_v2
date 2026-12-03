@@ -413,7 +413,8 @@ def _lms_context(learner_ids):
             with connections["default"].cursor() as cursor:
                 cursor.execute(
                     f"SELECT cohort_id, apprenticeship_end_date, apprenticeship_end_override "
-                    f"FROM curriculum.cohorts WHERE cohort_id IN ({placeholders}) AND deleted_at IS NULL",
+                    f"FROM curriculum.cohorts WHERE cohort_id IN ({placeholders}) "
+                    f"AND lower(btrim(coalesce(status, ''))) <> 'inactive'",
                     list(cohort_ids),
                 )
                 cohort_dates = {

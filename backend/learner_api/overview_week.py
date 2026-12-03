@@ -547,8 +547,10 @@ def read_week(source, now=None, *, home_kind=None, dashboard_kind=None, home_sum
         with projection_stage('identity'):
             owner = canonical_learning.require_profile(source.pk)
         source._canonical_profile = owner
-        canonical_records = canonical_learning.entries_for(owner, training_summary=True)
-        early_metrics = canonical_learning.metrics(source.pk, owner=owner, records=canonical_records)
+        with projection_stage('progress_entries'):
+            canonical_records = canonical_learning.entries_for(owner, training_summary=True)
+        with projection_stage('canonical_hours'):
+            early_metrics = canonical_learning.metrics(source.pk, owner=owner, records=canonical_records)
         if owned_profile is None:
             # require_profile matched exactly one row for this enrolment, so it
             # is the profile _direct_progress_records would otherwise look up.

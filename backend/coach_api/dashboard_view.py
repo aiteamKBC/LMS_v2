@@ -14,7 +14,7 @@ from config.observability import metric_event
 
 from .auth import authenticated_coach_email, coach_access_required
 from . import dashboard_cache
-from .dashboard_refresh import schedule_coach_dashboard_refresh, snapshot_needs_refresh
+from .dashboard_refresh import annotate_snapshot_freshness, schedule_coach_dashboard_refresh, snapshot_needs_refresh
 from .errors import coach_error
 from .services.dashboard.service import CoachDashboardService
 from .services.dashboard.sections import load_section, normalize_otjh_contract, paginate_learners, all_learners, summarize_meetings
@@ -56,6 +56,7 @@ def coach_dashboard(request):
             # Use the normal guarded loader/error response if source reads fail.
             cached_dashboard = None
     if cached_dashboard is not None:
+        annotate_snapshot_freshness(cached_dashboard)
         if snapshot_needs_refresh(cached_dashboard):
             schedule_coach_dashboard_refresh(owner_email, reason="stale-cache-hit")
         _dashboard_perf(
@@ -150,6 +151,8 @@ def coach_dashboard_section(request, section):
             payload = CoachDashboardService(owner_email).normalize_start_dates(payload, refresh_otjh=True)
             with dashboard_stage("otjh_enrichment"):
                 normalize_otjh_contract(payload)
+        if payload is not None:
+            annotate_snapshot_freshness(payload)
         if payload is None:
             payload = load_section(owner_email, section)
             if payload is None:

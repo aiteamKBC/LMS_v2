@@ -8,6 +8,7 @@ whole GET stack is write-free.
 import json
 from contextlib import ExitStack
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.test import RequestFactory, SimpleTestCase
@@ -20,6 +21,8 @@ class RecordingProfile:
 
     def __init__(self, planned_hours, **values):
         self.id = 1
+        self.pk = 1
+        self.enrolment_id = 7
         self.ksbs = ["K1"]
         self.start_date = None
         self.training_plan_progress = []
@@ -139,7 +142,7 @@ class SummaryPageLoadTests(SimpleTestCase):
     """GET learner-detail/<kind>/<pk>/?content=summary, through to the profile save."""
 
     def load_summary(self, profile, *, times=1):
-        source = object()
+        source = SimpleNamespace(pk=7)
         model = type("Model", (), {"all_learners": type("M", (), {"get": staticmethod(lambda **kw: source)}),
                                    "DoesNotExist": LookupError})
         components = [{"componentId": "C1", "module": "Module", "week": "Week 1",
@@ -150,8 +153,9 @@ class SummaryPageLoadTests(SimpleTestCase):
                 return stack.enter_context(patch.object(reader, name, **kwargs))
 
             # Plan/identity reads are outside the snapshot persistence under test.
-            others = [mock("advance_learner"), mock("install_canonical_training_plan", return_value=[])]
-            legacy_hydration = mock("hydrate_source_training_plan")
+            advance = mock("advance_learner")
+            plan_install = mock("install_canonical_training_plan", return_value=[])
+            mock("install_canonical_training_plan_progress", return_value=[])
             mock("effective_training_plan", return_value=[])
             mock("_active_profile_for_source", return_value=profile)
             mock("_linked_profile_ids", return_value=())
@@ -179,11 +183,10 @@ class SummaryPageLoadTests(SimpleTestCase):
             request = RequestFactory().get("/learner_api/learner-detail/commercial/7/", {"content": "summary"})
             for _ in range(times):
                 responses.append(reader.learner_detail.__wrapped__(request, "commercial", 7))
-        for other in others:
-            self.assertEqual(other.call_count, times)
-        legacy_hydration.assert_not_called()
-        # The summary path still persists the other snapshot columns.
-        self.assertEqual(build.call_args.kwargs, {"compact": True})
+        advance.assert_not_called()
+        plan_install.assert_not_called()
+        # The compact summary route is a fully read-only projection.
+        self.assertEqual(build.call_args.kwargs, {"compact": True, "read_only": True})
         return responses
 
     def test_summary_keeps_288_and_returns_the_existing_planned_field(self):
@@ -197,7 +200,7 @@ class SummaryPageLoadTests(SimpleTestCase):
             self.assertIn(key, payload)
         self.assertEqual(profile.planned_hours, Decimal("288"))
         self.assertNotIn("planned_hours", profile.saved_fields)
-        self.assertIn("completed_hours", profile.saved_fields)
+        self.assertNotIn("completed_hours", profile.saved_fields)
 
     def test_null_and_zero_survive_a_summary_load(self):
         for official in (None, Decimal("0")):
@@ -213,5 +216,4 @@ class SummaryPageLoadTests(SimpleTestCase):
         self.assertEqual([r.status_code for r in responses], [200, 200, 200])
         self.assertEqual(profile.planned_hours, Decimal("288"))
         self.assertNotIn("planned_hours", profile.saved_fields)
-        # The first load stores the other columns; identical reloads store nothing.
-        self.assertEqual(len(profile.saves), 1)
+        self.assertEqual(profile.saves, [])

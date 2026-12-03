@@ -413,20 +413,16 @@ def overview(request):
         """
     )
 
-    # The normalised curriculum schema has no programmes.is_archived; adapt_sql
-    # reads it through the legacy-shaped relation there (a no-op otherwise).
-    from curriculum_api.schema_compat import adapt_sql
-
-    curriculum_counts = _optional_scalars(adapt_sql(
+    curriculum_counts = _optional_scalars(
         """
         SELECT
           (SELECT count(DISTINCT name) FROM curriculum.programmes
-             WHERE coalesce(is_archived, false) = false)                                      AS programmes,
+             WHERE lower(btrim(coalesce(status, ''))) <> 'inactive')                          AS programmes,
           (SELECT count(DISTINCT cohort_name) FROM curriculum.cohorts
              WHERE cohort_name IS NOT NULL AND cohort_name <> '')                             AS cohorts,
           (SELECT count(*) FROM curriculum.modules)                                           AS modules
         """
-    ))
+    )
 
     # Learner.learners is the required canonical delivery relation. Preserve
     # the section-level availability contract, but surface a real schema/query
@@ -1398,11 +1394,7 @@ def curriculum(request):
     facts and the console should show both — an authored programme with no
     learners is exactly the thing worth noticing.
     """
-    # adapt_sql: see overview(). Learners link to a programme by programme_id
-    # where Created_users no longer carries the "Programme" name column.
-    from curriculum_api.schema_compat import adapt_sql
-
-    error, programmes = _optional_rows(adapt_sql(
+    error, programmes = _optional_rows(
         '''SELECT p.name AS name,
                   (SELECT count(*) FROM curriculum.cohorts c
                      WHERE c.programme_id = p.programme_id)
@@ -1413,10 +1405,10 @@ def curriculum(request):
                      WHERE u.programme_id = p.programme_id)         AS learner_count
            FROM (SELECT DISTINCT COALESCE(NULLIF(name,''), programme_id) AS name, programme_id
                  FROM curriculum.programmes
-                 WHERE COALESCE(is_archived, false) = false) p
+                 WHERE lower(btrim(coalesce(status, ''))) <> 'inactive') p
            WHERE p.name IS NOT NULL
            ORDER BY p.name'''
-    ))
+    )
 
     programme_filter = (request.GET.get("programme") or "").strip()
     cohort_sql = '''
@@ -1436,7 +1428,7 @@ def curriculum(request):
     cohort_sql += " GROUP BY c.cohort_name, c.cohort_id, c.programme_id ORDER BY c.cohort_name"
     # Cohort dates are optional columns on some deployments; the programme list
     # is still worth returning without them.
-    _, cohorts = _optional_rows(adapt_sql(cohort_sql), params)
+    _, cohorts = _optional_rows(cohort_sql, params)
 
     return JsonResponse({
         "available": error is None,
@@ -1750,7 +1742,7 @@ DRILL_METRICS = {
     "curriculum.programmes": {
         "label": "Programmes",
         "table": "curriculum.programmes",
-        "predicate": "coalesce(is_archived, false) = false",
+        "predicate": "lower(btrim(coalesce(status, ''))) <> 'inactive'",
         "columns": "DISTINCT name",
         "order": "name",
         "note": "The report counts DISTINCT name, so programmes sharing a name appear once.",

@@ -35,7 +35,7 @@ def queue_module(row, *, library_id=None, wake=True):
     """Queue a destination from an authoritative saved module row; no HTTP."""
     if os.environ.get('BUNNY_STREAM_ENABLED', '').lower() not in ('true', '1', 'yes'):
         return None
-    if row.get('deleted_at') or row.get('is_programme_deleted'):
+    if str(row.get('status') or '').strip().lower() == 'inactive':
         return None
     if row.get('source_type') == 'free_course':
         return None
@@ -144,13 +144,14 @@ def capture_modules(limit=20):
         return 0
     library = live_library_id()
     with connection.cursor() as cursor:
-        cursor.execute('''SELECT m.module_catalogue_id,m.title FROM curriculum.modules m
-            WHERE m.deleted_at IS NULL AND NOT coalesce(m.is_programme_deleted,false)
+        cursor.execute('''SELECT m.module_catalogue_id,m.title,m.status FROM curriculum.modules m
+            WHERE lower(btrim(coalesce(m.status,''))) <> 'inactive'
               AND coalesce(m.source_type,'')<>'free_course' AND coalesce(m.title,'')<>''
               AND NOT EXISTS (SELECT 1 FROM curriculum_video_import j
                   WHERE j.target_kind=%s AND j.target_id=m.module_catalogue_id AND j.library_id=%s)
             ORDER BY m.module_catalogue_id LIMIT %s''', [KIND, library, max(1, min(limit, 100))])
-        rows = [{'module_catalogue_id': row[0], 'title': row[1]} for row in cursor.fetchall()]
+        rows = [{'module_catalogue_id': row[0], 'title': row[1], 'status': row[2]}
+                for row in cursor.fetchall()]
     for row in rows:
         queue_module(row, library_id=library, wake=False)
     return len(rows)

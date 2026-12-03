@@ -8,6 +8,19 @@ from .session_graph import collection
 from .session_media_policy import artifact_metadata, recording_transcript_links
 from .tutor_video_policy import ELIGIBLE_ROLES, binding, instant, name_key
 from .tutor_video_vision import PrivacyReview
+from .canonical_read_sql import current_status_sql
+
+CURRENT_RECORDING_SQL = f'''SELECT a.*,o.scheduled_start,o.join_url AS occurrence_join_url,
+    o.online_meeting_id AS occurrence_meeting_id,s.* FROM curriculum.live_session_artifacts a
+    JOIN curriculum.live_session_occurrences o ON o.id=a.occurrence_id
+    JOIN curriculum.live_sessions s ON s.id=o.live_session_id
+    JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
+    WHERE a.id=%s AND a.occurrence_id=%s AND s.id=%s AND a.artifact_type='recording'
+      AND s.module_catalogue_id=%s AND coalesce(m.programme_id,'')=%s
+      AND coalesce(m.cohort_id,'')=%s AND coalesce(m.group_id,'')=%s
+      AND {current_status_sql('m')}
+      AND s.status NOT IN ('deleted','cancelled','superseded','failed')
+      AND o.status NOT IN ('deleted','cancelled','superseded')'''
 
 APPROVAL_KIND = 'tutor_guest_ok'
 
@@ -92,17 +105,7 @@ def has_new_guest_confirmation(asset):
 
 def current_recording(asset):
     from .session_results import read
-    rows = read('''SELECT a.*,o.scheduled_start,o.join_url AS occurrence_join_url,
-        o.online_meeting_id AS occurrence_meeting_id,s.* FROM curriculum.live_session_artifacts a
-        JOIN curriculum.live_session_occurrences o ON o.id=a.occurrence_id
-        JOIN curriculum.live_sessions s ON s.id=o.live_session_id
-        JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
-        WHERE a.id=%s AND a.occurrence_id=%s AND s.id=%s AND a.artifact_type='recording'
-          AND s.module_catalogue_id=%s AND coalesce(m.programme_id,'')=%s
-          AND coalesce(m.cohort_id,'')=%s AND coalesce(m.group_id,'')=%s
-          AND m.deleted_at IS NULL AND NOT coalesce(m.is_programme_deleted,false)
-          AND s.status NOT IN ('deleted','cancelled','superseded','failed')
-          AND o.status NOT IN ('deleted','cancelled','superseded')''',
+    rows = read(CURRENT_RECORDING_SQL,
         [asset.component_id, asset.scope['occurrence_id'], asset.target_id, asset.scope['module_id'],
          asset.scope['programme_id'], asset.scope['cohort_id'], asset.scope['group_id']])
     if len(rows) != 1:

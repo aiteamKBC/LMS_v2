@@ -128,7 +128,7 @@ class MonthlyActualStoragePostgresTests(unittest.TestCase):
     def test_target_deletion_preserves_linked_activity(self):
         self.install()
         self.db.execute('UPDATE "Learner".learner_progress_entries SET monthly_target_id=10 WHERE id=101')
-        self.expect_error(psycopg.errors.RestrictViolation,
+        self.expect_error((psycopg.errors.RestrictViolation, psycopg.errors.ForeignKeyViolation),
             'DELETE FROM "Learner".learner_monthly_targets WHERE id=10')
         self.assertEqual(self.db.execute('SELECT actual_seconds FROM "Learner".learner_progress_entries WHERE id=101').fetchone()[0], 3600)
 

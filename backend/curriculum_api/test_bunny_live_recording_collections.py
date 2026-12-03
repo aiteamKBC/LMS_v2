@@ -89,7 +89,7 @@ class LiveRecordingCollectionTests(TestCase):
         self.client.move_to_collection.assert_not_called()
 
     def test_an_archived_programme_does_not_create_new_destinations(self):
-        self.owner['is_programme_deleted'] = True
+        self.owner['status'] = 'inactive'
         self.client.request.return_value = {'items': [self.video()]}
         self.assertEqual(organizer.organize_ready_recordings(client=self.client), 0)
         self.client.move_to_collection.assert_not_called()

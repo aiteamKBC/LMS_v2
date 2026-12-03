@@ -11,8 +11,14 @@ def eligible(alias='t'):
               AND s.report_month={alias}.report_month)
         AND NOT EXISTS (SELECT 1
             FROM "Learner".learners learner
+            JOIN "Learner".monthly_audit_signoffs s
+              ON s.learner_id::text=learner.aptem_id::text
+            WHERE learner.id={alias}.learner_id
+              AND s.report_month={alias}.report_month)
+        AND NOT EXISTS (SELECT 1
+            FROM "Learner".learners learner
             JOIN "Audit".monthly_audit_signoffs s
-              ON s.learner_id=learner.aptem_id::text
+              ON s.learner_id::text=learner.aptem_id::text
             WHERE learner.id={alias}.learner_id
               AND s.report_month={alias}.report_month)
         AND (SELECT e.event_type FROM "Learner".manual_month_finalization_events e

@@ -107,6 +107,7 @@ class PhaseCoverageTests(SimpleTestCase):
         with tracing() as measurement, \
                 patch.object(week_module.canonical_learning, 'require_profile', return_value=owner), \
                 patch.object(week_module.canonical_learning, 'metrics', return_value={'otjh': {}}), \
+                patch.object(week_module.canonical_learning, 'entries_for', return_value=[]), \
                 patch.object(week_module, 'connections', cursor_connections()), \
                 patch.object(week_module, '_direct_progress_records', return_value=[]), \
                 patch.object(week_module, 'rows', return_value=[]), \
@@ -139,10 +140,12 @@ class PhaseCoverageTests(SimpleTestCase):
                     'modules': [], 'nativeComponents': [],
                     'historicalComponents': 0, 'retainedComponents': 0,
                 }), \
-                patch('learner_api.home_progress.canonical_learning.entries_for', return_value=[]):
-            result = read_home_progress(
-                learner_source(), 'commercial', [], [], [], [('M1', 'One'), ('M2', 'Two')], date(2026, 10, 4),
-                attendance_module_ids=scope, canonical_metrics=metrics, reuse_attendance_register=True)
+                patch('learner_api.home_progress.canonical_learning.entries_for', return_value=[]), \
+                patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None):
+            with patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None):
+                result = read_home_progress(
+                    learner_source(), 'commercial', [], [], [], [('M1', 'One'), ('M2', 'Two')], date(2026, 10, 4),
+                    attendance_module_ids=scope, canonical_metrics=metrics, reuse_attendance_register=True)
         return measurement, result
 
     def test_home_progress_reports_every_card_phase_and_the_p1_reuse_decision(self):
@@ -153,10 +156,10 @@ class PhaseCoverageTests(SimpleTestCase):
         self.assertIn('module_credits_register_reused', measurement.operation_rows)
         self.assertNotIn('module_credits_register_built', measurement.operation_rows)
 
-    def test_p1_fallback_is_reported_as_a_built_register(self):
+    def test_empty_live_projection_reuses_a_narrow_register(self):
         measurement, _ = self.read_home(scope=['M1'])                # M2 not covered
-        self.assertIn('module_credits_register_built', measurement.operation_rows)
-        self.assertNotIn('module_credits_register_reused', measurement.operation_rows)
+        self.assertIn('module_credits_register_reused', measurement.operation_rows)
+        self.assertNotIn('module_credits_register_built', measurement.operation_rows)
 
     def test_instrumentation_does_not_change_the_card(self):
         _, traced = self.read_home(scope=['M1', 'M2'])
@@ -176,7 +179,8 @@ class PhaseCoverageTests(SimpleTestCase):
                     'modules': [], 'nativeComponents': [],
                     'historicalComponents': 0, 'retainedComponents': 0,
                 }), \
-                patch('learner_api.home_progress.canonical_learning.entries_for', return_value=[]):
+                patch('learner_api.home_progress.canonical_learning.entries_for', return_value=[]), \
+                patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None):
             plain = read_home_progress(
                 learner_source(), 'commercial', [], [], [], [('M1', 'One'), ('M2', 'Two')], date(2026, 10, 4),
                 attendance_module_ids=['M1', 'M2'], canonical_metrics=metrics, reuse_attendance_register=True)

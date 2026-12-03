@@ -289,6 +289,21 @@ def _curriculum_scope_changed(form, payload):
     return any(key in payload and not _same_identifier(payload[key], current) for key, current in fields.items())
 
 
+CURRICULUM_SCOPE_SQL = '''
+    select p.programme_id,p.name,c.cohort_id,c.cohort_name,g.group_id,g.group_name,
+           m.module_catalogue_id,m.title
+    from curriculum.modules m
+    inner join curriculum.groups g on g.group_id=m.group_id
+    inner join curriculum.cohorts c on c.cohort_id=g.cohort_id
+    inner join curriculum.programmes p on p.programme_id=c.programme_id
+    where lower(btrim(coalesce(p.status,'')))<>'inactive'
+      and lower(btrim(coalesce(c.status,'')))<>'inactive'
+      and lower(btrim(coalesce(g.status,'')))<>'inactive'
+      and lower(btrim(coalesce(m.status,'')))<>'inactive'
+    order by p.name,c.cohort_name,g.group_name,m.title
+'''
+
+
 def _curriculum_scope_options():
     """Return the active curriculum hierarchy without building the full bundle.
 
@@ -298,34 +313,7 @@ def _curriculum_scope_options():
     """
     try:
         with connection.cursor() as cursor:
-            cursor.execute('''
-                select
-                    p.programme_id,
-                    p.name,
-                    c.cohort_id,
-                    c.cohort_name,
-                    g.group_id,
-                    g.group_name,
-                    m.module_catalogue_id,
-                    m.title
-                from "curriculum"."modules" m
-                inner join "curriculum"."groups" g
-                    on g.group_id = m.group_id
-                inner join "curriculum"."cohorts" c
-                    on c.cohort_id = g.cohort_id
-                inner join "curriculum"."programmes" p
-                    on p.programme_id = c.programme_id
-                where p.deleted_at is null
-                  and c.deleted_at is null
-                  and g.deleted_at is null
-                  and m.deleted_at is null
-                  and coalesce(p.is_archived, false) = false
-                  and coalesce(g.is_programme_deleted, false) = false
-                  and coalesce(m.is_programme_deleted, false) = false
-                  and lower(coalesce(p.status, 'active')) <> 'archived'
-                  and lower(coalesce(c.status, 'active')) <> 'archived'
-                order by p.name, c.cohort_name, g.group_name, m.title
-            ''')
+            cursor.execute(CURRICULUM_SCOPE_SQL)
             rows = cursor.fetchall()
     except DatabaseError as exc:
         raise CurriculumScopeUnavailable from exc

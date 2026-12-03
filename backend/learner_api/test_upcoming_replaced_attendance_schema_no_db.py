@@ -36,7 +36,8 @@ class UpcomingReplacedAttendanceSchemaTests(SimpleTestCase):
 
     def test_upcoming_session_query_embeds_the_fixed_lateral_without_duplication_changes(self):
         cursor = MagicMock()
-        with patch.object(dashboard, "rows", return_value=[]):
+        with patch.object(dashboard, "rows", return_value=[]), \
+                patch.object(dashboard, "read_sql", side_effect=lambda statement, _db=None: statement):
             dashboard._plan_session_rows(cursor, "learner@example.test", ["MOD-1"])
         sql = cursor.execute.call_args.args[0]
         self.assertIn(REPLACED_ATTENDANCE_LATERAL_SQL, sql)

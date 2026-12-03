@@ -43,8 +43,6 @@ describe('learner data transport', () => {
   });
 
   it.each([
-    '/learner_api/dashboard/commercial/125/training/',
-    '/learner_api/dashboard/apprenticeship/125/monthly/',
     '/learner_api/calendar/commercial/125/first-session/',
     '/learner_api/learner-summary/commercial/125/',
     '/learner_api/learner-detail/commercial/125/?content=quiz',
@@ -58,6 +56,18 @@ describe('learner data transport', () => {
     vi.mocked(fetch).mockReturnValueOnce(new Promise(() => {}));
     const failed = expect(readLearnerJson(url)).rejects.toMatchObject({ code: 'timeout' });
     await vi.advanceTimersByTimeAsync(LEARNER_READ_TIMEOUT_MS);
+    await failed;
+    expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(true);
+  });
+
+  it.each([
+    '/learner_api/dashboard/commercial/125/training/',
+    '/learner_api/dashboard/apprenticeship/125/monthly/',
+  ])('keeps the bounded aggregate-plan deadline for %s', async url => {
+    vi.useFakeTimers();
+    vi.mocked(fetch).mockReturnValueOnce(new Promise(() => {}));
+    const failed = expect(readLearnerJson(url)).rejects.toMatchObject({ code: 'timeout' });
+    await vi.advanceTimersByTimeAsync(MY_LEARNING_READ_TIMEOUT_MS);
     await failed;
     expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(true);
   });

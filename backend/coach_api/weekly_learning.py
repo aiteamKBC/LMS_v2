@@ -141,13 +141,10 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
     content_ids = set(assigned_ids) if include_weeks else set(assigned_ids).intersection(schedule_ids)
     now = datetime.now(timezone.utc)
     today = now.astimezone(BUSINESS_ZONE).date().isoformat()
-    calendar_columns = '''to_jsonb(m)->'session_holidays' AS session_holidays,
-            to_jsonb(m)->'session_overrides' AS session_overrides,
-            to_jsonb(m)->'weekly_schedule' AS weekly_schedule,
+    calendar_columns = '''m.session_overrides AS session_overrides,
+            m.weekly_schedule AS weekly_schedule,
             m.calendar_country_code,m.observe_public_holidays,m.weekend_days_mode,m.weekend_days,
-            to_jsonb(m)->>'week_boundary_mode' AS week_boundary_mode,
-            to_jsonb(m)->>'week_starts_on' AS week_starts_on,
-            to_jsonb(m)->>'schedule_mode' AS schedule_mode,m.source_type,'''
+            m.week_boundary_mode,m.week_starts_on,m.schedule_mode,m.source_type,'''
     with connections['enrolment'].cursor() as cur:
         cur.execute(f'''SELECT m.module_catalogue_id AS id,m.title,m.start_date,m.end_date,
             (SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id AND {visible_week_sql('w')}) AS weeks_number,m.sessions_number,m.cohort_id,

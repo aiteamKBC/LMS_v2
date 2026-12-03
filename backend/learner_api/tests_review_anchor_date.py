@@ -12,9 +12,6 @@ routinely different:
         belongs to the cohort, so it moves with the placement"), so this is a
         cohort date for any learner whose placement has been touched.
 
-    "Learner"."Active_users"."Start_date"    (ActiveUser.start_date, date)
-        Also the cohort delivery window, per its own column comment.
-
 A Review recurring monthly for a learner who started on the 10th must fall on
 the 10th, even when their cohort started on the 3rd. The coach timetable and
 the learner's own calendar must agree on that date -- they are the same

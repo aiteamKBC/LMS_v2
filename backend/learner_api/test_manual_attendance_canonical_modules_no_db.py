@@ -20,6 +20,12 @@ from .tests_manual_attendance_completion import NOW, adjustment, component, occu
 REMOVED = ('deleted_at', 'is_programme_deleted', 'deleted_via_parent', 'programme_name')
 
 
+class OnlyList(list):
+    def only(self, *fields):
+        self.fields = fields
+        return self
+
+
 class Query:
     """Records one ORM chain and answers with fixture rows."""
 
@@ -68,8 +74,9 @@ class ManualCompletionModuleQueryTests(SimpleTestCase):
                 patch('learner_api.attendance_lectures.read_native_occurrences',
                       return_value=occurrence_rows) as native, \
                 patch('learner_api.manual_attendance_completion.timezone.now', return_value=NOW):
-            corrections.filter.return_value = [adjustment()] if adjustments is None else adjustments
-            records.filter.return_value = []
+            corrections.filter.return_value = OnlyList(
+                [adjustment()] if adjustments is None else adjustments)
+            records.filter.return_value = OnlyList()
             result = read_manual_completion(candidates or [{'componentId': 'C1', 'moduleId': 'M1'}],
                                             SimpleNamespace(pk=7, enrolment_id=70,
                                                             email='synthetic@example.invalid',
@@ -150,7 +157,7 @@ class ManualCompletionModuleQueryTests(SimpleTestCase):
         with patch('coach_api.models.CoachAttendanceSourceAdjustment.objects') as corrections, \
                 patch('coach_api.models.CoachManualAttendance.objects') as records, \
                 patch('curriculum_api.models.ModuleAuthoringModule.objects') as modules:
-            corrections.filter.return_value = []
-            records.filter.return_value = []
+            corrections.filter.return_value = OnlyList()
+            records.filter.return_value = OnlyList()
             self.assertEqual(read_manual_completion([{'moduleId': 'M1'}], SimpleNamespace(pk=7, enrolment_id=70)), {})
         modules.using.assert_not_called()

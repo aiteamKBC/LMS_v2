@@ -122,7 +122,8 @@ def resolver_answer(sql, params):
 class ResolveFromMasterTests(SimpleTestCase):
     def resolve(self, assigned, weeks=(), components=(), answer=resolver_answer, **options):
         recorder = Recorder(answer)
-        with patch.object(detail, 'connections', {'enrolment': recorder}):
+        with patch.object(detail, 'connections', {'enrolment': recorder}), \
+                patch.object(detail, 'read_sql', side_effect=lambda statement, _db=None: statement):
             result = detail._resolve_from_master([], list(weeks), list(components), assigned_modules=assigned, **options)
         return result, recorder
 
@@ -177,6 +178,7 @@ class ResolveFromMasterTests(SimpleTestCase):
             raise DatabaseError('column m.deleted_at does not exist')
         recorder = Recorder(broken)
         with patch.object(detail, 'connections', {'enrolment': recorder}), \
+                patch.object(detail, 'read_sql', side_effect=lambda statement, _db=None: statement), \
                 self.assertLogs('learner_api.learner_detail', level='WARNING'):
             result = detail._resolve_from_master(*stored, assigned_modules=[{'moduleId': 'MOD-1'}])
         self.assertEqual(result, stored)
@@ -199,7 +201,8 @@ class AppendWeekQuizzesTests(SimpleTestCase):
                 return list(quizzes)
             return []
         recorder = Recorder(answer)
-        with patch.object(detail, 'connections', {'enrolment': recorder}):
+        with patch.object(detail, 'connections', {'enrolment': recorder}), \
+                patch.object(detail, 'read_sql', side_effect=lambda statement, _db=None: statement):
             result = detail._append_week_quizzes(list(weeks or self.WEEKS), [])
         return result, recorder
 

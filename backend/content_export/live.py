@@ -18,8 +18,15 @@ from django.core.cache import cache
 from django.views.decorators.cache import never_cache
 from redis.exceptions import RedisError
 
+from .canonical import (
+    CALENDAR_COLUMNS,
+    active,
+    attach_calendar_policy,
+    ksb_mappings,
+    programme_current,
+    standard_source,
+)
 from .content import (
-    ACTIVE,
     CONTENT_KEYS,
     _json,
     assets_for,
@@ -106,10 +113,10 @@ def catalogue(config):
                 f"""
             WITH ws AS (
                 SELECT module_catalogue_id,count(*) AS n FROM curriculum.weeks
-                WHERE {ACTIVE} GROUP BY module_catalogue_id
+                w WHERE {active('w')} GROUP BY module_catalogue_id
             ), cs AS (
                 SELECT module_catalogue_id,count(*) AS n,array_agg(DISTINCT type::text ORDER BY type::text) AS types
-                FROM curriculum.components WHERE {ACTIVE} GROUP BY module_catalogue_id
+                FROM curriculum.components c WHERE {active('c')} GROUP BY module_catalogue_id
             ), ss AS (
                 SELECT s.module_catalogue_id,count(DISTINCT s.id) AS session_count,
                 count(o.id) FILTER (WHERE o.scheduled_end>CURRENT_TIMESTAMP) AS future_occurrence_count
@@ -117,17 +124,22 @@ def catalogue(config):
                 ON o.live_session_id=s.id AND lower(o.status) NOT IN ('cancelled','canceled','deleted','superseded','failed')
                 WHERE lower(s.status) NOT IN ('cancelled','canceled','deleted','superseded','failed')
                 GROUP BY s.module_catalogue_id
-            ) SELECT m.module_catalogue_id AS id,m.title,m.description,m.module_overview,
-                m.programme_id,coalesce(nullif(m.programme_name,''),p.name,'') AS programme_name,
-                p.level AS programme_level,m.cohort_id,m.cohort_name,m.group_id,m.group_name,
+            ) SELECT m.module_catalogue_id AS id,m.title,m.description,''::text AS module_overview,
+                m.programme_id,coalesce(p.name,'') AS programme_name,
+                p.level AS programme_level,m.cohort_id,coalesce(co.cohort_name,'') AS cohort_name,
+                m.group_id,coalesce(g.group_name,'') AS group_name,
                 m.source_type,m.source_id,m.start_date,m.end_date,m.schedule_mode,m.cover_image_url,m.teams_shared_source_module_id,
-                m.tutor_name,m.is_for_sale,m.price,m.currency,m.updated_at,
-                m.deleted_at,m.is_programme_deleted,coalesce(p.is_archived,false) AS programme_archived,
+                coalesce(t.name,'') AS tutor_name,m.is_for_sale,m.price,m.currency,m.updated_at,
+                NOT ({active('m')}) AS module_inactive,
+                (p.programme_id IS NOT NULL AND NOT ({active('p')})) AS programme_inactive,
                 coalesce(ws.n,0) AS week_count,coalesce(cs.n,0) AS component_count,
                 coalesce(cs.types,ARRAY[]::text[]) AS component_types,
                 coalesce(ss.session_count,0) AS session_count,
                 coalesce(ss.future_occurrence_count,0) AS future_occurrence_count
             FROM curriculum.modules m LEFT JOIN curriculum.programmes p USING(programme_id)
+            LEFT JOIN curriculum.cohorts co ON co.cohort_id=m.cohort_id
+            LEFT JOIN curriculum.groups g ON g.group_id=m.group_id
+            LEFT JOIN curriculum.tutors t ON t.id=m.tutor_id
             LEFT JOIN ws USING(module_catalogue_id) LEFT JOIN cs USING(module_catalogue_id)
             LEFT JOIN ss ON ss.module_catalogue_id=coalesce(nullif(m.teams_shared_source_module_id,''),m.module_catalogue_id)
             {scope} ORDER BY m.module_catalogue_id LIMIT 10001
@@ -146,9 +158,7 @@ def catalogue(config):
     result = []
     for row in rows:
         row["source_present"] = not bool(
-            row.pop("deleted_at")
-            or row.pop("is_programme_deleted")
-            or row.pop("programme_archived")
+            row.pop("module_inactive") or row.pop("programme_inactive")
         )
         row["description"] = str(row.get("description") or "")[:20000]
         row["module_overview"] = str(row.get("module_overview") or "")[:20000]
@@ -212,17 +222,18 @@ def catalogue_page(config, limit=100, cursor="", known_revision=""):
 
 def module_row(conn, module_id):
     row = conn.execute(
-        """SELECT module_catalogue_id AS id,title,description,programme_id,
-        programme_name,cohort_id,group_id,start_date,end_date,schedule_mode,
-        teams_shared_source_module_id,calendar_policy,ksb_profile_source_id FROM curriculum.modules m
-        WHERE module_catalogue_id=%s AND deleted_at IS NULL AND is_programme_deleted IS NOT TRUE
-        AND NOT EXISTS (SELECT 1 FROM curriculum.programmes p WHERE p.programme_id=m.programme_id
-            AND (p.deleted_at IS NOT NULL OR p.is_archived IS TRUE))""",
+        f"""SELECT m.module_catalogue_id AS id,m.title,m.description,m.programme_id,
+        coalesce(p.name,'') AS programme_name,m.cohort_id,m.group_id,m.start_date,m.end_date,m.schedule_mode,
+        m.teams_shared_source_module_id,{CALENDAR_COLUMNS},
+        {standard_source('p')} AS ksb_profile_source_id
+        FROM curriculum.modules m LEFT JOIN curriculum.programmes p USING(programme_id)
+        LEFT JOIN curriculum.cohorts co ON co.cohort_id=m.cohort_id
+        WHERE m.module_catalogue_id=%s AND {programme_current()}""",
         [module_id],
     ).fetchone()
     if not row:
         raise ExportError("module_unavailable", 404)
-    return row
+    return attach_calendar_policy(conn, row)
 
 
 def components(conn, module_id, component_id=None):
@@ -230,16 +241,14 @@ def components(conn, module_id, component_id=None):
     params = [module_id, component_id] if component_id is not None else [module_id]
     rows = list(
         conn.execute(
-            """SELECT c.id,c.module_catalogue_id,c.week_id,c.type,c.title,c.description,
-        c.display_order,c.reflection_required,c."Reflection_Question" AS reflection_question,c.ksb_mappings,
+            f"""SELECT c.id,c.module_catalogue_id,c.week_id,c.type,c.title,c.description,
+        c.display_order,c.reflection_required,c."Reflection_Question" AS reflection_question,
+        {ksb_mappings('c')} AS ksb_mappings,
         c.workplace_evidence_required,c.tutor_validation_required,
         c.coach_validation_required,c.expected_otjh,
         c.settings_json,c.updated_at FROM curriculum.components c JOIN curriculum.weeks w
         ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
-        WHERE c.module_catalogue_id=%s AND c.deleted_at IS NULL AND c.is_programme_deleted IS NOT TRUE
-        AND w.deleted_at IS NULL AND w.is_programme_deleted IS NOT TRUE
-        AND lower(trim(coalesce(c.library_state,'')))<>'library'
-        AND lower(trim(coalesce(w.library_state,'')))<>'library'"""
+        WHERE c.module_catalogue_id=%s AND {active('c')} AND {active('w')}"""
             + extra
             + " ORDER BY c.week_id,c.display_order,c.id LIMIT 10001",
             params,
@@ -437,7 +446,7 @@ def outline(config, module_id):
             conn.execute(
                 f"""SELECT id,module_catalogue_id,week_number,title,summary,
             learning_outcomes,display_order,holiday_note_enabled,holiday_note FROM curriculum.weeks
-            WHERE module_catalogue_id=%s AND {ACTIVE} ORDER BY display_order,id LIMIT 1001""",
+            w WHERE module_catalogue_id=%s AND {active('w')} ORDER BY display_order,id LIMIT 1001""",
                 [module_id],
             )
         )
@@ -648,8 +657,8 @@ def export(request, operation, module_id=None, component_id=None):
             raise ExportError("not_found", 404)
         if operation == "capabilities":
             from .legacy import legacy_engine
-            from .work import engine as work_engine
             from .reflection_policy import engine as reflection_engine
+            from .work import engine as work_engine
 
             return response(
                 {

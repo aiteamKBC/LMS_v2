@@ -150,7 +150,9 @@ class WeeklyLearningTests(SimpleTestCase):
             {'id': 'C1', 'week_id': 'W1', 'module_catalogue_id': 'M1', 'type': 'reading', 'quiz_id': None, 'is_quiz': False, 'has_content': True},
             {'id': 'C2', 'week_id': 'W2', 'module_catalogue_id': 'M1', 'type': 'reading', 'quiz_id': None, 'is_quiz': False, 'has_content': True}],
             [], [{'id': f'C{selected}', 'title': f'Reading {selected}', 'type': 'reading', 'ksb_mappings': [{'code': 'K1'}],
-              'duration_minutes': duration, 'quiz_title': None, 'quiz_duration': None, 'quiz_time_unit': None}],
+              'expected_otjh': float(duration) / 60, 'duration_minutes': duration, 'quiz_title': None,
+              'quiz_duration': None, 'quiz_time_unit': None, 'linked_quiz_id': None,
+              'resolved_quiz_id': None, 'quiz_questions': 0}],
             [{'session_id': 'S1', 'module_id': 'M1', 'module_title': 'Synthetic session', 'start_datetime': datetime(2026,10,5 if selected == 1 else 12,8),
               'duration_minutes': 120, 'series_join_url': 'https://example.test/teams', 'series_status': 'scheduled',
               'occurrence_id': f'O{selected}', 'scheduled_start': None, 'scheduled_end': None, 'join_url': None, 'status': None, 'attended': True}]]
@@ -374,8 +376,8 @@ class WeeklyLearningTests(SimpleTestCase):
             self.assertEqual(after.execute.call_count, 5)
             statements = [call.args[0] for call in after.execute.call_args_list]
             self.assertEqual(sum('live_session_attendance' in sql for sql in statements), 1)
-            self.assertIn("to_jsonb(m)->'session_holidays'", statements[0])
-            self.assertIn("to_jsonb(m)->'session_overrides'", statements[0])
+            self.assertNotIn('session_holidays', statements[0])
+            self.assertIn('m.session_overrides AS session_overrides', statements[0])
 
     def test_shared_live_attendance_reaches_both_weekly_views_without_cross_week_credit(self):
         from learner_api.live_session_progress import project_live_credits

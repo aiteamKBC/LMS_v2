@@ -16,6 +16,9 @@ from .journal_sources import learner_journal_reads, enabled
 from old_otjh.service import ServiceError
 
 
+DEFAULT_PLAN = object()
+
+
 def catalogue_connection(rows=()):
     cursor = MagicMock()
     cursor.db = SimpleNamespace(vendor='sqlite')
@@ -58,11 +61,15 @@ class EmployerModuleHoursTests(SimpleTestCase):
 
 class EmployerLearningParityTests(SimpleTestCase):
     @contextmanager
-    def fixture(self, plan=None, planned=None, today=date(2026, 10, 15), imported=False):
+    def fixture(self, plan=DEFAULT_PLAN, planned=None, today=date(2026, 10, 15), imported=False):
+        canonical_plan = ([{'moduleId': 'M1'}, {'moduleId': 'M2'}]
+                          if plan is DEFAULT_PLAN else list(plan or []))
         owner = {'id': 17, 'enrolment_id': 265, 'start_date': date(2026, 9, 1), 'end_date': date(2026, 11, 30)}
         source = SimpleNamespace(id=265, pk=265, employer_id=9, programme='Synthetic programme', group='G1',
-                                 email='learner@example.test', training_plan=plan, learning_plan=None,
+                                 email='learner@example.test',
+                                 training_plan=None if plan is DEFAULT_PLAN else plan, learning_plan=None,
                                  start_date=owner['start_date'], end_date=owner['end_date'])
+        source._canonical_training_plan = canonical_plan
         profile = SimpleNamespace(pk=17, enrolment_id=265)
         module_data = {mid: {'id': mid, 'title': mid, 'start_date': '2027-01-01', 'end_date': '2027-12-31',
                             'total_otjh': hours, 'educational_session_count': 0}
@@ -102,7 +109,13 @@ class EmployerLearningParityTests(SimpleTestCase):
             stack.enter_context(patch(
                 'learner_api.learning_plan.install_canonical_training_plan_modules',
                 side_effect=lambda source, profile: setattr(
-                    source, '_canonical_training_plan', plan,
+                    source, '_canonical_training_plan', canonical_plan,
+                ),
+            ))
+            stack.enter_context(patch(
+                'learner_api.learning_plan.install_canonical_training_plan_module_ids',
+                side_effect=lambda source, profile: setattr(
+                    source, '_canonical_training_plan', canonical_plan,
                 ),
             ))
             for target, value in (
@@ -114,6 +127,7 @@ class EmployerLearningParityTests(SimpleTestCase):
                 ('learner_api.canonical_learning.entries_for', records),
                 ('learner_api.canonical_learning.targets_for', {}),
                 ('learner_api.canonical_learning.query', []),
+                ('learner_api.monthly_actuals.snapshot', None),
                 ('learner_api.training_plan_dashboard._plan_session_rows', []),
                 ('learner_api.training_plan_dashboard.plan_reviews', []),
                 ('learner_api.training_plan_dashboard.current_coach', {'coach_name': 'Coach', 'coach_email': ''}),
@@ -192,9 +206,9 @@ class EmployerLearningParityTests(SimpleTestCase):
                     self.assertEqual(actual[field], baseline[field])
 
     def test_null_explicit_additive_and_explicitly_empty_assignments_match_both_learner_tabs(self):
-        for plan, ids in ((None, ['M1', 'M2']), ([], []),
+        for plan, ids in ((None, []), ([], []),
                           ([{'moduleId': 'M1', 'assignmentMode': 'explicit'}], ['M1']),
-                          ([{'moduleId': 'M1'}], ['M1', 'M2'])):
+                          ([{'moduleId': 'M1'}], ['M1'])):
             with self.subTest(plan=plan), self.fixture(plan=plan) as (source, *_):
                 overview = self.compare(source, 'overview')
                 training = self.compare(source, 'training')
@@ -257,6 +271,8 @@ class EmployerLearningParityTests(SimpleTestCase):
             return {'modules': [{'id': 'imported-module'}], 'sessions': [{'joinUrl': 'private'}]}
         with patch.object(canonical, 'require_profile', return_value=owner), \
                 patch.object(employer_learning, 'learner_profile_for_source', return_value=profile) as lookup, \
+                patch('learner_api.learning_plan.install_canonical_training_plan_module_ids',
+                      side_effect=lambda source, owner: setattr(source, '_canonical_training_plan', [])), \
                 patch.object(employer_learning, 'connections', {'enrolment': catalogue_connection()}), \
                 patch('curriculum_api.views.cohort_selected_holidays_by_cohort', return_value={}), \
                 patch.object(schedule, 'read_dashboard', side_effect=read):
@@ -336,9 +352,13 @@ class EmployerLearningSecurityTests(SimpleTestCase):
         content = {'modules': ['M1'], 'week': [], 'components': [], 'retiredQuizComponents': []}
         with ExitStack() as stack:
             forbidden = [stack.enter_context(patch.object(learner_detail, name, side_effect=AssertionError(name)))
-                         for name in ('build_learner_detail', 'advance_learner', 'hydrate_source_training_plan', 'persist_live_otjh_snapshot')]
+                         for name in ('build_learner_detail', 'advance_learner', 'persist_live_otjh_snapshot')]
             stack.enter_context(patch.object(canonical, 'require_profile', return_value={'id': 17}))
             lookup = stack.enter_context(patch.object(employer_learning, 'learner_profile_for_source', return_value=profile))
+            stack.enter_context(patch(
+                'learner_api.learning_plan.install_canonical_training_plan_module_ids',
+                side_effect=lambda source, owner: setattr(source, '_canonical_training_plan', []),
+            ))
             stack.enter_context(patch.object(mappers, 'to_learner_detail', return_value={'id': '265'}))
             stack.enter_context(patch.object(weekly_learning, 'build_learning_content_summary', return_value=content))
             stack.enter_context(patch.object(learner_detail, '_annotate_otjh', return_value=([], 0)))

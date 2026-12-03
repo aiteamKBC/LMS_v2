@@ -11,7 +11,7 @@ from psycopg import sql
 
 from . import test_monthly_actual_storage_postgres as guarded
 
-migration = importlib.import_module('learner_api.migrations.0030_monthly_actual_summary_events')
+contract = importlib.import_module('learner_api.monthly_actual_event_contract')
 
 
 @unittest.skipUnless(os.environ.get('RUN_MONTHLY_ACTUAL_STORAGE_TESTS') == '1',
@@ -46,8 +46,9 @@ class MonthlyActualEventPostgresTests(unittest.TestCase):
 
     def setUp(self):
         self.db.execute('CREATE SCHEMA "Learner"')
+        self.db.execute('CREATE SCHEMA "Audit"')
         self.db.execute('CREATE SCHEMA curriculum')
-        for schema, name, _owner_sql, selected in migration.SPECS:
+        for _event_id, schema, name, _owner_sql, selected in contract.SPECS:
             fields = set(selected or ('id', 'course_id', 'free_module_id', 'content_ref', 'settings_json'))
             if name == 'learner_monthly_targets':
                 fields.update(('actual_seconds_total', 'actual_updated_at'))
@@ -58,7 +59,8 @@ class MonthlyActualEventPostgresTests(unittest.TestCase):
                 kind = 'text'
                 if field in {'learner_id', 'learner_profile_id', 'enrolment_id', 'aptem_id', 'progress_id',
                              'canonical_progress_id', 'source_catalog_activity_id', 'source_course_id',
-                             'source_id', 'monthly_target_id', 'course_id', 'free_module_id'}:
+                             'source_id', 'monthly_target_id', 'course_id', 'free_module_id',
+                             'standard_ksb_id', 'position'}:
                     kind = 'bigint'
                 if field == 'id' and (schema == 'Learner' or name in (
                         'source_courses', 'source_activities', 'free_courses', 'free_course_weeks', 'free_programme_components')):
@@ -67,7 +69,8 @@ class MonthlyActualEventPostgresTests(unittest.TestCase):
                     kind = 'timestamptz'
                 if field in {'actual_seconds', 'actual_seconds_total', 'claimed_seconds', 'verified_seconds'}:
                     kind = 'bigint'
-                if field in {'accepted', 'passed', 'completed', 'review_confirmed', 'historical_only'}:
+                if field in {'accepted', 'passed', 'completed', 'review_confirmed', 'historical_only',
+                             'is_excluded'}:
                     kind = 'boolean'
                 if field in {'target_hours', 'planned_hours', 'expected_otjh'}:
                     kind = 'numeric'
@@ -76,19 +79,26 @@ class MonthlyActualEventPostgresTests(unittest.TestCase):
                 definitions.append(sql.SQL('{} {}').format(sql.Identifier(field), sql.SQL(kind)))
             self.db.execute(sql.SQL('CREATE TABLE {}.{} ({})').format(
                 sql.Identifier(schema), sql.Identifier(name), sql.SQL(',').join(definitions)))
+        self.db.execute('''ALTER TABLE "Learner".ksb_learner_progress
+            ADD COLUMN ksb_code text,ADD COLUMN ksb_description text,
+            ADD COLUMN exclusion_reason text,ADD COLUMN exclusion_metadata jsonb''')
         self.db.execute('''CREATE VIEW "Learner".monthly_audit_signoffs AS
             SELECT id,source_learner_id AS learner_id,report_month,review_confirmed
             FROM "Learner".learner_monthly_signatures''')
+        self.db.execute('''CREATE TABLE "Audit".monthly_audit_signoffs(
+            learner_id text,report_month text,review_confirmed boolean)''')
         self.db.execute('''INSERT INTO "Learner".learners(id,enrolment_id,aptem_id,programme_id,learner_type)
             VALUES (1,11,101,'P','apprenticeship'),(2,22,202,'P','commercial')''')
         self.db.execute('''INSERT INTO "Learner".learner_monthly_targets
-            (id,learner_id,report_month,target_hours,programme_id,programme_profile_id,actual_seconds_total,actual_updated_at)
-            VALUES (10,1,'2026-10',20,'P','',3600,now()),(11,1,'2026-11',20,'P','',7200,now()),
-                   (20,2,'2026-10',30,'P','',1800,now())''')
+            (id,learner_id,report_month,target_hours,programme_id,programme_profile_id,month_status,
+             actual_seconds_total,actual_updated_at)
+            VALUES (10,1,'2026-10',20,'P','','open',3600,now()),
+                   (11,1,'2026-11',20,'P','','open',7200,now()),
+                   (20,2,'2026-10',30,'P','','open',1800,now())''')
         self.db.execute('''INSERT INTO "Learner".learner_progress_entries
             (id,learner_id,actual_seconds,accepted,reporting_month,source_payload)
             VALUES (101,1,3600,true,'2026-10','{}'),(201,2,1800,true,'2026-10','{}')''')
-        migration.install(None, self.editor)
+        contract.install(None, self.editor)
         self.db.commit()
 
     def tearDown(self):
@@ -96,6 +106,7 @@ class MonthlyActualEventPostgresTests(unittest.TestCase):
         connections['enrolment'].close()
         self.db.rollback()
         self.db.execute('DROP SCHEMA "Learner" CASCADE')
+        self.db.execute('DROP SCHEMA "Audit" CASCADE')
         self.db.execute('DROP SCHEMA curriculum CASCADE')
         self.db.commit()
 
@@ -174,26 +185,142 @@ class MonthlyActualEventPostgresTests(unittest.TestCase):
         self.db.execute('UPDATE "Learner".learner_progress_entries SET actual_seconds=actual_seconds WHERE id=101')
         self.assertEqual(self.totals(), [(10, 3600), (11, 7200), (20, 1800)])
 
+    def test_canonical_ksb_fields_invalidate_and_legacy_labels_do_not(self):
+        self.db.execute('''INSERT INTO "Learner".ksb_learner_progress
+            (progress_id,position,standard_ksb_id,mapping_status,is_excluded,ksb_code)
+            VALUES (101,0,700,'verified',false,'K1')''')
+        self.db.execute('''UPDATE "Learner".learner_monthly_targets
+            SET actual_seconds_total=CASE WHEN learner_id=1 THEN 3600 ELSE 1800 END,
+                actual_updated_at=now(),actual_summary='{}'::jsonb''')
+        self.db.execute("UPDATE \"Learner\".ksb_learner_progress SET ksb_code='renamed' WHERE progress_id=101")
+        self.assertEqual(self.totals(), [(10, 3600), (11, 3600), (20, 1800)])
+        for statement in (
+            'UPDATE "Learner".ksb_learner_progress SET position=1 WHERE progress_id=101',
+            'UPDATE "Learner".ksb_learner_progress SET standard_ksb_id=701 WHERE progress_id=101',
+            "UPDATE \"Learner\".ksb_learner_progress SET mapping_status='unresolved' WHERE progress_id=101",
+            'UPDATE "Learner".ksb_learner_progress SET is_excluded=true WHERE progress_id=101',
+        ):
+            with self.subTest(statement=statement):
+                self.db.execute('''UPDATE "Learner".learner_monthly_targets
+                    SET actual_seconds_total=CASE WHEN learner_id=1 THEN 3600 ELSE 1800 END,
+                        actual_updated_at=now(),actual_summary='{}'::jsonb''')
+                self.db.execute(statement)
+                self.assertEqual(self.totals(), [(10, None), (11, None), (20, 1800)])
+        self.db.execute('''UPDATE "Learner".learner_monthly_targets
+            SET actual_seconds_total=CASE WHEN learner_id=1 THEN 3600 ELSE 1800 END,
+                actual_updated_at=now(),actual_summary='{}'::jsonb''')
+        self.db.execute('''UPDATE "Learner".learners
+            SET standard_ref='ST700',standard_version='1.0' WHERE id=1''')
+        self.assertEqual(self.totals(), [(10, None), (11, None), (20, 1800)])
+        self.db.execute('''UPDATE "Learner".learner_monthly_targets
+            SET actual_seconds_total=CASE WHEN learner_id=1 THEN 3600 ELSE 1800 END,
+                actual_updated_at=now(),actual_summary='{}'::jsonb''')
+        self.db.execute("UPDATE \"Learner\".learner_progress_entries SET free_course_ref='FC1' WHERE id=101")
+        self.assertEqual(self.totals(), [(10, None), (11, None), (20, 1800)])
+        self.db.execute('''UPDATE "Learner".learner_monthly_targets
+            SET actual_seconds_total=CASE WHEN learner_id=1 THEN 3600 ELSE 1800 END,
+                actual_updated_at=now(),actual_summary='{}'::jsonb''')
+        self.db.execute('UPDATE "Learner".ksb_learner_progress SET progress_id=201 WHERE progress_id=101')
+        self.assertEqual(self.totals(), [(10, None), (11, None), (20, None)])
+
+    def test_invalidation_preserves_signed_locked_and_finalized_months(self):
+        self.db.execute('''INSERT INTO "Learner".ksb_learner_progress
+            (progress_id,position,standard_ksb_id,mapping_status,is_excluded,ksb_code)
+            VALUES (101,0,700,'verified',false,'K1')''')
+        self.db.execute('''INSERT INTO "Learner".learner_monthly_targets
+            (id,learner_id,report_month,target_hours,programme_id,programme_profile_id,month_status,
+             actual_seconds_total,actual_updated_at)
+            VALUES (12,1,'2027-01',20,'P','','partially_signed',9000,now()),
+                   (13,1,'2027-02',20,'P','','locked',9000,now()),
+                   (14,1,'2027-03',20,'P','','open',9000,now()),
+                   (15,1,'2027-04',20,'P','','open',9000,now()),
+                   (16,1,'2027-05',20,'P','','open',9000,now()),
+                   (17,1,'2027-06',20,'P','','open',9000,now())''')
+        self.db.execute('''INSERT INTO "Learner".learner_monthly_signatures
+            (id,learner_id,source_learner_id,report_month,review_confirmed)
+            VALUES (1,1,'101','2027-03',true)''')
+        self.db.execute('''INSERT INTO "Audit".monthly_audit_signoffs
+            (learner_id,report_month,review_confirmed) VALUES ('101','2027-04',true)''')
+        self.db.execute('''INSERT INTO "Learner".manual_month_finalization_events
+            (id,learner_id,report_month,event_type) VALUES (1,1,'2027-05','finalized')''')
+        self.db.execute('''UPDATE "Learner".learner_monthly_targets
+            SET actual_seconds_total=9000,actual_updated_at=now(),actual_summary='{}'::jsonb''')
+        self.db.execute('''UPDATE "Learner".ksb_learner_progress
+            SET is_excluded=true WHERE progress_id=101''')
+        values = dict(self.db.execute('''SELECT id,actual_seconds_total
+            FROM "Learner".learner_monthly_targets WHERE learner_id=1 ORDER BY id''').fetchall())
+        self.assertIsNone(values[10])
+        self.assertIsNone(values[11])
+        self.assertEqual({ident: values[ident] for ident in range(12, 17)},
+                         {12: 9000, 13: 9000, 14: 9000, 15: 9000, 16: 9000})
+        self.assertIsNone(values[17])
+
+    def test_legacy_refresh_writer_skips_protected_targets(self):
+        from learner_api import monthly_actuals as actuals
+
+        self.db.execute("UPDATE \"Learner\".learner_monthly_targets SET month_status='partially_signed' WHERE id=10")
+        states = {month: dict(actual_hours=2, row_count=1, planned_hours=20,
+            estimated_hours=0, not_accepted_hours=0, total_actual_hours=2,
+            snapshot_digest='protected', submitted_hours=0, verification_hours=0)
+            for month in ('2026-10', '2026-11')}
+        projected = (states, {'accepted_hours': 4, 'planned_hours': 40}, True, [], [])
+        with patch.object(actuals, 'project', return_value=projected):
+            self.db.commit()
+            self.assertEqual(actuals.refresh(1), 1)
+        self.assertEqual(self.totals(), [(10, 3600), (11, 7200), (20, 1800)])
+
     def test_audit_signoff_view_writes_invalidate_canonical_and_source_identities(self):
         self.db.execute('''INSERT INTO "Learner".learner_monthly_signatures
             (id,learner_id,source_learner_id,report_month,review_confirmed)
-            VALUES (1,1,'101','2026-10',true)''')
+            VALUES (1,NULL,'101','2026-10',true)''')
         self.db.execute('''UPDATE "Learner".learner_monthly_targets
             SET actual_seconds_total=3600,actual_updated_at=now() WHERE learner_id=1''')
         self.db.execute('''UPDATE "Learner".monthly_audit_signoffs SET learner_id='202' WHERE id=1''')
-        self.assertEqual(self.totals(), [(10, None), (11, None), (20, None)])
+        self.assertEqual(self.totals(), [(10, None), (11, None), (20, 1800)])
 
     def test_installed_contract_has_only_statement_events_and_no_scheduler(self):
         events = self.db.execute('''SELECT tgtype,pg_get_triggerdef(oid) FROM pg_trigger
             WHERE NOT tgisinternal AND tgname LIKE 'monthly_actual_event_%%' ''').fetchall()
-        self.assertEqual(len(events), 87)
+        self.assertEqual(len(events), 81)
         self.assertTrue(all(kind & 1 == 0 for kind, _definition in events))
         self.assertTrue(all('FOR EACH STATEMENT' in definition for _kind, definition in events))
-        migration.install(None, self.editor)
+        contract.install(None, self.editor)
         self.assertEqual(self.totals(), [(10, 3600), (11, 7200), (20, 1800)])
+        with self.db.cursor() as cursor:
+            self.assertTrue(contract.contract_available(cursor))
+        self.assertIsNone(self.db.execute(
+            "SELECT to_regprocedure('\"Learner\".monthly_actual_event_9()')").fetchone()[0])
+        self.assertIsNone(self.db.execute(
+            "SELECT to_regprocedure('\"Learner\".monthly_actual_event_15()')").fetchone()[0])
+
+    def test_runtime_contract_rejects_incomplete_or_unversioned_installations(self):
+        with self.db.cursor() as cursor:
+            self.assertTrue(contract.contract_available(cursor))
+        self.db.execute('''ALTER TABLE "Learner".ksb_learner_progress
+            DISABLE TRIGGER monthly_actual_event_8_update''')
+        with self.db.cursor() as cursor:
+            self.assertFalse(contract.contract_available(cursor))
+        self.db.execute('''ALTER TABLE "Learner".ksb_learner_progress
+            ENABLE TRIGGER monthly_actual_event_8_update''')
+        self.db.execute('''COMMENT ON FUNCTION "Learner".monthly_actual_event_8()
+            IS 'unversioned' ''')
+        with self.db.cursor() as cursor:
+            self.assertFalse(contract.contract_available(cursor))
+        contract.install(None, self.editor)
+        with self.db.cursor() as cursor:
+            self.assertTrue(contract.contract_available(cursor))
+
+    def test_reinstall_removes_obsolete_event_9_function_without_touching_rows(self):
+        before = self.totals()
+        self.db.execute('''CREATE FUNCTION "Learner".monthly_actual_event_9()
+            RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$''')
+        contract.install(None, self.editor)
+        self.assertIsNone(self.db.execute(
+            "SELECT to_regprocedure('\"Learner\".monthly_actual_event_9()')").fetchone()[0])
+        self.assertEqual(self.totals(), before)
 
     def test_every_source_trigger_compiles_on_insert_update_and_delete(self):
-        for schema, table, _owner_sql, fields in migration.SPECS:
+        for _event_id, schema, table, _owner_sql, fields in contract.SPECS:
             relation = sql.Identifier(schema, table)
             field = sql.Identifier((fields or ['id'])[0])
             with self.subTest(table=table):

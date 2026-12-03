@@ -59,7 +59,6 @@ class LearnerDateSyncTests(SimpleTestCase):
                 patch('learner_api.active_users.transaction.atomic'), \
                 patch('learner_api.placement_links.placement_profile', return_value=None), \
                 patch('learner_api.coach_assignment.source_coach_id', return_value=None), \
-                patch('learner_api.active_users.hydrate_source_training_plan', return_value=[]), \
                 patch('learner_api.active_users.LearnerProfile.objects.create') as create, \
                 patch('learner_api.active_users.replace_training_plan'), \
                 patch('learner_api.active_users.refresh_learner_ksb_snapshot'):

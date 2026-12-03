@@ -13,8 +13,7 @@ def read_cohorts():
     with connections['enrolment'].cursor() as cursor:
         cursor.execute('''
             SELECT c.cohort_id, c.cohort_name, c.programme_id, coalesce(p.name, ''),
-                   c.start_date, c.end_date, c.status, to_jsonb(c)->>'deleted_at',
-                   coalesce((to_jsonb(c)->>'is_programme_deleted')::boolean, false)
+                   c.start_date, c.end_date, c.status
             FROM curriculum.cohorts c
             LEFT JOIN curriculum.programmes p ON p.programme_id=c.programme_id
             ORDER BY lower(coalesce(c.cohort_name, '')), c.cohort_id
@@ -23,8 +22,8 @@ def read_cohorts():
             {'id': str(identity), 'name': name or '',
              'programmeId': programme_id or '', 'programme': programme_name or '',
              'startDate': str(start or '')[:10], 'endDate': str(end or '')[:10],
-             'historical': bool(deleted or programme_deleted or str(status or '').lower() in {'archived', 'deleted'})}
-            for identity, name, programme_id, programme_name, start, end, status, deleted, programme_deleted
+             'historical': str(status or '').strip().lower() == 'inactive'}
+            for identity, name, programme_id, programme_name, start, end, status
             in cursor.fetchall()
             if identity
         ]

@@ -4,7 +4,7 @@ The command is deliberately two phase.  The default invocation is a read-only
 inventory/dry-run.  ``--apply`` requires the reviewed database name and plan
 fingerprint printed by that dry-run.  It only updates the canonical Aptem
 lineage and document links for the two named rosters; it never edits the Aptem
-mirror and it never deletes an LMS row unless an exact source identity proves
+evidence source and it never deletes an LMS row unless an exact source identity proves
 the row is a duplicate.  In the current data set no such LMS identity match
 exists, so ambiguous LMS activities are reported and left untouched.
 """
@@ -175,8 +175,8 @@ def load_state(cur) -> dict[str, Any]:
     if {int(row["aptem_id"]) for row in owners} != set(ALL_APTEM_IDS):
         raise ValueError("The two Social Media rosters do not resolve to the expected canonical learners.")
     aptem = cur.execute(
-        '''SELECT "ID"::bigint AS aptem_id,"Start-Date" AS start_date,"End-Date" AS end_date
-             FROM "Learner"."Aptem_users" WHERE "ID"=ANY(%s)''', [ALL_APTEM_IDS]
+        '''SELECT aptem_id,learner_start_date AS start_date,learner_end_date AS end_date
+             FROM "Learner".learners WHERE aptem_id=ANY(%s)''', [ALL_APTEM_IDS]
     ).fetchall()
     if {int(row["aptem_id"]) for row in aptem} != set(ALL_APTEM_IDS):
         raise ValueError("Aptem Start/End rows are incomplete for the requested scope.")

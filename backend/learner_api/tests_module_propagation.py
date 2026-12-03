@@ -97,11 +97,20 @@ class LiveAssignedModuleTests(SimpleTestCase):
         supplied = iter(rows)
         # These cases author KSBs on the component itself; the separate mapping
         # table is empty. Keep that read from consuming a fixture for another query.
-        cursor.fetchall.side_effect = lambda: (
-            [] if 'FROM curriculum.ksb_mappings' in cursor.execute.call_args.args[0]
-            else next(supplied)
-        )
+        def result_rows():
+            query = cursor.execute.call_args.args[0]
+            # The component projection itself contains a correlated KSB
+            # subquery. Only the separate normalized-mapping read is empty in
+            # this fixture; matching the table name would also swallow the
+            # component rows supplied by each test.
+            if query.lstrip().startswith('SELECT mapping.component_id'):
+                return []
+            return next(supplied)
+
+        cursor.fetchall.side_effect = result_rows
         with patch('learner_api.learner_detail.connections', {'enrolment': connection}), \
+                patch('learner_api.learner_detail.read_sql',
+                      side_effect=lambda statement, _db=None: statement), \
                 patch('learner_api.shared_live_delivery.read_shared_live_delivery', return_value=shared_delivery or {}):
             result = _resolve_from_master(modules or [], weeks or [], components or [], assigned_modules=assigned, **options)
         return result, cursor
@@ -123,8 +132,13 @@ class LiveAssignedModuleTests(SimpleTestCase):
         self.assertEqual(result[2][0]['componentId'], 'C-NEW')
         self.assertEqual(result[2][0]['contentHtml'], html)
         self.assertEqual(result[2][0]['moduleId'], 'MOD-NEW')
-        for table in ('curriculum.quiz_component_links', 'curriculum.ksb_mappings'):
-            query = next(call for call in cursor.execute.call_args_list if table in call.args[0])
+        queries = [
+            next(call for call in cursor.execute.call_args_list
+                 if 'curriculum.quiz_component_links' in call.args[0]),
+            next(call for call in cursor.execute.call_args_list
+                 if call.args[0].lstrip().startswith('SELECT mapping.component_id')),
+        ]
+        for query in queries:
             self.assertIn('JOIN curriculum.components', query.args[0])
             self.assertEqual(query.args[1], [['MOD-NEW'], ['C-NEW']])
 

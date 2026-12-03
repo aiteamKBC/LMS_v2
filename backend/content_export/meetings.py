@@ -165,6 +165,7 @@ def recording_duration(row):
 
 
 def load(conn, module_id):
+    from .canonical import active
     from .live import module_row
 
     module = module_row(conn, module_id)
@@ -197,7 +198,7 @@ def load(conn, module_id):
         raise ExportError("schedule_budget_exceeded", 413)
     authored = list(
         conn.execute(
-            """SELECT c.id,c.type,c.module_catalogue_id,
+            f"""SELECT c.id,c.type,c.module_catalogue_id,
         c.settings_json->>'teamsOccurrenceId' AS occurrence_id,
         c.settings_json->>'teamsLiveSessionId' AS series_id,
         coalesce(nullif(c.settings_json->>'teamsSessionNumber',''),c.settings_json->>'recordingSessionNumber') AS session_number,
@@ -207,8 +208,8 @@ def load(conn, module_id):
         FROM curriculum.components c LEFT JOIN curriculum.weeks w
         ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
         WHERE c.module_catalogue_id=ANY(%s) AND c.type IN ('live_session','recording_placeholder')
-        AND c.deleted_at IS NULL AND c.is_programme_deleted IS NOT TRUE
-        AND (w.id IS NULL OR (w.deleted_at IS NULL AND w.is_programme_deleted IS NOT TRUE))
+        AND {active('c')}
+        AND (w.id IS NULL OR {active('w')})
         ORDER BY w.display_order,w.week_number,w.id,c.display_order,c.id LIMIT 10001""",
             [[owner, module_id]],
         )

@@ -36,9 +36,6 @@ from .models import (
     LearnerQuizAnswer,
     LearnerQuizChosenAnswer,
     LearnerQuizCorrectAnswer,
-    LearnerTrainingPlanComponent,
-    LearnerTrainingPlanModule,
-    LearnerTrainingPlanWeek,
 )
 
 logger = logging.getLogger(__name__)
@@ -1026,13 +1023,6 @@ def refresh_saved_session_dates(plan):
     return result
 
 
-def hydrate_source_training_plan(source):
-    """Fail closed for historical imports of the retired JSON plan hydrator."""
-    raise ValidationError(
-        "Legacy JSON Training Plan hydration is retired; use the canonical writer."
-    )
-
-
 def _canonical_ksb_items(items):
     canonical = []
     seen = set()
@@ -1674,16 +1664,10 @@ def _resolve_linkable_programme_id(programme="", training_plan=None):
 # text into the reference curriculum reads -- once, at the moment it is written,
 # rather than by comparing names on every read for ever.
 #
-# Soft-deleted, programme-deleted and archived rows are excluded, and because
-# those flag columns are not present on every database each is read through
-# to_jsonb: an absent column comes back NULL and the row counts as live.
-_LIVE_ROW_SQL = (
-    "     AND coalesce(to_jsonb({alias}) ->> 'deleted_at', '') = '' "
-    "     AND coalesce(to_jsonb({alias}) ->> 'is_programme_deleted', 'false') "
-    "         NOT IN ('true', 't') "
-    "     AND coalesce(to_jsonb({alias}) ->> 'is_archived', 'false') "
-    "         NOT IN ('true', 't') "
-)
+# Current placement owners share the canonical Curriculum lifecycle: only an
+# explicitly inactive row is excluded. Planned and unknown future states remain
+# visible, matching the authoring read contract.
+_LIVE_ROW_SQL = "     AND " + current_status_sql("{alias}")
 
 
 def _resolve_linkable_cohort_id(cohort="", programme_id="", programme=""):

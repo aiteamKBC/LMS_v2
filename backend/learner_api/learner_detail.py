@@ -33,8 +33,7 @@ from old_otjh.repository import request_read_scope
 from curriculum_api import content_cache
 from curriculum_api.session_component_identity import occurrence_fallbacks as _live_session_occurrence_fallbacks
 
-from .active_users import (fmt_hours, hydrate_source_training_plan,
-                           target_by_elapsed_time, week_by_elapsed_time)
+from .active_users import fmt_hours, target_by_elapsed_time, week_by_elapsed_time
 from .identity import learner_profile_for_source
 from .aptem_status import programme_status
 from .constants import DEFAULT_PROGRAMME_STATUS

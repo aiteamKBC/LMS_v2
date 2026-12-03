@@ -103,7 +103,7 @@ class CoachKsbReviewEndpointTests(SimpleTestCase):
         from coach_api.views import MARKING_QUEUE_COLUMNS, serialize_marking_submission
         row = {key.strip(): None for key in MARKING_QUEUE_COLUMNS.split(',')}
         row.update(pending(), id='synthetic-submission', learner_name='Synthetic learner',
-                   activity_type='video', submitted_at=None, reviewed_at=timezone.now())
+                   programme_name=None, activity_type='video', submitted_at=None, reviewed_at=timezone.now())
         item = serialize_marking_submission(row)
         self.assertEqual(item['status'], 'ksb_review')
         self.assertFalse(item['isOverdue'])

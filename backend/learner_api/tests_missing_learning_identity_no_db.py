@@ -86,7 +86,6 @@ class ActiveProfileAptemTests(SimpleTestCase):
              patch("learner_api.coach_assignment.source_coach_id", return_value=None), \
              patch.object(active_users.transaction, "atomic"), \
              patch("learner_api.placement_links.placement_profile", return_value=existing), \
-             patch.object(active_users, "hydrate_source_training_plan", return_value=source.learning_plan), \
              patch.object(active_users, "LearnerProfile") as model, \
              patch.object(active_users, "replace_training_plan"), \
              patch.object(active_users, "refresh_learner_ksb_snapshot"):

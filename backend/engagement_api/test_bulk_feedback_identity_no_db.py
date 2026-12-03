@@ -44,8 +44,10 @@ class BulkFeedbackIdentityTests(SimpleTestCase):
                 (6,'O1','M1',21,'duplicate1@example.test','Ambiguous learner','present'),
                 (7,'O2','M1',11,'changed@example.test','First learner','present'),
                 (8,'OTHER','M1',11,'changed@example.test','First learner','present');
-            CREATE TABLE curriculum.modules (module_catalogue_id TEXT, title TEXT, tutor_name TEXT, programme_name TEXT, group_id TEXT);
-            INSERT INTO curriculum.modules VALUES ('M1','Synthetic module','Tutor','','G1');
+            CREATE TABLE curriculum.modules (module_catalogue_id TEXT, title TEXT, tutor_id TEXT, group_id TEXT, status TEXT);
+            INSERT INTO curriculum.modules VALUES ('M1','Synthetic module','T1','G1','active');
+            CREATE TABLE curriculum.tutors (id TEXT, name TEXT, status TEXT);
+            INSERT INTO curriculum.tutors VALUES ('T1','Tutor','active');
             CREATE TABLE curriculum.groups (group_id TEXT, group_name TEXT, cohort_id TEXT);
             INSERT INTO curriculum.groups VALUES ('G1','Group','C1');
             CREATE TABLE curriculum.cohorts (cohort_id TEXT, cohort_name TEXT, programme_id TEXT);

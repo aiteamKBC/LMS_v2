@@ -58,7 +58,9 @@ class PointProjectionTests(SimpleTestCase):
                         {'compact': True, 'compact_content': True}, {'identities_only': True}):
             connection = MagicMock()
             connection.cursor.return_value = Cursor()
-            with patch.object(learner_detail, 'connections', {'enrolment': connection}):
+            with patch.object(learner_detail, 'connections', {'enrolment': connection}), \
+                    patch.object(learner_detail, 'read_sql',
+                                 side_effect=lambda statement, _db=None: statement):
                 _, _, components = learner_detail._resolve_from_master(
                     [], [], [], assigned_modules=[{'moduleId': 'M1'}], **options)
             self.assertEqual(components[0]['pointNumber'], 2)
@@ -78,7 +80,9 @@ class PointProjectionTests(SimpleTestCase):
                 cursor = Cursor()
                 connection = MagicMock()
                 connection.cursor.return_value = cursor
-                with patch.object(learner_detail, 'connections', {'enrolment': connection}):
+                with patch.object(learner_detail, 'connections', {'enrolment': connection}), \
+                        patch.object(learner_detail, 'read_sql',
+                                     side_effect=lambda statement, _db=None: statement):
                     modules, weeks, components = learner_detail._resolve_from_master(
                         [], [], [], assigned_modules=[{'moduleId': 'M1'}], **options)
                 self.assertEqual(modules, ['Marketing'])

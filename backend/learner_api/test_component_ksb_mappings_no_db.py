@@ -14,7 +14,8 @@ class ComponentKsbMappingReadTests(SimpleTestCase):
         cursor.fetchall.return_value = [('FREE', 1.5)]
         with patch.object(learner_detail, 'connections', {'enrolment': connection}), \
                 patch.object(learner_detail, '_cached_expected_otjh', return_value={'REGULAR': 2, 'UNSET': None}), \
-                patch('curriculum_api.learning_storage.enabled', return_value=True):
+                patch.object(learner_detail, 'read_sql', side_effect=lambda statement, _db=None:
+                             statement.replace('curriculum.components', '"curriculum"."learning_components"')):
             result = learner_detail._otjh_by_component_id(
                 [{'componentId': cid} for cid in ('FREE', 'REGULAR', 'UNSET')])
         self.assertEqual(result, {'FREE': 1.5, 'REGULAR': 2.0, 'UNSET': None})
@@ -40,7 +41,9 @@ class ComponentKsbMappingReadTests(SimpleTestCase):
         cursor = Cursor()
         connection = MagicMock()
         connection.cursor.return_value = cursor
-        with patch.object(learner_detail, 'connections', {'enrolment': connection}):
+        with patch.object(learner_detail, 'connections', {'enrolment': connection}), \
+                patch.object(learner_detail, 'read_sql',
+                             side_effect=lambda statement, _db=None: statement):
             _, _, components = learner_detail._resolve_from_master(
                 [], [], [], assigned_modules=[{'moduleId': 'M1'}], live_session_ids=False, **options)
         self.assertFalse(any(sql.lstrip().upper().startswith(('UPDATE ', 'INSERT ', 'DELETE '))

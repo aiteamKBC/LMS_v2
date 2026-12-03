@@ -15,6 +15,8 @@ from django.utils import timezone
 
 from old_otjh import repository
 from . import canonical_learning as canonical, journal_sources
+from .monthly_actual_event_contract import contract_available
+from .monthly_actual_policy import eligible
 from .monthly_log_sources import decoded
 
 # Bump when canonical hour allocation or signed-row digest rules change.
@@ -38,13 +40,7 @@ def storage_available(using):
     if connection.vendor != 'postgresql':
         return False
     with connection.cursor() as cursor:
-        cursor.execute('''SELECT EXISTS(SELECT 1 FROM pg_attribute
-            WHERE attrelid=to_regclass('"Learner".learner_monthly_targets')
-              AND attname='actual_summary' AND NOT attisdropped)
-            AND to_regprocedure('"Learner".invalidate_monthly_actuals(bigint[])') IS NOT NULL
-            AND (SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgenabled='O'
-                 AND tgname ~ '^monthly_actual_event_[0-9]+_(insert|update|delete)$')=87''')
-        return cursor.fetchone()[0]
+        return contract_available(cursor)
 
 
 def selected_targets(owner):
@@ -320,6 +316,13 @@ def refresh(learner_id, *, using='enrolment'):
             selected = [item for item in selected_targets(owner) if item['target_hours'] is not None]
             if not selected:
                 return 0
+            with connection.cursor() as cursor:
+                cursor.execute(f'''SELECT t.id FROM "Learner".learner_monthly_targets t
+                    WHERE t.learner_id=%s AND t.id=ANY(%s) AND {eligible('t')}''',
+                    [owner['id'], [item['id'] for item in selected]])
+                eligible_ids = {row[0] for row in cursor.fetchall()}
+            if not eligible_ids:
+                return 0
             targets = {item['report_month']: float(item['target_hours']) for item in selected}
             standard, standard_totals, standard_complete, _, standard_unallocated = project(owner, targets, journal=False)
             journal, journal_totals, journal_complete, records, journal_unallocated = project(owner, targets, journal=True)
@@ -347,7 +350,8 @@ def refresh(learner_id, *, using='enrolment'):
                               for name, states in (('standard', standard), ('journal', journal))}}
                 if target['id'] == selected[0]['id']:
                     meta['unallocated'] = {'standard': standard_unallocated, 'journal': journal_unallocated}
-                update_rows.append({'id': target['id'], 'seconds': int(round(seconds)), 'summary': meta})
+                if target['id'] in eligible_ids:
+                    update_rows.append({'id': target['id'], 'seconds': int(round(seconds)), 'summary': meta})
             # Relink only persisted activities. Synthetic attempts/attendance
             # contribute to the total without inventing progress records.
             by_month = {item['report_month']: item['id'] for item in selected}
@@ -379,10 +383,10 @@ def refresh(learner_id, *, using='enrolment'):
                 cursor.execute('''UPDATE "Learner".learner_monthly_targets t
                     SET actual_seconds_total=x.seconds,actual_updated_at=%s,actual_summary=x.summary
                     FROM jsonb_to_recordset(%s::jsonb) x(id bigint,seconds bigint,summary jsonb)
-                    WHERE t.id=x.id AND t.learner_id=%s''',
+                    WHERE t.id=x.id AND t.learner_id=%s AND ''' + eligible('t'),
                     [at, json.dumps(update_rows, cls=DjangoJSONEncoder), owner['id']])
-                if cursor.rowcount != len(selected):
-                    raise RuntimeError('Monthly target selection changed')
-            return len(selected)
+                if cursor.rowcount != len(update_rows):
+                    raise RuntimeError('Monthly target selection or protection changed')
+            return len(update_rows)
     finally:
         repository._query_alias.reset(token)

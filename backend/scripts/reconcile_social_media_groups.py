@@ -120,8 +120,8 @@ def state(cur) -> dict[str, Any]:
         raise ValueError("Social Media roster canonical learner invariant failed.")
     owner_by_aptem = {int(row["aptem_id"]): row for row in owners}
     aptem = cur.execute(
-        '''SELECT "ID"::bigint aptem_id,"Start-Date" start_date,"End-Date" end_date
-             FROM "Learner"."Aptem_users" WHERE "ID"=ANY(%s)''',
+        '''SELECT aptem_id,learner_start_date AS start_date,learner_end_date AS end_date
+             FROM "Learner".learners WHERE aptem_id=ANY(%s)''',
         [ALL_APTEM_IDS],
     ).fetchall()
     aptem_by_id = {int(row["aptem_id"]): row for row in aptem}

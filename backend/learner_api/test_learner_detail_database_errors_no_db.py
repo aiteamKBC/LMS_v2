@@ -116,7 +116,7 @@ class LearnerDetailTests(LearnerErrorAssertions):
             response = self.detail('commercial', 'summary')
         self.assertEqual((response.status_code, json.loads(response.content)), (200, payload))
         # Slice 01 call shape is preserved.
-        self.assertEqual(build.call_args.kwargs, {'compact': True})
+        self.assertEqual(build.call_args.kwargs, {'compact': True, 'read_only': True})
         post = reader.learner_detail.__wrapped__(self.factory.post('/'), 'commercial', 7)
         self.assertEqual(post.status_code, 405)
 

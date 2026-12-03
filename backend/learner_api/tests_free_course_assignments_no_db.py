@@ -168,7 +168,8 @@ class CanonicalLearnerFreeCourseListTests(SimpleTestCase):
 
         with patch.object(view, "assigned_course_ids", return_value=["FREE-1"]), \
              patch.object(view, "_scoped_rows", return_value=({"FREE-1": course}, [week], [component])), \
-             patch.object(view, "_completed_refs", return_value=set()):
+             patch.object(view, "_completed_refs", return_value=set()), \
+             patch.object(view, "achievements_by_course", return_value={}):
 
             response = self.read()
 

@@ -95,7 +95,8 @@ class MonthlyV2ProjectionTests(SimpleTestCase):
             attendance.read_workspace(SimpleNamespace(id=1), 'commercial', monthly='2026-10',
                 monthly_occurrences={('teams:1', '2026-10-10')})
         normalize.assert_called_once_with(SimpleNamespace(id=1), teams_only=True)
-        native.assert_called_once_with(SimpleNamespace(id=1), {'M1'}, monthly=True)
+        native.assert_called_once_with(SimpleNamespace(id=1), {'M1'}, monthly=True,
+                                       verified_module_refs=True)
         self.assertEqual(build.call_args.args[0], register[:1])
 
 

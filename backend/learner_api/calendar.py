@@ -1666,9 +1666,8 @@ def learner_calendar(request, kind, pk):
         return _error("Learner not found.", 404)
 
     try:
-        # The Active_users mirror carries the source row's id (see
-        # active_users.sync_active_user), and coach events store that mirror's
-        # id + email — so the mirror email is the authoritative one here.
+        # Coach events store the canonical learner profile id and email, so
+        # the normalized profile email is authoritative for event ownership.
         mirror = _calendar_profile(learner, pk)
     except DatabaseError as exc:
         logger.exception("learner_calendar: mirror lookup failed")
@@ -1804,7 +1803,7 @@ def book_calendar_session(request, kind, pk, *, payload=None):
     Mirrors coach_api.views.coach_timetable_schedule_event: same
     coach_calendar_event row shape, same event-key format, same Microsoft
     Graph Teams sync (meeting created on the coach's calendar, learner as
-    attendee). The coach comes from the Active_users mirror's coach_email.
+    attendee). The coach comes from the canonical profile's coach_email.
     """
     # Imported here (not module level) to keep the heavyweight coach views
     # module out of learner_api's import path until a booking actually happens.

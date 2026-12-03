@@ -21,7 +21,8 @@ class MaterialStorageTests(unittest.TestCase):
             AZURE_MATERIALS_STORAGE_ACCOUNT='materials', AZURE_MATERIALS_STORAGE_KEY='test-new',
             AZURE_MATERIALS_SAS_TTL_MINUTES=15)
         row = {'material_blob_container': 'private', 'material_blob_name': 'file one.pdf'}
-        with patch.object(material_storage, 'generate_blob_sas', return_value='test-token') as sas:
+        with patch.object(material_storage.blob_storage, 's3_enabled', return_value=False), \
+             patch.object(material_storage, 'generate_blob_sas', return_value='test-token') as sas:
             self.assertIn('https://evidence.', material_storage.read_url(row, settings))
             self.assertEqual(sas.call_args.kwargs['account_key'], 'test-old')
             row['material_blob_account'] = 'materials'

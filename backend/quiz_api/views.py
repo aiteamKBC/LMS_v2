@@ -18,6 +18,7 @@ from django.conf import settings
 from django.db import DatabaseError, IntegrityError, connection, transaction
 
 from curriculum_api import schema_gate as curriculum_schema_gate
+from curriculum_api.canonical_read_sql import current_status_sql
 from django.db.models import Max
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.utils import timezone
@@ -207,179 +208,43 @@ def _provision_quiz_assessment_type_column():
         )
 
         modules_table = _first_existing_curriculum_table("modules", "module_authoring_modules")
-        required_module_columns = {
-            "programme_id",
-            "programme_name",
-            "title",
-            "updated_at",
-            "created_at",
-        }
-        training_plan_exists = _curriculum_table_exists("Training_plan")
-        if modules_table and training_plan_exists and all(_curriculum_column_exists(modules_table, column) for column in required_module_columns):
+        required_module_columns = {"programme_id", "title", "updated_at", "created_at"}
+        if modules_table and all(
+            _curriculum_column_exists(modules_table, column)
+            for column in required_module_columns
+        ):
             cursor.execute(
                 f"""
-            with matches as (
-              select
-                q.id as quiz_id,
-                mam.programme_id,
-                row_number() over (
-                  partition by q.id
-                  order by
-                    case
-                      when lower(mam.title) = lower(q.module) then 0
-                      else 2
-                    end,
-                    mam.updated_at desc nulls last,
-                    mam.created_at desc nulls last
-                ) as match_rank
-              from curriculum.quizzes q
-              left join curriculum."Training_plan" tp
-                on q.programme_id ~ '^[0-9]+$'
-               and tp.id = q.programme_id::integer
-              join {_curriculum_table_name(modules_table)} mam
-                on coalesce(trim(mam.programme_id), '') <> ''
-               and (
-                 (
-                   lower(mam.title) = lower(q.module)
-                   or lower(q.module) like ('%%' || lower(mam.title) || '%%')
-                 )
-                 and (
-                   lower(mam.programme_name) = lower(q.programme)
-                   or lower(mam.programme_id) = lower(q.programme)
-                   or lower(mam.programme_name) = lower(tp."Program")
-                   or lower(mam.programme_id) = lower(tp."Program")
-                 )
-                 or lower(mam.programme_name) = lower(tp."Program")
-                 or lower(mam.programme_id) = lower(tp."Program")
-               )
-              where q.programme_id ~ '^[0-9]+$'
-            )
-            update curriculum.quizzes q
-            set programme_id = matches.programme_id
-            from matches
-            where q.id = matches.quiz_id
-              and matches.match_rank = 1
-            """
-            )
-        elif modules_table and all(_curriculum_column_exists(modules_table, column) for column in {"programme_id", "programme_name", "title"}):
-            cursor.execute(
-                f"""
-            with matches as (
-              select
-                q.id as quiz_id,
-                mam.programme_id,
-                row_number() over (
-                  partition by q.id
-                  order by
-                    case
-                      when lower(mam.title) = lower(q.module) then 0
-                      when lower(q.module) like ('%%' || lower(mam.title) || '%%') then 1
-                      else 2
-                    end,
-                    mam.programme_id
-                ) as match_rank
-              from curriculum.quizzes q
-              join {_curriculum_table_name(modules_table)} mam
-                on coalesce(trim(mam.programme_id), '') <> ''
-               and (
-                 lower(mam.programme_name) = lower(q.programme)
-                 or lower(mam.programme_id) = lower(q.programme)
-                 or (
-                   coalesce(trim(q.module), '') <> ''
-                   and (
-                     lower(mam.title) = lower(q.module)
-                     or lower(q.module) like ('%%' || lower(mam.title) || '%%')
-                   )
-                 )
-               )
-              where q.programme_id ~ '^[0-9]+$'
-            )
-            update curriculum.quizzes q
-            set programme_id = matches.programme_id
-            from matches
-            where q.id = matches.quiz_id
-              and matches.match_rank = 1
-            """
-            )
-        if _training_plan_table_exists():
-            cursor.execute(
-                """
                 with matches as (
-                  select
-                    q.id as quiz_id,
-                    mam.programme_id,
-                    row_number() over (
-                      partition by q.id
-                      order by
-                        case
-                          when lower(mam.title) = lower(q.module) then 0
-                          else 2
-                        end,
-                        mam.updated_at desc nulls last,
-                        mam.created_at desc nulls last
-                    ) as match_rank
+                  select q.id as quiz_id, mam.programme_id,
+                         row_number() over (
+                           partition by q.id
+                           order by case
+                             when lower(mam.title) = lower(q.module) then 0
+                             when lower(q.module) like ('%%' || lower(mam.title) || '%%') then 1
+                             else 2
+                           end,
+                           mam.updated_at desc nulls last,
+                           mam.created_at desc nulls last,
+                           mam.programme_id
+                         ) as match_rank
                   from curriculum.quizzes q
-                  left join curriculum."Training_plan" tp
-                    on q.programme_id ~ '^[0-9]+$'
-                   and tp.id = q.programme_id::integer
-                  join curriculum.modules mam
+                  join {_curriculum_table_name(modules_table)} mam
                     on coalesce(trim(mam.programme_id), '') <> ''
-                   and (
-                     (
-                       lower(mam.title) = lower(q.module)
-                       or lower(q.module) like ('%%' || lower(mam.title) || '%%')
-                     )
-                     and (
-                       lower(mam.programme_name) = lower(q.programme)
-                       or lower(mam.programme_id) = lower(q.programme)
-                       or lower(mam.programme_name) = lower(tp."Program")
-                       or lower(mam.programme_id) = lower(tp."Program")
-                     )
-                     or lower(mam.programme_name) = lower(tp."Program")
-                     or lower(mam.programme_id) = lower(tp."Program")
-                   )
+                  join curriculum.programmes p on p.programme_id = mam.programme_id
                   where q.programme_id ~ '^[0-9]+$'
+                    and {current_status_sql('mam')}
+                    and (
+                      lower(mam.title) = lower(q.module)
+                      or lower(q.module) like ('%%' || lower(mam.title) || '%%')
+                      or lower(p.name) = lower(q.programme)
+                      or lower(mam.programme_id) = lower(q.programme)
+                    )
                 )
                 update curriculum.quizzes q
                 set programme_id = matches.programme_id
                 from matches
-                where q.id = matches.quiz_id
-                  and matches.match_rank = 1
-                """
-            )
-        else:
-            cursor.execute(
-                """
-                with matches as (
-                  select
-                    q.id as quiz_id,
-                    mam.programme_id,
-                    row_number() over (
-                      partition by q.id
-                      order by
-                        case
-                          when lower(mam.title) = lower(q.module) then 0
-                          else 2
-                        end,
-                        mam.updated_at desc nulls last,
-                        mam.created_at desc nulls last
-                    ) as match_rank
-                  from curriculum.quizzes q
-                  join curriculum.modules mam
-                    on coalesce(trim(mam.programme_id), '') <> ''
-                   and (
-                     lower(mam.title) = lower(q.module)
-                     or lower(q.module) like ('%%' || lower(mam.title) || '%%')
-                     or lower(mam.programme_name) = lower(q.programme)
-                     or lower(mam.programme_id) = lower(q.programme)
-                   )
-                  where q.programme_id ~ '^[0-9]+$'
-                )
-                update curriculum.quizzes q
-                set programme_id = matches.programme_id
-                from matches
-                where q.id = matches.quiz_id
-                  and matches.match_rank = 1
+                where q.id = matches.quiz_id and matches.match_rank = 1
                 """
             )
         cursor.execute(
@@ -854,114 +719,57 @@ def _match_programme_catalogue_id(programme, module, title, supplied_id=None):
         return supplied_text or programme or ""
 
     candidates = _program_candidates(programme)
+    if supplied_text and _is_int_like(supplied_text):
+        legacy_name = _training_plan_programme_for_id(supplied_text)
+        if legacy_name:
+            candidates.extend(_program_candidates(legacy_name))
+    candidates = list(dict.fromkeys(candidates))
     module_text = module or ""
     title_text = title or ""
 
     try:
         with connection.cursor() as cursor:
-            if (
-                supplied_text
-                and _curriculum_table_exists("Training_plan")
-                and _curriculum_column_exists(modules_table, "programme_name")
-                and _curriculum_column_exists(modules_table, "title")
-            ):
-                cursor.execute(
-                    f"""
-                    select mam.programme_id
-                    from curriculum."Training_plan" tp
-                    join {_curriculum_table_name(modules_table)} mam
-                      on coalesce(trim(mam.programme_id), '') <> ''
-                     and (
-                       lower(mam.programme_name) = lower(tp."Program")
-                       or lower(mam.programme_id) = lower(tp."Program")
-                     )
-                    where tp.id = %s
-                    order by
-                      case
-                        when lower(mam.title) = lower(%s) then 0
-                        when lower(%s) like ('%%' || lower(mam.title) || '%%') then 1
-                        else 2
-                      end,
-                      {f"mam.{_quote_ident('updated_at')} desc nulls last," if _curriculum_column_exists(modules_table, "updated_at") else ""}
-                      {f"mam.{_quote_ident('created_at')} desc nulls last," if _curriculum_column_exists(modules_table, "created_at") else ""}
-                      mam.programme_id
-                    limit 1
-                    """,
-                    [supplied_text, module_text, module_text],
-                )
-                row = cursor.fetchone()
-                if row and row[0]:
-                    return row[0]
-                if _training_plan_table_exists():
-                    cursor.execute(
-                        """
-                        select mam.programme_id
-                        from curriculum."Training_plan" tp
-                        join curriculum.modules mam
-                          on coalesce(trim(mam.programme_id), '') <> ''
-                         and (
-                           lower(mam.programme_name) = lower(tp."Program")
-                           or lower(mam.programme_id) = lower(tp."Program")
-                         )
-                        where tp.id = %s
-                        order by
-                          case
-                            when lower(mam.title) = lower(%s) then 0
-                            when lower(%s) like ('%%' || lower(mam.title) || '%%') then 1
-                            else 2
-                          end,
-                          mam.updated_at desc nulls last,
-                          mam.created_at desc nulls last
-                        limit 1
-                        """,
-                        [supplied_text, module_text, module_text],
-                    )
-                    row = cursor.fetchone()
-                    if row and row[0]:
-                        return row[0]
-
             programme_clauses = []
             params = []
             for candidate in candidates:
-                candidate_clauses = ["lower(programme_id) = lower(%s)"]
-                params.append(candidate)
-                if _curriculum_column_exists(modules_table, "programme_name"):
-                    candidate_clauses.extend([
-                        "lower(programme_name) = lower(%s)",
-                        "lower(%s) like lower(programme_name) || ' %%'",
-                    ])
-                    params.extend([candidate, candidate])
-                programme_clauses.append(f"({' or '.join(candidate_clauses)})")
+                programme_clauses.append(
+                    "(lower(m.programme_id) = lower(%s) "
+                    "or lower(p.name) = lower(%s) "
+                    "or lower(%s) like lower(p.name) || ' %%')"
+                )
+                params.extend([candidate, candidate, candidate])
 
             where_programme = f"and ({' or '.join(programme_clauses)})" if programme_clauses else ""
             title_order_sql = (
                 """
                 case
-                  when lower(title) = lower(%s) then 0
-                  when lower(%s) like ('%%' || lower(title) || '%%') then 1
-                  when lower(%s) like ('%%' || lower(title) || '%%') then 2
+                  when lower(m.title) = lower(%s) then 0
+                  when lower(%s) like ('%%' || lower(m.title) || '%%') then 1
+                  when lower(%s) like ('%%' || lower(m.title) || '%%') then 2
                   else 3
                 end,
-                length(title) desc,
+                length(m.title) desc,
                 """
                 if _curriculum_column_exists(modules_table, "title")
                 else ""
             )
             timestamp_order_sql = ""
             if _curriculum_column_exists(modules_table, "updated_at"):
-                timestamp_order_sql += "updated_at desc nulls last,"
+                timestamp_order_sql += "m.updated_at desc nulls last,"
             if _curriculum_column_exists(modules_table, "created_at"):
-                timestamp_order_sql += "created_at desc nulls last,"
+                timestamp_order_sql += "m.created_at desc nulls last,"
             cursor.execute(
                 f"""
-                select programme_id
-                from {_curriculum_table_name(modules_table)}
-                where coalesce(trim(programme_id), '') <> ''
+                select m.programme_id
+                from {_curriculum_table_name(modules_table)} m
+                join curriculum.programmes p on p.programme_id = m.programme_id
+                where coalesce(trim(m.programme_id), '') <> ''
+                  and {current_status_sql('m')}
                   {where_programme}
                 order by
                   {title_order_sql}
                   {timestamp_order_sql}
-                  programme_id
+                  m.programme_id
                 limit 1
                 """,
                 [*params, *([module_text, module_text, title_text] if title_order_sql else [])],
@@ -996,19 +804,20 @@ def _authoring_programmes():
     if not modules_table or not _curriculum_column_exists(modules_table, "programme_id"):
         return []
 
-    programme_name_sql = "programme_name" if _curriculum_column_exists(modules_table, "programme_name") else "programme_id"
     try:
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
                 select
-                  programme_id,
-                  max(nullif({programme_name_sql}, '')) as programme_name,
+                  m.programme_id,
+                  p.name as programme_name,
                   count(*) as rows_count
-                from {_curriculum_table_name(modules_table)}
-                where coalesce(trim(programme_id), '') <> ''
-                group by programme_id
-                order by max(nullif({programme_name_sql}, '')), programme_id
+                from {_curriculum_table_name(modules_table)} m
+                join curriculum.programmes p on p.programme_id = m.programme_id
+                where coalesce(trim(m.programme_id), '') <> ''
+                  and {current_status_sql('m')}
+                group by m.programme_id, p.name
+                order by p.name, m.programme_id
                 """
             )
             programmes = []
@@ -1036,16 +845,14 @@ def _authoring_programme_map(programme_ids):
     if not modules_table or not _curriculum_column_exists(modules_table, "programme_id"):
         return {}
 
-    programme_name_sql = "programme_name" if _curriculum_column_exists(modules_table, "programme_name") else "programme_id"
     try:
         with connection.cursor() as cursor:
             placeholders = ", ".join(["%s"] * len(ids))
             cursor.execute(
                 f"""
-                select programme_id, max(nullif({programme_name_sql}, '')) as programme_name
-                from {_curriculum_table_name(modules_table)}
-                where programme_id in ({placeholders})
-                group by programme_id
+                select p.programme_id, p.name as programme_name
+                from curriculum.programmes p
+                where p.programme_id in ({placeholders})
                 """,
                 ids,
             )
@@ -1061,21 +868,6 @@ def _training_plan_programmes():
 
     if not _curriculum_table_exists("Training_plan"):
         return []
-    if not _training_plan_table_exists():
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    select programme_name, count(*) as rows_count
-                    from curriculum.modules
-                    where coalesce(trim(programme_name), '') <> ''
-                    group by programme_name
-                    order by programme_name
-                    """
-                )
-                return [{"name": row[0], "trainingPlanRows": row[1]} for row in cursor.fetchall()]
-        except Exception:
-            return []
     try:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -1298,13 +1090,14 @@ def _quiz_module_options(quiz, include_all_programmes=False):
 
     title_sql = column_sql(modules_table, "m", "title", "m.module_catalogue_id")
     programme_id_sql = column_sql(modules_table, "m", "programme_id", "''")
-    programme_name_sql = column_sql(modules_table, "m", "programme_name", programme_id_sql)
-    cohort_sql = column_sql(modules_table, "m", "cohort_name", "''")
-    group_sql = column_sql(modules_table, "m", "group_name", "''")
+    programme_name_sql = "coalesce(p.name, '')"
+    cohort_sql = "coalesce(co.cohort_name, '')"
+    group_sql = "coalesce(g.group_name, '')"
     start_date_sql = column_sql(modules_table, "m", "start_date", "null")
     clauses = [
         "coalesce(trim(m.module_catalogue_id), '') <> ''",
         f"coalesce(trim(coalesce(nullif({title_sql}, ''), m.module_catalogue_id)), '') <> ''",
+        current_status_sql("m"),
     ]
     params = []
     if (programme_id or programme) and not include_all_programmes:
@@ -1339,6 +1132,9 @@ def _quiz_module_options(quiz, include_all_programmes=False):
                   coalesce({group_sql}, '') as group_name,
                   {start_date_sql} as start_date
                 from {_curriculum_table_name(modules_table)} m
+                left join curriculum.programmes p on p.programme_id = m.programme_id
+                left join curriculum.cohorts co on co.cohort_id = m.cohort_id
+                left join curriculum.groups g on g.group_id = m.group_id
                 where {where_sql}
                 order by programme_name, module_title, cohort_name, m.module_catalogue_id
                 """
@@ -1491,7 +1287,11 @@ def _quiz_component_options(quiz):
         return f"{alias}.{_quote_ident(column)}" if _curriculum_column_exists(table, column) else fallback
 
     component_type_sql = column_sql(components_table, "c", "type", "'quiz'")
-    clauses = [f"lower(coalesce({component_type_sql}, '')) in ('quiz', 'checkpoint')"]
+    clauses = [
+        f"lower(coalesce({component_type_sql}, '')) in ('quiz', 'checkpoint')",
+        current_status_sql("c"),
+        current_status_sql("m"),
+    ]
     params = []
     if programme_id or programme:
         programme_clauses = []
@@ -1499,16 +1299,14 @@ def _quiz_component_options(quiz):
             if _curriculum_column_exists(modules_table, "programme_id"):
                 programme_clauses.append("lower(m.programme_id) = lower(%s)")
                 params.append(programme_id)
-            if _curriculum_column_exists(modules_table, "programme_name"):
-                programme_clauses.append("lower(m.programme_name) = lower(%s)")
-                params.append(programme_id)
+            programme_clauses.append("lower(coalesce(p.name, '')) = lower(%s)")
+            params.append(programme_id)
         if programme:
-            if _curriculum_column_exists(modules_table, "programme_name"):
-                programme_clauses.extend([
-                    "lower(m.programme_name) = lower(%s)",
-                    "lower(%s) like lower(m.programme_name) || ' %%'",
-                ])
-                params.extend([programme, programme])
+            programme_clauses.extend([
+                "lower(coalesce(p.name, '')) = lower(%s)",
+                "lower(%s) like lower(coalesce(p.name, '')) || ' %%'",
+            ])
+            params.extend([programme, programme])
             if _curriculum_column_exists(modules_table, "programme_id"):
                 programme_clauses.append("lower(m.programme_id) = lower(%s)")
                 params.append(programme)
@@ -1520,7 +1318,8 @@ def _quiz_component_options(quiz):
 
     where_sql = " and ".join(clauses)
     weeks_join = (
-        f"left join {_curriculum_table_name(weeks_table)} w on w.id = c.week_id"
+        f"left join {_curriculum_table_name(weeks_table)} w "
+        f"on w.id = c.week_id and {current_status_sql('w')}"
         if weeks_table
         else "left join (select null::varchar as id, null::integer as week_number) w on false"
     )
@@ -1538,13 +1337,16 @@ def _quiz_component_options(quiz):
                   {column_sql(components_table, "c", "settings_json", "'{}'")} as settings_json,
                   {column_sql(modules_table, "m", "title", "'Module'")} as module_title,
                   {column_sql(modules_table, "m", "programme_id")} as programme_id,
-                  {column_sql(modules_table, "m", "programme_name")} as programme_name,
-                  {column_sql(modules_table, "m", "cohort_name")} as cohort_name,
-                  {column_sql(modules_table, "m", "group_name")} as group_name,
+                  coalesce(p.name, '') as programme_name,
+                  coalesce(co.cohort_name, '') as cohort_name,
+                  coalesce(g.group_name, '') as group_name,
                   {week_number_sql} as week_number
                 from {_curriculum_table_name(components_table)} c
                 join {_curriculum_table_name(modules_table)} m
                   on m.module_catalogue_id = c.module_catalogue_id
+                left join curriculum.programmes p on p.programme_id = m.programme_id
+                left join curriculum.cohorts co on co.cohort_id = m.cohort_id
+                left join curriculum.groups g on g.group_id = m.group_id
                 {weeks_join}
                 where {where_sql}
                 order by module_title, week_number nulls last, component_title, c.id
@@ -2082,58 +1884,6 @@ def _sync_quiz_assignment_counts(quizzes, *, persist=True):
     return quizzes
 
 
-def _training_plan_courses_for_programme(programme):
-    if not programme:
-        return []
-    if not _curriculum_table_exists("Training_plan"):
-        return []
-    if not _training_plan_table_exists():
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                select
-                  module_catalogue_id,
-                  programme_name,
-                  title,
-                  cohort_name,
-                  start_date
-                from curriculum.modules
-                where (
-                  lower(trim(programme_name)) = lower(trim(%s))
-                  or lower(trim(programme_id)) = lower(trim(%s))
-                )
-                  and coalesce(trim(title), '') <> ''
-                order by title, cohort_name, module_catalogue_id
-                """,
-                [programme, programme],
-            )
-            rows = cursor.fetchall()
-
-    courses = []
-    seen = set()
-    for module_id, program, module_name, cohort_name, starting_date in rows:
-        if _is_placeholder_training_value(program) or _is_placeholder_training_value(module_name):
-            continue
-        key = (module_name, cohort_name or "", starting_date or "")
-        if key in seen:
-            continue
-        seen.add(key)
-        label_parts = [module_name]
-        if cohort_name:
-            label_parts.append(cohort_name)
-        if starting_date:
-            label_parts.append(str(starting_date))
-        courses.append({
-            "id": module_id,
-            "programme": program,
-            "module": module_name,
-            "cohort": cohort_name or "",
-            "startDate": str(starting_date or ""),
-            "label": " - ".join(label_parts),
-        })
-    return courses
-
-
 def _is_placeholder_training_value(value):
     text = (value or "").lower()
     return "test" in text or "delete" in text
@@ -2143,22 +1893,27 @@ def _is_placeholder_training_value(value):
 def training_plan_options(request):
     modules_table = _first_existing_curriculum_table("modules", "module_authoring_modules")
     rows = []
-    if modules_table and _curriculum_column_exists(modules_table, "module_catalogue_id"):
-        title_sql = "title" if _curriculum_column_exists(modules_table, "title") else "module_catalogue_id"
-        programme_id_sql = "programme_id" if _curriculum_column_exists(modules_table, "programme_id") else "''"
-        programme_name_sql = "programme_name" if _curriculum_column_exists(modules_table, "programme_name") else programme_id_sql
+    if (
+        modules_table
+        and _curriculum_column_exists(modules_table, "module_catalogue_id")
+        and _curriculum_column_exists(modules_table, "programme_id")
+    ):
+        title_sql = "m.title" if _curriculum_column_exists(modules_table, "title") else "m.module_catalogue_id"
+        programme_id_sql = "m.programme_id" if _curriculum_column_exists(modules_table, "programme_id") else "''"
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
                     f"""
                     select
-                      coalesce(nullif({programme_name_sql}, ''), nullif({programme_id_sql}, ''), 'Unassigned programme') as programme,
-                      coalesce(nullif({title_sql}, ''), module_catalogue_id) as module_name,
-                      coalesce(nullif({programme_id_sql}, ''), nullif({programme_name_sql}, ''), '') as programme_id,
+                      coalesce(nullif(p.name, ''), nullif({programme_id_sql}, ''), 'Unassigned programme') as programme,
+                      coalesce(nullif({title_sql}, ''), m.module_catalogue_id) as module_name,
+                      coalesce(nullif({programme_id_sql}, ''), '') as programme_id,
                       null::integer as training_plan_id,
-                      module_catalogue_id
-                    from {_curriculum_table_name(modules_table)}
-                    where coalesce(trim(coalesce(nullif({title_sql}, ''), module_catalogue_id)), '') <> ''
+                      m.module_catalogue_id
+                    from {_curriculum_table_name(modules_table)} m
+                    left join curriculum.programmes p on p.programme_id = m.programme_id
+                    where coalesce(trim(coalesce(nullif({title_sql}, ''), m.module_catalogue_id)), '') <> ''
+                      and {current_status_sql('m')}
                     order by programme, module_name
                     """
                 )
@@ -2187,50 +1942,6 @@ def training_plan_options(request):
                 rows = cursor.fetchall()
         except Exception:
             rows = []
-    try:
-        with connection.cursor() as cursor:
-            if _training_plan_table_exists():
-                cursor.execute(
-                    """
-                    select
-                      tp."Program",
-                      tp.module_name,
-                      max(coalesce(nullif(mam.programme_id, ''), tp."Program")) as programme_id,
-                      max(tp.id) as training_plan_id,
-                      max(mam.module_catalogue_id) as module_catalogue_id
-                    from curriculum."Training_plan" tp
-                    left join curriculum.modules mam
-                      on mam.title = tp.module_name
-                     and (
-                       mam.programme_id = tp."Program"
-                       or mam.programme_name = tp."Program"
-                       or tp."Program" like mam.programme_name || ' %%'
-                      )
-                    where coalesce(trim(tp."Program"), '') <> ''
-                      and coalesce(trim(tp.module_name), '') <> ''
-                    group by tp."Program", tp.module_name
-                    order by tp."Program", tp.module_name
-                    """
-                )
-            else:
-                cursor.execute(
-                    """
-                    select
-                      programme_name,
-                      title,
-                      programme_id,
-                      null::integer as training_plan_id,
-                      module_catalogue_id
-                    from curriculum.modules
-                    where coalesce(trim(programme_name), '') <> ''
-                      and coalesce(trim(title), '') <> ''
-                    order by programme_name, title
-                    """
-                )
-            rows = cursor.fetchall()
-    except Exception:
-        rows = []
-
     programmes = []
     modules_by_programme = {}
     seen_programmes = set()

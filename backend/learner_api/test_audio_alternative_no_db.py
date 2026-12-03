@@ -33,7 +33,9 @@ class AudioAlternativeTests(SimpleTestCase):
         for options in ({}, {'compact': True}, {'compact': True, 'compact_content': True}):
             connection = MagicMock()
             connection.cursor.return_value = Cursor()
-            with patch.object(learner_detail, 'connections', {'enrolment': connection}):
+            with patch.object(learner_detail, 'connections', {'enrolment': connection}), \
+                    patch.object(learner_detail, 'read_sql',
+                                 side_effect=lambda statement, _db=None: statement):
                 _, _, rows = learner_detail._resolve_from_master([], [], [], assigned_modules=[{'moduleId': 'M1'}], **options)
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]['componentId'], 'A1')
