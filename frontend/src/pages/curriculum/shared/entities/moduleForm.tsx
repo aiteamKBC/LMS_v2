@@ -1,5 +1,4 @@
-import { CALENDAR_COUNTRIES, CALENDAR_DAYS, calendarSessionClashes } from './deliveryCalendar';
-import { isEnglandBankHoliday } from '@/lib/englandHolidays';
+import { CALENDAR_COUNTRIES, CALENDAR_DAYS, calendarSessionClashes, effectiveCalendarHolidays } from './deliveryCalendar';
 import { DeliveryCalendarEditor } from './DeliveryCalendarEditor';
 import type { DeliveryCalendarPolicy } from '@/lib/curriculumApi';
 import { moduleFormTarget, type ModuleFormDeliveryRef, type ModuleFormTarget } from './moduleForm.helpers';
@@ -624,7 +623,8 @@ export function ModuleFormDrawer({
   const legacyCalendarHolidays = useMemo(() => holidaysForScheduling(holidays, selectedCohort?.startDate,
     calendarPolicy ? [] : selectedCohort?.excludedHolidayIds), [holidays, selectedCohort, calendarPolicy]);
   const cohortHolidays = useMemo(
-    () => (calendarRows || (effectiveCalendarPolicy?.country && effectiveCalendarPolicy.country !== 'GB' ? [] : legacyCalendarHolidays)).filter(isEnglandBankHoliday),
+    () => effectiveCalendarHolidays(effectiveCalendarPolicy,
+      calendarRows || (effectiveCalendarPolicy?.country && effectiveCalendarPolicy.country !== 'GB' ? [] : legacyCalendarHolidays)),
     [calendarRows, effectiveCalendarPolicy, legacyCalendarHolidays],
   );
 
@@ -733,14 +733,14 @@ export function ModuleFormDrawer({
         weeklySchedule,
         weekDays,
         holidays: cohortHolidays,
-        calendarPolicy,
+        calendarPolicy: effectiveCalendarPolicy,
       })
         .then(result => { if (active) { setPlan(result); setPlanFor(planInputs); } })
         .catch(() => { if (active) { setPlan(null); setPlanFor(''); } })
         .finally(() => { if (active) setPlanLoading(false); });
     }, 300);
     return () => { active = false; clearTimeout(timer); };
-  }, [calendarPolicy, cohortHolidays, open, planInputs, scheduleComplete, weekStartComplete, needsWeekStart, usesCalendarWeeks, weekBoundaryMode, weekStartsOn, totalSessions, startDate, weekDays, weeklySchedule, validWeeklyTimes, weeksEntered, scheduleMode, targetEndDate]);
+  }, [effectiveCalendarPolicy, cohortHolidays, open, planInputs, scheduleComplete, weekStartComplete, needsWeekStart, usesCalendarWeeks, weekBoundaryMode, weekStartsOn, totalSessions, startDate, weekDays, weeklySchedule, validWeeklyTimes, weeksEntered, scheduleMode, targetEndDate]);
 
   // The module's own calendar span -- start date plus the whole weeks entered.
   // Independent of the generated session plan, which answers a different
@@ -1279,7 +1279,7 @@ export function ModuleFormDrawer({
         if (startDate && totalSessions > 0 && weeklySchedule.length) {
           const review = await previewModuleSessionPlan({ startDate, endDate, numberOfSessions: totalSessions,
             ...((scheduleMode === 'custom' || usesCalendarWeeks) ? { scheduleMode, weeksNumber: weeksEntered, weekStartsOn, weekBoundaryMode } : {}),
-            weeklySchedule, holidays: cohortHolidays, calendarPolicy });
+            weeklySchedule, holidays: cohortHolidays, calendarPolicy: effectiveCalendarPolicy });
           dates = review.sessions.map(session => session.date);
         }
       } catch (reason) {

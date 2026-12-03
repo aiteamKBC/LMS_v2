@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { type CurriculumHoliday, type DeliveryCalendarPolicy } from '@/lib/curriculumApi';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { importCountryCalendar, type CurriculumHoliday, type DeliveryCalendarPolicy } from '@/lib/curriculumApi';
 import { CALENDAR_COUNTRIES, CALENDAR_DAYS, calendarPreset, effectiveCalendarHolidays } from './deliveryCalendar';
 
 interface Props {
@@ -16,14 +16,33 @@ interface Props {
 }
 
 export function DeliveryCalendarEditor(props: Props) {
-  const { value, onChange, legacyHolidays, inheritedPolicy, inheritedExcludedIds, module } = props;
+  const { value, onChange, legacyHolidays, inheritedPolicy, inheritedExcludedIds, module, startDate, endDate } = props;
+  const [loaded, setLoaded] = useState<{ key: string; rows: CurriculumHoliday[] } | null>(null);
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
+  const [retry, setRetry] = useState(0);
   const callbacks = useRef(props);
   callbacks.current = props;
   const inherited = value === null && module;
   const policy = value || (module ? inheritedPolicy : null) || { ...calendarPreset(), excludedHolidayIds: (inheritedExcludedIds || []).map(String) };
   const foreign = policy.country !== 'GB';
-  const ready = !foreign;
-  const rows = useMemo(() => foreign ? [] : effectiveCalendarHolidays(null, legacyHolidays), [foreign, legacyHolidays]);
+  const supported = CALENDAR_COUNTRIES.some(([code]) => code === policy.country);
+  const needsImport = foreign && policy.observePublicHolidays;
+  const requestKey = supported && needsImport && startDate && endDate ? `${policy.country}:${startDate}:${endDate}` : '';
+  const error = failure?.key === requestKey ? failure.message : '';
+  const ready = supported && (!needsImport || Boolean(requestKey && loaded?.key === requestKey && !error));
+  useEffect(() => {
+    if (!requestKey) return;
+    let active = true;
+    setFailure(null);
+    importCountryCalendar(policy.country, startDate, endDate).then(result => {
+      if (active) setLoaded({ key: requestKey, rows: result.holidays });
+    }).catch((reason: unknown) => {
+      if (active) setFailure({ key: requestKey, message: reason instanceof Error ? reason.message : 'Could not load the country calendar.' });
+    });
+    return () => { active = false; };
+  }, [requestKey, policy.country, startDate, endDate, retry]);
+  const rows = useMemo(() => !foreign ? effectiveCalendarHolidays(null, legacyHolidays)
+    : loaded?.key === requestKey && !error ? loaded.rows : [], [foreign, legacyHolidays, loaded, requestKey, error]);
   const effective = useMemo(() => {
     const selected = effectiveCalendarHolidays(value || (module ? inheritedPolicy || null : null), rows);
     if (!inherited) return selected;
@@ -60,7 +79,7 @@ export function DeliveryCalendarEditor(props: Props) {
         <label className="block text-xs font-semibold">Country
           <select className="mt-1 w-full rounded-lg border border-background-300 bg-white p-2 text-sm" value={policy.country}
             onChange={event => onChange({ ...calendarPreset(event.target.value), excludedHolidayIds: policy.excludedHolidayIds })}>
-            {foreign && <option value={policy.country} disabled>Unsupported calendar — choose England</option>}
+            {!supported && <option value={policy.country} disabled>Choose a supported country</option>}
             {CALENDAR_COUNTRIES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
           </select>
         </label>
@@ -76,10 +95,13 @@ export function DeliveryCalendarEditor(props: Props) {
           onChange={event => update({ observePublicHolidays: event.target.checked })} />Apply public holidays</label>
         <p className="text-xs text-foreground-500">Apply official holiday dates for {label}, separately from weekly rest days.</p>
       </>}
-    {foreign && <p role="alert" className="text-xs text-red-700">Only England is supported. {inherited ? 'Update the cohort calendar or customize this module to choose England.' : 'Choose England to continue.'}</p>}
+    {!supported && <p role="alert" className="text-xs text-red-700">Choose a supported delivery calendar country.</p>}
+    {needsImport && !requestKey && supported && <p className="text-xs text-foreground-600">Set the delivery start and end dates to load public holidays.</p>}
+    {requestKey && !ready && !error && <p role="status" className="text-xs text-foreground-600">Loading public holidays for {label}…</p>}
+    {error && <p role="alert" className="text-xs text-red-700">{error} <button type="button" className="underline" onClick={() => setRetry(attempt => attempt + 1)}>Retry country calendar</button></p>}
     {!inherited && value !== null && <>
       <fieldset className="max-h-48 space-y-2 overflow-y-auto">
-        <legend className="text-xs font-semibold">England bank holidays</legend>
+        <legend className="text-xs font-semibold">{foreign ? `${label} public holidays` : 'England bank holidays'}</legend>
         <p className="text-xs text-foreground-500">Selected dates are days off. Untick a date if teaching should go ahead.</p>
         {rows.map(row => <label key={String(row.id)} className="flex items-start gap-2 text-xs">
           <input type="checkbox" checked={!policy.excludedHolidayIds.includes(String(row.id)) && policy.observePublicHolidays}
@@ -91,6 +113,7 @@ export function DeliveryCalendarEditor(props: Props) {
     </>}
     {!module && value === null && <button type="button" className="text-xs font-semibold text-primary-700" onClick={() => onChange(policy)}>Customize England calendar</button>}
     {!module && value !== null && <button type="button" className="text-xs font-semibold text-primary-700" onClick={() => onChange(null)}>Restore England default</button>}
+    {foreign && <p className="text-[11px] text-foreground-500">Public holiday data: <a href="https://calendarific.com" target="_blank" rel="noreferrer">Powered by Calendarific</a>. Future dates may change.</p>}
     <p className="text-xs text-foreground-500">Changes apply to this {module ? 'module' : 'cohort'}. Existing Teams meetings are updated separately.</p>
   </section>;
 }
