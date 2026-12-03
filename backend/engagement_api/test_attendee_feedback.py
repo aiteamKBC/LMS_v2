@@ -2,6 +2,7 @@
 from datetime import timedelta
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
@@ -19,6 +20,7 @@ from django.utils import timezone
 from openpyxl import Workbook
 
 from login.models import LoginAccount
+from login.email_azure import send_mail as send_mail_transport
 from login.security import hash_token
 from . import attendee_feedback as api, attendee_emails, event_emails, event_feedback, event_feedback_views as public, event_rsvp, feedback
 from .feedback_analytics import question_analytics
@@ -278,6 +280,73 @@ class AttendeeFeedbackTests(unittest.TestCase):
         self.assertEqual(self.mail.call_args.kwargs['to'], 'guest@example.test')
         self.assertEqual(self.guest().token_hash, hash_token(self.token()))
         self.assertNotEqual(self.guest().token_hash, self.token())
+
+    def test_invitation_context_shows_quality_support_without_exposing_credentials(self):
+        result = attendee_emails.email_setting(self.factory.get('/'), self.form.id)
+        self.assertEqual(result.status_code, 200)
+        data = json.loads(result.content)
+        self.assertEqual(data['sender'], 'Quality.Support@kentbusinesscollege.com')
+        self.assertEqual(data['replyTo'], data['sender'])
+        self.assertEqual(set(data), {'sender', 'replyTo', 'setting', 'templates'})
+        self.mail.assert_not_called()
+
+    def test_invitation_and_retry_use_the_dedicated_quality_sender_and_configuration(self):
+        config = {'tenant_id': 'quality-test-tenant', 'client_id': 'quality-test-client',
+                  'client_secret': 'synthetic-only', 'sender': 'Quality.Support@kentbusinesscollege.com', 'enabled': True}
+        self.prepare()
+        self.mail.return_value = (False, 'temporary failure')
+        with patch('engagement_api.response_emails.quality_mail_config', return_value=config):
+            result = api.send_pending(self.form.id)
+            self.assertEqual((result['sent'], result['failed']), (0, 1))
+            self.mail.return_value = (True, 'ok')
+            result = api.send_pending(self.form.id)
+            self.assertEqual((result['sent'], result['failed']), (1, 0))
+        self.assertEqual(self.mail.call_count, 2)
+        for sent in self.mail.call_args_list:
+            self.assertEqual(sent.kwargs['sender_mailbox'], 'Quality.Support@kentbusinesscollege.com')
+            self.assertEqual(sent.kwargs['reply_to'], 'Quality.Support@kentbusinesscollege.com')
+            self.assertEqual(sent.kwargs['sender_name'], 'KBC Quality Support')
+            self.assertIs(sent.kwargs['configuration'], config)
+            self.assertTrue(sent.kwargs['redact_logs'])
+            self.assertEqual(sent.kwargs['to'], 'guest@example.test')
+
+    def test_actual_transport_uses_quality_app_and_graph_mailbox_without_changing_login_mail(self):
+        self.prepare()
+        self.mail.side_effect = send_mail_transport
+        quality_config = {'tenant_id': 'quality-test-tenant', 'client_id': 'quality-test-client',
+                          'client_secret': 'synthetic-quality-only', 'sender': 'Quality.Support@kentbusinesscollege.com', 'enabled': True}
+        with patch.dict(os.environ, {
+            'QUALITY_MAIL_TENANT_ID': quality_config['tenant_id'], 'QUALITY_MAIL_CLIENT_ID': quality_config['client_id'],
+            'QUALITY_MAIL_CLIENT_SECRET': quality_config['client_secret'], 'QUALITY_MAIL_ENABLED': 'true',
+            'AZURE_MAIL_ENABLED': 'true', 'AZURE_MAIL_TENANT_ID': 'login-test-tenant',
+            'AZURE_MAIL_CLIENT_ID': 'login-test-client', 'AZURE_MAIL_CLIENT_SECRET': 'synthetic-login-only',
+            'AZURE_MAIL_SENDER': 'login@example.test',
+        }), patch.object(api.email_azure, '_access_token', return_value='synthetic-token') as token, \
+                patch.object(api.email_azure.httpx, 'post', return_value=SimpleNamespace(status_code=202)) as graph:
+            self.assertEqual(api.send_pending(self.form.id)['sent'], 1)
+            token.assert_called_once_with(configuration=quality_config)
+            self.assertTrue(graph.call_args.args[0].endswith('/users/Quality.Support@kentbusinesscollege.com/sendMail'))
+            message = graph.call_args.kwargs['json']['message']
+            self.assertEqual(message['from']['emailAddress']['address'], quality_config['sender'])
+            self.assertEqual(message['replyTo'][0]['emailAddress']['address'], quality_config['sender'])
+            self.assertEqual(message['toRecipients'][0]['emailAddress']['address'], 'guest@example.test')
+            self.assertTrue(message['attachments'][0]['isInline'])
+            self.assertTrue(graph.call_args.kwargs['json']['saveToSentItems'])
+            self.assertEqual(api.email_azure.mail_config()['sender'], 'login@example.test')
+
+    def test_incomplete_quality_credentials_fail_without_using_the_login_app(self):
+        self.prepare()
+        self.mail.side_effect = send_mail_transport
+        with patch.dict(os.environ, {
+            'QUALITY_MAIL_TENANT_ID': 'quality-test-tenant', 'QUALITY_MAIL_CLIENT_ID': '',
+            'QUALITY_MAIL_CLIENT_SECRET': '', 'QUALITY_MAIL_ENABLED': 'true', 'AZURE_MAIL_ENABLED': 'true',
+            'AZURE_MAIL_TENANT_ID': 'login-test-tenant', 'AZURE_MAIL_CLIENT_ID': 'login-test-client',
+            'AZURE_MAIL_CLIENT_SECRET': 'synthetic-login-only', 'AZURE_MAIL_SENDER': 'login@example.test',
+        }), patch.object(api.email_azure.httpx, 'post') as graph:
+            result = api.send_pending(self.form.id)
+            self.assertEqual((result['sent'], result['failed']), (0, 1))
+            graph.assert_not_called()
+            self.assertEqual(self.guest().invite_status, 'failed')
 
     def test_invitation_includes_inline_logo_button_and_unchanged_private_link(self):
         self.prepare(); api.send_pending(self.form.id)
