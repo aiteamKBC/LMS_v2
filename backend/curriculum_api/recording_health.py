@@ -66,6 +66,13 @@ def public_row(row, projection, now, *, visual_diagnostics=False):
     retry = row.get('scope__recording_retry') or {}
     if not isinstance(failure,dict):failure={}
     if not isinstance(retry,dict):retry={}
+    caption_failure = (row['target_kind']=='coach_recording' and row['status']=='ready'
+        and (row.get('scope__captions_state')=='failed' or row.get('scope__captions_text_state')=='failed')
+        and isinstance(row.get('scope__captions_failure'),dict) and bool(row['scope__captions_failure']))
+    if caption_failure:
+        failure = row['scope__captions_failure']
+        retry = {'failures':row.get('scope__captions_failures',0),
+                 'next_at':row.get('scope__captions_next_check')}
     status = row['status'] if row['status'] in ('queued','processing','uploading','failed','ready') else 'unknown'
     excluded = visual_diagnostics and projection.get('reviewed_exclusion') is True
     replaced = (visual_diagnostics and row['target_kind']=='live_session' and status=='ready'
@@ -78,7 +85,7 @@ def public_row(row, projection, now, *, visual_diagnostics=False):
     http = failure.get('http_status')
     http = http if type(http) is int and 100<=http<=599 else 0
     reason = 'none'
-    if status=='failed':
+    if status=='failed' or caption_failure:
         reason = ('configuration' if error_type=='MissingBunnyCredential' or http in (401,403)
                   or row.get('error')=='Bunny Stream is not configured. Contact an administrator.'
                   else 'provider' if http in (408,429) or http>=500 or error_type in ('TimeoutError','ConnectionError')
@@ -214,8 +221,10 @@ def _coach_projections(rows):
         FROM input x LEFT JOIN '''+table+''' j ON j.key=x.evidence_key'''
     with connection.cursor() as cursor:
         cursor.execute(sql,params)
+        text = {str(row['pk']):row['_caption_text_saved'] for row in rows
+                if row['target_kind']=='coach_recording' and '_caption_text_saved' in row}
         return {identifier:{'publication':publication,'playback':playback,'processed':True,
-            'component':publication,'transcript':captions,'captions':captions}
+            'component':publication,'transcript':text.get(identifier,captions),'captions':captions}
             for identifier,publication,playback,captions in cursor.fetchall()}
 
 
@@ -285,9 +294,12 @@ def snapshot(now=None, *, visual_diagnostics=False):
     rows=CurriculumVideoImport.objects.filter(target_kind__in=['live_session','coach_recording']).filter(
         pending|Q(status='ready',updated_at__gte=now-timedelta(days=1)))
     rows=rows.alias(retained_priority=Case(When(retained,then=Value(1)),default=Value(0),output_field=IntegerField()))
+    rows=rows.annotate(_caption_text_saved=Case(When(target_kind='coach_recording',
+        scope__microsoft_captions_vtt__startswith='WEBVTT',then=Value(True)),default=Value(False)))
     values=list(rows.order_by('retained_priority','status','updated_at','pk').values('pk','target_kind','status','created_at','updated_at',
         'library_id','collection_id','video_id','scope__recording_failure','scope__recording_retry',
         'scope__evidence_job','scope__graph_artifact_id','scope__playback_verified_video_id','scope__captions_state',
+        'scope__captions_failure','scope__captions_failures','scope__captions_next_check','scope__captions_text_state','_caption_text_saved',
         'scope__tutor_video_receipt','scope__live_replacement_import_id','error')[:MAX_ROWS+1])
     truncated=len(values)>MAX_ROWS
     values=values[:MAX_ROWS]

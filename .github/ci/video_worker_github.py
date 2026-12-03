@@ -116,7 +116,7 @@ def parse_state(body):
         if not isinstance(counters,dict):counters={}
         discovery={key:counters[key] if type(counters.get(key)) is int and 0<=counters[key]<=1_000_000 else 0
             for key in ('failed','stale')}
-        return {'key':raw['key'],'ids':list(dict.fromkeys(ids)),'phase':raw['phase'],'pr':pr,
+        result = {'key':raw['key'],'ids':list(dict.fromkeys(ids)),'phase':raw['phase'],'pr':pr,
             'stage':raw.get('stage') if raw.get('stage') in ('transfer','publication','processing','unknown') else 'unknown',
             'run':raw.get('run') if type(raw.get('run')) is int and raw['run']>0 else None,
             'validations':min(3,max(0,int(raw.get('validations',0)))),
@@ -125,6 +125,13 @@ def parse_state(body):
             'overflow':raw.get('overflow') is True,
             'discovery':discovery,
             'month':raw.get('month') if re.fullmatch(r'20[0-9]{2}-(?:0[1-9]|1[0-2])',str(raw.get('month',''))) else ''}
+        delivery=raw.get('delivery')
+        if (isinstance(delivery,dict) and set(delivery)=={'observed','not_in_snapshot','video_ready','transcript_missing','captions_missing'}
+                and all(type(value) is int and 0<=value<=300 for value in delivery.values())
+                and delivery['observed']+delivery['not_in_snapshot']==len(result['ids'])
+                and all(delivery[key]<=delivery['observed'] for key in ('video_ready','transcript_missing','captions_missing'))):
+            result['delivery']=delivery
+        return result
     except (ValueError,TypeError,OverflowError):return None
 
 
@@ -133,6 +140,13 @@ def render_state(state):
     lines=['متابعة ورْكر تسجيلات Teams','','الحالة: **'+PHASE_AR[phase]+'**.',
         'الوركر يستكمل المعالجة والربط؛ Codex يراجع الكود ويقترح الإصلاح.']
     if state['ids']:lines+=['التسجيلات المعنية: '+str(len(state['ids']))+'.']
+    delivery=state.get('delivery') or {}
+    if delivery:
+        lines+=['من الحالات المرصودة: فيديو جاهز '+str(delivery['video_ready'])+
+            '؛ نص يحتاج تحقق '+str(delivery['transcript_missing'])+
+            '؛ كلمات الشاشة CC تحتاج تحقق '+str(delivery['captions_missing'])+'.']
+        if delivery['not_in_snapshot']:
+            lines+=['حالات تحتاج تقريرًا أحدث للتحقق: '+str(delivery['not_in_snapshot'])+'.']
     if phase=='discovery_attention':
         counters=state.get('discovery',{})
         lines+=['مهام اكتشاف متعثرة: '+str(int(counters.get('failed',0)))+

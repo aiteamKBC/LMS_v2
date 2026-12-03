@@ -39,6 +39,35 @@ class FakeGitHub:
 
 
 class ControlTests(unittest.TestCase):
+    def test_caption_attention_does_not_describe_every_tracked_video_as_missing(self):
+        value=snapshot();row=value['rows'][0]
+        row.update(status='ready',reason='none',published=True,component_linked=True,
+                   captions_ready=False,transcript_ready=False,age_seconds=86400)
+        current=state();current.update(key=incident_key(row),ids=[row['id'],'b'*24],phase='needs_human')
+        gh=FakeGitHub([current]);self.collect(gh,value)
+        counts=gh.states[1]['delivery']
+        self.assertEqual(counts,{'observed':1,'not_in_snapshot':1,'video_ready':1,
+                                 'transcript_missing':1,'captions_missing':1})
+        self.assertEqual(parse_state(render_state(gh.states[1]))['delivery'],counts)
+        self.assertIn('فيديو جاهز 1',render_state(gh.states[1]))
+        self.assertEqual(gh.dispatched,[]);self.assertEqual(gh.closed,[])
+
+    def test_issue_counters_cannot_include_private_strings_or_invent_observed_delivery(self):
+        current=state();current['delivery']={'observed':1,'not_in_snapshot':0,'video_ready':2,
+            'transcript_missing':0,'captions_missing':0}
+        self.assertNotIn('delivery',parse_state(render_state(current)))
+        current['delivery']['video_ready']='PRIVATE'
+        self.assertNotIn('delivery',parse_state(render_state(current)))
+
+    def test_absent_tracked_rows_persist_unverified_counters_without_closing_the_incident(self):
+        current=state();current['phase']='needs_human'
+        value=snapshot();value['rows']=[]
+        gh=FakeGitHub([current]);self.collect(gh,value)
+        self.assertEqual(gh.states[1]['delivery'],{'observed':0,'not_in_snapshot':1,
+            'video_ready':0,'transcript_missing':0,'captions_missing':0})
+        self.assertEqual(len(gh.saved),1)
+        self.assertEqual(gh.closed,[]);self.assertEqual(gh.dispatched,[])
+
     def setUp(self):
         enabled=patch.dict(os.environ,VIDEO_WORKER_CODEX_ENABLED='true')
         enabled.start();self.addCleanup(enabled.stop)

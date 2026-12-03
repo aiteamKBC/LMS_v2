@@ -109,7 +109,8 @@ def group_incidents(snapshot):
         if not attention:continue
         key=incident_key(row)
         eligible=(row['reason']=='code_failure' and row['error_type'] in CODE_ERRORS
-                  and row['stage'] in ('transfer','publication','processing') and bool(row['locations']) and row['current_worker_failure'])
+                  and row['stage'] in ('transfer','publication','processing') and bool(row['locations']) and row['current_worker_failure']
+                  and (row['status']!='ready' or row['failures']>=3))
         # Diagnosis may propose a reviewed source fix; it cannot release a hold,
         # infer a guest identity or establish that a camera was actually on.
         eligible = eligible or (row['reason']=='privacy_review' and row['review_reason'] in (
