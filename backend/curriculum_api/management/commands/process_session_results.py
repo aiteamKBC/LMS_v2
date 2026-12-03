@@ -155,7 +155,7 @@ class Command(BaseCommand):
                 cursor.execute('''SELECT live_session_id,force_refresh FROM curriculum.session_result_jobs
                     WHERE ((state IN ('queued','failed') AND next_attempt_at<=now() AND attempts<8)
                        OR (state='running' AND next_attempt_at < now()-interval '2 hours'))''' + job_scope + '''
-                    ORDER BY requested_at FOR UPDATE SKIP LOCKED LIMIT 1''', scope_params)
+                    ORDER BY next_attempt_at,requested_at FOR UPDATE SKIP LOCKED LIMIT 1''', scope_params)
                 row = cursor.fetchone()
                 if not row:
                     break

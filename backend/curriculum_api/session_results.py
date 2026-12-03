@@ -1108,7 +1108,8 @@ def queue_sync(request, series_id):
         with transaction.atomic(), connections['default'].cursor() as cursor:
             cursor.execute('''INSERT INTO curriculum.session_result_jobs(live_session_id,force_refresh) VALUES (%s,true)
                 ON CONFLICT(live_session_id) DO UPDATE SET state='queued',requested_at=now(),next_attempt_at=now(),attempts=0,last_error='',force_refresh=true
-                WHERE session_result_jobs.state NOT IN ('running','queued')''', [series_id])
+                WHERE session_result_jobs.state NOT IN ('running','queued')
+                   OR (session_result_jobs.state='queued' AND NOT session_result_jobs.force_refresh)''', [series_id])
             transaction.on_commit(lambda: start_requested_sync(series_id))
         return JsonResponse({'state': 'queued', 'message': 'Sync requested. Results will update automatically as processing completes.'}, status=202)
     except RuntimeError:
