@@ -961,6 +961,10 @@ def learner_results(request, kind, learner_id, series_id, session_number):
         # Another group's session, shown only for its recording: it is not the
         # learner's to attend, so no recorded-attendance outcome is projected.
         mode = saved_delivery_mode(learner_id) if sessions and not linked else 'live'
+        timeline = None
+        if mode == 'lazy':
+            from learner_api.live_attendance_reporting import delivery_mode_for_session, delivery_timeline
+            timeline = delivery_timeline(learner_id)
         for session in sessions:
             session['attendanceMode'] = mode
             if mode != 'lazy':
@@ -973,6 +977,11 @@ def learner_results(request, kind, learner_id, series_id, session_number):
                    'scheduled_start': instant(session.get('startsAt')),
                    'scheduled_end': instant(session.get('endsAt')),
                    'session_status': session.get('state')}
+            session['attendanceMode'] = delivery_mode_for_session(row, timeline)
+            if session['attendanceMode'] != 'lazy':
+                # The learner's current preference must not hide an earlier
+                # live absence or its recovery action in session details.
+                continue
             projected = apply_recorded_attendance([row], learner, mode=mode, kind=kind)[0]
             session['learningOutcome'] = projected.get('attendance_basis') or attendance_outcome(projected)[0]
         return JsonResponse({'sessions': sessions})

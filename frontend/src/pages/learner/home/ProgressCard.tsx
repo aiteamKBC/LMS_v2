@@ -4,15 +4,18 @@ import { BarChart3, BookOpen, CalendarCheck2, FileText, ListChecks } from 'lucid
 import type { HomeProgress, HomeProgressCount } from '@/api/learnerOverview';
 import { SkeletonBlock } from '@/components/feature/Skeletons';
 import styles from './studentHome.module.css';
+import type { useLectureProgress } from '@/hooks/useLectureProgress';
+import { lectureProgressBreakdown } from '../attendance/lectureProgress';
 
 const numeric = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 });
 const hours = (value: number | null | undefined) => value == null ? '—' : `${numeric.format(value)} h`;
 const day = (value: string) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${value}T12:00:00Z`));
 
-export function ProgressCard({ data, loading, error, refresh, dashboardHref, link = href => href }: {
+export function ProgressCard({ data, loading, error, refresh, dashboardHref, link = href => href, lectureRead }: {
   data?: HomeProgress; loading: boolean; error: string; refresh: () => void; dashboardHref: string;
   /** Names the learner in each row's URL (see homeData.withLearner). */
   link?: (href: string) => string;
+  lectureRead: ReturnType<typeof useLectureProgress>;
 }) {
   const progress = error ? undefined : data;
   // Until the first read lands, placeholders stand in for every figure rather than dashes.
@@ -24,10 +27,11 @@ export function ProgressCard({ data, loading, error, refresh, dashboardHref, lin
   const actualArc = Math.min(100, Math.max(0, percent ?? 0));
   const submittedArc = otjh?.planned && otjh.submitted != null ? Math.min(100 - actualArc, otjh.submitted / otjh.planned * 100) : 0;
   const count = (value: HomeProgressCount | null | undefined) => value ? `${numeric.format(value.completed)} of ${numeric.format(value.total)}` : '—';
+  const lectures = lectureRead.progress;
   const rows = [
     { icon: ListChecks, value: progress?.activities, label: 'Activities completed', href: '/learner/my-learning' },
     { icon: FileText, value: progress?.assignments, label: 'Assignments completed', href: '/learner/monthly-submission' },
-    { icon: CalendarCheck2, value: progress?.lectures, label: 'Lectures attended', href: '/learner/attendance' },
+    { icon: CalendarCheck2, value: lectures ? { completed: lectures.attended, total: lectures.total } : null, label: 'Lecture progress', href: '/learner/attendance' },
     { icon: BookOpen, value: progress?.modules, label: 'Modules completed', href: '/learner/my-learning' },
   ];
   return <aside className={`${styles.card} ${styles.progress}`} aria-labelledby="home-progress-heading" aria-busy={loading}>
@@ -53,7 +57,9 @@ export function ProgressCard({ data, loading, error, refresh, dashboardHref, lin
           : progress ? 'Start date unavailable' : 'Start date to this week'}</p>
         <ul>{rows.map((row, index) => <li key={row.label}>
           <Link to={link(row.href)}><span className={styles.progressIcon}><row.icon aria-hidden="true"/></span>
-            <span><strong>{figure(count(row.value), 'w-12')}</strong> {row.label}{index === 3 && <> <small>Whole programme</small></>}</span>
+            <span><strong>{index === 2 ? lectureRead.loading ? <SkeletonBlock className="inline-block h-3 w-12"/> : count(row.value) : figure(count(row.value), 'w-12')}</strong> {row.label}
+              {index === 2 && <small>Whole programme{lectures && <> · {lectures.percent == null ? 'No lectures scheduled' : `${lectures.percent}% attended`}<br/>{lectureProgressBreakdown(lectures)}</>}</small>}
+              {index === 3 && <> <small>Whole programme</small></>}</span>
           </Link>
         </li>)}</ul>
       </div>
@@ -61,9 +67,9 @@ export function ProgressCard({ data, loading, error, refresh, dashboardHref, lin
     {pending && <p className="sr-only" role="status">Loading progress…</p>}
     {error && <p className={styles.progressNote} role="alert">Progress unavailable. <button onClick={refresh}>Try again</button></p>}
     {!loading && !error && !progress && <p className={styles.progressNote}>Progress will appear when your learning plan is available.</p>}
-    {progress && !progress.period.start && <p className={styles.progressNote}>A programme start date is needed for activity, assignment and lecture totals.</p>}
+    {progress && !progress.period.start && <p className={styles.progressNote}>A programme start date is needed for activity and assignment period totals.</p>}
     {!!progress?.undatedActivities && <p className={styles.progressNote}>{numeric.format(progress.undatedActivities)} undated activities excluded from period totals.</p>}
     {!!otjh?.missingPlannedActivities && <p className={styles.progressNote}>Planned hours missing for {numeric.format(otjh.missingPlannedActivities)} activities.</p>}
-    {progress?.period.start && progress.lectures == null && <button className={styles.retry} onClick={refresh}>Retry lecture attendance</button>}
+    {lectureRead.error && <p className={styles.progressNote} role="alert">Lecture progress unavailable. <button className={styles.retry} onClick={lectureRead.refresh}>Retry lecture attendance</button></p>}
   </aside>;
 }
