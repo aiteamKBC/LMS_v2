@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { FileText, ChevronDown } from 'lucide-react';
@@ -63,21 +64,21 @@ export default function SavedMeetingEvidence({ evidence, eventKey, reference, ca
         </h4>
         <p className="mt-2 text-xs text-foreground-600">AI analysis is currently available for MCM and PR meetings. Transcripts can still be previewed and downloaded for other meeting types when available.</p>
       </div> : <div key={kind} className="rounded-xl border border-background-200 bg-white">
-      <button type="button" aria-expanded={active === kind} aria-controls={`${id}-${kind}`} onClick={() => select(kind)}
+      <RecordingButton variant="surface" type="button" aria-expanded={active === kind} aria-controls={`${id}-${kind}`} onClick={() => select(kind)}
         className="flex w-full items-center justify-between gap-2 rounded-xl p-3 text-left text-sm font-semibold text-primary-800 hover:bg-primary-50">
         <span className="inline-flex items-center gap-2"><FileText size={16} />{kind === 'transcript' ? 'Transcript' : 'AI analysis'}</span>
         <ChevronDown size={15} className={active === kind ? 'rotate-180' : ''} />
-      </button>
+      </RecordingButton>
       {active === kind && <div id={`${id}-${kind}`} className="border-t border-background-100 p-3">
         {kind === 'analysis' && <CompletionNotice completion={data?.completion} />}
         {busy && <p  className="text-xs text-foreground-600"><LoadingSkeleton label={("Loading " + String(kind === 'transcript' ? 'transcript' : 'saved AI analysis') + "…").trim()} variant="rows" /></p>}
-        {error && <p role="alert" className="text-xs text-amber-900">{error} <button className="underline" onClick={() => select(kind, true)}>Retry saved evidence</button></p>}
-        {!busy && (kind === 'analysis' ? analysisState : data?.state) === 'unavailable' && <p role="alert" className="text-xs text-amber-900">The Coaching Session source could not be checked. <button className="underline" onClick={() => select(kind, true)}>Retry saved evidence</button></p>}
+        {error && <p role="alert" className="text-xs text-amber-900">{error} <RecordingButton className="underline" onClick={() => select(kind, true)}>Retry saved evidence</RecordingButton></p>}
+        {!busy && (kind === 'analysis' ? analysisState : data?.state) === 'unavailable' && <p role="alert" className="text-xs text-amber-900">The Coaching Session source could not be checked. <RecordingButton className="underline" onClick={() => select(kind, true)}>Retry saved evidence</RecordingButton></p>}
         {!busy && (kind === 'analysis' ? analysisState : data?.state) === 'ambiguous' && <p role="alert" className="text-xs text-amber-900">More than one source meeting matches. Evidence is withheld until the meeting can be confirmed.</p>}
         {!busy && (kind === 'analysis' ? analysisState : data?.state) === 'not-found' && (kind === 'analysis' || !data?.transcriptCheck) && <p className="text-xs text-foreground-600">{kind === 'analysis' ? 'No saved AI report is linked to this occurrence in Coaching Session.' : 'No saved transcript is linked to this occurrence yet.'}</p>}
-        {!busy && kind === 'transcript' && !data?.transcript && data?.transcriptCheck?.state === 'missing' && <p className="mt-2 text-xs text-foreground-600">Microsoft has not published a transcript for this occurrence. A recording can be available without a transcript. <button className="underline" onClick={() => select(kind, true)}>Check transcript again</button></p>}
-        {!busy && kind === 'transcript' && data?.transcriptCheck?.state === 'unavailable' && <p role="alert" className="mt-2 text-xs text-amber-900">{data.transcript ? 'The saved transcript is available, but additional Microsoft parts could not be checked.' : data.transcriptCheck.code === 'microsoft_access_denied' ? 'Microsoft denied access to this transcript.' : data.transcriptCheck.code === 'meeting_identity_pending' ? 'The verified Microsoft meeting identity is not ready yet.' : 'Microsoft could not return the transcript. The service may be temporarily unavailable.'} <button className="underline" onClick={() => select(kind, true)}>Retry transcript</button></p>}
-        {kind === 'transcript' && data && !data.transcript && !data.transcriptCheck && !busy && <button className="mt-2 text-xs font-semibold text-primary-700 underline" onClick={() => select(kind, true)}>Check Microsoft transcript</button>}
+        {!busy && kind === 'transcript' && !data?.transcript && data?.transcriptCheck?.state === 'missing' && <p className="mt-2 text-xs text-foreground-600">Microsoft has not published a transcript for this occurrence. A recording can be available without a transcript. <RecordingButton className="underline" onClick={() => select(kind, true)}>Check transcript again</RecordingButton></p>}
+        {!busy && kind === 'transcript' && data?.transcriptCheck?.state === 'unavailable' && <p role="alert" className="mt-2 text-xs text-amber-900">{data.transcript ? 'The saved transcript is available, but additional Microsoft parts could not be checked.' : data.transcriptCheck.code === 'microsoft_access_denied' ? 'Microsoft denied access to this transcript.' : data.transcriptCheck.code === 'meeting_identity_pending' ? 'The verified Microsoft meeting identity is not ready yet.' : 'Microsoft could not return the transcript. The service may be temporarily unavailable.'} <RecordingButton className="underline" onClick={() => select(kind, true)}>Retry transcript</RecordingButton></p>}
+        {kind === 'transcript' && data && !data.transcript && !data.transcriptCheck && !busy && <RecordingButton className="mt-2 text-xs font-semibold text-primary-700 underline" onClick={() => select(kind, true)}>Check Microsoft transcript</RecordingButton>}
         {!busy && data?.state === 'matched' && (kind === 'transcript' || analysisState === 'matched') && (kind === 'transcript' ? data.transcript ? <>
           <SavedEvidencePdf eventKey={eventKey} reference={reference} kind="transcript" onPreviewChange={onPreviewChange} />
           {Boolean(data.transcript.partCount && data.transcript.partCount > 1) && <p className="mt-2 text-xs text-foreground-500">All {data.transcript.partCount} verified transcript parts are included in this PDF.</p>}
@@ -85,7 +86,7 @@ export default function SavedMeetingEvidence({ evidence, eventKey, reference, ca
         </> : !data.transcriptCheck && <p className="text-xs text-foreground-600">No saved transcript is available for this meeting.</p> : <>
           {!data.analyses.length && <div className="space-y-2 text-xs text-foreground-600">
             <p>This meeting is verified, but no saved AI report is linked to it in Coaching Session yet.</p>
-            <button type="button" className="font-semibold text-primary-700 underline" onClick={() => select(kind, true)}>Refresh saved AI report</button>
+            <RecordingButton type="button" className="font-semibold text-primary-700 underline" onClick={() => select(kind, true)}>Refresh saved AI report</RecordingButton>
           </div>}
           {data.analyses.map(report => <article key={report.id} className="space-y-3 border-b border-background-100 pb-3 last:border-b-0 last:pb-0">
             <h4 className="text-xs font-semibold">{report.learnerName || 'Saved meeting report'}</h4>

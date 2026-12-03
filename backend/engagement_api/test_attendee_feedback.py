@@ -2,6 +2,10 @@
 from datetime import timedelta
 from io import BytesIO
 import json
+import os
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -16,11 +20,12 @@ from django.utils import timezone
 from openpyxl import Workbook
 
 from login.models import LoginAccount
+from login.email_azure import send_mail as send_mail_transport
 from login.security import hash_token
-from . import attendee_feedback as api, attendee_emails, event_feedback, event_feedback_views as public, feedback
+from . import attendee_feedback as api, attendee_emails, event_emails, event_feedback, event_feedback_views as public, event_rsvp, feedback
 from .feedback_analytics import question_analytics
 from .form_reporting import form_report_counts
-from .models import (Event, FeedbackAnswer, FeedbackEventCampaign, FeedbackEventRecipient,
+from .models import (Event, EventRsvpCampaign, EventRsvpRecipient, FeedbackAnswer, FeedbackEventCampaign, FeedbackEventRecipient,
                      FeedbackForm, FeedbackQuestion, FeedbackResponse, FeedbackSection, FeedbackAttendeeEmailSetting)
 
 
@@ -68,6 +73,148 @@ class AttendeeFeedbackTests(unittest.TestCase):
 
     def token(self):
         return self.mail.call_args.kwargs['text_body'].split('#token=')[1].split('\n')[0]
+
+    def link_question(self):
+        self.question.question_type = 'yes_no_link'
+        self.question.config = {
+            'linkLabel': 'Book an information session', 'linkUrl': 'https://example.com/book',
+            'analytics': {'scoring': 'options', 'optionScores': {'yes': 100, 'no': 0}},
+        }
+        self.question.save()
+        return self.question
+
+    def test_link_question_create_read_and_edit_preserve_configuration(self):
+        question = self.link_question()
+        payload = {'title': 'Next steps', 'formType': 'general', 'sections': [{
+            'title': 'Booking', 'questions': [{'type': question.question_type, 'text': question.question_text,
+                'required': True, 'helpText': 'Choose either answer', 'config': question.config}],
+        }]}
+        created = feedback.forms_collection(self.request(payload))
+        self.assertEqual(created.status_code, 201, created.content)
+        form = json.loads(created.content)['form']
+        saved = form['sections'][0]['questions'][0]
+        self.assertEqual(saved['config'], question.config)
+        self.assertEqual(saved['type'], 'yes_no_link')
+        self.assertEqual(feedback.form_detail(self.factory.get('/'), form['id']).status_code, 200)
+        saved['config']['linkLabel'] = 'Choose a time'
+        updated = feedback.form_detail(self.factory.patch('/', json.dumps({'sections': form['sections']}),
+                                      content_type='application/json'), form['id'])
+        self.assertEqual(updated.status_code, 200, updated.content)
+        updated_question = json.loads(updated.content)['form']['sections'][0]['questions'][0]
+        self.assertEqual(FeedbackQuestion.objects.get(pk=updated_question['id']).config, saved['config'])
+        self.question.refresh_from_db()
+        self.assertEqual(self.question.config['linkLabel'], 'Book an information session')
+
+    def test_link_configuration_validation_rejects_unsafe_and_missing_destinations(self):
+        config = self.link_question().config
+        for invalid in [{'linkLabel': ''}, {'linkLabel': ' '}, {'linkLabel': 8}, {'linkLabel': 'x' * 256},
+                        {'linkUrl': ''}, {'linkUrl': 'javascript:alert(1)'}, {'linkUrl': 'data:text/html,test'},
+                        {'linkUrl': '//example.com/book'}, {'linkUrl': 'https://'}, {'linkUrl': 9},
+                        {'linkUrl': 'https://example.com/with space'}, {'linkUrl': 'https://example.com/' + 'a' * 2048}]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                feedback._validated_sections([{'title': 'Next', 'questions': [{
+                    'type': 'yes_no_link', 'text': 'Book?', 'config': {**config, **invalid},
+                }]}])
+        for form_type in feedback.FORM_TYPES:
+            with self.subTest(form_type=form_type):
+                cleaned = feedback._validated_sections([{'title': 'Next', 'questions': [{
+                    'type': 'yes_no_link', 'text': 'Book?', 'config': {**config, 'linkLabel': ' Book ', 'linkUrl': ' https://example.com/book '},
+                }]}], form_type=form_type, require_scores=True)
+                self.assertEqual(cleaned[0]['questions'][0]['config']['linkLabel'], 'Book')
+                self.assertEqual(cleaned[0]['questions'][0]['config']['linkUrl'], 'https://example.com/book')
+
+    def test_link_answers_accept_only_yes_no_or_booleans_and_keep_no_required(self):
+        question = self.link_question()
+        for value in [True, False, 'yes', 'no', None, '']:
+            with self.subTest(value=value):
+                self.assertTrue(feedback._valid_answer(question, value))
+        for value in [0, 1, 2, 'maybe', 'true', {}, ['yes'], {'linkUrl': 'https://example.com'}]:
+            with self.subTest(value=value):
+                self.assertFalse(feedback._valid_answer(question, value))
+        self.assertFalse(feedback._answer_empty(question, False))
+        self.assertFalse(feedback._answer_empty(question, 'no'))
+        self.assertTrue(feedback._answer_empty(question, None))
+
+    def test_guest_link_answer_save_resume_and_submit_preserve_no(self):
+        self.link_question()
+        self.prepare(); api.send_pending(self.form.id); token = self.token()
+        payload = {'formId': self.form.id, 'answers': {str(self.question.id): 'yes'}, 'submit': False}
+        self.assertEqual(public.public_event_access(self.request(payload, token)).status_code, 200)
+        data = json.loads(public.public_event_access(self.request({'action': 'read'}, token)).content)
+        self.assertEqual(data['forms'][0]['sections'][0]['questions'][0]['config'], self.question.config)
+        self.assertEqual(data['forms'][0]['response']['answers'][str(self.question.id)], 'yes')
+        payload.update(answers={str(self.question.id): 'no'}, submit=True)
+        self.assertEqual(public.public_event_access(self.request(payload, token)).status_code, 200)
+        self.assertEqual(FeedbackAnswer.objects.get().answer, 'no')
+        self.assertEqual(FeedbackResponse.objects.get().status, 'completed')
+
+    def test_link_answers_for_both_learner_types_keep_validation_and_ownership(self):
+        self.link_question(); self.prepare()
+        self.actor = SimpleNamespace(role='learner', subject_type='learner', subject_id=11, display_name='Example learner', email='learner@example.test')
+        recipient = self.form.attendee_recipients.get(learner_id='11')
+        for learner_type in ['commercial', 'apprenticeship']:
+            with self.subTest(learner_type=learner_type), patch.object(feedback.EnrolmentUser.all_learners, 'get', return_value=SimpleNamespace(
+                    username='Example learner', programme='', learner_type=learner_type)):
+                invalid = feedback.learner_response_save(self.request({'answers': {str(self.question.id): 'maybe'}, 'submit': False}),
+                    pk=self.form.id, event_recipient_id=recipient.id)
+                self.assertEqual(invalid.status_code, 400)
+                valid = feedback.learner_response_save(self.request({'answers': {str(self.question.id): False}, 'submit': False}),
+                    pk=self.form.id, event_recipient_id=recipient.id)
+                self.assertEqual(valid.status_code, 200, valid.content)
+                self.assertIs(FeedbackAnswer.objects.get().answer, False)
+        self.actor.subject_id = 99
+        denied = feedback.learner_response_save(self.request({'answers': {str(self.question.id): 'yes'}, 'submit': True}),
+            pk=self.form.id, event_recipient_id=recipient.id)
+        self.assertEqual(denied.status_code, 404)
+
+    def test_link_question_scoring_and_distribution_accept_saved_strings_and_booleans(self):
+        from .feedback_scoring import answer_score, question_metrics, validate_analytics_settings
+        question = self.link_question()
+        validate_analytics_settings('yes_no_link', question.config, require_complete=True)
+        for value, expected in [('yes', 100), (True, 100), ('no', 0), (False, 0)]:
+            self.assertEqual(answer_score('yes_no_link', question.config, value), expected)
+        with self.assertRaises(ValueError):
+            validate_analytics_settings('yes_no_link', {**question.config, 'analytics': {
+                'scoring': 'options', 'optionScores': {'yes': 100}}}, require_complete=True)
+        answers = []
+        for index, value in enumerate(['yes', True, 'no', False]):
+            response = FeedbackResponse.objects.create(form=self.form, learner_id=str(index), status='completed')
+            answers.append(FeedbackAnswer.objects.create(response=response, question=question, answer=value))
+        metrics = question_metrics(question, set(), answers=answers)
+        self.assertEqual(metrics['answeredCount'], 4)
+        self.assertEqual(metrics['score'], 50)
+        self.assertEqual(metrics['distribution'], [{'label': 'Yes', 'count': 2}, {'label': 'No', 'count': 2}])
+
+    @unittest.skipUnless(connection.vendor == 'postgresql', 'Requires disposable local PostgreSQL runner')
+    def test_link_type_migration_and_sql_are_repeatable_and_preserve_existing_answers(self):
+        import importlib
+        from django.db import IntegrityError, transaction
+        response = FeedbackResponse.objects.create(form=self.form, learner_id='11', status='completed')
+        answer = FeedbackAnswer.objects.create(response=response, question=self.question, answer='Preserved answer')
+        with connection.cursor() as cursor:
+            cursor.execute('''ALTER TABLE "Feedback".feedback_questions
+                ADD CONSTRAINT legacy_question_types CHECK (question_type <> 'yes_no_link'),
+                ADD CONSTRAINT link_config_marker CHECK (question_type <> 'yes_no_link' OR config ? 'linkUrl')''')
+        migration = importlib.import_module('engagement_api.migrations.0019_feedback_yes_no_link')
+        for _ in range(2):
+            with connection.schema_editor() as editor:
+                migration.install(None, editor)
+        script = Path(__file__).resolve().parents[1] / 'sql/2026-12-01_feedback_yes_no_link.sql'
+        for _ in range(2):
+            with connection.cursor() as cursor:
+                cursor.execute(script.read_text(encoding='utf-8'), params=None)
+        self.link_question()
+        answer.refresh_from_db()
+        self.assertEqual(answer.answer, 'Preserved answer')
+        for kind in feedback.QUESTION_TYPES:
+            FeedbackQuestion.objects.create(section=self.question.section, question_type=kind, question_text='Synthetic',
+                                            config={'linkUrl': 'https://example.com'})
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            FeedbackQuestion.objects.create(section=self.question.section, question_type='unsupported', question_text='Invalid')
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            FeedbackQuestion.objects.create(section=self.question.section, question_type='yes_no_link', question_text='Invalid config')
+        with connection.cursor() as cursor:
+            cursor.execute('ALTER TABLE "Feedback".feedback_questions DROP CONSTRAINT link_config_marker')
 
     def test_csv_matches_normalized_learner_email_and_keeps_optional_organization(self):
         preview = api.parse_attendees(self.csv())
@@ -134,6 +281,73 @@ class AttendeeFeedbackTests(unittest.TestCase):
         self.assertEqual(self.guest().token_hash, hash_token(self.token()))
         self.assertNotEqual(self.guest().token_hash, self.token())
 
+    def test_invitation_context_shows_quality_support_without_exposing_credentials(self):
+        result = attendee_emails.email_setting(self.factory.get('/'), self.form.id)
+        self.assertEqual(result.status_code, 200)
+        data = json.loads(result.content)
+        self.assertEqual(data['sender'], 'Quality.Support@kentbusinesscollege.com')
+        self.assertEqual(data['replyTo'], data['sender'])
+        self.assertEqual(set(data), {'sender', 'replyTo', 'setting', 'templates'})
+        self.mail.assert_not_called()
+
+    def test_invitation_and_retry_use_the_dedicated_quality_sender_and_configuration(self):
+        config = {'tenant_id': 'quality-test-tenant', 'client_id': 'quality-test-client',
+                  'client_secret': 'synthetic-only', 'sender': 'Quality.Support@kentbusinesscollege.com', 'enabled': True}
+        self.prepare()
+        self.mail.return_value = (False, 'temporary failure')
+        with patch('engagement_api.response_emails.quality_mail_config', return_value=config):
+            result = api.send_pending(self.form.id)
+            self.assertEqual((result['sent'], result['failed']), (0, 1))
+            self.mail.return_value = (True, 'ok')
+            result = api.send_pending(self.form.id)
+            self.assertEqual((result['sent'], result['failed']), (1, 0))
+        self.assertEqual(self.mail.call_count, 2)
+        for sent in self.mail.call_args_list:
+            self.assertEqual(sent.kwargs['sender_mailbox'], 'Quality.Support@kentbusinesscollege.com')
+            self.assertEqual(sent.kwargs['reply_to'], 'Quality.Support@kentbusinesscollege.com')
+            self.assertEqual(sent.kwargs['sender_name'], 'KBC Quality Support')
+            self.assertIs(sent.kwargs['configuration'], config)
+            self.assertTrue(sent.kwargs['redact_logs'])
+            self.assertEqual(sent.kwargs['to'], 'guest@example.test')
+
+    def test_actual_transport_uses_quality_app_and_graph_mailbox_without_changing_login_mail(self):
+        self.prepare()
+        self.mail.side_effect = send_mail_transport
+        quality_config = {'tenant_id': 'quality-test-tenant', 'client_id': 'quality-test-client',
+                          'client_secret': 'synthetic-quality-only', 'sender': 'Quality.Support@kentbusinesscollege.com', 'enabled': True}
+        with patch.dict(os.environ, {
+            'QUALITY_MAIL_TENANT_ID': quality_config['tenant_id'], 'QUALITY_MAIL_CLIENT_ID': quality_config['client_id'],
+            'QUALITY_MAIL_CLIENT_SECRET': quality_config['client_secret'], 'QUALITY_MAIL_ENABLED': 'true',
+            'AZURE_MAIL_ENABLED': 'true', 'AZURE_MAIL_TENANT_ID': 'login-test-tenant',
+            'AZURE_MAIL_CLIENT_ID': 'login-test-client', 'AZURE_MAIL_CLIENT_SECRET': 'synthetic-login-only',
+            'AZURE_MAIL_SENDER': 'login@example.test',
+        }), patch.object(api.email_azure, '_access_token', return_value='synthetic-token') as token, \
+                patch.object(api.email_azure.httpx, 'post', return_value=SimpleNamespace(status_code=202)) as graph:
+            self.assertEqual(api.send_pending(self.form.id)['sent'], 1)
+            token.assert_called_once_with(configuration=quality_config)
+            self.assertTrue(graph.call_args.args[0].endswith('/users/Quality.Support@kentbusinesscollege.com/sendMail'))
+            message = graph.call_args.kwargs['json']['message']
+            self.assertEqual(message['from']['emailAddress']['address'], quality_config['sender'])
+            self.assertEqual(message['replyTo'][0]['emailAddress']['address'], quality_config['sender'])
+            self.assertEqual(message['toRecipients'][0]['emailAddress']['address'], 'guest@example.test')
+            self.assertTrue(message['attachments'][0]['isInline'])
+            self.assertTrue(graph.call_args.kwargs['json']['saveToSentItems'])
+            self.assertEqual(api.email_azure.mail_config()['sender'], 'login@example.test')
+
+    def test_incomplete_quality_credentials_fail_without_using_the_login_app(self):
+        self.prepare()
+        self.mail.side_effect = send_mail_transport
+        with patch.dict(os.environ, {
+            'QUALITY_MAIL_TENANT_ID': 'quality-test-tenant', 'QUALITY_MAIL_CLIENT_ID': '',
+            'QUALITY_MAIL_CLIENT_SECRET': '', 'QUALITY_MAIL_ENABLED': 'true', 'AZURE_MAIL_ENABLED': 'true',
+            'AZURE_MAIL_TENANT_ID': 'login-test-tenant', 'AZURE_MAIL_CLIENT_ID': 'login-test-client',
+            'AZURE_MAIL_CLIENT_SECRET': 'synthetic-login-only', 'AZURE_MAIL_SENDER': 'login@example.test',
+        }), patch.object(api.email_azure.httpx, 'post') as graph:
+            result = api.send_pending(self.form.id)
+            self.assertEqual((result['sent'], result['failed']), (0, 1))
+            graph.assert_not_called()
+            self.assertEqual(self.guest().invite_status, 'failed')
+
     def test_invitation_includes_inline_logo_button_and_unchanged_private_link(self):
         self.prepare(); api.send_pending(self.form.id)
         message = self.mail.call_args.kwargs
@@ -196,6 +410,58 @@ class AttendeeFeedbackTests(unittest.TestCase):
         self.assertNotIn('href="#feedback-preview"', data['html'])
         self.assertFalse(FeedbackAttendeeEmailSetting.objects.exists())
         self.assertFalse(FeedbackEventRecipient.objects.exists()); self.mail.assert_not_called()
+
+    def test_email_preview_and_invitation_work_in_backend_only_package(self):
+        # Docker's build context contains backend/, without a frontend sibling.
+        # Stage the real app files and assets, excluding Python caches.
+        source = Path(event_emails.__file__).resolve().parent
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            package = root / 'app' / 'engagement_api'
+            shutil.copytree(source, package, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+            self.assertFalse((root / 'frontend').exists())
+            self.assertFalse((root / 'app' / 'frontend').exists())
+            event_emails._event_logo_bytes.cache_clear()
+            try:
+                with patch.object(event_emails, '__file__', str(package / 'event_emails.py')):
+                    payload = {'action': 'preview', 'subject': 'Invitation', 'body': 'Welcome'}
+                    result = attendee_emails.email_setting(self.request(payload), self.form.id)
+                    self.assertEqual(result.status_code, 200)
+                    html = json.loads(result.content)['html']
+                    self.assertIn('src="data:image/png;base64,', html)
+                    self.assertIn('Open feedback form', html)
+                    self.assertFalse(FeedbackEventRecipient.objects.exists())
+                    self.assertFalse(FeedbackAttendeeEmailSetting.objects.exists())
+                    self.mail.assert_not_called()
+                    self.prepare(); result = api.send_pending(self.form.id)
+                    self.assertEqual((result['sent'], result['failed']), (1, 0))
+                    attachment, = self.mail.call_args.kwargs['attachments']
+                    self.assertTrue(attachment['is_inline'])
+                    self.assertTrue(attachment['content'].startswith(b'\x89PNG\r\n\x1a\n'))
+                    # The same logo reader serves normal event feedback and RSVP.
+                    event = Event.objects.create(title='Example event', description='', date='1 Dec 2026',
+                                                 time='', location='Online', type='online', organizer='Reviewer')
+                    event_guest = FeedbackEventRecipient.objects.create(
+                        event=event, attendee_name='Event guest', attendee_email='event@example.test',
+                    )
+                    event_feedback.send_event_invitations(event, [event_guest])
+                    event_guest.refresh_from_db()
+                    self.assertEqual(event_guest.invite_status, 'sent')
+                    rsvp_form = FeedbackForm.objects.create(
+                        title='Example RSVP', form_type='event_rsvp', status='published', created_by='Reviewer',
+                    )
+                    campaign = EventRsvpCampaign.objects.create(event=event, form=rsvp_form, created_by='Reviewer')
+                    rsvp_guest = EventRsvpRecipient.objects.create(
+                        campaign=campaign, recipient_name='RSVP guest', recipient_email='rsvp@example.test',
+                    )
+                    event_rsvp.send_invitations(campaign, [rsvp_guest])
+                    rsvp_guest.refresh_from_db()
+                    self.assertEqual(rsvp_guest.invite_status, 'sent')
+                    self.assertEqual(self.mail.call_count, 3)
+                    for sent in self.mail.call_args_list:
+                        self.assertEqual(sent.kwargs['attachments'][0]['content'], attachment['content'])
+            finally:
+                event_emails._event_logo_bytes.cache_clear()
 
     def test_email_setting_rejects_invalid_copy_and_unapproved_fields(self):
         cases = [{'subject': '', 'body': 'Valid'}, {'subject': 'Bad\nheader', 'body': 'Valid'},

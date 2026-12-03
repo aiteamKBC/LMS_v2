@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,10 +25,10 @@ vi.mock('@/pages/users/wizard/steps/SignaturePad', () => ({
 let event: LearnerCalendarEvent;
 let definition: LearnerReviewDefinition;
 const onChanged = vi.fn();
-function mount() {
+function mount(kind: 'commercial' | 'apprenticeship' = 'commercial') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/employers/7/learner/commercial/499']}>
-    <EmployerProgressReviewsTab employerId="7" kind="commercial" learnerId="499" employerName="Employer Jane" onReviewChanged={onChanged} />
+    <EmployerProgressReviewsTab employerId="7" kind={kind} learnerId="499" employerName="Employer Jane" onReviewChanged={onChanged} />
   </MemoryRouter></QueryClientProvider>);
 }
 beforeEach(() => {
@@ -50,9 +51,128 @@ beforeEach(() => {
   vi.mocked(fetchEmployerProgressReviews).mockImplementation(async () => structuredClone({ events: [event], definitions: { [event.eventKey]: definition } }));
   vi.mocked(fetchEmployerProgressReview).mockImplementation(async () => structuredClone({ event, definition }));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+function prepareBooking(kind: 'commercial' | 'apprenticeship', imported = false, warning = '') {
+  vi.setSystemTime(new Date('2026-12-01T12:00:00Z'));
+  vi.mocked(fetchEmployerMeetingArtifacts).mockResolvedValue({ resourceMode: 'stored', artifacts: [] });
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function (this: HTMLDialogElement) { this.open = false; } });
+  event = { ...event, status: 'not-scheduled', scheduledDate: null, scheduledTime: null,
+    targetDate: '2027-02-16', date: '2027-02-16', coachEmail: 'coach@example.test',
+    source: imported ? 'progress-review' : 'review', reviewTypeCode: 'progress_review',
+    ...(imported ? { id: 'imported-review:44', eventKey: 'imported-review:44', reviewId: '44', reviewSource: 'aptem',
+      importedReview: { id: '44', aptemReviewId: 'A-44', name: 'Progress review', type: 'Progress Review',
+        reviewerName: 'Coach Sam', plannedDate: '2027-02-16', plannedTime: null, status: 'planned', completedDate: null,
+        extractionStatus: 'ready', detailsAvailable: true, sections: [] } } : {}) };
+  definition.instance!.status = 'not-scheduled';
+  definition.signatures.employer = { required: true, signed: false };
+  const url = `/learner_api/employer-portal/7/learner/${kind}/499/progress-reviews/${encodeURIComponent(event.eventKey)}/booking/`;
+  const fetch = vi.fn(async (requestUrl: string, init?: RequestInit): Promise<{ ok: boolean; json: () => Promise<unknown> }> => {
+    if (!requestUrl.startsWith(url)) throw new Error(`Unexpected request: ${requestUrl}`);
+    if (init?.method === 'POST') {
+      const input = JSON.parse(String(init.body));
+      event = { ...event, ...input, status: 'scheduled', bookingStatus: 'scheduled',
+        calendarEventKey: 'calendar:44', invited: !warning, syncState: warning ? 'pending' : 'synced',
+        meetingLink: warning ? '' : 'https://teams.microsoft.com/meet/synthetic' };
+      definition.instance!.status = 'scheduled';
+      return { ok: true, json: async () => ({ event: structuredClone(event), warning }) };
+    }
+    return { ok: true, json: async () => requestUrl.includes('?') ? { times: ['10:00', '11:00'] }
+      : { learner: { kind, id: 499 }, events: [structuredClone(event)], csrfToken: 'synthetic-csrf',
+        bookingCalendar: { today: '2026-12-01', division: 'england-and-wales', coveredYears: [2026, 2027], bankHolidays: [] } } };
+  });
+  vi.stubGlobal('fetch', fetch);
+  return { fetch, url };
+}
+
+async function chooseBookingTime() {
+  await userEvent.click(await screen.findByRole('button', { name: 'Book a time' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  await waitFor(() => expect(dialog.getByRole('combobox', { name: 'Time' })).toBeEnabled());
+  await userEvent.selectOptions(dialog.getByRole('combobox', { name: 'Time' }), '10:00');
+  return dialog;
+}
 
 describe('employer progress reviews', () => {
+  it.each([
+    ['commercial', false], ['commercial', true], ['apprenticeship', false], ['apprenticeship', true],
+  ] as const)('books an owned %s review (imported=%s) from the review list and refreshes the appointment', async (kind, imported) => {
+    const { fetch, url } = prepareBooking(kind, imported);
+    mount(kind);
+    const dialog = await chooseBookingTime();
+    await userEvent.type(dialog.getByRole('textbox'), 'Discuss workplace progress');
+    await userEvent.click(dialog.getByRole('button', { name: 'Book session' }));
+    expect(await screen.findByText('Your meeting time has been saved.')).toBeVisible();
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce());
+    expect(fetchEmployerProgressReviews).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Book a time' })).not.toBeInTheDocument();
+    const post = fetch.mock.calls.find(([, init]) => init?.method === 'POST')!;
+    expect(post[0]).toBe(url);
+    expect(post[1]?.headers).toEqual({ 'Content-Type': 'application/json', 'X-CSRFToken': 'synthetic-csrf' });
+    expect(JSON.parse(String(post[1]?.body))).toEqual({ scheduledDate: '2027-02-16', scheduledTime: '10:00',
+      durationMinutes: 60, notes: 'Discuss workplace progress', timezoneOffsetMinutes: 0 });
+    expect(saveEmployerReviewAnswers).not.toHaveBeenCalled();
+    expect(signReviewAsEmployer).not.toHaveBeenCalled();
+  });
+
+  it('books from review details and retains a partial invitation sync warning', async () => {
+    prepareBooking('commercial', true, 'Your meeting was saved; invitation sync is pending.');
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'View review' }));
+    const dialog = await chooseBookingTime();
+    await userEvent.click(dialog.getByRole('button', { name: 'Book session' }));
+    expect(await screen.findByText('Your meeting was saved; invitation sync is pending.')).toBeVisible();
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce());
+    expect(screen.queryByRole('button', { name: 'Book a time' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Join meeting' })).not.toBeInTheDocument();
+    expect(fetchEmployerProgressReview).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the selected review unchanged when booking is cancelled', async () => {
+    const { fetch } = prepareBooking('commercial');
+    mount();
+    const dialog = await chooseBookingTime();
+    await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Book a time' })).toHaveFocus();
+    expect(fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('retains booking fields on a slot conflict without refreshing or saving review answers', async () => {
+    const { fetch } = prepareBooking('commercial');
+    mount();
+    const dialog = await chooseBookingTime();
+    await userEvent.type(dialog.getByRole('textbox'), 'Keep my notes');
+    fetch.mockImplementationOnce(async () => ({ ok: false, json: async () => ({ error: 'That time is already booked.' }) }));
+    await userEvent.click(dialog.getByRole('button', { name: 'Book session' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('That time is already booked.');
+    expect(dialog.getByRole('textbox')).toHaveValue('Keep my notes');
+    expect(dialog.getByRole('combobox', { name: 'Time' })).toHaveValue('10:00');
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(saveEmployerReviewAnswers).not.toHaveBeenCalled();
+  });
+
+  it.each(['reserved', 'confirmed', 'completed', 'cancelled', 'started', 'submitted'])('does not offer booking for a %s review in the list or details', async state => {
+    prepareBooking('commercial');
+    if (state === 'reserved') event.bookingReserved = true;
+    if (state === 'confirmed') event = { ...event, status: 'scheduled', bookingStatus: 'scheduled',
+      scheduledDate: '2027-02-16', scheduledTime: '10:00' };
+    if (state === 'completed') event.status = 'completed';
+    if (state === 'cancelled') event.status = 'cancelled';
+    if (state === 'started') definition.instance!.status = 'in-progress';
+    if (state === 'submitted') definition.instance!.status = 'awaiting-signature';
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'View all reviews (1)' }));
+    expect(screen.queryByRole('button', { name: 'Book a time' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /View review|Read & sign/ }));
+    await screen.findByRole('button', { name: 'Back to reviews' });
+    await screen.findByRole('heading', { name: 'Progress review #1' });
+    expect(screen.queryByRole('button', { name: 'Book a time' })).not.toBeInTheDocument();
+  });
+
   it('opens and signs an owned Gateway review through the same employer-only form flow', async () => {
     event = { ...event, id: 'gateway-event', eventKey: 'gateway-event', source: 'review',
       reviewTypeCode: 'gateway_review', title: 'Gateway Review' };

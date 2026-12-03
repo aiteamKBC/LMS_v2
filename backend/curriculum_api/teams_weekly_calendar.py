@@ -350,13 +350,17 @@ def save_weekday_calendar(payload, graph_settings, series=None):
                     # it -- see `vacated_occurrence_keys` / `tracked_occurrence_keys`.
                     shift_warnings, _, stale = v.apply_teams_occurrence_shifts(owner, quote(event_id, safe=''), body['subject'], targets, invited_people)
                     warnings.extend(shift_warnings)
-                pruned, holiday_warnings = v.prune_study_week_fillers(
-                    microsoft_graph_request, owner, event_id,
-                    v.clean_str(series.get('module_catalogue_id') or combined.get('moduleCatalogueId')),
-                    targets, graph_settings, stored_rows, allow_delete=not people_only and (creating or notify_attendees),
-                    allow_uninvited_delete=not people_only,
-                )
-                warnings.extend(holiday_warnings)
+                pruned = set()
+                # People/settings saves leave unrelated recurrence padding
+                # for the explicit schedule update, including its mail choice.
+                if not people_only:
+                    pruned, holiday_warnings = v.prune_study_week_fillers(
+                        microsoft_graph_request, owner, event_id,
+                        v.clean_str(series.get('module_catalogue_id') or combined.get('moduleCatalogueId')),
+                        targets, graph_settings, stored_rows, allow_delete=creating or notify_attendees,
+                        allow_uninvited_delete=True,
+                    )
+                    warnings.extend(holiday_warnings)
                 leftover_slots.extend(v.flag_teams_occurrence_leftovers(
                     [item for item in stale if item.get('instance_id') not in pruned],
                     live_session_id=v.clean_str(body.get('liveSessionId')),

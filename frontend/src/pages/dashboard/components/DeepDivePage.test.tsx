@@ -74,9 +74,11 @@ describe('Deep Dive learner statuses', () => {
     const table = await screen.findByRole('table', { name: 'Learner journey' });
     await waitFor(() => expect(within(table).getByText('Delivery Learner')).toBeInTheDocument());
     expect(within(table).getByText('Active Learner')).toBeInTheDocument();
-    for (const name of ['Withdrawn Learner', 'EPA Learner', 'Break Learner', 'Linked Learner']) {
+    for (const name of ['EPA Learner', 'Break Learner', 'Linked Learner']) {
       expect(within(table).getByText(name)).toBeInTheDocument();
     }
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(within(table).getByText('Withdrawn Learner')).toBeInTheDocument();
     expect(within(table).queryByText('Previous Learner')).not.toBeInTheDocument();
 
     const summary = screen.getByRole('region', { name: 'Deep Dive summary' });
@@ -184,5 +186,86 @@ describe('Deep Dive learner statuses', () => {
     await waitFor(() => expect(screen.getByText('Quality edit · Aptem: Yes')).toBeInTheDocument());
     expect(notes).toHaveValue('Original note draft');
     expect(screen.getByRole('button', { name: 'Save notes' })).toBeInTheDocument();
+  });
+});
+
+describe('Deep Dive journey navigation', () => {
+  beforeEach(() => {
+    const records = Array.from({ length: 12 }, (_, index) => ({
+      ...record(`learner-${index + 1}`, `Learner ${String(index + 1).padStart(2, '0')}`, 'Active', index === 0 ? 'Reviewer' : ''),
+      raw: { programmeStatus: 'Active', programme: index < 6 ? 'Business' : 'Marketing' },
+    }));
+    vi.mocked(fetchDeepDiveSummaries).mockResolvedValue({ count: records.length, records });
+    vi.mocked(fetchEnrolmentUsers).mockResolvedValue([]);
+    vi.mocked(fetchDeepDiveRecord).mockImplementation(async (id) => records.find((item) => item.id === id)!);
+    vi.mocked(fetchDeepDiveIlrContact).mockResolvedValue({ uln: null, postcode: null });
+  });
+
+  it('paginates learners without reducing the summary counts and resets after a search', async () => {
+    const user = userEvent.setup();
+    render(<DeepDivePage />);
+    const table = await screen.findByRole('table', { name: 'Learner journey' });
+    expect(within(table).getByText('Learner 01')).toBeInTheDocument();
+    expect(within(table).queryByText('Learner 06')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(within(table).getByText('Learner 06')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Showing 6–10 of 12 learners');
+    const summary = screen.getByRole('region', { name: 'Deep Dive summary' });
+    expect(within(summary).getByText('Learners in scope').parentElement).toHaveTextContent('12');
+
+    await user.type(screen.getByRole('textbox', { name: 'Search learner, email, reference or coach' }), 'Learner 02');
+    expect(within(table).getByText('Learner 02')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Showing 1–1 of 1 learners');
+    expect(screen.getByRole('button', { name: 'Page 1' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+  });
+
+  it('resets pagination when programme or review filters narrow the results', async () => {
+    const user = userEvent.setup();
+    render(<DeepDivePage />);
+    await screen.findByRole('table', { name: 'Learner journey' });
+    await user.click(screen.getByRole('button', { name: 'Page 3' }));
+    await user.click(screen.getByRole('combobox', { name: 'Programme' }));
+    await user.click(screen.getByRole('option', { name: 'Business' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Showing 1–5 of 6 learners');
+
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    await user.click(screen.getByRole('combobox', { name: 'Review status' }));
+    await user.click(screen.getByRole('option', { name: 'Reviewed' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Showing 1–1 of 1 learners');
+    expect(within(screen.getByRole('table')).getByText('Learner 01')).toBeInTheDocument();
+  });
+
+  it('retains the current page between views and opens the existing learner detail dialog', async () => {
+    const user = userEvent.setup();
+    render(<DeepDivePage />);
+    await screen.findByRole('table', { name: 'Learner journey' });
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    await user.click(screen.getByRole('button', { name: 'Grid view' }));
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Grid view' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('Learner 06')).toBeInTheDocument();
+    expect(screen.queryByText('Learner 01')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'View details for Learner 06' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Learner 06' });
+    await waitFor(() => expect(fetchDeepDiveRecord).toHaveBeenCalledWith('learner-6'));
+    await user.click(within(dialog).getByRole('button', { name: 'Close learner details' }));
+    await user.click(screen.getByRole('button', { name: 'List view' }));
+    expect(within(screen.getByRole('table')).getByText('Learner 06')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Showing 6–10 of 12 learners');
+  });
+
+  it('shows an honest empty count and disabled pagination when filters match no learners', async () => {
+    const user = userEvent.setup();
+    render(<DeepDivePage />);
+    await screen.findByRole('table', { name: 'Learner journey' });
+    await user.type(screen.getByRole('textbox', { name: 'Search learner, email, reference or coach' }), 'No matching learner');
+    expect(screen.getByText('No learners match the selected filters.')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Showing 0–0 of 0 learners');
+    expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
   });
 });

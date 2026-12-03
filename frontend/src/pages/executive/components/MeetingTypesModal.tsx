@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useEffect, useState } from 'react';
 import { qualityReviewTickets, qualityTicketBucket, type QualityReviewTicket, type QualityTicketBucket } from '@/api/coachingQualityReviews';
 import type { QualityRecord } from "@/types/qms";
@@ -78,13 +79,13 @@ export default function MeetingTypesModal({ records, onClose, onReviewSaved }: M
             <h2 id="meeting-types-title" className="mt-1 font-heading text-lg font-semibold text-foreground-950">{active?.label || 'Meeting types'}</h2>
             <p className="mt-1 text-[12px] leading-relaxed text-foreground-600">{active ? 'Saved Quality forms and their linked Quality tickets.' : 'Choose a meeting type to view its completed Quality audits.'}</p>
           </div>
-          <button type="button" aria-label="Close meeting types" onClick={onClose} className="rounded-md p-1.5 text-foreground-500 hover:bg-background-100 hover:text-foreground-900">
+          <RecordingButton variant="icon" type="button" aria-label="Close meeting types" onClick={onClose} className="rounded-md p-1.5 text-foreground-500 hover:bg-background-100 hover:text-foreground-900">
             <i className="ri-close-line text-lg" aria-hidden="true" />
-          </button>
+          </RecordingButton>
         </div>
 
-        {active && <button type="button" className="mt-4 self-start text-xs font-semibold text-primary-700 underline" onClick={() => setSelectedType(null)}>← Meeting types</button>}
-        {ticketState?.key === idsKey && ticketState.error && <p role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">Quality ticket counts are unavailable. {ticketState.error} <button type="button" className="ml-2 font-semibold underline" onClick={() => setTicketEpoch(value => value + 1)}>Retry tickets</button></p>}
+        {active && <RecordingButton type="button" className="mt-4 self-start text-xs font-semibold text-primary-700 underline" onClick={() => setSelectedType(null)}>← Meeting types</RecordingButton>}
+        {ticketState?.key === idsKey && ticketState.error && <p role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">Quality ticket counts are unavailable. {ticketState.error} <RecordingButton type="button" className="ml-2 font-semibold underline" onClick={() => setTicketEpoch(value => value + 1)}>Retry tickets</RecordingButton></p>}
 
         <div className="min-h-0 overflow-y-auto">
         {active ? <CompletedAuditRecords key={active.id} records={activeRecords} tickets={tickets} ticketUnavailable={Boolean(ticketState?.key === idsKey && ticketState.error)}
@@ -92,7 +93,7 @@ export default function MeetingTypesModal({ records, onClose, onReviewSaved }: M
           onReviewSaved={() => { setTicketEpoch(value => value + 1); onReviewSaved?.(); }} /> : types.length ? (
           <div className="mt-5 space-y-2">
             {types.map((type) => (
-              <button
+              <RecordingButton variant="surface"
                 key={type.id}
                 type="button"
                 onClick={() => setSelectedType(type.id)}
@@ -109,7 +110,7 @@ export default function MeetingTypesModal({ records, onClose, onReviewSaved }: M
                   {plural(type.count, 'audit')}
                   <i className="ri-arrow-right-line" aria-hidden="true" />
                 </span>
-              </button>
+              </RecordingButton>
             ))}
           </div>
         ) : (

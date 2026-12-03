@@ -15,7 +15,7 @@ import types
 import unittest
 from collections import defaultdict
 from contextlib import contextmanager, nullcontext
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -405,7 +405,7 @@ class RegisterTests(unittest.TestCase):
         def __or__(self, other): return self
 
     def roster(self, records, *, assigned=True, invited=True, launched=False, complete=True, stored_attendees=None, recovery_guest=False,
-               display_name='Example Learner', role='attendee', protected=()):
+               display_name='Example Learner', role='attendee', protected=(), identity_rules=()):
         learner = types.SimpleNamespace(id=13, enrolment_id=7, full_name='Example Learner', email='a@example.invalid', coach_name='Coach')
         session = types.SimpleNamespace(id='S', module_catalogue_id='M', module_title='Module', attendees=['a@example.invalid'] if invited else [], presenters=list(protected))
         if stored_attendees is not None:
@@ -428,7 +428,7 @@ class RegisterTests(unittest.TestCase):
             'projection_operation': lambda name: nullcontext(),
             'datetime_timezone': timezone, 'parse_datetime': instant, 'Q': self.Q,
             '_attendance_alias_rows': lambda *_args: [],
-            'identity_rules': lambda *_args: [], 'apply_reviewed_identities': apply_reviewed_identities,
+            'identity_rules': lambda *_args: list(identity_rules), 'apply_reviewed_identities': apply_reviewed_identities,
             'series_identity_emails': series_identity_emails,
             '_attendance_identity_link_rows': lambda *_args: [], 'attendance_name_key': attendance_name_key,
             '_replaced_attendance_sources': lambda *_args: {},
@@ -474,6 +474,19 @@ class RegisterTests(unittest.TestCase):
         rows = self.roster([('staff@another.invalid', [visit('00:00', '03:01')])],
                            display_name='Learner', role='Presenter', protected=['staff@another.invalid'])
         self.assertEqual([row['attendance_status'] for row in rows], ['absent', 'absent'])
+
+    def test_reporting_resolves_stale_reviewed_email_to_the_same_profile(self):
+        for source_email in ('a@example.invalid', 'personal@example.invalid'):
+            with self.subTest(source_email=source_email):
+                rows = self.roster([(source_email, [visit('00:00', '03:01')])], identity_rules=[{
+                    'module_catalogue_id': 'M', 'identity_kind': 'email',
+                    'identity_value': source_email, 'learner_profile_id': 13,
+                    'canonical_email': 'old@example.invalid', 'active': True, 'revision': 1,
+                }])
+                self.assertEqual([row['attendance_status'] for row in rows], ['present', 'absent'])
+                self.assertEqual([row['attended_seconds'] for row in rows], [181, 0])
+                self.assertEqual(rows[0]['learner_profile_id'], 13)
+                self.assertEqual(rows[0]['learner_email'], 'a@example.invalid')
 
     def test_stored_json_invitees_keep_verified_attendance_and_ignore_invalid_entries(self):
         rows = self.roster([('a@example.invalid', [visit('00:00', '03:01')])],
@@ -871,6 +884,73 @@ class EndpointTests(unittest.TestCase):
                                  [('member@example.invalid', 1, 7200)])
                 self.assertEqual(records[0]['total_attendance_seconds'], seconds)
                 self.assertEqual(len(records), 6)  # Hidden rows remain in the original evidence.
+
+    def test_saved_identity_follows_profile_email_and_replaces_stale_absence(self):
+        self.ns['apply_recovery'] = lambda rows: None
+        self.ns['attendance_alias_rows'] = Mock(return_value=[])
+        occurrence = {'id': 'O', 'session_number': 1, 'status': 'completed',
+                      'attendance_report_id': 'R', 'actual_end': '2026-10-07T12:00Z',
+                      'scheduled_start': '2026-10-07T10:00Z', 'scheduled_end': '2026-10-07T12:00Z'}
+        source = {'id': 'A', 'occurrence_id': 'O', 'email': 'current@example.invalid',
+                  'display_name': 'Example', 'total_attendance_seconds': 7090, 'intervals': []}
+        rule = {'identity_kind': 'email', 'identity_value': source['email'],
+                'learner_profile_id': 7, 'canonical_email': 'old@example.invalid',
+                'display_name': 'Example', 'active': True, 'revision': 1}
+        register = [{'occurrence_id': 'O', 'learner_profile_id': 7,
+                     'learner_email': source['email'], 'learner_name': 'Example Learner',
+                     'attendance_status': 'absent', 'attended_seconds': 0}]
+        original = copy.deepcopy((source, rule, register))
+        self.ns['identity_rules'].return_value = [rule]
+        self.ns['known_learner_emails'].return_value = {source['email']}
+        self.ns['read'].side_effect = [[occurrence], [source], register, []]
+        result = self.ns['result_rows']({'id': 'S', 'module_catalogue_id': 'M'})[0]
+        self.assertEqual(result['unmatchedAttendance'], [])
+        self.assertEqual(result['attendance'][0]['email'], source['email'])
+        self.assertEqual(result['attendance'][0]['seconds'], 7090)
+        self.assertEqual(result['attendance'][0]['attendance'], 1)
+        self.assertEqual(result['linkedIdentities'][0]['learnerName'], 'Example Learner')
+        self.assertEqual(result['linkedIdentities'][0]['aliasEmail'], source['email'])
+        self.assertEqual(result['linkedIdentities'][0]['revision'], 1)
+        self.assertEqual((source, rule, register), original)
+        self.cursor.execute.assert_not_called()
+
+    def test_unmatched_saved_link_preserves_source_identity_and_corrected_link_restores_presence(self):
+        self.ns['apply_recovery'] = lambda rows: None
+        self.ns['attendance_alias_rows'] = Mock(return_value=[])
+        occurrence = {'id': 'O', 'session_number': 1, 'status': 'completed',
+                      'attendance_report_id': 'R', 'actual_end': '2026-10-07T12:00Z',
+                      'scheduled_start': '2026-10-07T10:00Z', 'scheduled_end': '2026-10-07T12:00Z'}
+        register = [{'occurrence_id': 'O', 'learner_profile_id': 8,
+                     'learner_email': 'current@example.invalid', 'learner_name': 'Example Learner',
+                     'attendance_status': 'absent', 'attended_seconds': 0}]
+        for source_email in ('', 'personal@example.invalid'):
+            with self.subTest(source_email=source_email):
+                source = {'id': 'A', 'occurrence_id': 'O', 'email': source_email,
+                          'display_name': 'Example Guest', 'total_attendance_seconds': 7090, 'intervals': []}
+                original = copy.deepcopy(source)
+                rule = {'module_catalogue_id': 'M', 'identity_kind': 'email' if source_email else 'guest_name',
+                        'identity_value': source_email or 'example guest', 'learner_profile_id': 7,
+                        'canonical_email': 'old@example.invalid', 'display_name': 'Example Guest',
+                        'active': True, 'revision': 1}
+                self.ns['identity_rules'].return_value = [rule]
+                self.ns['read'].side_effect = [[occurrence], [source], register, []]
+                result = self.ns['result_rows']({'id': 'S', 'module_catalogue_id': 'M'})[0]
+                self.assertEqual(len(result['unmatchedAttendance']), 1)
+                person = result['unmatchedAttendance'][0]
+                self.assertEqual(person['email'], source_email)
+                self.assertEqual(person['seconds'], 7090)
+                self.assertEqual(person['sourceRecordIds'], ['A'])
+                self.assertEqual(result['linkedIdentities'][0]['sourceRecordIds'], ['A'])
+                self.assertEqual(result['attendance'][0]['seconds'], 0)
+                self.assertEqual(source, original)
+                self.ns['identity_rules'].return_value = [{**rule, 'learner_profile_id': 8,
+                    'canonical_email': 'current@example.invalid', 'revision': 2}]
+                self.ns['read'].side_effect = [[occurrence], [source], register, []]
+                corrected = self.ns['result_rows']({'id': 'S', 'module_catalogue_id': 'M'})[0]
+                self.assertEqual(corrected['unmatchedAttendance'], [])
+                self.assertEqual(corrected['attendance'][0]['seconds'], 7090)
+                self.assertEqual(corrected['attendance'][0]['attendance'], 1)
+                self.assertEqual(source, original)
 
     def test_known_module_member_requiring_identity_review_stays_visible(self):
         self.ns['apply_recovery'] = lambda rows: None
@@ -1559,6 +1639,39 @@ class EndpointTests(unittest.TestCase):
         response = self.ns['learner_results'](self.req('learner'), kind='commercial', learner_id=7, series_id='S', session_number=2)
         self.assertEqual(response.status_code, 404)
         self.ns['result_rows'].assert_not_called()
+
+    def test_recorded_learner_session_details_preserve_pre_conversion_live_absence(self):
+        learner = types.SimpleNamespace(id=7, email='a@example.invalid')
+        self.ns['learner_series'] = Mock(return_value=(learner, {'id': 'S'}))
+        before = {'id': 'BEFORE', 'startsAt': '2026-10-06T08:00:00Z', 'endsAt': '2026-10-06T10:00:00Z',
+                  'attendance': [{'status': 'absent', 'rawStatus': 'absent'}]}
+        after = {**before, 'id': 'AFTER', 'startsAt': '2026-10-13T08:00:00Z', 'endsAt': '2026-10-13T10:00:00Z'}
+        self.ns['result_rows'] = Mock(return_value=[copy.deepcopy(before), copy.deepcopy(after)])
+        history = types.ModuleType('learner_api.live_attendance_reporting')
+        timeline = ('live', [(datetime(2026, 10, 7, tzinfo=timezone.utc), 'lazy')])
+        history.delivery_timeline = Mock(return_value=timeline)
+        pure = {'datetime': datetime, 'time': time, 'utc': timezone,
+                'timezone': types.SimpleNamespace(is_naive=lambda value: value.tzinfo is None)}
+        functions(ROOT.parent / 'learner_api/live_attendance_reporting.py', {'delivery_mode_for_session'}, pure)
+        history.delivery_mode_for_session = pure['delivery_mode_for_session']
+        recorded = types.ModuleType('learner_api.recorded_attendance')
+        recorded.saved_delivery_mode = Mock(return_value='lazy')
+        recorded.apply_recorded_attendance = Mock(side_effect=lambda rows, *_args, **_kwargs:
+            [{**rows[0], 'attendance_basis': 'awaiting_recording'}])
+        rules = types.ModuleType('learner_api.attendance_rules')
+        rules.attendance_outcome = Mock(return_value=('absent', True))
+        with patch.dict(sys.modules, {'learner_api.recorded_attendance': recorded,
+                                     'learner_api.live_attendance_reporting': history,
+                                     'learner_api.attendance_rules': rules}):
+            response = self.ns['learner_results'](self.req('learner'), kind='commercial', learner_id=7,
+                                                   series_id='S', session_number=1)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['sessions'][0], {**before, 'attendanceMode': 'live'})
+        self.assertEqual(response['sessions'][1]['attendanceMode'], 'lazy')
+        self.assertEqual(response['sessions'][1]['learningOutcome'], 'awaiting_recording')
+        history.delivery_timeline.assert_called_once_with(7)
+        recorded.apply_recorded_attendance.assert_called_once()
+        self.assertEqual(recorded.apply_recorded_attendance.call_args.args[0][0]['session_id'], 'AFTER')
 
     def test_booked_additional_join_cannot_open_a_different_session(self):
         self.ns['learner_series'] = Mock(return_value=(object(), {

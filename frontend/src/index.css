@@ -8747,3 +8747,33 @@ html body #root .dashboard-theme .workspace-main table.signTable thead th {
     text-align: left !important;
   }
 }
+:root {
+  --workspace-banner-height: 220px;
+}
+
+/* Match the Executive Overview banner, allowing wrapped content to grow. */
+.workspace-page-banner,
+.dashboard-theme .workspace-main :is(
+  .ui-hero-banner,
+  .workspace-hero-banner,
+  .workspace-page-hero,
+  .page-header,
+  .super-admin-hero,
+  .learner-super-admin-hero,
+  .enrolment-users-hero,
+  .curriculum-home-hero,
+  .curriculum-department-hero
+) {
+  box-sizing: border-box;
+  min-height: var(--workspace-banner-height) !important;
+  height: auto !important;
+  aspect-ratio: auto !important;
+  align-content: center;
+  flex-shrink: 0;
+}
+
+.dashboard-theme .workspace-main .workspace-hero-banner {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}

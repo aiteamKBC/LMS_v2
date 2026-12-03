@@ -17,6 +17,7 @@ from . import canonical_learning as canonical, training_plan_dashboard as schedu
 from .dashboard_monthly import day, display_subjects, review_day
 from .progress_rules import progress_counts_as_achieved
 from .subject_origins import read_imported_courses, read_replacement_courses
+from .legacy_planned_hours import planned_hours
 
 
 def percentage(done, total):
@@ -165,7 +166,7 @@ def module_rows(cur, ids, *, rich_id=None, identity_metadata=None):
         CASE WHEN m.module_catalogue_id=%s THEN m.description ELSE '' END AS description,
         m.start_date,m.end_date,m.tutor_name,
         coalesce(nullif(btrim(g.coach_name),''),m.coach_name) AS coach_name,
-        m.programme_name,m.cohort_name,m.group_name,m.total_otjh,m.weeks_number,m.sessions_number,m.cohort_id,
+        m.programme_name,m.cohort_name,m.group_name,m.total_otjh,m.weeks_number,m.sessions_number,m.cohort_id,m.source_type,
         coalesce(nullif(m.session_week_day,''),g.session_week_day) AS session_week_day,
         coalesce(nullif(m.session_start_time,''),g.session_start_time) AS session_start_time,
         coalesce(nullif(m.session_end_time,''),g.session_end_time) AS session_end_time
@@ -211,12 +212,14 @@ def module_rows(cur, ids, *, rich_id=None, identity_metadata=None):
     return modules
 
 
-def display_modules(subjects, modules, links, bounds):
+def display_modules(subjects, modules, links, bounds, *, owner=None):
     """The Training timeline's buildPlanModules identity/date/count rules."""
     result = []
     for subject in subjects:
         mid = (links.get(subject['id']) or {}).get('id') or subject.get('moduleId') or (subject['id'][8:] if subject['id'].startswith('current:') else None)
         detail = modules.get(mid) or {}
+        if 'total_otjh' in detail:
+            detail = {**detail, 'total_otjh': planned_hours(subject['id'], detail, owner)}
         dates = sorted({a['date'] for a in subject['activities'] if a.get('date') and not a.get('needsReview')}
                        | {day_from_session(schedule.instant(bounds.get(mid, {}).get(k))) for k in ('first_start', 'last_start') if bounds.get(mid, {}).get(k)})
         start = day(detail.get('start_date')) or (dates[0] if dates else '')
@@ -260,6 +263,8 @@ def selected_detail(source, owner, profile, records, selected, modules, links, *
     with connections['enrolment'].cursor() as cur:
         detail = metadata if metadata is not None else module_rows(cur, ids, rich_id=mid).get(mid) or {}
         sessions = schedule.plan_sessions(cur, str(source.email or '').strip().casefold(), ids) if ids else []
+    if 'total_otjh' in detail:
+        detail = {**detail, 'total_otjh': planned_hours(selected['id'], detail, owner)}
     entry = schedule._canonical_module_progress(records, list(modules.values())).get(str(mid))
     activities = subject['activities']
     done = sum(bool(a.get('completed')) for a in activities)
@@ -361,7 +366,7 @@ def read_training(source, kind, owner, profile, request, module_id=None):
             rail_only=True, navigation_only=True) if ids else []
     bounds = {r['module_id']: r for r in bound_rows}
     subjects, _ = learning_facts(source, owner, profile, records, ids, subject_id=request.GET.get('subject') or None)
-    displayed = display_modules(subjects, modules, links, bounds)
+    displayed = display_modules(subjects, modules, links, bounds, owner=owner)
     requested = module_id if module_id is not None else request.GET.get('subject')
     reviews = schedule.plan_reviews(source, profile, ('mcr', 'progress-review', 'student-support'), header_only=True)
     targets = canonical.targets_for(owner)
@@ -407,7 +412,7 @@ def read_selected(source, owner, profile, records, ids, links, subject_id, cur):
     facts = learning_facts(source, owner, profile, records, selected_ids, selected=True, subject_id=subject_id)
     bounds = schedule._plan_session_rows(cur, str(source.email or '').strip().casefold(), selected_ids,
         rail_only=True, navigation_only=True) if selected_ids else []
-    displayed = display_modules(facts[0], metadata, links, {r['module_id']: r for r in bounds})
+    displayed = display_modules(facts[0], metadata, links, {r['module_id']: r for r in bounds}, owner=owner)
     selected = next((m for m in displayed if m['id'] == subject_id), None)
     if selected is None:
         raise ServiceError('Module not found on this learner training plan.', 'module_not_found', 404)

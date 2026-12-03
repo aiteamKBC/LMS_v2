@@ -30,7 +30,8 @@ def saved_attendance_rows(source, profile, *, now):
                 for row in rows if attendance_outcome(row, now)[1]]
 
     historical = counted(kbc_attendance_rows(source), 'kbc')
-    live = register_rows([SimpleNamespace(id=profile.pk, _caseload_source=source)])
+    live = register_rows([SimpleNamespace(id=profile.pk, _caseload_source=source)],
+                         include_shared_deliveries=True)
     timeline = delivery_timeline(source.pk)
     return (project_live_attendance(historical, timeline, now=now),
             project_live_attendance(counted(live[str(profile.pk)], 'live'), timeline, now=now))
@@ -210,7 +211,7 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
     native = learning['detail']
     subjects = overview_subjects(learning)
     bounds_by_module = {r['module_id']: r for r in bounds}
-    displayed = display_modules(subjects, modules, links, bounds_by_module)
+    displayed = display_modules(subjects, modules, links, bounds_by_module, owner=owner)
     attendance_now = timezone.now()
     attendance_unavailable = False
     try:
@@ -247,6 +248,7 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
         historical = historical_hours.get(module['id'][7:], []) if module['id'].startswith('legacy:') else []
         actual = entry['hours']['actual'] if entry else sum(historical) if historical else None
         chart_modules.append({'id': module['id'], 'title': module['title'], 'start': module['start'], 'end': module['end'],
+            'moduleId': str(module['moduleId']) if module['moduleId'] is not None else None,
             'activities': {'completed': module['done'], 'total': module['activityCount']},
             'attendance': attendance_by_module[module['id']],
             'hours': {'actual': actual, 'planned': module['detail'].get('total_otjh')},

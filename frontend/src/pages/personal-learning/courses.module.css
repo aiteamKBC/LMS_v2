@@ -76,3 +76,4 @@
   .courseBody { padding: 1.25rem; }
   .continue { width: 100%; }
 }
+.hero { composes: workspace-page-banner from global; }

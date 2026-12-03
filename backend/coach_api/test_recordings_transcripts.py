@@ -1,11 +1,11 @@
 """Synthetic occurrences only. No real network or database access."""
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
 from django.core.cache import cache
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 
 from coach_api import recordings_transcripts as transport, recordings_evidence as evidence
 from coach_api.recordings_calendar_media import calendar_context, calendar_record
@@ -13,6 +13,156 @@ from coach_api.recordings_saved_evidence import empty_evidence
 
 START = datetime(2026, 10, 22, 9, tzinfo=timezone.utc)
 END = START.replace(hour=10)
+
+
+class CaptionRetryTests(SimpleTestCase):
+    def setUp(self):
+        self.enterContext(patch('socket.socket', side_effect=AssertionError('Network forbidden')))
+        self.context = calendar_context('coach@example.invalid', 'event', START, END)
+        self.artifact = {'graph_artifact_id': 'recording'}
+        self.job = SimpleNamespace(context=self.context, owner_email='coach@example.invalid',
+                                   result={'artifacts': [self.artifact], 'base': 'users/source/onlineMeetings/source'})
+        self.asset = SimpleNamespace(pk='synthetic-import', status='ready', video_id='existing-video',
+            library_id='existing-library', scope={'context': self.context, 'owner_email': self.job.owner_email,
+                'graph_artifact_id': 'recording'}, save=Mock())
+        self.read = self.enterContext(patch.object(transport, 'recording_captions', return_value=None))
+        self.reference = self.enterContext(patch('curriculum_api.shared_recordings.is_reference', return_value=False))
+        self.owner = self.enterContext(patch('curriculum_api.shared_recordings.reference_owner'))
+        self.client = Mock()
+
+    def refresh(self):
+        from coach_api.recordings_bunny import refresh_captions
+        refresh_captions(self.asset, job=self.job, artifact=self.artifact, client=self.client)
+
+    def test_no_matching_source_stays_pending_without_uploading_or_creating_a_failure(self):
+        self.refresh()
+        self.assertEqual(self.asset.scope['captions_state'], 'pending')
+        self.assertEqual(self.asset.scope['captions_reason'], 'waiting_matching_transcript')
+        self.assertNotIn('captions_failure', self.asset.scope)
+        self.client.caption.assert_not_called()
+        self.assertEqual((self.asset.status, self.asset.video_id), ('ready', 'existing-video'))
+
+    def test_verified_shared_reference_never_repeats_microsoft_or_caption_upload(self):
+        self.reference.return_value = True
+        content = 'WEBVTT\n\nSynthetic original text'
+        self.owner.return_value = SimpleNamespace(pk='original-owner', scope={
+            'captions_state': 'ready', 'microsoft_captions_vtt': content})
+        self.refresh()
+        self.assertEqual(self.asset.scope['captions_state'], 'ready')
+        self.assertEqual(self.asset.scope['captions_source_import_id'], 'original-owner')
+        self.assertEqual(self.asset.scope['microsoft_captions_vtt'], content)
+        self.read.assert_not_called(); self.client.caption.assert_not_called()
+        self.owner.assert_called_once_with(self.asset)
+
+    def test_shared_reference_waits_for_its_verified_owner_without_polling_microsoft(self):
+        self.reference.return_value = True
+        self.owner.return_value = SimpleNamespace(pk='original-owner', scope={'microsoft_base': self.job.result['base']})
+        self.refresh()
+        self.assertEqual(self.asset.scope['captions_state'], 'pending')
+        self.assertEqual(self.asset.scope['captions_reason'], 'shared_source_pending')
+        self.read.assert_not_called(); self.client.caption.assert_not_called()
+
+    def test_legacy_ready_reference_recovers_downloadable_text_from_verified_owner(self):
+        self.asset.scope['captions_state'] = 'ready'
+        self.reference.return_value = True
+        content = 'WEBVTT\n\nSynthetic recovered source'
+        self.owner.return_value = SimpleNamespace(pk='original-owner',scope={
+            'captions_state':'ready','microsoft_captions_vtt':content})
+        self.refresh()
+        self.assertEqual(self.asset.scope['microsoft_captions_vtt'],content)
+        self.assertEqual(self.asset.scope['captions_text_state'],'ready')
+        self.read.assert_not_called();self.client.caption.assert_not_called()
+
+    def test_legacy_ready_track_stays_ready_when_its_missing_text_read_needs_retry(self):
+        self.asset.scope['captions_state'] = 'ready'
+        self.reference.return_value = True
+        self.owner.return_value = SimpleNamespace(pk='original-owner',scope={'captions_state':'ready'})
+        self.read.side_effect = TimeoutError('PRIVATE')
+        self.refresh()
+        self.assertEqual(self.asset.scope['captions_state'],'ready')
+        self.assertEqual(self.asset.scope['captions_text_state'],'failed')
+        self.assertEqual(self.asset.scope['captions_failure']['type'],'TimeoutError')
+        self.client.caption.assert_not_called()
+
+    def test_legacy_cached_header_is_normalized_once_instead_of_starving_the_queue(self):
+        self.asset.scope.update(captions_state='ready',microsoft_captions_vtt=' \nWEBVTT\n\nSynthetic')
+        self.reference.return_value = True
+        self.refresh()
+        self.assertTrue(self.asset.scope['microsoft_captions_vtt'].startswith('WEBVTT'))
+        self.asset.save.assert_called_once()
+        self.read.assert_not_called();self.client.caption.assert_not_called()
+
+    def test_shared_reference_keeps_matching_text_from_a_different_verified_endpoint(self):
+        self.reference.return_value = True
+        self.owner.return_value = SimpleNamespace(pk='original-owner', scope={'microsoft_base': 'users/other/onlineMeetings/other'})
+        content = 'WEBVTT\n\nSynthetic own verified text'
+        self.read.return_value = content
+        self.refresh()
+        self.read.assert_called_once()
+        self.assertEqual(self.asset.scope['microsoft_captions_vtt'], content)
+        self.assertEqual(self.asset.scope['captions_state'], 'pending')
+        self.client.caption.assert_not_called()
+
+    def test_unverified_reference_cannot_inherit_ready_captions(self):
+        self.reference.return_value = True
+        self.owner.side_effect = ValueError('PRIVATE owner or source changed')
+        self.refresh()
+        self.assertEqual(self.asset.scope['captions_state'], 'failed')
+        self.assertNotIn('captions_source_import_id', self.asset.scope)
+        self.read.assert_not_called(); self.client.caption.assert_not_called()
+
+    def test_caption_code_failure_is_sanitized_and_retry_reuses_the_original_text(self):
+        self.read.return_value = 'WEBVTT\n\nSynthetic source words'
+        self.client.caption.side_effect = TypeError('PRIVATE token and provider URL')
+        self.refresh()
+        self.assertEqual(self.asset.scope['captions_state'], 'failed')
+        self.assertEqual(self.asset.scope['captions_failure']['type'], 'TypeError')
+        self.assertEqual(self.asset.scope['captions_failure']['stage'], 'publication')
+        self.assertEqual(self.asset.scope['captions_failures'], 1)
+        self.assertNotIn('PRIVATE', str(self.asset.scope['captions_failure']))
+        self.assertEqual((self.asset.status, self.asset.video_id), ('ready', 'existing-video'))
+        self.client.caption.side_effect = None
+        self.refresh()
+        self.assertEqual(self.asset.scope['captions_state'], 'ready')
+        self.assertNotIn('captions_failure', self.asset.scope)
+        self.assertNotIn('captions_failures', self.asset.scope)
+        self.read.assert_called_once()
+        self.assertEqual(self.client.caption.call_count, 2)
+
+    def test_provider_cooldown_is_not_shortened_and_real_failures_keep_their_counter(self):
+        from django.utils import timezone as django_timezone
+        self.read.side_effect = HTTPError('https://example.invalid/private', 429, 'PRIVATE',
+                                         {'Retry-After': '7200'}, None)
+        before = django_timezone.now()
+        self.refresh(); self.refresh()
+        self.assertEqual(self.asset.scope['captions_failures'], 2)
+        self.assertEqual(self.asset.scope['captions_failure']['http_status'], 429)
+        retry = datetime.fromisoformat(self.asset.scope['captions_next_check'])
+        self.assertGreaterEqual((retry-before).total_seconds(), 7200)
+        self.assertEqual(self.asset.status, 'ready')
+
+
+class CaptionQueueTests(TestCase):
+    def test_ready_reference_without_text_remains_due_but_owners_and_complete_text_do_not(self):
+        import uuid
+        from django.utils import timezone as django_timezone
+        from curriculum_api.models import CurriculumVideoImport
+        from coach_api.recordings_bunny import caption_candidates
+        now=django_timezone.now()
+        def asset(scope):
+            return CurriculumVideoImport.objects.create(target_kind='coach_recording',status='ready',
+                fingerprint=uuid.uuid4().hex,scope=scope)
+        legacy=asset({'captions_state':'ready','captions_source_import_id':'verified-owner'})
+        ordinary=asset({'captions_state':'pending'})
+        owner=asset({'captions_state':'ready'})
+        null_owner=asset({'captions_state':'ready','captions_source_import_id':None})
+        complete=asset({'captions_state':'ready','captions_source_import_id':'verified-owner',
+                        'microsoft_captions_vtt':'WEBVTT\n\nSynthetic'})
+        waiting=asset({'captions_state':'ready','captions_source_import_id':'verified-owner',
+                       'captions_next_check':now.replace(year=now.year+1).isoformat()})
+        rows=list(caption_candidates(limit=10,now=now))
+        self.assertEqual({row.pk for row in rows},{legacy.pk,ordinary.pk})
+        self.assertTrue({owner.pk,null_owner.pk,complete.pk,waiting.pk}.isdisjoint({row.pk for row in rows}))
 
 
 class TranscriptReadTests(SimpleTestCase):

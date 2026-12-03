@@ -49,6 +49,7 @@ def read_learners(dsn):
 ENROLMENT_STATUS_WARNING = 'Enrolment statuses could not be read; showing KBC statuses.'
 ENROLMENT_EMAIL_WARNING = 'LMS emails could not be read; learners are matched by their KBC email only.'
 ENROLMENT_ATTENDANCE_MODE_WARNING = 'Attendance modes could not be read; showing Live Sessions.'
+ENROLMENT_COHORT_WARNING = 'LMS cohorts could not be read; cohort labels may be unavailable.'
 
 
 def _enrolment_statuses():
@@ -66,6 +67,23 @@ def _enrolment_emails():
     from learner_api.models import EnrolmentUser
 
     return enrolment_email_by_aptem(EnrolmentUser.all_learners.values_list('aptem_id', 'email'))
+
+
+def _enrolment_cohorts():
+    """Read the learner's assigned cohort, independently of curriculum groups."""
+    from learner_api.models import EnrolmentUser
+
+    return enrolment_cohort_by_aptem(EnrolmentUser.all_learners.values_list('aptem_id', 'cohort'))
+
+
+def enrolment_cohort_by_aptem(pairs):
+    cohorts = {}
+    for aptem_id, cohort in pairs:
+        key = str(aptem_id or '').strip()
+        value = str(cohort or '').strip()
+        if key and value:
+            cohorts.setdefault(key, {}).setdefault(value.casefold(), value)
+    return {key: next(iter(values.values())) for key, values in cohorts.items() if len(values) == 1}
 
 
 def _enrolment_attendance_modes():
@@ -218,6 +236,12 @@ def bulk_attendance_learners(request):
     except DatabaseError:
         attendance_modes = {}
         warnings.append(ENROLMENT_ATTENDANCE_MODE_WARNING)
+    try:
+        enrolment_cohorts = _enrolment_cohorts()
+    except DatabaseError:
+        enrolment_cohorts = {}
+        warnings.append(ENROLMENT_COHORT_WARNING)
+    learners = [{**learner, 'cohort': enrolment_cohorts.get(learner['id'], '')} for learner in learners]
     learners = with_attendance_modes(
         with_lms_emails(with_statuses(learners, enrolment_statuses), enrolment_emails),
         attendance_modes,

@@ -8,7 +8,7 @@ import time
 
 from .bunny_stream import BunnyStream, VideoImportError, VideoUploadConflict
 from .tutor_video_policy import VERSION, ELECTION_REVISION, binding, lecturer_plan
-from .tutor_video_speaker import VISUAL_REVISION
+from .tutor_video_speaker import VISUAL_REVISION, supports_visual_request
 from .tutor_video_vision import (
     CameraTracker, PrivacyReview, shared_layout, shared_content_faces_allowed,
     validate_shared_content_receipt,
@@ -16,6 +16,21 @@ from .tutor_video_vision import (
 
 MAX_SOURCE_BYTES = 6 * 1024 ** 3
 MAX_DURATION = 6 * 3600
+
+
+def encoder_command(ffmpeg, source, output, width, height, fps, frames, *, offset=0):
+    """Keep every rendered frame even when Teams audio ends before its video.
+
+    The output duration bounds copied audio for smoke clips too. `-shortest`
+    instead cuts valid video at the last audio packet, losing source frames.
+    """
+    return [ffmpeg, '-hide_banner', '-y', '-filter_threads', '2', '-f', 'rawvideo',
+        '-pix_fmt', 'bgr24', '-s', f'{width}x{height}', '-r', str(fps), '-i', 'pipe:0',
+        *(['-ss', str(offset)] if offset else []), '-i', str(source),
+        '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'libx264',
+        '-preset', 'veryfast', '-crf', '18', '-threads', '4', '-x264-params',
+        'lookahead_threads=1', '-pix_fmt', 'yuv420p', '-c:a', 'copy',
+        '-map_metadata', '-1', '-t', str(frames / fps), '-movflags', '+faststart', str(output)]
 
 
 def sha256(path, heartbeat=lambda: None):
@@ -120,6 +135,9 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
     import imageio_ffmpeg
 
     started = time.monotonic()
+    requested_visual = asset.scope.get('tutor_render_revision') or VISUAL_REVISION
+    if not supports_visual_request(requested_visual, VISUAL_REVISION):
+        raise PrivacyReview('unsupported_requested_visual_revision')
     allow_content_faces = shared_content_faces_allowed()
     if previous:
         validate_shared_content_receipt(previous, allow_faces=allow_content_faces)
@@ -205,13 +223,7 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
         tracker = CameraTracker(width, height)
         output = root / 'prepared.mp4'
         log = (root / 'encode.log').open('wb')
-        command = [ffmpeg, '-hide_banner', '-y', '-filter_threads', '2', '-f', 'rawvideo',
-            '-pix_fmt', 'bgr24', '-s', f'{width}x{height}', '-r', str(fps), '-i', 'pipe:0',
-            *(['-ss', str(offset)] if offset else []), '-i', str(source),
-            '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'libx264',
-            '-preset', 'veryfast', '-crf', '18', '-threads', '4', '-x264-params',
-            'lookahead_threads=1', '-pix_fmt', 'yuv420p', '-c:a', 'copy',
-            '-map_metadata', '-1', '-shortest', '-movflags', '+faststart', str(output)]
+        command = encoder_command(ffmpeg, source, output, width, height, fps, frames, offset=offset)
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
         segment = 0
         processed = 0
@@ -258,7 +270,11 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
             raise PrivacyReview('prepared_video_encode_incomplete')
         verified_frames = sum(tracker.stats.get(key, 0) for key in ('screen_frames', 'speaker_frames', 'gallery_frames'))
         if verified_frames < max(fps * 30, frames * 0.5):
-            raise PrivacyReview('shared_content_not_confirmed')
+            raise PrivacyReview('shared_content_not_confirmed', encoder_completed=True, diagnostics={
+                'expected_frames': frames, 'verified_frames': verified_frames,
+                'screen_frames': tracker.stats.get('screen_frames', 0),
+                'speaker_frames': tracker.stats.get('speaker_frames', 0),
+                'gallery_frames': tracker.stats.get('gallery_frames', 0), 'source_fps': fps})
         crop_seconds = time.monotonic() - crop_started
         verify_started = time.monotonic()
         metadata = cv2.VideoCapture(str(output), cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, 2])
@@ -266,7 +282,10 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
                     int(metadata.get(cv2.CAP_PROP_FRAME_COUNT)), metadata.get(cv2.CAP_PROP_FPS))
         metadata.release()
         if measured[:3] != (width, height, processed) or abs(measured[3]-fps) > .001:
-            raise PrivacyReview('prepared_video_frame_metadata_changed')
+            raise PrivacyReview('prepared_video_frame_metadata_changed', encoder_completed=True, diagnostics={
+                'expected_width': width, 'expected_height': height, 'expected_frames': processed,
+                'source_fps': fps, 'measured_width': measured[0], 'measured_height': measured[1],
+                'measured_frames': measured[2], 'measured_fps': measured[3]})
         # Verify the full finished file, including its copied original audio.
         check = subprocess.Popen([ffmpeg, '-nostdin', '-v', 'error', '-xerror', '-threads', '2',
             '-i', str(output), '-progress', 'pipe:1', '-f', 'null', '-'], stdout=subprocess.PIPE,
@@ -299,6 +318,7 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
             'collection_id': asset.collection_id,
             'mode': ('screen_and_tutor' if tracker.stats['screen_frames'] else 'tutor_only') if tracker.stats['camera_frames'] else 'screen_only',
             'visual_revision': VISUAL_REVISION,
+            'requested_visual_revision': requested_visual,
             'camera_visible_seconds': tracker.stats['camera_frames']/fps,
             'speaker_only_seconds': tracker.stats.get('speaker_frames', 0)/fps,
             'gallery_only_seconds': tracker.stats.get('gallery_frames', 0)/fps,

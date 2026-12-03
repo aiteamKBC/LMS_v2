@@ -1,21 +1,9 @@
 """Delivery calendar choices. No I/O and no changes to legacy England rules."""
-import hashlib
 import json
-from datetime import date
 
 DAYS = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
 COUNTRIES = (
     ('GB', 'England (existing default)', ('Saturday', 'Sunday')),
-    ('EG', 'Egypt', ('Friday', 'Saturday')),
-    ('SA', 'Saudi Arabia', ('Friday', 'Saturday')),
-    ('AE', 'United Arab Emirates', ('Saturday', 'Sunday')),
-    ('QA', 'Qatar', ('Friday', 'Saturday')),
-    ('KW', 'Kuwait', ('Friday', 'Saturday')),
-    ('BH', 'Bahrain', ('Friday', 'Saturday')),
-    ('OM', 'Oman', ('Friday', 'Saturday')),
-    ('US', 'United States (federal holidays)', ('Saturday', 'Sunday')),
-    ('CA', 'Canada (national holidays)', ('Saturday', 'Sunday')),
-    ('AU', 'Australia (national holidays)', ('Saturday', 'Sunday')),
 )
 
 
@@ -36,7 +24,7 @@ def normalise_policy(value):
     country = str(value.get('country', 'GB')).upper()
     preset = next((item for item in COUNTRIES if item[0] == country), None)
     if not preset:
-        raise ValueError('Choose a supported delivery calendar country.')
+        raise ValueError('Only England is supported. Choose the England delivery calendar.')
     weekend = value.get('weekendDays', list(preset[2]))
     if not isinstance(weekend, list) or any(day not in DAYS for day in weekend):
         raise ValueError('Choose valid weekly rest days.')
@@ -47,27 +35,13 @@ def normalise_policy(value):
     if not isinstance(excluded, list) or len(excluded) > 2000:
         raise ValueError('Invalid holiday exclusions.')
     manual = value.get('manualHolidays', [])
+    if manual:
+        raise ValueError('Only official England bank holidays are supported. Manual holidays cannot be added.')
     if not isinstance(manual, list) or len(manual) > 366:
         raise ValueError('Invalid manual closure list.')
-    cleaned = []
-    for item in manual:
-        if not isinstance(item, dict):
-            raise ValueError('Each manual closure needs a name and dates.')
-        label = str(item.get('label', '')).strip()
-        try:
-            start = date.fromisoformat(str(item.get('startDate', '')))
-            end = date.fromisoformat(str(item.get('endDate') or start.isoformat()))
-        except ValueError as exc:
-            raise ValueError('Manual closures need valid dates.') from exc
-        if not label or len(label) > 200 or end < start or (end - start).days > 730:
-            raise ValueError('Check the manual closure name and date range.')
-        identity = str(item.get('id') or hashlib.sha256(f'{label}:{start}:{end}'.encode()).hexdigest()[:24])
-        if not identity.startswith('manual:'):
-            identity = 'manual:' + identity
-        cleaned.append(dict(id=identity, label=label, startDate=start.isoformat(), endDate=end.isoformat(), source='authored'))
     return dict(country=country, weekendDays=[day for day in DAYS if day in weekend],
                 observePublicHolidays=public, excludedHolidayIds=list(dict.fromkeys(str(x) for x in excluded)),
-                manualHolidays=cleaned)
+                manualHolidays=[])
 
 
 def merge_policy(payload, stored=None):
@@ -78,13 +52,24 @@ def merge_policy(payload, stored=None):
 
 
 def apply_holiday_choices(policy, holidays):
-    """Preserve manual closures even with public holidays switched off."""
+    """Only the official England calendar can supply holiday dates."""
+    holidays = england_holiday_rows(holidays)
     if policy is None:
-        return list(holidays or [])
+        return holidays
     excluded = set(policy['excludedHolidayIds'])
-    return [item for item in [*(holidays or []), *policy['manualHolidays']]
-            if str(item.get('id')) not in excluded and
-            (policy['observePublicHolidays'] or item.get('source') == 'authored')]
+    return [item for item in holidays
+            if str(item.get('id')) not in excluded and policy['observePublicHolidays']]
+
+
+def england_holiday_rows(holidays):
+    """Recognize official rows in raw, serialized and legacy slot projections."""
+    return [item for item in (holidays or []) if isinstance(item, dict)
+            and item.get('source') in (None, '', 'gov.uk')
+            and item.get('country') in (None, '', 'GB')
+            and item.get('division') in (None, '', 'england-and-wales')
+            and (item.get('source') == 'gov.uk'
+                 or str(item.get('id') or '').startswith('england-and-wales:')
+                 or item.get('holiday_date'))]
 
 
 def non_delivery_reason(day, policy, holidays):

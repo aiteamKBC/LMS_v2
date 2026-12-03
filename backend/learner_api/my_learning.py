@@ -29,6 +29,7 @@ from .learner_detail import SOURCE_MODELS
 from .learning_plan import effective_training_plan, request_preset_cache
 from .progress_rules import progress_counts_as_achieved
 from .activity_requirements import has_required_hours
+from .legacy_planned_hours import is_imported_module, planned_hours
 from .projection_performance import projection_stage, local_catalogue_trace
 
 SOURCE_FIELDS = ('id', 'aptem_id', 'email', 'programme', 'cohort', 'group',
@@ -54,7 +55,7 @@ def catalogue_module_rows(cur, ids, *, identity_metadata):
     from .module_hours import planned_module_sql
     cur.execute(read_sql(f'''SELECT m.module_catalogue_id AS id,m.title,m.cover_image_url,
         m.start_date,m.end_date,m.tutor_name,m.programme_id,m.programme_name,
-        m.cohort_name,m.group_name,{planned_module_sql()} AS total_otjh,m.sessions_number,m.source_type,m.source_id,
+        m.cohort_name,m.group_name,{planned_module_sql()} AS total_otjh,m.weeks_number,m.sessions_number,m.source_type,m.source_id,
         m.session_week_day,m.session_start_time,m.session_end_time,m.cohort_id,
         to_jsonb(m)->'session_overrides' AS session_overrides,
         {STUDY_WEEK_SCHEDULE_SQL} AS study_schedule
@@ -62,7 +63,7 @@ def catalogue_module_rows(cur, ids, *, identity_metadata):
           AND (m.deleted_at IS NULL OR COALESCE(m.deleted_via_parent,'')<>'')
         ORDER BY m.title''', cur.db),[ids])
     found = rows(cur)
-    modules = {r['id']:plan_module({**r,'weeks_number':None}) for r in found}
+    modules = {r['id']:plan_module(r) for r in found}
     cur.execute(read_sql(f'''WITH live_counts AS (
         SELECT c.module_catalogue_id,c.week_id,count(*) AS live_session_count
         FROM curriculum.components c WHERE c.module_catalogue_id=ANY(%s)
@@ -613,6 +614,12 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
     with projection_stage('card_aggregation'):
         cards, summary = assemble_cards(native, metadata['current_subjects'], courses, definitions, done, started, hours, metadata, records, modules, credits,
                                        show_current_replacements=True, ksb_mappings=ksb_mappings)
+        for card in cards:
+            module = modules.get(card.get('moduleId') or card['id'].removeprefix('current:')) or {}
+            if is_imported_module(card['id'], module):
+                card['plannedHours'] = planned_hours(card['id'], module, owner)
+                if card.get('planModule') is not None:
+                    card['planModule'] = {**card['planModule'], 'total_otjh': card['plannedHours']}
         # Standalone assignments open from Free courses. Keep their ownership,
         # content and actual-hours records intact; this is only the My courses list.
         free_ids = set(metadata.get('free_course_module_ids', []))
@@ -623,7 +630,8 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
     if card_metrics_only:
         # Employer observers need the exact learner card points and hours,
         # without covers, upcoming navigation or programme-wide hour reads.
-        return {'modules': [{key: card.get(key) for key in ('id', 'moduleId', 'ksbProgress', 'actualHours', 'planModule')}
+        return {'modules': [{key: card.get(key) for key in ('id', 'moduleId', 'ksbProgress', 'actualHours', 'plannedHours', 'planModule')
+                             if key != 'plannedHours' or key in card}
                             for card in cards]}
     if upcoming_only:
         # Reuse native completion before selecting deadlines, just as the
@@ -847,6 +855,8 @@ def read_module(source, kind, owner, subject_id):
     with connections['enrolment'].cursor() as cur:
         modules=module_rows(cur,scope_ids,rich_id=mid) if scope_ids else {}
         sessions=plan_sessions(cur,str(source.email or '').strip().casefold(),scope_ids) if scope_ids else []
+    if mid in modules:
+        modules[mid] = {**modules[mid], 'total_otjh': planned_hours(subject_id, modules[mid], owner)}
     visible_refs = {subject_id, *(f'current:{value}' for value in scope_ids), *(f'legacy:{value}' for value in course_refs)}
     clean_metadata={k:{ref:value for ref,value in metadata[k].items() if ref in visible_refs}
         for k in ('covers','builder_subjects','imported_courses','replacement_courses','previous_learning_groups')}

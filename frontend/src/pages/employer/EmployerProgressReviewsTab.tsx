@@ -1,17 +1,22 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Video } from 'lucide-react';
+import { ArrowLeft, CalendarDays, Video } from 'lucide-react';
 import type { LearnerKind } from '@/api/learnerDetail';
 import {
   downloadEmployerProgressReview, employerMeetingArtifactContentUrl, fetchEmployerMeetingArtifacts, fetchEmployerProgressReview,
   fetchEmployerProgressReviews, saveEmployerReviewAnswers, signReviewAsEmployer,
+  type EmployerProgressReviews,
 } from '@/api/employerPortal';
+import { canBookEmployerReview, employerReviewBookingClient } from '@/api/employerReviewBooking';
 import {
   downloadMigratedReviewForParty, fetchMigratedReviewForParty, signMigratedReviewAsParty, saveMigratedReviewPartyAnswers,
-  type LearnerReviewDefinition,
+  type LearnerCalendarEvent, type LearnerReviewDefinition,
 } from '@/api/learnerCalendar';
+import MeetingBookingDialog from '@/pages/learner/reviews/MeetingBookingDialog';
+import { BookingErrorBoundary } from '@/components/feature/BookingErrorBoundary';
+import { meetingBookingWarning } from '@/pages/learner/reviews/meetingBooking';
 import { CoachMeetingArtifactsPanel } from '@/pages/coach/shared/CoachMeetingArtifactsPanel';
 import ReviewsHome from '@/pages/learner/progress-reviews/ReviewsHome';
 import { presentReview } from '@/pages/learner/progress-reviews/reviewPresentation';
@@ -26,6 +31,12 @@ type Props = {
 
 export function EmployerProgressReviewsTab({ employerId, kind, learnerId, employerName, onReviewChanged }: Props) {
   const client = useQueryClient();
+  const [booking, setBooking] = useState<LearnerCalendarEvent | null>(null);
+  const [notice, setNotice] = useState('');
+  const [refreshError, setRefreshError] = useState('');
+  const bookingClient = useMemo(() => booking
+    ? employerReviewBookingClient(employerId, kind, learnerId, booking.eventKey) : undefined,
+  [employerId, kind, learnerId, booking]);
   const listKey = ['employer-progress-reviews', employerId, kind, learnerId];
   const [params, setParams] = useSearchParams();
   const selectedKey = params.get('reviewId');
@@ -104,9 +115,45 @@ export function EmployerProgressReviewsTab({ employerId, kind, learnerId, employ
     next.set('reviewId', eventKey);
     setParams(next);
   };
+  const canSchedule = (event: LearnerCalendarEvent) => {
+    const form = event.eventKey === review?.eventKey ? definition : list.data?.definitions?.[event.eventKey];
+    return canBookEmployerReview(event) && (!form?.instance
+      || ['not-scheduled', 'planned', 'scheduled'].includes(form.instance.status));
+  };
+  const openBooking = (event: LearnerCalendarEvent) => {
+    if (!canSchedule(event)) return;
+    setNotice('');
+    setRefreshError('');
+    setBooking(event);
+  };
+  const bookingFeedback = <>
+    {notice && <p role="status" className={styles.notice}>{notice}</p>}
+    {refreshError && <p role="alert" className={styles.notice}>{refreshError}</p>}
+    {booking && bookingClient && <BookingErrorBoundary resetKey={booking.eventKey} onClose={() => setBooking(null)}>
+      <MeetingBookingDialog key={booking.eventKey} session={booking} title={booking.title}
+        learner={{ kind, id: learnerId }} rules={null} bookingClient={bookingClient}
+        onClose={() => setBooking(null)} onBooked={response => {
+          // Publish the saved appointment before refetching so the old card
+          // cannot offer another booking while the refreshed list is loading.
+          const saved = { ...booking, ...response.event, id: booking.id, eventKey: booking.eventKey };
+          client.setQueryData<EmployerProgressReviews>(listKey, current => current && {
+            ...current, events: current.events.map(event => event.eventKey === booking.eventKey ? saved : event),
+          });
+          client.setQueryData<Awaited<ReturnType<typeof fetchEmployerProgressReview>>>([...listKey, booking.eventKey], current =>
+            current && { ...current, event: saved });
+          setNotice(meetingBookingWarning(response.event, response.warning)
+            || (response.approvalRequired ? 'Your booking request has been sent for approval.' : 'Your meeting time has been saved.'));
+          setBooking(null);
+          void refresh().catch(() => setRefreshError('Your booking was saved, but the review details could not be refreshed. Refresh the page to check your meeting.'));
+        }} />
+    </BookingErrorBoundary>}
+  </>;
 
   if (selectedKey && (selectedEventIsKnown || list.isPending)) return <section className={`${styles.home} space-y-4`} aria-label="Employer progress review">
     <button type="button" className={styles.secondaryButton} onClick={closeReview}><ArrowLeft size={19} aria-hidden="true" />Back to reviews</button>
+    {!detail.isPending && !detail.isError && review && canSchedule(review) && <button type="button" className={styles.primaryButton}
+      onClick={() => openBooking(review)}><CalendarDays size={19} aria-hidden="true" />Book a time</button>}
+    {bookingFeedback}
     {!detail.isPending && !detail.isError && meeting?.joinUrl && !meeting.past && <a className={styles.primaryButton} href={meeting.joinUrl} target="_blank" rel="noopener noreferrer"><Video size={19} aria-hidden="true" />Join meeting</a>}
     {!detail.isPending && !detail.isError && recordingKey && review && <CoachMeetingArtifactsPanel
       event={{ ...review, eventKey: recordingKey }} fetchArtifacts={loadArtifacts} contentUrl={artifactContentUrl}
@@ -125,11 +172,12 @@ export function EmployerProgressReviewsTab({ employerId, kind, learnerId, employ
   </section>;
 
   return <div className="space-y-4">
+    {bookingFeedback}
     {list.isError && <div role="alert" className={styles.home}><p>{errorMessage(list.error)}</p><button type="button" className={styles.secondaryButton} onClick={() => void list.refetch()}>Try again</button></div>}
     <ReviewsHome sessions={list.data?.events || []} definitions={list.data?.definitions} attendance={[]}
       learner={{ kind, id: learnerId }} lineManager={employerName} today={today}
       timeZone="Europe/London" loading={list.isPending} error={list.isError ? errorMessage(list.error) : ''}
       busy={false} canAct viewerRole="employer" titleOf={event => `${event.title}${event.occurrenceNumber != null ? ` #${event.occurrenceNumber}` : ''}`}
-      onOpenReview={event => openReview(event.eventKey)} onSchedule={() => undefined} onAttend={() => undefined} onReport={() => undefined} />
+      canSchedule={canSchedule} onOpenReview={event => openReview(event.eventKey)} onSchedule={openBooking} onAttend={() => undefined} onReport={() => undefined} />
   </div>;
 }

@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 import logging
 import math
+import os
 import re
 from zoneinfo import ZoneInfo
 
@@ -23,6 +24,7 @@ from .subject_content import as_list, clean_text, safe_url
 from .subject_dates import is_introduction_section
 from .training_plan_contract import read_contract, contract_extract_metadata, selected_contract
 from .projection_performance import measure_projection
+from .response_cache import cached_learner_read, ttl_seconds as shared_cache_seconds
 from . import canonical_learning
 from .replaced_teams_attendance import REPLACED_ATTENDANCE_LATERAL_SQL
 from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
@@ -63,6 +65,27 @@ TRAINING_PLAN_PROFILE_FIELDS = (
     # Review source and imported Review identity; deferring them cost a query each.
     'aptem_id', 'enrolment_id', 'learner_type',
 )
+
+# Authored live sessions per week, counted ONCE for the plan's whole module set
+# and joined to the weeks. It replaced a correlated count run once per week row.
+# ``read_sql`` routes ``curriculum.components`` to the ``learning_components``
+# view, whose free-course half is built by ``jsonb_to_record`` and so cannot
+# use an index: the per-week count re-expanded every free-course component for
+# every week, so a plan with ~450 weeks ran past the 15 s statement timeout
+# (about 8,300 timeouts of GET training-plan-dashboard ?section=learning in
+# the 7 days to 2 Dec 2026). The rows and counts are the same: each week's count is
+# still its own module's components with that week id, of type live session,
+# that the learner may see. It takes the module ids, so the statement now takes
+# them twice: once for this join, once for the weeks' own WHERE.
+LIVE_SESSION_COUNT_COLUMN = 'coalesce(live_counts.live_session_count,0) AS live_session_count'
+LIVE_SESSION_COUNTS_JOIN = '''LEFT JOIN (
+                    SELECT c.module_catalogue_id,c.week_id,count(*) AS live_session_count
+                    FROM curriculum.components c WHERE c.module_catalogue_id=ANY(%s)
+                      AND lower(replace(coalesce(c.type,''),'-','_'))='live_session'
+                      AND ''' + visible_child_sql('c') + '''
+                    GROUP BY c.module_catalogue_id,c.week_id
+                ) live_counts ON live_counts.module_catalogue_id=w.module_catalogue_id
+                    AND live_counts.week_id=w.id'''
 
 
 def number(value):
@@ -112,7 +135,7 @@ def plan_session(row):
 
 
 def plan_module(row):
-    text_fields = ('title', 'description', 'tutor_name', 'coach_name', 'programme_name',
+    text_fields = ('title', 'description', 'tutor_name', 'coach_name', 'programme_name', 'source_type',
                    'cohort_name', 'group_name', 'session_week_day', 'session_start_time', 'session_end_time')
     return {'id': row['id'], **{key: clean_text(row.get(key)) for key in text_fields},
             **{key: row[key].isoformat() if row.get(key) else None for key in ('start_date', 'end_date')},
@@ -367,7 +390,7 @@ def plan_module_ids(cur, source, owner):
 
 
 def plan_planned_hours(source, owner, *, ids=None):
-    """Whole-programme planned OTJ hours: the authored total_otjh of the plan's modules.
+    """Fallback programme target: learner-specific hours of the plan's modules.
 
     This is the learning-plan total the Apprenticeship Agreement states, over
     the same modules the dashboard lists. Callers use it only when the SSOT
@@ -379,15 +402,20 @@ def plan_planned_hours(source, owner, *, ids=None):
     apprenticeship = learner_type(source, owner) == 'apprenticeship'
     # Keep every assignment available for learning and actual hours. Only the
     # planned aggregate excludes additional courses for apprentices.
-    hours_sql = "CASE WHEN source_type = 'free_course' THEN 0 ELSE total_otjh END" if apprenticeship else 'total_otjh'
+    from .legacy_planned_hours import planned_hours, total_hours
     with connections['enrolment'].cursor() as cur:
         if ids is None:
             ids, _ = plan_module_ids(cur, source, owner)
         if not ids:
             return None
-        cur.execute(read_sql(f'''SELECT sum({hours_sql}) FROM curriculum.modules
+        cur.execute(read_sql('''SELECT module_catalogue_id AS id,total_otjh,weeks_number,source_type
+            FROM curriculum.modules
             WHERE module_catalogue_id=ANY(%s)''', connections['enrolment']), [ids])
-        total = cur.fetchone()[0]
+        module_rows = rows(cur)
+        if not module_rows:
+            return None
+        total = total_hours(0 if apprenticeship and row.get('source_type') == 'free_course'
+                            else planned_hours('', row, owner) for row in module_rows)
     total = number(total)
     return round(total, 2) if total is not None and (total or apprenticeship) else None
 
@@ -631,7 +659,7 @@ def read_dashboard(source, section=None, *, records=None, targets=None, dashboar
             from .module_hours import planned_module_sql
             cur.execute(read_sql(f'''SELECT m.module_catalogue_id AS id,m.title,{description_column},m.start_date,m.end_date,m.tutor_name,
                 coalesce(nullif(btrim(g.coach_name),''),m.coach_name) AS coach_name,
-                m.programme_name,m.cohort_name,m.group_name,{planned_module_sql()} AS total_otjh,m.weeks_number,m.sessions_number,
+                m.programme_name,m.cohort_name,m.group_name,{planned_module_sql()} AS total_otjh,m.weeks_number,m.sessions_number,m.source_type,
                 m.cohort_id,
                 to_jsonb(m)->>'schedule_mode' AS schedule_mode,
                 to_jsonb(m)->>'week_starts_on' AS week_starts_on,
@@ -653,26 +681,9 @@ def read_dashboard(source, section=None, *, records=None, targets=None, dashboar
             outcomes_column = 'w.learning_outcomes' if rich_modules else "'[]'::jsonb AS learning_outcomes"
             # Only module progress reads the authored live-session count (as its
             # attendance target); Monthly's compact spine returns no progress.
-            live_sessions = '0 AS live_session_count' if compact_monthly else '''(SELECT count(*) FROM curriculum.components c
-                 WHERE c.week_id=w.id AND c.module_catalogue_id=w.module_catalogue_id
-                   AND lower(replace(coalesce(c.type, ''), '-', '_'))='live_session'
-                   AND ''' + visible_child_sql('c') + '''
-                ) AS live_session_count'''
-            # My Learning counts authored sessions once for the complete module
-            # set rather than executing a correlated component count per week.
-            live_join = ''
-            live_params = [ids]
-            if section == 'my-learning':
-                live_sessions = 'coalesce(live_counts.live_session_count,0) AS live_session_count'
-                live_join = '''LEFT JOIN (
-                    SELECT c.module_catalogue_id,c.week_id,count(*) AS live_session_count
-                    FROM curriculum.components c WHERE c.module_catalogue_id=ANY(%s)
-                      AND lower(replace(coalesce(c.type,''),'-','_'))='live_session'
-                      AND ''' + visible_child_sql('c') + '''
-                    GROUP BY c.module_catalogue_id,c.week_id
-                ) live_counts ON live_counts.module_catalogue_id=w.module_catalogue_id
-                    AND live_counts.week_id=w.id'''
-                live_params = [ids, ids]
+            live_sessions, live_join, live_params = (
+                ('0 AS live_session_count', '', [ids]) if compact_monthly
+                else (LIVE_SESSION_COUNT_COLUMN, LIVE_SESSION_COUNTS_JOIN, [ids, ids]))
             cur.execute(read_sql(f'''SELECT w.id,w.module_catalogue_id,w.week_number,w.title,{outcomes_column},
                 w.holiday_note_enabled,w.holiday_note,{live_sessions}
                 FROM curriculum.weeks w {live_join}
@@ -711,6 +722,8 @@ def read_dashboard(source, section=None, *, records=None, targets=None, dashboar
                         slot.pop('learningOutcomes', None)
             if section != 'learning' and not weekly_spine and not compact_monthly:
                 sessions = plan_sessions(cur, email, ids)
+    from .legacy_planned_hours import project_modules
+    modules = project_modules(modules, owner, links)
     if section == 'weekly':
         return {'modules': modules, 'sessions': sessions,
                 'moduleActivityHours': module_activity_hours(progress_records, modules) if owner is not None else None}
@@ -759,9 +772,53 @@ def read_dashboard(source, section=None, *, records=None, targets=None, dashboar
             'generatedAt': datetime.now(timezone.utc).isoformat()}
 
 
+#: Default lifetime (seconds) of a cached ``section=learning`` response. The
+#: same bound the subject and progress caches use (config.cache_versions).
+LEARNING_CACHE_SECONDS = 120
+
+
+def response_cache_seconds(request):
+    """How long this request's response may be reused (0 = not cached).
+
+    ``section=learning`` is the plan's modules, weeks and curriculum slots: no
+    sessions, attendance, reviews or progress. It is kept for
+    ``TRAINING_PLAN_LEARNING_CACHE_SECONDS`` (default 120). It is rebuilt
+    sooner when the learner writes under their own learner_api paths (learner
+    version) or when anyone saves curriculum content (``response_cache_scope``).
+    A plan change made elsewhere (the enrolment learning-plan form, coach
+    pages, the Aptem sync) shows within that lifetime.
+
+    Every other section uses the shared learner-read rule
+    (``LEARNER_RESPONSE_CACHE_SECONDS``: 30 s on AWS, off when unset). This
+    endpoint had no server cache before, so that is new for it too. And
+    ``LEARNER_RESPONSE_CACHE_SECONDS=0`` still turns every section off.
+    """
+    if request.GET.get('section') != 'learning':
+        return shared_cache_seconds()
+    if os.environ.get('LEARNER_RESPONSE_CACHE_SECONDS', '').strip() == '0':
+        return 0
+    try:
+        return max(0, int(os.environ.get('TRAINING_PLAN_LEARNING_CACHE_SECONDS', str(LEARNING_CACHE_SECONDS))))
+    except ValueError:
+        return 0
+
+
+def response_cache_scope(request):
+    """The shared curriculum epoch, as part of the cache key.
+
+    Every curriculum save (module, week, component, group, cohort, holiday)
+    moves it once its rows have committed, and each process re-reads it at most
+    every few seconds (``SHARED_EPOCH_POLL_SECONDS``). So a save retires the
+    cached plan responses within seconds instead of after their lifetime.
+    """
+    from curriculum_api.views import shared_curriculum_epoch
+    return f'curriculum-epoch:{shared_curriculum_epoch()}'
+
+
 @require_GET
 @learner_self_or_staff(kwarg='pk')
 @journal_sources.learner_journal_view
+@cached_learner_read('training-plan-dashboard', ttl=response_cache_seconds, scope=response_cache_scope)
 def training_plan_dashboard(request, kind, pk):
     model = SOURCE_MODELS.get(kind)
     if model is None:

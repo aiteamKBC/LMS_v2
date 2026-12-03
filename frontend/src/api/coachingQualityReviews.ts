@@ -120,7 +120,7 @@ export function qualityReviews(filters: { start: string; end: string; coachEmail
   return read<ReviewList>(`${base}/reviews?${new URLSearchParams({ ...filters, offset: String(offset) })}`, signal);
 }
 export function overviewQualityReviews(filters: { start: string; end: string; coachEmail: string; status: string; timeZone: string; search: string }, offset = 0, signal?: AbortSignal) {
-  return withCallerSignal(overviewReads.read(`${base}/reviews?${new URLSearchParams({ ...filters, offset: String(offset), overview: '1' })}`) as Promise<ReviewList>, signal);
+  return withCallerSignal(overviewReads.read(`${base}/reviews?${new URLSearchParams({ ...filters, offset: String(offset), overview: '1', pageSize: '1000' })}`) as Promise<ReviewList>, signal);
 }
 /** A saved Quality review's ticket plus review facts that never change the ticket. */
 export type QualityReviewTicket = FeedbackQualityTicket & {

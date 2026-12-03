@@ -23,6 +23,8 @@ export interface AttendanceLecture {
   rawStatus?: string;
   effectiveStatus?: string;
   counted?: boolean;
+  /** Explicit curriculum classification; does not change the attendance register. */
+  countsTowardLectureProgress?: boolean;
   /** Live attendance outcome, kept separate from recording completion. */
   liveAttendanceStatus?: string;
   rawAttendanceStatus?: string;

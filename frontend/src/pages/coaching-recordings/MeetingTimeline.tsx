@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CoachingMeeting } from '@/api/coachingRecordings';
 import { addDays, formatCompactDate, formatHourLabel } from '@/pages/curriculum/recordings/utils';
@@ -73,10 +74,10 @@ export default function MeetingTimeline({ start, end, timeZone, meetings, now, s
       <div><p className="text-xs font-semibold" aria-live="polite">Coaches {offset + 1}–{Math.min(columns.length, offset + COACHES_PER_PAGE)} of {columns.length} · {shown.reduce((total, column) => total + column.positioned.length, 0)} meetings in these columns</p>
         <p className="mt-1 text-xs text-foreground-500">One column per coach. Scroll sideways for more space, or filter by coach above.</p></div>
       {columns.length > COACHES_PER_PAGE && <div className="flex gap-2">
-        <button type="button" aria-label="Previous coaches" disabled={offset === 0} onClick={() => setCoachPage({ scope, offset: Math.max(0, offset - COACHES_PER_PAGE) })}
-          className="rounded-lg border border-background-200 bg-white px-3 py-2 text-xs font-semibold text-primary-700 disabled:opacity-40">Previous</button>
-        <button type="button" aria-label="Next coaches" disabled={offset + COACHES_PER_PAGE >= columns.length} onClick={() => setCoachPage({ scope, offset: offset + COACHES_PER_PAGE })}
-          className="rounded-lg border border-background-200 bg-white px-3 py-2 text-xs font-semibold text-primary-700 disabled:opacity-40">Next</button>
+        <RecordingButton type="button" aria-label="Previous coaches" disabled={offset === 0} onClick={() => setCoachPage({ scope, offset: Math.max(0, offset - COACHES_PER_PAGE) })}
+          className="rounded-lg border border-background-200 bg-white px-3 py-2 text-xs font-semibold text-primary-700 disabled:opacity-40">Previous</RecordingButton>
+        <RecordingButton type="button" aria-label="Next coaches" disabled={offset + COACHES_PER_PAGE >= columns.length} onClick={() => setCoachPage({ scope, offset: offset + COACHES_PER_PAGE })}
+          className="rounded-lg border border-background-200 bg-white px-3 py-2 text-xs font-semibold text-primary-700 disabled:opacity-40">Next</RecordingButton>
       </div>}
     </div>}
     <div ref={scroll} role="region" aria-label="Hourly coach meeting calendar" tabIndex={0}
@@ -96,7 +97,7 @@ export default function MeetingTimeline({ start, end, timeZone, meetings, now, s
             const title = meetingTitle(row), phase = meetingPhase(row, now), active = selected === meetingKey(row), compact = finish - begin < 60;
             const people = row.learnerIds.map(learnerName);
             return <article key={meetingKey(row)} className="absolute" style={{ top: begin / 60 * HOUR_HEIGHT, height: (finish - begin) / 60 * HOUR_HEIGHT, left: `calc(${col / cols * 100}% + 3px)`, width: `calc(${100 / cols}% - 6px)` }}>
-              <button type="button" aria-label={`View ${title} on ${day}`} aria-pressed={active} onClick={() => onSelect(row, day)}
+              <RecordingButton variant="surface" type="button" aria-label={`View ${title} on ${day}`} aria-pressed={active} onClick={() => onSelect(row, day)}
                 data-meeting-card data-compact={compact} data-phase={phase} data-media-state={row.media.state} data-coach-lane={Boolean(owner)}
                 title={`${title}\n${coachName(row.coachEmail)}\n${clock(row.startsAt)}–${clock(row.endsAt)}\n${people.join(', ')}`}
                 className={`h-full w-full overflow-hidden rounded-lg border border-l-4 px-2.5 ${compact ? 'py-1' : 'py-1.5'} text-left text-[11px] leading-[14px] shadow-sm hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 ${phase === 'cancelled' ? 'border-rose-200 border-l-rose-400 bg-rose-50' : 'border-primary-100 border-l-primary-400 bg-primary-50'} ${active ? 'ring-2 ring-primary-500' : ''}`}>
@@ -107,7 +108,7 @@ export default function MeetingTimeline({ start, end, timeZone, meetings, now, s
                   <span data-meeting-learners className="block truncate text-foreground-500">{people.slice(0, 2).join(', ') || 'No learner linked'}{people.length > 2 ? ` +${people.length - 2} more` : ''}</span>
                 </span>
                 <span data-meeting-status className={`block truncate ${compact ? 'text-[10px] leading-3' : 'mt-0.5'} ${row.media.readyCount > 0 ? 'text-emerald-700' : 'text-foreground-500'}`}>{phase === 'upcoming' ? 'Upcoming' : phase === 'in-progress' ? `Within scheduled time · ${recordingLabel(row.media)}` : phase === 'cancelled' ? 'Cancelled' : `Ended · ${recordingLabel(row.media)}`}</span>
-              </button>
+              </RecordingButton>
             </article>;
           })}
         </section>)}

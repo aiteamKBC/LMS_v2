@@ -26,6 +26,10 @@ class MissingProgrammeCollection(VideoImportError):
     """Discovery completed successfully, but the programme has no collection."""
 
 
+class MissingBunnyCredential(VideoImportError):
+    """This runtime cannot operate the saved library; another worker may own it."""
+
+
 class VideoUploadConflict(VideoImportError):
     """The upload endpoint refuses a video identity that already received bytes."""
 
@@ -146,8 +150,10 @@ class BunnyStream:
     def __init__(self, library_id=None, api_key=None, session=None):
         self.library_id = str(library_id or os.environ.get('BUNNY_STREAM_LIBRARY_ID', '798153'))
         self.api_key = api_key if api_key is not None else library_secret(self.library_id, 'API_KEY')
-        if not self.library_id.isdigit() or not self.api_key:
+        if not self.library_id.isdigit():
             raise VideoImportError('Bunny Stream is not configured. Contact an administrator.')
+        if not self.api_key:
+            raise MissingBunnyCredential('Bunny Stream is not configured. Contact an administrator.')
         self.base = f'https://video.bunnycdn.com/library/{self.library_id}'
         self.session = session or requests.Session()
 
