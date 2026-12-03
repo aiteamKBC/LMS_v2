@@ -103,6 +103,8 @@ def group_incidents(snapshot):
                    and row['reason']!='privacy_review')
         if delivered:continue
         attention=(row['status']=='failed' and row['failures']>=3 and row['age_seconds']>=900
+                   or row['status']=='ready' and row['reason']=='code_failure'
+                       and row['failures']>=3 and row['age_seconds']>=900
                    or row['review_reason']=='processor_code_requires_review' and row['age_seconds']>=600
                    or row['reason']=='privacy_review' and row['age_seconds']>=600
                    or row['age_seconds']>=21600)
