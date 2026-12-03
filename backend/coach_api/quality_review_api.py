@@ -112,7 +112,7 @@ def context(request, learner_id, kind=None):
               'email':str(selected.get('email') or '').strip().casefold()} if selected else None}
     if teaching:
         base.update(scope='teaching', identity=store.digest([
-            TEMPLATE_ID, 'teaching', owner, meeting['eventId'], meeting['startsAt'], meeting['endsAt'], kind]))
+            TEMPLATE_ID, 'teaching', owner, meeting['id'], kind]))
     elif selected:
         identity=[TEMPLATE_ID,owner,meeting['eventId'],meeting['startsAt'],meeting['endsAt'],str(selected['id'])]
         # Previous MCM/PR reviews retain their identity. New library forms are

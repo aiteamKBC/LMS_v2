@@ -1,7 +1,7 @@
 """Whole-session teaching audits through calendar Quality; no external I/O."""
 from copy import deepcopy
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import re
@@ -181,6 +181,21 @@ class TeachingSessionQualityTests(SimpleTestCase):
         second = self.save()
         self.assertNotEqual(first['id'], second['id'])
         self.assertEqual(store.read_review(review_id=first['id']), first)
+
+    def test_duration_correction_reopens_the_same_audit_and_preserves_history(self):
+        first = self.save()
+        start, end = self.record.calendar_window
+        self.record.calendar_window = (start, end + timedelta(minutes=30))
+        response = api.review_context(self.request())
+        self.assertEqual(response.status_code, 200)
+        value = json.loads(response.content)
+        self.assertEqual(value['snapshot']['meeting']['id'], first['meeting']['id'])
+        self.assertEqual(value['review'], first)
+        second = self.save(expectedVersion=1)
+        self.assertEqual(second['id'], first['id'])
+        self.assertEqual(second['version'], 2)
+        self.assertEqual(store.read_revision(first['id'], 1), first)
+        self.assertEqual(self.db.execute('SELECT count(*) AS n FROM review').fetchone()['n'], 1)
 
     def test_saved_learner_teaching_audits_keep_their_learner_and_original_identity(self):
         old = {'identity': 'a' * 64, 'templateId': 'portfolio-sampling-v1',
