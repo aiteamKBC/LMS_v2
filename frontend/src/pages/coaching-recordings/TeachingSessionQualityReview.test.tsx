@@ -30,7 +30,10 @@ describe('Whole-session teaching audits from the Quality calendar', () => {
       { reviewType: 'FORM_TEACHING', title: 'Teaching Session Feedback Form', group: 'Forms', published: true, revision: 0, legacy: false },
       { reviewType: 'MCM', title: 'MCM', group: 'Forms', published: true, revision: 0, legacy: false },
     ] });
-    vi.mocked(qualityContext).mockImplementation(async (_event, _reference, _learner, _signal, kind) => kind === 'FORM_TEACHING' ? teachingContext() : context());
+    vi.mocked(qualityContext).mockImplementation(async (_event, _reference, learner, _signal, kind) => {
+      if (!kind && learner) throw new Error('This tutor has no learner caseload.');
+      return kind === 'FORM_TEACHING' ? teachingContext() : context();
+    });
     vi.mocked(saveQualityReview).mockImplementation(async payload => ({ ...teachingContext().snapshot,
       id: 'teaching-review', version: payload.expectedVersion + 1, templateId: 'portfolio-sampling-v1', identity: 'teaching',
       form: payload.form, status: payload.status, reviewer: context().observer, updatedAt: '2026-10-20T12:00:00Z', updatedBy: 'staff:1',
@@ -40,6 +43,7 @@ describe('Whole-session teaching audits from the Quality calendar', () => {
     offerTeaching();
     render(<QualityReviewDialog eventKey="event" reference="signed" initialLearnerId={initialLearnerId} onClose={vi.fn()} />);
     await choose('Teaching Session Feedback Form');
+    expect(qualityContext).toHaveBeenNthCalledWith(1, 'event', 'signed', '', expect.any(AbortSignal), undefined);
     expect(qualityContext).toHaveBeenLastCalledWith('event', 'signed', '', expect.any(AbortSignal), 'FORM_TEACHING');
     expect(screen.queryByRole('combobox', { name: 'Review learner' })).not.toBeInTheDocument();
     expect(screen.getByText('Whole session')).toBeVisible();

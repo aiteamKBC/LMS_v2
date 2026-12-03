@@ -56,7 +56,7 @@ export default function QualityReviewDialog({ teachingLecture, eventKey = '', re
     };
     void (teachingLecture ? teachingQualityContext(teachingLecture, controller.signal).then(value => accept(value.review, value.template, value, 'FORM_TEACHING'))
       : reviewId ? qualityReview(reviewId, controller.signal, requestedType).then(value => accept(value.review, value.template, undefined, value.reviewType))
-      : withReference(token => qualityContext(eventKey, token, requestedType === 'FORM_TEACHING' ? '' : learner, controller.signal, requestedType), controller.signal).then(value => accept(requestedType ? value.review : null, value.template, value)))
+      : withReference(token => qualityContext(eventKey, token, !requestedType || requestedType === 'FORM_TEACHING' ? '' : learner, controller.signal, requestedType), controller.signal).then(value => accept(requestedType ? value.review : null, value.template, value)))
       .catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'The form could not be loaded.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
