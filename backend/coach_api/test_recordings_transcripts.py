@@ -1,5 +1,5 @@
 """Synthetic occurrences only. No real network or database access."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
@@ -29,6 +29,7 @@ class CaptionRetryTests(SimpleTestCase):
         self.reference = self.enterContext(patch('curriculum_api.shared_recordings.is_reference', return_value=False))
         self.owner = self.enterContext(patch('curriculum_api.shared_recordings.reference_owner'))
         self.client = Mock()
+        self.wake = self.enterContext(patch('coach_api.recordings_bunny._wake_caption_references'))
 
     def refresh(self):
         from coach_api.recordings_bunny import refresh_captions
@@ -41,6 +42,41 @@ class CaptionRetryTests(SimpleTestCase):
         self.assertNotIn('captions_failure', self.asset.scope)
         self.client.caption.assert_not_called()
         self.assertEqual((self.asset.status, self.asset.video_id), ('ready', 'existing-video'))
+
+    def test_missing_source_retry_is_prompt_when_new_and_bounded_when_old(self):
+        now = datetime(2026, 12, 3, 11, tzinfo=timezone.utc)
+        for age, delay in ((600, 300), (7200, 3600), (172800, 21600)):
+            with self.subTest(age=age), patch('coach_api.recordings_bunny.timezone.now', return_value=now):
+                self.artifact['end_datetime'] = (now - timedelta(seconds=age)).isoformat()
+                self.refresh()
+                self.assertEqual(datetime.fromisoformat(self.asset.scope['captions_next_check']),now+timedelta(seconds=delay))
+                self.assertEqual(self.asset.scope['captions_state'],'pending')
+                self.assertNotIn('captions_failure',self.asset.scope)
+        self.wake.assert_not_called()
+        from coach_api.recordings_bunny import _missing_caption_delay
+        self.assertEqual(_missing_caption_delay('malformed',now),3600)
+
+    def test_only_confirmed_original_text_wakes_references(self):
+        self.read.return_value = 'WEBVTT\n\nSynthetic verified text'
+        self.refresh()
+        self.wake.assert_called_once()
+        self.assertEqual(self.wake.call_args.args[0],self.asset)
+        self.assertEqual(self.asset.scope['captions_state'],'ready')
+        self.reference.return_value=True
+        self.wake.reset_mock()
+        self.owner.return_value=SimpleNamespace(pk='original-owner',scope={
+            'captions_state':'ready','microsoft_captions_vtt':self.read.return_value})
+        self.refresh()
+        self.wake.assert_not_called()
+
+    def test_reference_clock_failure_keeps_confirmed_original_and_text(self):
+        self.read.return_value='WEBVTT\n\nSynthetic verified text'
+        self.wake.side_effect=RuntimeError('PRIVATE')
+        with self.assertLogs('coach_api.recordings_bunny',level='WARNING') as logs:
+            self.refresh()
+        self.assertEqual(self.asset.scope['captions_state'],'ready')
+        self.assertEqual(self.asset.scope['microsoft_captions_vtt'],self.read.return_value)
+        self.assertNotIn('PRIVATE',''.join(logs.output))
 
     def test_verified_shared_reference_never_repeats_microsoft_or_caption_upload(self):
         self.reference.return_value = True
@@ -143,6 +179,30 @@ class CaptionRetryTests(SimpleTestCase):
 
 
 class CaptionQueueTests(TestCase):
+    def test_ready_original_wakes_only_its_incomplete_shared_players_without_replacing_scope(self):
+        import uuid
+        from django.utils import timezone as clock
+        from curriculum_api.models import CurriculumVideoImport
+        from coach_api.recordings_bunny import _wake_caption_references
+        now=clock.now();later=(now+timedelta(hours=6)).isoformat()
+        def asset(**values):
+            return CurriculumVideoImport.objects.create(target_kind='coach_recording',status='ready',
+                fingerprint=uuid.uuid4().hex,library_id='10',video_id='same-video',**values)
+        original=asset(scope={'captions_state':'ready','microsoft_captions_vtt':'WEBVTT\n\nVerified'})
+        scope={'shared_recording_owner_id':str(original.pk),'captions_state':'pending',
+               'captions_next_check':later,'unrelated':{'keep':'value'}}
+        linked=asset(scope=scope)
+        null_text=asset(scope={**scope,'captions_state':'ready','microsoft_captions_vtt':None})
+        complete=asset(scope={**scope,'captions_state':'ready','microsoft_captions_vtt':'WEBVTT\n\nVerified'})
+        foreign=asset(scope={**scope,'shared_recording_owner_id':str(uuid.uuid4())})
+        other_video=asset(scope=scope);other_video.video_id='different';other_video.save(update_fields=['video_id'])
+        _wake_caption_references(original,now)
+        for row in (linked,null_text,complete,foreign,other_video):row.refresh_from_db()
+        self.assertEqual(linked.scope,{**scope,'captions_next_check':now.isoformat()})
+        self.assertEqual(linked.status,'ready')
+        self.assertEqual(null_text.scope['captions_next_check'],now.isoformat())
+        for row in (complete,foreign,other_video):self.assertEqual(row.scope['captions_next_check'],later)
+
     def test_ready_reference_without_text_remains_due_but_owners_and_complete_text_do_not(self):
         import uuid
         from django.utils import timezone as django_timezone

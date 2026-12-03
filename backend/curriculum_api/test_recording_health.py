@@ -49,6 +49,21 @@ class RecordingHealthTests(TestCase):
             self.assertFalse(health.public_row(row,projection,self.now)['published'])
         self.assertTrue(health.public_row(row,{'publication':True,'playback':True,'processed':True},self.now)['published'])
 
+    def test_old_missing_source_text_is_visible_without_becoming_an_ai_code_repair(self):
+        row=self.row()
+        row.update(target_kind='coach_recording',status='ready',created_at=self.now-timedelta(days=2),
+            scope__captions_state='pending',scope__captions_reason='waiting_matching_transcript',
+            scope__captions_next_check=(self.now+timedelta(hours=6)).isoformat())
+        projection={'publication':True,'playback':True,'processed':True,'component':True,'transcript':False,'captions':False}
+        result=health.public_row(row,projection,self.now)
+        self.assertEqual((result['reason'],result['stage'],result['failures']),('source_unavailable','publication',0))
+        self.assertEqual(result['error_type'],'Unknown')
+        self.assertEqual(result['retry_in_seconds'],21600)
+        self.assertTrue(result['published'])
+        self.assertFalse(result['transcript_ready']);self.assertFalse(result['captions_ready'])
+        row['created_at']=self.now-timedelta(minutes=10)
+        self.assertEqual(health.public_row(row,projection,self.now)['reason'],'none')
+
     def test_caption_failure_reports_the_actual_code_without_invalidating_the_ready_video(self):
         row = self.row()
         row.update(target_kind='coach_recording',status='ready',scope__captions_state='failed',
@@ -217,6 +232,65 @@ class RecordingHealthTests(TestCase):
 
 
 class RecordingHealthSQLTests(TestCase):
+    def test_live_publication_retains_legacy_azure_without_accepting_modern_or_foreign_archives(self):
+        if connection.vendor!='postgresql':
+            self.skipTest('Requires the verified disposable PostgreSQL runner.')
+        self.assertTrue(connection.settings_dict['NAME'].startswith('test_lms_gate_'))
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        tables={
+            'curriculum_video_import':('h_live_import','id uuid,target_kind text,target_id text,component_id text,scope jsonb,video_id text,library_id text,collection_id text'),
+            'curriculum.live_session_artifacts':('h_live_artifact','id text,occurrence_id text,artifact_type text,metadata jsonb'),
+            'curriculum.live_session_occurrences':('h_live_occurrence','id text,live_session_id text,status text,session_number int'),
+            'curriculum.live_sessions':('h_live_series','id text,module_catalogue_id text,status text'),
+            'curriculum.modules':('h_live_module','module_catalogue_id text,programme_id text,deleted_at timestamptz,is_programme_deleted bool'),
+            'curriculum.programmes':('h_live_programme','programme_id text,status text'),
+            'curriculum.session_result_archive':('h_live_archive','artifact_id text,status text,container text,blob_name text,transcript_text text'),
+            'curriculum.components':('h_live_component','id text,week_id text,module_catalogue_id text,deleted_at timestamptz,is_programme_deleted bool,library_state text,settings_json jsonb'),
+            'curriculum.weeks':('h_live_week','id text,module_catalogue_id text,deleted_at timestamptz,is_programme_deleted bool,library_state text')}
+        # Execute the production query unchanged except for isolated TEMP table
+        # names; every positive and negative branch runs on real PostgreSQL.
+        with connection.cursor() as cursor:
+            for name,definition in tables.values():
+                cursor.execute('CREATE TEMP TABLE '+name+' ('+definition+') ON COMMIT DROP')
+            cursor.execute("INSERT INTO h_live_occurrence VALUES ('O','S','ready',1)")
+            cursor.execute("INSERT INTO h_live_series VALUES ('S','M','ready')")
+            cursor.execute("INSERT INTO h_live_module VALUES ('M','P',NULL,FALSE)")
+            cursor.execute("INSERT INTO h_live_programme VALUES ('P','active')")
+            cases=[({},'100','ready','session-recordings','original.mp4',True),
+                   ({'tutor_video_version':1},'100','ready','session-recordings','original.mp4',False),
+                   ({},'999','ready','session-recordings','original.mp4',False),
+                   ({},'100','failed','session-recordings','original.mp4',False),
+                   ({},'100','ready','different-container','original.mp4',False),
+                   ({},'100','ready','session-recordings','',False),
+                   ({},'100','ready','session-recordings','original.mp4',False),
+                   ({'tutor_video_version':1},'100','ready','bunny-stream',None,True),
+                   ({'tutor_video_version':1},'100','ready','bunny-stream','wrong/pointer',False)]
+            rows=[];expected={}
+            for index,(scope,library,state,container,blob,valid) in enumerate(cases):
+                identifier=str(uuid.uuid4());artifact='R'+str(index);video='video-'+str(index)
+                projection={'state':'ready','importId':identifier,'videoId':video,'libraryId':library,'collectionId':'collection'}
+                if index==6:projection['videoId']='foreign-video'
+                cursor.execute('INSERT INTO h_live_import VALUES (%s,%s,%s,%s,%s::jsonb,%s,%s,%s)',
+                    [identifier,'live_session','S',artifact,json.dumps(scope),video,library,'collection'])
+                cursor.execute('INSERT INTO h_live_artifact VALUES (%s,%s,%s,%s::jsonb)',
+                    [artifact,'O','recording',json.dumps({'lmsBunnyRecording':projection})])
+                cursor.execute('INSERT INTO h_live_archive VALUES (%s,%s,%s,%s,NULL)',
+                    [artifact,state,container,blob if blob is not None else library+'/'+video])
+                rows.append({'pk':identifier,'target_kind':'live_session'});expected[identifier]=valid
+        @contextmanager
+        def translated_cursor():
+            with connection.cursor() as actual:
+                def execute(sql,params):
+                    for name,(temporary,_) in tables.items():sql=sql.replace(name,temporary)
+                    actual.execute(sql,params)
+                yield SimpleNamespace(execute=execute,fetchall=actual.fetchall)
+        with patch.object(health,'connections',{'default':SimpleNamespace(cursor=translated_cursor)}), \
+                patch('curriculum_api.bunny_stream.live_library_id',return_value='999'), \
+                patch.dict('os.environ',AZURE_SESSION_RECORDINGS_CONTAINER='session-recordings'):
+            result=health._live_projections(rows)
+        self.assertEqual({key:value['publication'] for key,value in result.items()},expected)
+
     def visual_chain(self):
         from .tutor_video_policy import VERSION, binding
         from .tutor_video_speaker import VISUAL_REVISION
