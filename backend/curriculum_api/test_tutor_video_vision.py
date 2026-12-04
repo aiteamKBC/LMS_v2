@@ -12,6 +12,45 @@ from .tutor_video_vision import (
 
 
 class TutorVideoVisionTests(unittest.TestCase):
+    def test_one_transient_named_face_cannot_poison_the_later_teacher_reference(self):
+        tracker = CameraTracker.__new__(CameraTracker)
+        tracker.cv, tracker.np = cv2, np
+        tracker.names = {0: 'knownteacher'}
+        tracker.references = {}
+        tracker.faces = Mock(return_value=(np.zeros((30, 30, 3), np.uint8),
+                                          [np.array([0, 0, 20, 20])]))
+        tracker.recognizer = Mock()
+        tracker.recognizer.feature.return_value = np.ones((1, 8))
+        self.assertFalse(tracker.seed(None, 'teacher', 'Known Teacher', 0))
+        self.assertFalse(tracker.references.get('teacher'))
+        # A short transition can contain a wrong detection. The real teacher
+        # arrives much later, and must establish a fresh, consistent bootstrap.
+        tracker.recognizer.feature.return_value = np.zeros((1, 8))
+        tracker.recognizer.match.return_value = .1
+        self.assertFalse(tracker.seed(None, 'teacher', 'Known Teacher', 2600))
+        tracker.recognizer.match.return_value = .8
+        self.assertTrue(tracker.seed(None, 'teacher', 'Known Teacher', 2605))
+        self.assertEqual(len(tracker.references['teacher']), 1)
+        self.assertTrue(np.array_equal(tracker.references['teacher'][0][1], np.zeros((1, 8))))
+
+    def test_bootstrap_requires_separate_consistent_named_observations(self):
+        tracker = CameraTracker.__new__(CameraTracker)
+        tracker.cv, tracker.np = cv2, np
+        tracker.names = {0: 'knownteacher'}
+        tracker.references = {}
+        tracker.faces = Mock(return_value=(np.zeros((30, 30, 3), np.uint8),
+                                          [np.array([0, 0, 20, 20])]))
+        tracker.recognizer = Mock()
+        tracker.recognizer.feature.return_value = np.ones((1, 8))
+        tracker.recognizer.match.return_value = .9
+        self.assertFalse(tracker.seed(None, 'teacher', 'Known Teacher', 0))
+        self.assertFalse(tracker.seed(None, 'teacher', 'Known Teacher', .0625))
+        tracker.names = {0: 'anotherperson'}
+        self.assertFalse(tracker.seed(None, 'teacher', 'Known Teacher', 5))
+        tracker.names = {0: 'knownteacher'}
+        self.assertFalse(tracker.seed(None, 'teacher', 'Known Teacher', 10))
+        self.assertTrue(tracker.seed(None, 'teacher', 'Known Teacher', 15))
+
     def test_distinct_named_views_cover_head_movement_without_lowering_identity_checks(self):
         tracker = CameraTracker.__new__(CameraTracker)
         tracker.cv, tracker.np = cv2, np
@@ -21,7 +60,7 @@ class TutorVideoVisionTests(unittest.TestCase):
                                           [np.array([0, 0, 20, 20])]))
         tracker.recognizer = Mock()
         tracker.recognizer.feature.return_value = np.ones((1, 8))
-        self.assertTrue(tracker.seed(None, 'teacher', 'Known Teacher', 0))
+        self.assertFalse(tracker.seed(None, 'teacher', 'Known Teacher', 0))
         tracker.recognizer.match.return_value = .95
         self.assertTrue(tracker.seed(None, 'teacher', 'Known Teacher', 5))
         self.assertEqual(len(tracker.references['teacher']), 1)

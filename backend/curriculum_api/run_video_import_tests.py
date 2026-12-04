@@ -49,6 +49,7 @@ def main():
             'curriculum_api.test_tutor_video_policy_no_db',
             'curriculum_api.test_tutor_video_jobs',
             'curriculum_api.test_tutor_video_evidence',
+            'curriculum_api.test_tutor_video_approval',
             'curriculum_api.test_tutor_video_staff',
             'curriculum_api.test_recording_identities',
             'curriculum_api.test_recording_backoff',
