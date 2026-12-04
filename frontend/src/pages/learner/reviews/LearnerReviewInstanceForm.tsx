@@ -25,7 +25,7 @@ import { LearnerLogs } from '@/features/monthly-logs/page';
 import monthlyLogDesign from '@/features/old-otjh/design.module.css';
 import monthlyLogJournal from '@/features/old-otjh/journal.module.css';
 import monthlyLogStyles from '@/features/monthly-logs/monthlyLogs.module.css';
-import { answersAfterConfirmedMcmBooking, confirmedNextMcmBooking, isNextMcmDateQuestion, isNextMeetingQuestion, nextReviewBooking, reviewBookingFamily, withNextMcmDelayReasonLabel, type NextBookingResult } from '@/pages/shared/nextReviewBooking';
+import { answersFromNextReviewBooking, confirmedNextMcmBooking, isNextMcmDateQuestion, isNextMeetingQuestion, nextReviewBooking, reviewBookingFamily, withNextReviewBookingLabels, type NextBookingResult } from '@/pages/shared/nextReviewBooking';
 import { NextReviewBookingLink } from '@/pages/shared/NextReviewBookingLink';
 import { NextMcmBookingDetails } from '@/pages/shared/NextMcmBookingDetails';
 import { useLinkedLearner } from '@/hooks/useMyLearner';
@@ -104,21 +104,21 @@ export function LearnerReviewInstanceForm({
   const [savingAnswers, setSavingAnswers] = useState(false);
   const [saveAnswersError, setSaveAnswersError] = useState('');
   const [mcmBookingRevision, setMcmBookingRevision] = useState(0);
-  const processedBookingRevision = useRef(0);
   const [mcmBookingState, setMcmBookingState] = useState<{
     instanceId: string;
     result: NextBookingResult<LearnerCalendarEvent> | null;
     error: string;
   } | null>(null);
-  const mcmInstanceId = viewerRole === 'participant' && reviewBookingFamily(definition.template.reviewTypeCode) === 'mcm'
+  const mcmInstanceId = viewerRole === 'participant' && reviewBookingFamily(definition.template.reviewTypeCode)
     ? definition.instance?.id || '' : '';
   const mcmFields = useMemo(() => mcmInstanceId ? flattenReviewFields(definition.sections) : [], [definition.sections, mcmInstanceId]);
   const mcmConfirmationField = mcmFields.find(field => isNextMeetingQuestion(field, definition.template.reviewTypeCode));
   const mcmConfirmationFieldId = mcmConfirmationField?.id || '';
   const mcmDateField = mcmFields.find(field => isNextMcmDateQuestion(field, definition.template.reviewTypeCode));
-  const mcmBookingFromPage = nextMcmEvents && mcmInstanceId ? nextReviewBooking(nextMcmEvents, mcmInstanceId) : null;
-  const currentMcmBooking = nextMcmEvents ? { result: mcmBookingFromPage, error: '' }
-    : mcmBookingState?.instanceId === mcmInstanceId ? mcmBookingState : null;
+  const currentMcmBooking = useMemo(() => nextMcmEvents
+    ? { result: mcmInstanceId ? nextReviewBooking(nextMcmEvents, mcmInstanceId) : null, error: '' }
+    : mcmBookingState?.instanceId === mcmInstanceId ? mcmBookingState : null,
+  [nextMcmEvents, mcmInstanceId, mcmBookingState]);
   const confirmedMcmBooking = confirmedNextMcmBooking(currentMcmBooking?.result || null);
   const answerVersion = useRef(definition.answerVersion);
   const savingAnswersRef = useRef(false);
@@ -212,19 +212,16 @@ export function LearnerReviewInstanceForm({
   // Writing follows the same lifecycle rule the backend enforces: once the
   // review reaches the signature step, its answers are frozen for everyone.
   const canWriteAnswers = Boolean(onSaveAnswers) && !submitted && (!definition.migratedForm || !definition.readOnly);
-  const displaySections = useMemo(() => !submitted && viewerRole === 'participant'
-    ? withNextMcmDelayReasonLabel(definition.sections, definition.template.reviewTypeCode)
+  const displaySections = useMemo(() => viewerRole === 'participant'
+    ? withNextReviewBookingLabels(definition.sections, definition.template.reviewTypeCode, submitted)
     : definition.sections, [submitted, definition.sections, definition.template.reviewTypeCode, viewerRole]);
   useEffect(() => {
-    if (!canWriteAnswers || !mcmConfirmationField || !confirmedMcmBooking?.scheduledDate
+    if (!canWriteAnswers || !mcmConfirmationField || !currentMcmBooking?.result || currentMcmBooking.error
         || !writableFieldIds.has(mcmConfirmationField.id)) return;
     const writableDateField = mcmDateField && writableFieldIds.has(mcmDateField.id) ? mcmDateField : undefined;
-    const bookingJustSaved = Boolean(nextBookingCompleted && nextBookingCompleted.revision > processedBookingRevision.current
-      && nextBookingCompleted.eventId === confirmedMcmBooking.id);
-    if (bookingJustSaved) processedBookingRevision.current = nextBookingCompleted!.revision;
-    if (answersAfterConfirmedMcmBooking(answers, mcmConfirmationField, writableDateField, confirmedMcmBooking.scheduledDate, bookingJustSaved) === answers) return;
-    setAnswers(current => answersAfterConfirmedMcmBooking(current, mcmConfirmationField, writableDateField, confirmedMcmBooking.scheduledDate, bookingJustSaved));
-  }, [canWriteAnswers, mcmDateField, mcmConfirmationField, confirmedMcmBooking, answers, writableFieldIds, nextBookingCompleted]);
+    if (answersFromNextReviewBooking(answers, mcmConfirmationField, writableDateField, currentMcmBooking.result) === answers) return;
+    setAnswers(current => answersFromNextReviewBooking(current, mcmConfirmationField, writableDateField, currentMcmBooking.result!));
+  }, [canWriteAnswers, mcmDateField, mcmConfirmationField, currentMcmBooking, answers, writableFieldIds, nextBookingCompleted]);
   const visibleRespondentFieldIds = useMemo(
     () => computeVisibleWritableFieldIds(definition.sections, answers, viewerRole),
     [definition.sections, answers, viewerRole],
@@ -416,7 +413,11 @@ export function LearnerReviewInstanceForm({
         }
           : definition.source === 'aptem' && viewerRole === 'participant'
             ? (section, renderFields) => renderImportedSection(section, answers, renderFields) : undefined}
-        renderFieldInput={(field, context) => !submitted && viewerRole === 'participant' && isNextMcmDateQuestion(field, definition.template.reviewTypeCode)
+        renderFieldInput={(field, context) => viewerRole === 'participant' && isNextMeetingQuestion(field, definition.template.reviewTypeCode)
+          ? <NextMcmBookingDetails family={reviewBookingFamily(definition.template.reviewTypeCode) || 'mcm'}
+              result={currentMcmBooking?.result || null} loading={!currentMcmBooking}
+              error={currentMcmBooking?.error} onRetry={() => setMcmBookingRevision(value => value + 1)} />
+          : !submitted && viewerRole === 'participant' && isNextMcmDateQuestion(field, definition.template.reviewTypeCode)
           ? <NextMcmBookingDetails result={currentMcmBooking?.result || null} loading={!currentMcmBooking}
               error={currentMcmBooking?.error} onRetry={() => setMcmBookingRevision(value => value + 1)} />
           : definition.source === 'aptem' && viewerRole === 'participant' && context.readOnly
@@ -432,15 +433,12 @@ export function LearnerReviewInstanceForm({
         renderFieldFooter={(field) => {
           const code = definition.template.reviewTypeCode;
           const family = reviewBookingFamily(code);
-          if (family === 'mcm' && viewerRole === 'participant' && isNextMeetingQuestion(field, code)) return <>
-            {(!confirmedMcmBooking || String(answers[field.id] || '').toLowerCase() === 'no' || ((submitted || !mcmDateField) && String(answers[field.id] || '').toLowerCase() === 'yes')) && <div className="mt-3"><NextMcmBookingDetails result={currentMcmBooking?.result || null} loading={!currentMcmBooking}
-              error={currentMcmBooking?.error} onRetry={() => setMcmBookingRevision(value => value + 1)} /></div>}
-            {canBookNext && onBookNext && String(answers[field.id] || '').toLowerCase() === 'no' && (!confirmedMcmBooking || confirmedMcmBooking.status === 'scheduled') &&
-              <NextReviewBookingLink family={family} booked={Boolean(confirmedMcmBooking)} onBook={() => onBookNext(definition.instance!.id)} feedback={nextBookingFeedback} />}
-          </>;
+          const bookingResult = currentMcmBooking?.result;
           if (!family || !canBookNext || !onBookNext || viewerRole !== 'participant' || !isNextMeetingQuestion(field, code)
-              || String(answers[field.id] || '').toLowerCase() !== 'no') return null;
-          return <NextReviewBookingLink family={family} onBook={() => onBookNext(definition.instance.id)} feedback={nextBookingFeedback} />;
+              || !currentMcmBooking || currentMcmBooking.error
+              || (bookingResult?.kind === 'booked' && bookingResult.event.status !== 'scheduled')) return null;
+          return <NextReviewBookingLink family={family} booked={bookingResult?.kind === 'booked'}
+            onBook={() => onBookNext(definition.instance!.id)} feedback={nextBookingFeedback} />;
         }}
       />
 

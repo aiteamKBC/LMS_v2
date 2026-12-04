@@ -8,7 +8,7 @@ import {
 } from '@/api/reviewInstances';
 import { ReviewInstanceModal } from './ReviewInstanceModal';
 import { fetchCoachCalendarEvents, scheduleCoachCalendarEvent, type CoachCalendarEvent } from './calendarEvents';
-import { NEXT_MCM_DELAY_REASON, NEXT_MEETING_QUESTION } from '@/pages/shared/nextReviewBooking';
+import { NEXT_MCM_DELAY_REASON, NEXT_MEETING_QUESTION, NEXT_REVIEW_DELAY_REASON } from '@/pages/shared/nextReviewBooking';
 
 vi.mock('@/api/reviewInstances', async original => ({
   ...await original<typeof import('@/api/reviewInstances')>(),
@@ -48,7 +48,7 @@ const definition: ReviewInstanceFormDefinition = {
       dueAt: '2026-06-15T09:00:00Z' }] },
 };
 
-it('keeps No selected when an existing next MCM is booked and opens rescheduling', async () => {
+it('shows an existing next MCM and opens rescheduling without Yes/No controls', async () => {
   const bookingSection: ReviewInstanceFormDefinition['sections'][number] = {
     id: 'confirm-next', title: 'Confirm Next Meeting & Close (5 minutes)', estimatedMinutes: 5,
     displayOrder: 1, enabled: true, fields: [{ id: 'confirmation', title: NEXT_MEETING_QUESTION,
@@ -79,11 +79,10 @@ it('keeps No selected when an existing next MCM is booked and opens rescheduling
 
   await waitFor(() => expect(fetchCoachCalendarEvents).toHaveBeenCalled());
   expect(await screen.findByText(/Next MCM booked for/)).toHaveTextContent('20 Jul 2026 at 09:30');
-  expect(screen.getByText(NEXT_MCM_DELAY_REASON)).toBeVisible();
+  await waitFor(() => expect(screen.queryByText(NEXT_MCM_DELAY_REASON)).not.toBeInTheDocument());
   expect(screen.queryByDisplayValue('2026-07-20')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'yes' }));
-  fireEvent.click(screen.getByRole('button', { name: 'no' }));
-  expect(screen.getByText(NEXT_MCM_DELAY_REASON)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'yes' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'no' })).not.toBeInTheDocument();
   expect(screen.getByText(/Next MCM booked for/)).toBeVisible();
   const reschedule = screen.getByRole('button', { name: 'Reschedule next Monthly Coaching Meeting' });
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
@@ -94,7 +93,8 @@ it('keeps No selected when an existing next MCM is booked and opens rescheduling
   fireEvent.click(screen.getByRole('button', { name: 'Close booking' }));
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
   await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalled());
-  expect(vi.mocked(saveReviewInstanceAnswers).mock.calls[0][1]).toMatchObject({ confirmation: 'no', reason: 'Booking was deferred.' });
+  expect(vi.mocked(saveReviewInstanceAnswers).mock.calls[0][1]).toMatchObject({ confirmation: 'yes', 'next-date': '2026-07-20' });
+  expect(vi.mocked(saveReviewInstanceAnswers).mock.calls[0][1]).not.toHaveProperty('reason');
   fireEvent.click(screen.getByRole('button', { name: 'Reschedule next Monthly Coaching Meeting' }));
   await screen.findByRole('dialog', { name: 'Reschedule next Monthly Coaching Meeting' });
   fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-07-22' } });
@@ -109,7 +109,7 @@ it('keeps No selected when an existing next MCM is booked and opens rescheduling
   expect(vi.mocked(saveReviewInstanceAnswers).mock.calls[1][1]).not.toHaveProperty('reason');
 });
 
-it('offers booking before the clearly named No reason on an unbooked MCM', async () => {
+it('offers booking and a required reason on an unbooked MCM without Yes/No controls', async () => {
   const bookingSection: ReviewInstanceFormDefinition['sections'][number] = {
     id: 'confirm-next', title: 'Confirm Next Meeting & Close (5 minutes)', estimatedMinutes: 5,
     displayOrder: 1, enabled: true, fields: [{ id: 'confirmation', title: NEXT_MEETING_QUESTION,
@@ -127,9 +127,10 @@ it('offers booking before the clearly named No reason on an unbooked MCM', async
   render(<QueryClientProvider client={client}><MemoryRouter><ReviewInstanceModal
     instanceId="mcm-2" onClose={vi.fn()} presentation="page" /></MemoryRouter></QueryClientProvider>);
 
-  fireEvent.click(await screen.findByRole('button', { name: 'no' }));
   const book = await screen.findByRole('button', { name: 'Book next Monthly Coaching Meeting' });
-  const reason = screen.getByText(NEXT_MCM_DELAY_REASON);
+  expect(screen.queryByRole('button', { name: 'yes' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'no' })).not.toBeInTheDocument();
+  const reason = await screen.findByText(NEXT_MCM_DELAY_REASON);
   expect(book.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.queryByText('Why?')).not.toBeInTheDocument();
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'The learner is unavailable for a booking today.' } });
@@ -137,6 +138,41 @@ it('offers booking before the clearly named No reason on an unbooked MCM', async
   await waitFor(() => expect(completeReviewInstance).toHaveBeenCalledWith('mcm-2', {
     confirmation: 'no', reason: 'The learner is unavailable for a booking today.',
   }));
+});
+
+it('shows a booked Progress Review and opens its existing reschedule dialog', async () => {
+  const bookingSection: ReviewInstanceFormDefinition['sections'][number] = {
+    id: 'confirm-next', title: 'Confirm Next Meeting & Close (5 minutes)', estimatedMinutes: 5,
+    displayOrder: 1, enabled: true, fields: [{ id: 'confirmation', title: NEXT_MEETING_QUESTION,
+      fieldType: 'boolean_case_block', required: true, displayOrder: 1, configuration: {},
+      noFields: [{ id: 'reason', title: 'Why?', fieldType: 'text_multiline', required: true,
+        displayOrder: 1, configuration: {} }] }],
+  };
+  const progressDefinition: ReviewInstanceFormDefinition = {
+    ...definition, mcmPlanning: undefined, sections: [bookingSection],
+    instance: { ...definition.instance, id: 'pr-2', reviewTemplateId: 'pr-template' },
+    template: { ...definition.template, id: 'pr-template', name: 'Progress Review', reviewTypeCode: 'progress_review' },
+  };
+  vi.mocked(fetchReviewInstanceForm).mockResolvedValue(progressDefinition);
+  const current: CoachCalendarEvent = { id: 'pr-current', title: 'Current PR', type: 'coaching',
+    source: 'mcr', status: 'in-progress', learnerId: '1', reviewTemplateId: 'pr-template',
+    reviewInstanceId: 'pr-2', reviewTypeCode: 'progress_review', occurrenceNumber: 2 };
+  const next: CoachCalendarEvent = { ...current, id: 'pr-next', title: 'Next PR',
+    reviewInstanceId: 'pr-3', occurrenceNumber: 3, status: 'scheduled',
+    scheduledDate: '2026-07-20', scheduledTime: '09:30' };
+  vi.mocked(fetchCoachCalendarEvents).mockResolvedValue({ events: [current, next] });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><ReviewInstanceModal
+    instanceId="pr-2" onClose={vi.fn()} presentation="page" /></MemoryRouter></QueryClientProvider>);
+
+  expect(await screen.findByText(/Next Progress Review booked for/)).toHaveTextContent('20 Jul 2026 at 09:30');
+  expect(screen.queryByRole('button', { name: 'yes' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'no' })).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText(NEXT_REVIEW_DELAY_REASON)).not.toBeInTheDocument());
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
+  fireEvent.click(screen.getByRole('button', { name: 'Reschedule next Progress Review' }));
+  expect(await screen.findByRole('dialog', { name: 'Reschedule next Progress Review' })).toBeVisible();
 });
 
 it('keeps Complete review beside Save draft in the page footer on every step', async () => {

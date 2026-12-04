@@ -8,7 +8,7 @@ from django.core.management.base import BaseCommand, CommandError
 from ... import review_types, reviews
 from ...next_review_booking_question import (
     plan_mcm_participant_access, plan_sections,
-    with_mcm_participant_access, with_next_booking_question,
+    with_mcm_participant_access, with_next_booking_question, with_next_booking_reason,
 )
 
 
@@ -35,12 +35,13 @@ class Command(BaseCommand):
             code = (type_index.get(row.get("review_type_id")) or {}).get("code")
             if code == review_types.REVIEW_TYPE_CODE_MCM:
                 action = plan_mcm_participant_access(definition["sections"])
-                updated_sections = with_mcm_participant_access
+                updated_sections = (lambda sections: with_next_booking_reason(
+                    with_mcm_participant_access(sections)))
             else:
                 action = plan_sections(definition["sections"])
                 updated_sections = with_next_booking_question
             self.stdout.write(f"{row['id']} ({code}): {action}")
-            if not options["apply"] or action not in {"add", "add_participant"}:
+            if not options["apply"] or action not in {"add", "add_participant", "add_reason"}:
                 continue
             _, errors = reviews.update_review(
                 row["id"], {"sections": updated_sections(definition["sections"])},

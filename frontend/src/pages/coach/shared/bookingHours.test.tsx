@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { COACH_SESSION_MIN_TIME, coachSessionTimeError } from './bookingHours';
+import { COACH_SESSION_MIN_TIME, coachSessionTimeError, coachSupportIntervalError } from './bookingHours';
 import { ScheduleTimeInput } from './ScheduleControls';
 
 afterEach(cleanup);
@@ -18,6 +18,13 @@ it('leaves other workflows and the empty-field check to their own validation', (
   expect(coachSessionTimeError('review', '08:00')).toBeNull();
   expect(coachSessionTimeError('lms-introduction', '08:00')).toBeNull();
   expect(coachSessionTimeError('catch-up', '')).toBeNull();
+});
+
+it('explains Support quarter-hour starts without changing Catch-up or learner time validation', () => {
+  expect(coachSupportIntervalError('student-support', '09:07')).toContain('15-minute intervals');
+  expect(coachSupportIntervalError('student-support', '09:15')).toBeNull();
+  expect(coachSupportIntervalError('catch-up', '09:07')).toBeNull();
+  expect(coachSessionTimeError('student-support', '09:07')).toBeNull();
 });
 
 it('marks early time input invalid while keeping the entered value editable', () => {

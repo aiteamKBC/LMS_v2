@@ -45,7 +45,7 @@ import {
   statusPillClass,
 } from '@/pages/coach/shared/calendarEvents';
 import type { CoachCalendarEvent } from '@/pages/coach/shared/calendarEvents';
-import { COACH_SESSION_MIN_TIME, COACH_SESSION_TIME_HINT, coachSessionTimeError } from '@/pages/coach/shared/bookingHours';
+import { COACH_SESSION_MIN_TIME, COACH_SESSION_TIME_HINT, COACH_SUPPORT_INTERVAL_HINT, coachSessionTimeError, coachSupportIntervalError } from '@/pages/coach/shared/bookingHours';
 import {
   ModernDatePicker,
   ModernDurationPicker,
@@ -1248,8 +1248,10 @@ export default function CoachTimetablePage() {
   }, [scheduleEventOptions, scheduleModalEventKey]);
   const isReviewSchedule = ['mcr', 'progress-review', 'review'].includes(scheduleModalType);
   const isSupportSchedule = ['catch-up', 'student-support'].includes(scheduleModalType);
-  const createSessionTimeError = coachSessionTimeError(createSessionType, createSessionTime);
-  const scheduleSessionTimeError = coachSessionTimeError(scheduleModalType, scheduleModalTime);
+  const createSessionTimeError = coachSessionTimeError(createSessionType, createSessionTime)
+    || coachSupportIntervalError(createSessionType, createSessionTime);
+  const scheduleSessionTimeError = coachSessionTimeError(scheduleModalType, scheduleModalTime)
+    || coachSupportIntervalError(scheduleModalType, scheduleModalTime);
 
   useEffect(() => {
     setCreateReviewTimes([]);
@@ -3426,6 +3428,7 @@ export default function CoachTimetablePage() {
                       <input
                         type="time"
                         min={COACH_SESSION_MIN_TIME}
+                        step={createSessionType === 'student-support' ? 900 : undefined}
                         value={createSessionTime}
                         aria-invalid={Boolean(createSessionTimeError)}
                         aria-describedby="create-session-time-hint"
@@ -3433,6 +3436,7 @@ export default function CoachTimetablePage() {
                         className="w-full rounded-lg border border-background-200 bg-white px-4 py-2.5 text-sm font-medium text-foreground-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-200"
                       />
                       <span id="create-session-time-hint" className="mt-1 block text-xs text-foreground-500">{COACH_SESSION_TIME_HINT}</span>
+                      {createSessionType === 'student-support' && <span className="mt-1 block text-xs text-foreground-500">{COACH_SUPPORT_INTERVAL_HINT}</span>}
                     </>
                   )}
                 </label>
@@ -3741,6 +3745,7 @@ export default function CoachTimetablePage() {
                         <>
                           <ScheduleTimeInput value={scheduleModalTime} onChange={setScheduleModalTime} min={isSupportSchedule ? COACH_SESSION_MIN_TIME : undefined} />
                           {isSupportSchedule && <span className="mt-1 block text-xs text-foreground-500">{COACH_SESSION_TIME_HINT}</span>}
+                          {scheduleModalType === 'student-support' && <span className="mt-1 block text-xs text-foreground-500">{COACH_SUPPORT_INTERVAL_HINT}</span>}
                         </>
                       )}
                     </label>

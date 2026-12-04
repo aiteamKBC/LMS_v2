@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ReviewFieldDefinition, ReviewSectionDefinition } from '@/api/reviewInstances';
-import { answersAfterConfirmedMcmBooking, confirmedNextMcmBooking, isNextMcmDateQuestion, isNextMeetingQuestion, NEXT_MCM_DELAY_REASON, NEXT_MEETING_QUESTION, nextReviewBooking, nextReviewBookingUrl, withNextMcmDelayReasonLabel, type NextBookingEvent } from './nextReviewBooking';
+import { answersFromNextReviewBooking, confirmedNextMcmBooking, isNextMcmDateQuestion, isNextMeetingQuestion, NEXT_MCM_DELAY_REASON, NEXT_MEETING_QUESTION, NEXT_REVIEW_DELAY_REASON, nextReviewBooking, nextReviewBookingUrl, withNextReviewBookingLabels, type NextBookingEvent } from './nextReviewBooking';
 import { NextReviewBookingLink } from './NextReviewBookingLink';
 import { NextMcmBookingDetails } from './NextMcmBookingDetails';
 
@@ -12,24 +12,50 @@ const meeting = (id: string, overrides: Partial<NextBookingEvent> = {}): NextBoo
 });
 
 describe('next review booking action', () => {
-  it('explains the MCM No reason and switches to Yes only after a confirmed booking', () => {
+  it('shows the MCM delay reason and synchronizes the hidden date with the booking', () => {
     const reason = { id: 'reason', title: 'Why?', fieldType: 'text_multiline', required: true } as ReviewFieldDefinition;
     const confirmation = { id: 'confirmation', title: NEXT_MEETING_QUESTION,
       fieldType: 'boolean_case_block', noFields: [reason] } as ReviewFieldDefinition;
     const date = { id: 'date', title: 'The date for the next coaching session is', fieldType: 'date' } as ReviewFieldDefinition;
-    const sections = [{ id: 'close', enabled: true, fields: [confirmation] }] as ReviewSectionDefinition[];
+    const sections = [{ id: 'close', enabled: true, fields: [confirmation, date] }] as ReviewSectionDefinition[];
 
-    expect(withNextMcmDelayReasonLabel(sections, 'mcm')[0].fields[0].noFields?.[0].title).toBe(NEXT_MCM_DELAY_REASON);
-    expect(withNextMcmDelayReasonLabel(sections, 'aptem_mcm')[0].fields[0].noFields?.[0].title).toBe(NEXT_MCM_DELAY_REASON);
-    expect(withNextMcmDelayReasonLabel(sections, 'progress_review')).toBe(sections);
+    expect(withNextReviewBookingLabels(sections, 'mcm')[0].fields[0].noFields?.[0].title).toBe(NEXT_MCM_DELAY_REASON);
+    expect(withNextReviewBookingLabels(sections, 'aptem_mcm')[0].fields[0].noFields?.[0].title).toBe(NEXT_MCM_DELAY_REASON);
+    expect(withNextReviewBookingLabels(sections, 'progress_review')[0].fields[0].noFields?.[0].title).toBe(NEXT_REVIEW_DELAY_REASON);
+    expect(withNextReviewBookingLabels(sections, 'mcm')[0].fields).toHaveLength(1);
     expect(reason.title).toBe('Why?');
 
     const pending = { confirmation: 'no', reason: 'Booking will be arranged later', other: 'keep' };
-    expect(answersAfterConfirmedMcmBooking(pending, confirmation, date, '2026-12-20')).toBe(pending);
-    expect(answersAfterConfirmedMcmBooking(pending, confirmation, date, '2026-12-20', true)).toEqual({
+    const booked = { kind: 'booked' as const, event: meeting('review-2', {
+      status: 'scheduled', scheduledDate: '2026-12-20', scheduledTime: '10:15',
+    }) };
+    expect(answersFromNextReviewBooking(pending, confirmation, date, booked)).toEqual({
       confirmation: 'yes', date: '2026-12-20', other: 'keep',
     });
     expect(pending.reason).toBe('Booking will be arranged later');
+  });
+
+  it('derives the saved answer and action label from the verified Progress Review booking', () => {
+    const reason = { id: 'reason', title: 'Why?', fieldType: 'text_multiline', required: true } as ReviewFieldDefinition;
+    const confirmation = { id: 'confirmation', title: NEXT_MEETING_QUESTION,
+      fieldType: 'boolean_case_block', required: true, noFields: [reason] } as ReviewFieldDefinition;
+    const sections = [{ id: 'close', enabled: true, fields: [confirmation] }] as ReviewSectionDefinition[];
+    const display = withNextReviewBookingLabels(sections, 'progress_review')[0].fields[0];
+    expect(display.title).toBe('Next meeting booking');
+    expect(display.required).toBe(false);
+    expect(display.noFields?.[0].title).toBe(NEXT_REVIEW_DELAY_REASON);
+    expect(confirmation.title).toBe(NEXT_MEETING_QUESTION);
+
+    const unbooked = { kind: 'book' as const, event: meeting('review-2') };
+    const pending = answersFromNextReviewBooking({}, confirmation, undefined, unbooked);
+    expect(pending).toEqual({ confirmation: 'no' });
+    const booked = { kind: 'booked' as const, event: meeting('review-2', {
+      status: 'scheduled', scheduledDate: '2026-12-20', scheduledTime: '10:15',
+    }) };
+    expect(answersFromNextReviewBooking({ ...pending, reason: 'Deferred' }, confirmation, undefined, booked))
+      .toEqual({ confirmation: 'yes' });
+    render(<NextMcmBookingDetails family="progress_review" result={booked} loading={false} />);
+    expect(screen.getByText(/Next Progress Review booked for/)).toHaveTextContent('20 Dec 2026 at 10:15');
   });
 
   it('recognises only the matching MCM and Progress Review confirmation field', () => {
