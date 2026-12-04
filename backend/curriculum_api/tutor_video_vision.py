@@ -143,6 +143,7 @@ class CameraTracker:
         self.detector = cv2.FaceDetectorYN.create(str(detector), '', (320, 320), 0.80, 0.3, 100)
         self.recognizer = cv2.FaceRecognizerSF.create(str(recognizer), '')
         self.references = {}
+        self.pending_references = {}
         self.active = None
         self.last_slot = None
         self.last_signature = None
@@ -178,8 +179,11 @@ class CameraTracker:
         return scaled, [] if faces is None else list(faces)
 
     def seed(self, frame, speaker_id, speaker_name, second):
+        if not hasattr(self, 'pending_references'):
+            self.pending_references = {}
         matches = [slot for slot, text in self.names.items() if text == name_key(speaker_name)]
         if len(matches) != 1 or not name_key(speaker_name):
+            self.pending_references.pop(speaker_id, None)
             return False
         refs = self.references.setdefault(speaker_id, [])
         if refs and (len(refs) >= 5 or second - refs[0][0] > 60 or second - refs[-1][0] < 5):
@@ -187,8 +191,24 @@ class CameraTracker:
         patch, faces = self.faces(frame, matches[0])
         faces.sort(key=lambda face: face[2] * face[3], reverse=True)
         if not faces or (len(faces) > 1 and faces[0][2]*faces[0][3] < 2*faces[1][2]*faces[1][3]):
+            self.pending_references.pop(speaker_id, None)
             return False
         feature = self.recognizer.feature(self.recognizer.alignCrop(patch, faces[0])).copy()
+        if not refs:
+            # A single layout-transition frame can contain a stale name and a
+            # different face. Confirm a temporally separate named observation
+            # before creating the immutable teacher bank; expire only candidates.
+            pending = self.pending_references.get(speaker_id)
+            if pending is None or second-pending[0] > 10 or second < pending[0]:
+                self.pending_references[speaker_id] = (second, feature)
+                return False
+            if second-pending[0] < 1:
+                return False
+            score = float(self.recognizer.match(pending[1], feature, self.cv.FaceRecognizerSF_FR_COSINE))
+            if score < .5:
+                self.pending_references[speaker_id] = (second, feature)
+                return False
+            self.pending_references.pop(speaker_id, None)
         # A new pose must already match a trusted face. An unchanged name plate
         # cannot authorize a face that failed identity verification.
         if refs:

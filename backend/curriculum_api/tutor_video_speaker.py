@@ -1,13 +1,17 @@
 """One approved full-speaker layout, with the same verified lecturer identity."""
 from .tutor_video_vision import CameraTracker, centered_camera, crop
 
-VISUAL_REVISION = 'shared-and-verified-speaker-4'
+VISUAL_REVISION = 'shared-and-verified-speaker-5'
 SUPPORTED_VISUAL_REVISIONS = frozenset({'shared-and-verified-speaker-1', 'shared-and-verified-speaker-2',
-                                      'shared-and-verified-speaker-3', VISUAL_REVISION})
+                                      'shared-and-verified-speaker-3', 'shared-and-verified-speaker-4', VISUAL_REVISION})
 FORWARD_VISUAL_REVISIONS = frozenset({
     ('shared-and-verified-speaker-1', 'shared-and-verified-speaker-4'),
     ('shared-and-verified-speaker-2', 'shared-and-verified-speaker-4'),
     ('shared-and-verified-speaker-3', 'shared-and-verified-speaker-4'),
+    ('shared-and-verified-speaker-1', VISUAL_REVISION),
+    ('shared-and-verified-speaker-2', VISUAL_REVISION),
+    ('shared-and-verified-speaker-3', VISUAL_REVISION),
+    ('shared-and-verified-speaker-4', VISUAL_REVISION),
 })
 
 
