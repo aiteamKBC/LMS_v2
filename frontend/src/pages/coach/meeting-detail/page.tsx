@@ -29,6 +29,7 @@ import { loadImportedReviewForBooking } from '../shared/importedReviewBooking';
 import { useImportedMeetingJoin } from '../shared/useImportedMeetingJoin';
 import { reviewInstancePath, reviewInstanceRouteState } from '../shared/reviewInstanceNavigation';
 import { reviewAttendanceLinks } from '../shared/reviewAttendanceLinks';
+import styles from './meetingDetail.module.css';
 import {
   type CoachCalendarEvent,
   type ScheduleFormState,
@@ -94,12 +95,12 @@ function MeetingProgress({ status }: { status: CoachCalendarEvent['status'] }) {
           : 0;
 
   return (
-    <section className="rounded-xl border border-foreground-100 bg-white px-4 py-4 shadow-sm" aria-label="Meeting progress">
+    <section className="rounded-xl border border-foreground-100 bg-white px-5 py-5 shadow-sm" aria-label="Meeting progress">
       <div className="mb-4 flex items-center justify-between gap-3">
         <h2 className="text-[13px] font-semibold text-foreground-900">Meeting progress</h2>
         <span className="text-[11px] font-medium text-foreground-400">Step {activeStep + 1} of {steps.length}</span>
       </div>
-      <ol className="grid grid-cols-5">
+      <ol className="mx-auto grid max-w-6xl grid-cols-5">
         {steps.map((step, index) => {
           const reached = index <= activeStep;
           const current = index === activeStep;
@@ -116,7 +117,7 @@ function MeetingProgress({ status }: { status: CoachCalendarEvent['status'] }) {
               )}>
                 <AppIcon className={step.icon}></AppIcon>
               </span>
-              <span className={cn('mt-2 w-full px-1 text-[10px] font-semibold sm:text-[11px]', reached ? 'text-foreground-800' : 'text-foreground-400')}>
+              <span className={cn('mt-2 w-full px-1 text-[11px] font-semibold sm:text-xs', reached ? 'text-foreground-800' : 'text-foreground-400')}>
                 {step.label}
               </span>
             </li>
@@ -155,8 +156,8 @@ function DetailItem({ label, value, icon }: { label: string; value: string; icon
     <div className="flex min-w-0 items-start gap-2.5 border-b border-foreground-100 py-3">
       <AppIcon className={`${icon} mt-0.5 shrink-0 text-primary-500`}></AppIcon>
       <div className="min-w-0">
-        <dt className="text-[11px] font-semibold uppercase text-foreground-400">{label}</dt>
-        <dd className="mt-0.5 break-words text-[13px] font-semibold text-foreground-800">{value}</dd>
+        <dt className="text-xs font-semibold uppercase tracking-wide text-foreground-500">{label}</dt>
+        <dd className="mt-1 break-words text-[15px] font-semibold text-foreground-900">{value}</dd>
       </div>
     </div>
   );
@@ -588,7 +589,7 @@ export default function CoachMeetingDetail() {
   );
 
   return (
-    <WorkspaceShell role="coach" roleLabel={coachNav.label} navItems={coachNav.items} workspaceLabel={coachNav.workspaceLabel} pageTitle={isProgressReview ? 'Review Details' : 'Meeting Details'} pageSubtitle={otherReviews ? 'Learner review workspace' : isProgressReview ? 'Progress review workspace' : 'Monthly coaching meeting workspace'} userName={ownerName} userRole="Progress Coach">
+    <WorkspaceShell role="coach" roleLabel={coachNav.label} navItems={coachNav.items} workspaceLabel={coachNav.workspaceLabel} pageTitle={isProgressReview ? 'Review Details' : 'Meeting Details'} pageSubtitle={otherReviews ? 'Learner review workspace' : isProgressReview ? 'Progress review workspace' : 'Monthly coaching meeting workspace'} breadcrumbCurrentLabel={otherReviews ? 'Review details' : isProgressReview ? 'Progress review details' : 'Meeting details'} userName={ownerName} userRole="Progress Coach">
       <PageContainer>
         {loading ? <Panel><RowsSkeleton rows={6} /></Panel> : null}
         {!loading && error ? <EmptyState variant="error" title={`Unable to load this ${isProgressReview ? 'review' : 'meeting'}.`} description={error} /> : null}
@@ -596,6 +597,7 @@ export default function CoachMeetingDetail() {
         {!loading && !error && event ? (
           <>
             <PageHeader
+              className={styles.detailHero}
               title={event.learner || (isProgressReview ? 'Progress Review' : 'Coaching Meeting')}
               description={meetingDisplayTitle(event, isProgressReview)}
               icon="ri-calendar-event-line"
@@ -670,18 +672,18 @@ export default function CoachMeetingDetail() {
               </Panel>
             ) : null}
 
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.75fr)]">
+            <div className={cn('grid grid-cols-1 gap-4', showBookingNotes && 'xl:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.75fr)]')}>
               <Panel className="bg-white">
                 <SectionHeading icon="ri-information-line" title={`${isProgressReview ? 'Review' : 'Meeting'} overview`} />
-                <dl className="mt-4 grid grid-cols-1 gap-x-6 sm:grid-cols-2">
+                <dl className={cn('mt-4 grid grid-cols-1 gap-x-6 sm:grid-cols-2', !showBookingNotes && 'xl:grid-cols-4')}>
                   <DetailItem label="Target date" value={formatDateLabel(event.targetDate)} icon="ri-flag-line" />
                   <DetailItem label="Scheduled date" value={scheduledDate ? formatDateLabel(scheduledDate) : 'Not scheduled'} icon="ri-calendar-check-line" />
                   <DetailItem label="Time" value={formatTimeLabel(event)} icon="ri-time-line" />
                   <DetailItem label="Provider" value={providerLabel(event)} icon="ri-video-chat-line" />
                 </dl>
                 <div className="mt-4 border-t border-foreground-100 pt-4">
-                  <p className="text-[11px] font-semibold uppercase text-foreground-400">Reference</p>
-                  <p className="mt-1 break-all font-mono text-[11px] leading-5 text-foreground-600">#{event.occurrenceNumber || event.sequence || '--'} - {eventIdentity(event)}</p>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-foreground-500">Reference</p>
+                  <p className="mt-1 break-all font-mono text-xs leading-5 text-foreground-700">#{event.occurrenceNumber || event.sequence || '--'} - {eventIdentity(event)}</p>
                 </div>
               </Panel>
 

@@ -89,6 +89,8 @@ export function SlideDeckViewer({ src, title, fallback, onReady }: SlideDeckView
         role="group"
         aria-label={`${title}: ${unit.toLowerCase()} ${slide.number} of ${slideCount}`}
         onKeyDown={event => {
+          // Native video controls use these keys for seeking and playback.
+          if (event.target instanceof HTMLMediaElement) return;
           if (event.key === 'ArrowRight' || event.key === 'PageDown') { step(1); event.preventDefault(); }
           if (event.key === 'ArrowLeft' || event.key === 'PageUp') { step(-1); event.preventDefault(); }
         }}
@@ -270,6 +272,8 @@ function ShapeView({ shape }: { shape: SlideShape }) {
     );
   }
 
+  if (shape.kind === 'video') return <SlideVideo shape={shape} box={box} />;
+
   if (shape.kind === 'note') {
     return (
       <div
@@ -340,6 +344,31 @@ function ShapeView({ shape }: { shape: SlideShape }) {
           <ParagraphView key={paragraphIndex} paragraph={paragraph} />
         ))}
       </div>
+    </div>
+  );
+}
+
+function SlideVideo({ shape, box }: {
+  shape: Extract<SlideShape, { kind: 'video' }>;
+  box: React.CSSProperties;
+}) {
+  const [failedSource, setFailedSource] = useState<string | null>(null);
+  return (
+    <div style={{ ...box, transform: shape.rotation ? `rotate(${shape.rotation}deg)` : undefined }}>
+      <video
+        controls
+        playsInline
+        preload="none"
+        poster={shape.poster || undefined}
+        src={shape.src}
+        aria-label={shape.label}
+        onError={() => setFailedSource(shape.src)}
+        onPlaying={() => setFailedSource(null)}
+        className="h-full w-full bg-black object-contain"
+      >Your browser does not support this video.</video>
+      {failedSource === shape.src && <p role="alert" className="absolute inset-x-0 bottom-0 bg-black/85 p-2 text-center text-xs text-white">
+        This slide video cannot play in this browser.
+      </p>}
     </div>
   );
 }

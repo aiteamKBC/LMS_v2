@@ -263,11 +263,17 @@ const TEAMS_SYNC_TEMPORARY_MESSAGE = 'Saved locally. Microsoft Calendar sync is 
 const TEAMS_SYNC_LINK_MISSING_MESSAGE = 'The meeting time is saved, but Teams did not return a meeting link. Retry calendar sync after Microsoft access is available.';
 
 async function readApiJson<T>(response: Response): Promise<T> {
-  const data = await response.json().catch(() => ({})) as { detail?: unknown };
+  const data = await response.json().catch(() => ({})) as { detail?: unknown; message?: unknown; error?: unknown };
   if (!response.ok) {
+    // `coach_error` puts the machine code in `error` and the readable reason in
+    // `message`; the bare code must never reach the coach.
     const message = typeof data.detail === 'string' && data.detail.trim()
       ? data.detail
-      : `Request failed with ${response.status}`;
+      : typeof data.message === 'string' && data.message.trim()
+        ? data.message
+        : typeof data.error === 'string' && data.error.trim()
+          ? data.error
+          : `Request failed with ${response.status}`;
     const error = new Error(message) as ApiError;
     error.status = response.status;
     throw error;

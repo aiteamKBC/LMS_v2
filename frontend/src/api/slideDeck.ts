@@ -83,6 +83,7 @@ export type SlideShape =
     defaultTextColor: string;
   })
   | (SlideBox & { kind: 'image'; src: string; alt: string; rotation: number | null })
+  | (SlideBox & { kind: 'video'; src: string; poster: string | null; label: string; rotation: number | null })
   | (SlideBox & {
     kind: 'table';
     colFractions: number[];
