@@ -91,12 +91,40 @@ def seconds(values):
     return sum(b - a for a, b in values)
 
 
+def joined_teaching_identities(people):
+    """Rejoin IDs may share one verified mailbox; a shared name is insufficient."""
+    groups = {}
+    for person in people:
+        email = str(person.get('email') or '').strip().casefold()
+        consent = str(person.get('recording_guest_binding') or '')
+        identity = (('email', email) if '@' in email else
+                    ('recording', consent) if len(consent) == 64 and all(c in '0123456789abcdef' for c in consent) else None)
+        if (person.get('trusted_staff') is True and not person.get('service_account')
+                and identity and name_key(person.get('name'))):
+            groups.setdefault((identity, name_key(person['name'])), []).append(person)
+    replacements, absorbed = {}, set()
+    for rows in groups.values():
+        if len(rows) < 2:
+            continue
+        canonical = min(rows, key=lambda row: str(row['id']))
+        roles = {'organizer': 3, 'coorganizer': 2, 'presenter': 1}
+        replacements[canonical['id']] = {
+            **canonical,
+            'role': max((str(row.get('role') or '').lower().replace('-', '') for row in rows),
+                        key=lambda role: roles.get(role, 0)),
+            'intervals': [interval for row in rows for interval in row.get('intervals', [])],
+        }
+        absorbed.update(row['id'] for row in rows if row['id'] != canonical['id'])
+    return [replacements.get(row['id'], row) for row in people if row['id'] not in absorbed]
+
+
 def speaker_evidence(people, cues, start, end):
     if end <= start:
         return [], 'invalid_window'
     identities = {str(row.get('id', '')) for row in people}
     if '' in identities or len(identities) != len(people):
         return [], 'ambiguous_participant_identity'
+    people = joined_teaching_identities(people)
     by_name = {}
     for row in people:
         by_name.setdefault(name_key(row.get('name')), []).append(row)

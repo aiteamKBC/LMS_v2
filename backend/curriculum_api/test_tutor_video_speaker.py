@@ -10,6 +10,14 @@ from .tutor_video_vision import CameraTracker, crop
 
 
 class TutorVideoSpeakerTests(unittest.TestCase):
+    def test_confirmed_bootstrap_revision_requires_acknowledgement_and_never_reuses_an_older_render(self):
+        from .tutor_video_speaker import VISUAL_REVISION
+        old = 'shared-and-verified-speaker-4'
+        self.assertFalse(satisfies_visual_receipt(VISUAL_REVISION, {'visual_revision': old}))
+        self.assertFalse(satisfies_visual_receipt(old, {'visual_revision': VISUAL_REVISION}))
+        self.assertTrue(satisfies_visual_receipt(old, {
+            'visual_revision': VISUAL_REVISION, 'requested_visual_revision': old}))
+
     def test_forward_receipt_requires_explicit_acknowledgement_and_cannot_satisfy_a_newer_request(self):
         older, newer = 'shared-and-verified-speaker-3', 'shared-and-verified-speaker-4'
         self.assertTrue(satisfies_visual_receipt(older, {'visual_revision':older}))
