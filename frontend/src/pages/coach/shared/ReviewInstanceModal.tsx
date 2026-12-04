@@ -49,6 +49,8 @@ import {
   type ReviewReopenReasonCode,
 } from '@/api/reviewInstances';
 import { ModalHeader, ModalShell } from './ModalHeader';
+import { UnsavedReviewChangesDialog } from './UnsavedReviewChangesDialog';
+import { useUnsavedReviewGuard } from './useUnsavedReviewGuard';
 import { fetchCoachCalendarEvents, formatDateLabel, type CoachCalendarEvent } from './calendarEvents';
 import ImportedReviewBookingDialog from './ImportedReviewBookingDialog';
 import { CoachNextReviewBookingDialog } from './CoachNextReviewBookingDialog';
@@ -63,7 +65,7 @@ import { CoachMeetingArtifactsPanel } from './CoachMeetingArtifactsPanel';
 import { EvidencePdfActions } from '@/pages/coaching-recordings/SavedEvidencePdf';
 import { loadPreviousReviewTranscriptPdf } from '@/api/coachReviewTranscriptPdf';
 import { MigratedSummaryActions } from './MigratedSummaryActions';
-import { answersAfterConfirmedMcmBooking, confirmedNextMcmBooking, isNextMcmDateQuestion, isNextMeetingQuestion, nextReviewBooking, reviewBookingFamily, withNextMcmDelayReasonLabel, type NextBookingResult } from '@/pages/shared/nextReviewBooking';
+import { answersFromNextReviewBooking, confirmedNextMcmBooking, isNextMcmDateQuestion, isNextMeetingQuestion, nextReviewBooking, reviewBookingFamily, withNextReviewBookingLabels, type NextBookingResult } from '@/pages/shared/nextReviewBooking';
 import { NextReviewBookingLink } from '@/pages/shared/NextReviewBookingLink';
 import { NextMcmBookingDetails } from '@/pages/shared/NextMcmBookingDetails';
 import { MonthlyLog } from '@/features/monthly-logs/page';
@@ -317,14 +319,13 @@ function ReviewInstanceContent({
   const [findingNextBooking, setFindingNextBooking] = useState(false);
   const findingNextBookingRef = useRef(false);
   const [mcmBookingRevision, setMcmBookingRevision] = useState(0);
-  const autoConfirmAfterBookingRef = useRef(false);
   const [mcmBookingState, setMcmBookingState] = useState<{
     instanceId: string;
     revision: number;
     result: NextBookingResult<CoachCalendarEvent> | null;
     error: string;
   } | null>(null);
-  const mcmInstanceId = definition && reviewBookingFamily(definition.template.reviewTypeCode) === 'mcm' ? definition.instance.id : '';
+  const mcmInstanceId = definition && reviewBookingFamily(definition.template.reviewTypeCode) ? definition.instance.id : '';
   const mcmFields = useMemo(() => definition && mcmInstanceId ? flattenReviewFields(definition.sections) : [], [definition, mcmInstanceId]);
   const mcmConfirmationField = mcmFields.find(field => isNextMeetingQuestion(field, definition?.template.reviewTypeCode));
   const mcmConfirmationFieldId = mcmConfirmationField?.id || '';
@@ -359,7 +360,7 @@ function ReviewInstanceContent({
         includeLiveSessions: false, includeSchedulerQueues: false,
       });
       const result = nextReviewBooking(normalizeResolvedReviews(calendar.events || []), currentInstanceId);
-      if (result.kind === 'book' || (mcmInstanceId && result.kind === 'booked' && result.event.status === 'scheduled')) setNextBookingEvent(result.event);
+      if (result.kind === 'book' || (result.kind === 'booked' && result.event.status === 'scheduled')) setNextBookingEvent(result.event);
       else setNextBookingNotice(result.kind === 'booked' ? 'The next review is already booked.' : result.reason);
     } catch (reason) {
       setNextBookingNotice(reason instanceof Error ? reason.message : 'Unable to load the next review booking.');
@@ -734,26 +735,25 @@ function ReviewInstanceContent({
     && !allRequiredSignaturesSaved,
   );
   const formReadOnly = isViewingAsCoach || isImportedReadOnly || isSignatureStage || templateSyncConflict;
-  const displaySections = useMemo(() => definition && !isSignatureStage
-    ? withNextMcmDelayReasonLabel(definition.sections, definition.template.reviewTypeCode)
-    : definition?.sections || [], [definition, isSignatureStage]);
+  const displaySections = useMemo(() => definition
+    ? withNextReviewBookingLabels(definition.sections, definition.template.reviewTypeCode, isSignatureStage)
+    : [], [definition, isSignatureStage]);
   useEffect(() => {
-    if (!mcmConfirmationField || !confirmedMcmBooking?.scheduledDate || formReadOnly) return;
+    if (!mcmConfirmationField || !currentMcmBooking?.result || currentMcmBooking.error || formReadOnly) return;
     if (currentMcmBooking?.revision !== mcmBookingRevision) return;
-    const bookingJustSaved = autoConfirmAfterBookingRef.current;
-    const updated = answersAfterConfirmedMcmBooking(answers, mcmConfirmationField, mcmDateField, confirmedMcmBooking.scheduledDate, bookingJustSaved);
-    if (bookingJustSaved) autoConfirmAfterBookingRef.current = false;
+    const updated = answersFromNextReviewBooking(answers, mcmConfirmationField, mcmDateField, currentMcmBooking.result);
     if (updated === answers) return;
     if (definition?.migratedForm) {
-      if (updated[mcmConfirmationField.id] !== answers[mcmConfirmationField.id]) editedFieldsRef.current.add(mcmConfirmationField.id);
-      if (mcmDateField && updated[mcmDateField.id] !== answers[mcmDateField.id]) editedFieldsRef.current.add(mcmDateField.id);
+      for (const id of new Set([...Object.keys(answers), ...Object.keys(updated)])) {
+        if (updated[id] !== answers[id]) editedFieldsRef.current.add(id);
+      }
     }
     setAnswers(current => {
-      const next = answersAfterConfirmedMcmBooking(current, mcmConfirmationField, mcmDateField, confirmedMcmBooking.scheduledDate, bookingJustSaved);
+      const next = answersFromNextReviewBooking(current, mcmConfirmationField, mcmDateField, currentMcmBooking.result!);
       answersRef.current = next;
       return next;
     });
-  }, [mcmDateField?.id, mcmConfirmationField?.id, confirmedMcmBooking?.scheduledDate,
+  }, [mcmDateField?.id, mcmConfirmationField?.id,
     formReadOnly, answers, mcmDateField, mcmConfirmationField, confirmedMcmBooking, definition?.migratedForm, currentMcmBooking, mcmBookingRevision]);
   // PSP appointments can be managed while their imported form remains read-only.
   const independentBooking = definition?.source === 'aptem' && definition.booking?.formRequired === false;
@@ -778,6 +778,12 @@ function ReviewInstanceContent({
   const hasUnsavedMigratedAnswers = Boolean(definition?.migratedForm && (
     editedFieldsRef.current.size > 0 || JSON.stringify(answers) !== JSON.stringify(savedAnswersRef.current)
   ));
+  // Any unsaved answer -- migrated or Curriculum-defined -- is work the coach
+  // loses on a plain Back, so every exit from the review confirms first.
+  const hasUnsavedAnswers = Boolean(definition && !formReadOnly && (
+    editedFieldsRef.current.size > 0 || JSON.stringify(answers) !== JSON.stringify(savedAnswersRef.current)
+  ));
+  const leaveGuard = useUnsavedReviewGuard(hasUnsavedAnswers);
 
   useEffect(() => {
     if (expandedSummaryFieldId || !restoreExpandFocusRef.current) return;
@@ -853,11 +859,12 @@ function ReviewInstanceContent({
     }
   };
 
+  /** Resolves true only when the answers reached the server. */
   const saveDraft = async () => {
-    if (!definition || isViewingAsCoach) return;
+    if (!definition || isViewingAsCoach) return false;
     if (definition.reviewPlanning && !previousSession) {
       setError('Load the previous review context before saving targets.');
-      return;
+      return false;
     }
     const summaryValueAtSave = meetingSummaryFieldId ? answers[meetingSummaryFieldId] : undefined;
     setSaving(true);
@@ -890,16 +897,22 @@ function ReviewInstanceContent({
         setSummaryDraftSaved(savedCurrentSummary);
         if (savedCurrentSummary) setSummaryMessage('');
       }
+      return true;
     } catch (err) {
       // A request cancelled mid-flight (e.g. a dev-server reload, or the
       // modal closing) is not a real save failure -- nothing for the coach
       // to act on, so it should not surface as an error banner.
-      if (isAbortError(err)) return;
+      if (isAbortError(err)) return false;
       setError(err instanceof Error ? err.message : 'Unable to save this review.');
+      return false;
     } finally {
       setSaving(false);
     }
   };
+
+  /** Every exit from the review goes through here, so unsaved answers ask first. */
+  const requestClose = () => leaveGuard.requestLeave(onClose);
+  const saveDraftAndLeave = async () => { if (await saveDraft()) leaveGuard.confirmLeave(); };
 
   const complete = async () => {
     if (!definition || isViewingAsCoach) return;
@@ -1157,20 +1170,34 @@ function ReviewInstanceContent({
     </button>
   ) : null;
 
+  const leaveDialog = leaveGuard.leavePending ? (
+    <UnsavedReviewChangesDialog
+      saving={saving}
+      canSave={!formReadOnly}
+      error={error}
+      onSaveAndLeave={() => { void saveDraftAndLeave(); }}
+      onLeave={leaveGuard.confirmLeave}
+      onStay={leaveGuard.cancelLeave}
+    />
+  ) : null;
+
   if (expandedSummaryFieldId && meetingSummaryField) {
     return (
-      <ModalShell busy={busy} onClose={closeExpandedSummary}>
-        <ExpandedMeetingSummaryEditor
-          reviewLabel={headingLabel}
-          maxLength={meetingSummaryMaxLength}
-          value={answers[expandedSummaryFieldId]}
-          onChange={(value) => handleAnswerChange(expandedSummaryFieldId, value)}
-          readOnly={formReadOnly || (checkingSession && !generatingMigratedSummary)}
-          invalid={showErrors && missingFieldIds.has(expandedSummaryFieldId)}
-          draftSaved={summaryDraftSaved}
-          onDone={closeExpandedSummary}
-        />
-      </ModalShell>
+      <>
+        <ModalShell busy={busy} onClose={closeExpandedSummary}>
+          <ExpandedMeetingSummaryEditor
+            reviewLabel={headingLabel}
+            maxLength={meetingSummaryMaxLength}
+            value={answers[expandedSummaryFieldId]}
+            onChange={(value) => handleAnswerChange(expandedSummaryFieldId, value)}
+            readOnly={formReadOnly || (checkingSession && !generatingMigratedSummary)}
+            invalid={showErrors && missingFieldIds.has(expandedSummaryFieldId)}
+            draftSaved={summaryDraftSaved}
+            onDone={closeExpandedSummary}
+          />
+        </ModalShell>
+        {leaveDialog}
+      </>
     );
   }
 
@@ -1180,7 +1207,7 @@ function ReviewInstanceContent({
         <header className="rounded-t-3xl border-b border-white/10 bg-gradient-to-br from-[#10021f] via-primary-950 to-[#35105e] px-5 py-6 text-white sm:px-8 sm:py-7">
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             disabled={busy}
             className="mb-5 inline-flex h-9 items-center gap-2 rounded-lg bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-50"
           >
@@ -1235,7 +1262,7 @@ function ReviewInstanceContent({
             ? 'Manage the meeting booking and read the saved review summary.'
             : 'Complete the Curriculum-defined review before closing it.'}
           busy={busy}
-          onClose={onClose}
+          onClose={requestClose}
           progressPercent={requiredCount ? Math.round((answeredCount / requiredCount) * 100) : undefined}
           progressLabel={requiredCount ? `${answeredCount}/${requiredCount} answered` : undefined}
         />
@@ -1671,16 +1698,12 @@ function ReviewInstanceContent({
               renderFieldFooter={(field) => {
                 const code = definition.template.reviewTypeCode;
                 const family = reviewBookingFamily(code);
-                if (family === 'mcm' && isNextMeetingQuestion(field, code)) return <>
-                  {(!confirmedMcmBooking || String(answers[field.id] || '').toLowerCase() === 'no' || ((isSignatureStage || !mcmDateField) && String(answers[field.id] || '').toLowerCase() === 'yes')) && <div className="mt-3"><NextMcmBookingDetails result={currentMcmBooking?.result || null} loading={!currentMcmBooking}
-                    error={currentMcmBooking?.error} onRetry={() => setMcmBookingRevision(value => value + 1)} /></div>}
-                  {String(answers[field.id] || '').toLowerCase() === 'no' && !isViewingAsCoach && !definition.previewOnly && (!confirmedMcmBooking || confirmedMcmBooking.status === 'scheduled') &&
-                    <NextReviewBookingLink family={family} booked={Boolean(confirmedMcmBooking)} busy={findingNextBooking} feedback={nextBookingNotice && <p role="status" className="mt-2 font-semibold">{nextBookingNotice}</p>}
-                      onBook={() => { void bookNextMeeting(definition.instance.id); }} />}
-                </>;
-                if (!family || !isNextMeetingQuestion(field, code) || String(answers[field.id] || '').toLowerCase() !== 'no'
-                    || isViewingAsCoach || definition.previewOnly) return null;
-                return <NextReviewBookingLink family={family} busy={findingNextBooking} feedback={nextBookingNotice && <p role="status" className="mt-2 font-semibold">{nextBookingNotice}</p>}
+                const bookingResult = currentMcmBooking?.result;
+                if (!family || !isNextMeetingQuestion(field, code) || isViewingAsCoach || definition.previewOnly
+                    || !currentMcmBooking || currentMcmBooking.error
+                    || (bookingResult?.kind === 'booked' && bookingResult.event.status !== 'scheduled')) return null;
+                return <NextReviewBookingLink family={family} booked={bookingResult?.kind === 'booked'} busy={findingNextBooking}
+                  feedback={nextBookingNotice && <p role="status" className="mt-2 font-semibold">{nextBookingNotice}</p>}
                   onBook={() => { void bookNextMeeting(definition.instance.id); }} />;
               }}
               renderFieldAddon={(field) => field.configuration?.semanticKey === 'meeting_summary' ? (
@@ -1787,7 +1810,11 @@ function ReviewInstanceContent({
                   </div>
                 </div>
               ) : null}
-              renderFieldInput={(field, context) => !isSignatureStage && isNextMcmDateQuestion(field, definition.template.reviewTypeCode)
+              renderFieldInput={(field, context) => isNextMeetingQuestion(field, definition.template.reviewTypeCode)
+                ? <NextMcmBookingDetails family={reviewBookingFamily(definition.template.reviewTypeCode) || 'mcm'}
+                    result={currentMcmBooking?.result || null} loading={!currentMcmBooking}
+                    error={currentMcmBooking?.error} onRetry={() => setMcmBookingRevision(value => value + 1)} />
+                : !isSignatureStage && isNextMcmDateQuestion(field, definition.template.reviewTypeCode)
                 ? <NextMcmBookingDetails result={currentMcmBooking?.result || null} loading={!currentMcmBooking}
                     error={currentMcmBooking?.error} onRetry={() => setMcmBookingRevision(value => value + 1)} />
                 : field.configuration?.semanticKey === 'meeting_summary' && (
@@ -1961,7 +1988,7 @@ function ReviewInstanceContent({
       </div>
 
       <footer className={pageMode ? 'sticky bottom-0 z-10 flex shrink-0 flex-col-reverse gap-3 rounded-b-3xl border-t border-background-200 bg-white/95 px-5 py-4 shadow-[0_-8px_24px_rgba(31,24,51,0.08)] backdrop-blur sm:flex-row sm:items-center sm:justify-between sm:px-8' : 'flex shrink-0 flex-col-reverse gap-2 border-t border-background-200 bg-background-50 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-7'}>
-        <button type="button" onClick={onClose} disabled={busy} className="h-10 rounded-lg px-4 text-xs font-semibold text-foreground-500 transition hover:bg-background-100 disabled:opacity-50">{pageMode ? 'Back' : 'Cancel'}</button>
+        <button type="button" onClick={requestClose} disabled={busy} className="h-10 rounded-lg px-4 text-xs font-semibold text-foreground-500 transition hover:bg-background-100 disabled:opacity-50">{pageMode ? 'Back' : 'Cancel'}</button>
         {!formReadOnly ? <div className="flex flex-wrap justify-end gap-2">
           <button type="button" onClick={saveDraft} disabled={busy || loading} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-background-300 bg-white px-5 text-xs font-bold text-foreground-700 shadow-sm transition hover:bg-background-100 disabled:opacity-60">
             <AppIcon className={saving ? 'ri-loader-4-line animate-spin' : 'ri-save-line'}></AppIcon>{personalSupportForm ? missingFieldIds.size ? 'Save draft' : signatureFreePersonalSupport ? 'Save & complete' : 'Save & send for signatures' : 'Save draft'}
@@ -1979,23 +2006,22 @@ function ReviewInstanceContent({
           onClose={() => setNextBookingEvent(null)}
           onSaved={(_updated, notice, options) => {
             setNextBookingNotice(notice);
-            if (mcmInstanceId) autoConfirmAfterBookingRef.current = true;
             setMcmBookingRevision(value => value + 1);
             if (!options?.keepOpen) setNextBookingEvent(null);
           }} />
       : <CoachNextReviewBookingDialog key={nextBookingEvent.eventKey || nextBookingEvent.id}
-          event={nextBookingEvent} heading={mcmInstanceId && nextBookingEvent.status === 'scheduled' ? 'Reschedule next Monthly Coaching Meeting' : undefined} onClose={() => setNextBookingEvent(null)}
+          event={nextBookingEvent} heading={nextBookingEvent.status === 'scheduled'
+            ? `Reschedule next ${reviewBookingFamily(definition.template.reviewTypeCode) === 'mcm' ? 'Monthly Coaching Meeting' : 'Progress Review'}` : undefined} onClose={() => setNextBookingEvent(null)}
           onBooked={(_updated, warning) => {
             setNextBookingNotice(warning || 'The next review has been booked.');
-            if (mcmInstanceId) autoConfirmAfterBookingRef.current = true;
             setMcmBookingRevision(value => value + 1);
             setNextBookingEvent(null);
           }} />
   );
 
   if (pageMode) {
-    return <><div className="mx-auto w-full max-w-[1500px] overflow-hidden rounded-3xl border border-background-200 bg-white shadow-[0_18px_50px_rgba(44,24,78,0.08)]">{content}</div>{nextBookingDialog}</>;
+    return <><div className="mx-auto w-full max-w-[1500px] overflow-hidden rounded-3xl border border-background-200 bg-white shadow-[0_18px_50px_rgba(44,24,78,0.08)]">{content}</div>{nextBookingDialog}{leaveDialog}</>;
   }
 
-  return <><ModalShell busy={busy} onClose={onClose}>{content}</ModalShell>{nextBookingDialog}</>;
+  return <><ModalShell busy={busy} onClose={requestClose}>{content}</ModalShell>{nextBookingDialog}{leaveDialog}</>;
 }

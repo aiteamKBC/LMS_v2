@@ -7,6 +7,7 @@ export const NEXT_MEETING_QUESTION = 'Please confirm that the next session has b
 export const NEXT_MEETING_SEMANTIC_KEY = 'next_review_booking_confirmation';
 const NEXT_MCM_DATE_QUESTION = 'The date for the next coaching session is';
 export const NEXT_MCM_DELAY_REASON = "Can't book or reschedule the next MCM now? Explain why.";
+export const NEXT_REVIEW_DELAY_REASON = "Can't book or reschedule the next Progress Review now? Explain why.";
 
 export function reviewBookingFamily(code: string | null | undefined): ReviewBookingFamily | null {
   if (code === 'mcm' || code === 'aptem_mcm') return 'mcm';
@@ -27,39 +28,44 @@ export function isNextMcmDateQuestion(field: ReviewFieldDefinition, family: stri
     && field.title.trim().toLowerCase() === NEXT_MCM_DATE_QUESTION.toLowerCase();
 }
 
-/** Clarify the existing No-branch reason without changing its field ID or saved answer. */
-export function withNextMcmDelayReasonLabel(sections: ReviewSectionDefinition[], code: string | null | undefined) {
-  if (reviewBookingFamily(code) !== 'mcm') return sections;
-  return sections.map(section => ({ ...section, fields: section.fields.map(field => {
-    if (!isNextMeetingQuestion(field, code) || !field.noFields?.some(child => child.title.trim().toLowerCase() === 'why?')) return field;
-    return { ...field, noFields: field.noFields.map(child => child.title.trim().toLowerCase() === 'why?'
-      ? { ...child, title: NEXT_MCM_DELAY_REASON } : child) };
+/** Present the booking as a status while retaining the original field IDs for saved answers. */
+export function withNextReviewBookingLabels(
+  sections: ReviewSectionDefinition[], code: string | null | undefined, preserveHistory = false,
+) {
+  const family = reviewBookingFamily(code);
+  if (!family) return sections;
+  return sections.map(section => ({ ...section, fields: section.fields
+    .filter(field => preserveHistory || !isNextMcmDateQuestion(field, code)).map(field => {
+    if (!isNextMeetingQuestion(field, code)) return field;
+    const reasonLabel = family === 'mcm' ? NEXT_MCM_DELAY_REASON : NEXT_REVIEW_DELAY_REASON;
+    return { ...field, title: 'Next meeting booking', required: false,
+      configuration: { ...field.configuration, semanticKey: NEXT_MEETING_SEMANTIC_KEY },
+      yesFields: preserveHistory ? field.yesFields : field.yesFields?.filter(child => !isNextMcmDateQuestion(child, code)),
+      noFields: field.noFields?.map(child => !preserveHistory && child.title.trim().toLowerCase() === 'why?'
+        ? { ...child, title: reasonLabel } : child) };
   }) }));
 }
 
-/** Keep an existing answer until a booking action succeeds; sync the date for Yes. */
-export function answersAfterConfirmedMcmBooking(
+/** Synchronize the hidden legacy answer only after the booking calendar was checked. */
+export function answersFromNextReviewBooking(
   answers: Record<string, unknown>, confirmation: ReviewFieldDefinition,
-  dateField: ReviewFieldDefinition | undefined, bookedDate: string, bookingJustSaved = false,
+  dateField: ReviewFieldDefinition | undefined, result: NextBookingResult<NextBookingEvent>,
 ) {
-  const choice = String(answers[confirmation.id] || '').toLowerCase();
-  if (choice !== 'yes' && choice !== 'no') return answers;
-  if (choice === 'no' && !bookingJustSaved) return answers;
-  if (choice === 'yes' && (!dateField || answers[dateField.id] === bookedDate)) return answers;
+  const booked = confirmedNextMcmBooking(result);
+  const nextChoice = booked ? 'yes' : 'no';
   const next = { ...answers };
-  if (choice === 'no') {
-    next[confirmation.id] = 'yes';
-    const clearChildren = (fields: ReviewFieldDefinition[]) => {
-      for (const field of fields) {
-        delete next[field.id];
-        clearChildren(field.yesFields || []);
-        clearChildren(field.noFields || []);
-      }
-    };
-    clearChildren(confirmation.noFields || []);
-  }
-  if (dateField) next[dateField.id] = bookedDate;
-  return next;
+  next[confirmation.id] = nextChoice;
+  const clearChildren = (fields: ReviewFieldDefinition[]) => {
+    for (const field of fields) {
+      delete next[field.id];
+      clearChildren(field.yesFields || []);
+      clearChildren(field.noFields || []);
+    }
+  };
+  clearChildren(booked ? confirmation.noFields || [] : confirmation.yesFields || []);
+  if (booked && dateField) next[dateField.id] = booked.scheduledDate;
+  if (!booked && dateField && !confirmation.yesFields?.some(field => field.id === dateField.id)) delete next[dateField.id];
+  return JSON.stringify(next) === JSON.stringify(answers) ? answers : next;
 }
 
 export function nextReviewBookingUrl(role: ReviewBookingRole, family: ReviewBookingFamily, currentInstanceId: string) {

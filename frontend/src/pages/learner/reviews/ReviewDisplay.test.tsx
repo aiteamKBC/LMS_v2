@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -7,7 +7,7 @@ import type { LearnerCalendarEvent, LearnerReviewDefinition } from '@/api/learne
 import { fetchReviewInstanceForm } from '@/api/reviewInstances';
 import { LearnerReviewInstanceForm } from './LearnerReviewInstanceForm';
 import { ReviewInstanceModal } from '@/pages/coach/shared/ReviewInstanceModal';
-import { NEXT_MCM_DELAY_REASON, NEXT_MEETING_QUESTION } from '@/pages/shared/nextReviewBooking';
+import { NEXT_MCM_DELAY_REASON, NEXT_MEETING_QUESTION, NEXT_REVIEW_DELAY_REASON } from '@/pages/shared/nextReviewBooking';
 
 vi.mock('@/api/reviewInstances', async original => ({
   ...await original<typeof import('@/api/reviewInstances')>(), fetchReviewInstanceForm: vi.fn(),
@@ -110,17 +110,16 @@ it('saves an explained No from an editable imported MCM without booking the next
   render(<MemoryRouter><LearnerReviewInstanceForm definition={data} onSaveAnswers={onSaveAnswers}
     canBookNext onBookNext={vi.fn()} nextMcmEvents={[current, next] as LearnerCalendarEvent[]} /></MemoryRouter>);
 
-  fireEvent.click(screen.getByRole('button', { name: 'no' }));
-  expect(screen.getByRole('button', { name: 'Book next Monthly Coaching Meeting' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Book next Monthly Coaching Meeting' })).toBeVisible();
   expect(screen.getByText(NEXT_MCM_DELAY_REASON)).toBeVisible();
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'The learner needs to confirm availability.' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save my answers' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save my answers' })); });
   await waitFor(() => expect(onSaveAnswers).toHaveBeenCalledWith(expect.objectContaining({
     confirmation: 'no', reason: 'The learner needs to confirm availability.',
   }), 'version-1'));
 });
 
-it('keeps No for an existing booking and confirms Yes only after this form books it', async () => {
+it('derives the next MCM answer from the booking and offers the appropriate action', async () => {
   const data: LearnerReviewDefinition = {
     ...definition('MCM'), source: 'curriculum', migratedForm: false, readOnly: false,
     instance: { ...definition('MCM').instance, status: 'in-progress' },
@@ -148,9 +147,9 @@ it('keeps No for an existing booking and confirms Yes only after this form books
     nextMcmEvents={[current, unbooked] as LearnerCalendarEvent[]} /></MemoryRouter>);
 
   expect(screen.getByText('No booking for the next MCM has been confirmed.')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'yes' }));
+  expect(screen.queryByRole('button', { name: 'yes' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'no' })).not.toBeInTheDocument();
   expect(screen.queryByText(/Next MCM booked for/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'no' }));
   expect(screen.getByRole('button', { name: 'Book next Monthly Coaching Meeting' })).toBeVisible();
   expect(screen.getByText(NEXT_MCM_DELAY_REASON)).toBeVisible();
   expect(screen.queryByText('Why?')).not.toBeInTheDocument();
@@ -159,17 +158,50 @@ it('keeps No for an existing booking and confirms Yes only after this form books
     nextMcmEvents={[current, next] as LearnerCalendarEvent[]} /></MemoryRouter>);
 
   expect(await screen.findByText(/Next MCM booked for/)).toHaveTextContent('20 Dec 2026 at 10:15');
-  expect(screen.getByText(NEXT_MCM_DELAY_REASON)).toBeVisible();
+  await waitFor(() => expect(screen.queryByText(NEXT_MCM_DELAY_REASON)).not.toBeInTheDocument());
   fireEvent.click(screen.getByRole('button', { name: 'Reschedule next Monthly Coaching Meeting' }));
   expect(onBookNext).toHaveBeenCalledWith(data.instance.id);
   rerender(<MemoryRouter><LearnerReviewInstanceForm definition={data} onSaveAnswers={onSaveAnswers}
     canBookNext onBookNext={onBookNext} nextBookingCompleted={{ eventId: next.id, revision: 1 }}
     nextMcmEvents={[current, next] as LearnerCalendarEvent[]} /></MemoryRouter>);
   expect(screen.queryByText(NEXT_MCM_DELAY_REASON)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Save my answers' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save my answers' })); });
   expect(onSaveAnswers).toHaveBeenCalledWith(expect.objectContaining({ confirmation: 'yes', 'next-date': '2026-12-20' }));
   expect(onSaveAnswers.mock.calls[0][0].reason).toBeUndefined();
-  fireEvent.click(screen.getByRole('button', { name: 'no' }));
-  expect(screen.getByText(NEXT_MCM_DELAY_REASON)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'no' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Reschedule next Monthly Coaching Meeting' })).toBeVisible();
+});
+
+it('shows Book or Reschedule for the learner Progress Review without Yes/No controls', async () => {
+  const data = { ...definition('PR'), readOnly: false, localStatus: 'in-progress',
+    instance: { ...definition('PR').instance, status: 'in-progress' as const },
+    sections: [{ id: 'confirm-next', title: 'Confirm Next Meeting & Close (5 minutes)',
+      estimatedMinutes: 5, displayOrder: 1, enabled: true, fields: [{ id: 'confirmation',
+        title: NEXT_MEETING_QUESTION, fieldType: 'boolean_case_block' as const, required: true,
+        displayOrder: 1, configuration: { respondentRoles: ['participant'] },
+        yesFields: [], noFields: [{ id: 'reason', title: 'Why?', fieldType: 'text_multiline' as const,
+          required: true, displayOrder: 1, configuration: { respondentRoles: ['participant'] } }] }] }],
+  };
+  const current = { id: 'imported-review:1', eventKey: 'imported-review:1', source: 'mcr',
+    reviewTypeCode: 'progress_review', occurrenceNumber: 1, status: 'in-progress' };
+  const next = { id: 'next-pr', eventKey: 'next-pr', source: 'mcr', reviewTypeCode: 'progress_review',
+    occurrenceNumber: 2, status: 'not-scheduled' };
+  const onBookNext = vi.fn();
+  const { rerender } = render(<MemoryRouter><LearnerReviewInstanceForm definition={data}
+    onSaveAnswers={vi.fn().mockResolvedValue(data)} canBookNext onBookNext={onBookNext}
+    nextMcmEvents={[current, next] as LearnerCalendarEvent[]} /></MemoryRouter>);
+
+  expect(await screen.findByRole('button', { name: 'Book next Progress Review' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'yes' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'no' })).not.toBeInTheDocument();
+  expect(await screen.findByText(NEXT_REVIEW_DELAY_REASON)).toBeVisible();
+  const booked = { ...next, status: 'scheduled', scheduledDate: '2026-12-20', scheduledTime: '10:15',
+    bookingReserved: true };
+  rerender(<MemoryRouter><LearnerReviewInstanceForm definition={data}
+    onSaveAnswers={vi.fn().mockResolvedValue(data)} canBookNext onBookNext={onBookNext}
+    nextMcmEvents={[current, booked] as LearnerCalendarEvent[]} /></MemoryRouter>);
+  expect(await screen.findByText(/Next Progress Review booked for/)).toHaveTextContent('20 Dec 2026 at 10:15');
+  await waitFor(() => expect(screen.queryByText(NEXT_REVIEW_DELAY_REASON)).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', { name: 'Reschedule next Progress Review' }));
+  expect(onBookNext).toHaveBeenCalledWith(data.instance.id);
 });
