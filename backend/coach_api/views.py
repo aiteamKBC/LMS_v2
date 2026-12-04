@@ -6717,9 +6717,13 @@ def build_graph_event_payload(record: CoachCalendarEvent, base_event: dict) -> d
         ("Duration", duration_label),
     ]
     if source in LEARNER_BOOKED_EVENT_TYPES:
-        # Learner-booked copy: lead with who picked the slot and when, while the
-        # Graph event itself still belongs to the coach/owner mailbox.
-        intro = f"{learner_name} has booked this session for {scheduled_date_label} at {scheduled_time_label}."
+        # The coach can also create Support bookings; their invitation must not
+        # claim that the learner picked the slot. The organizer remains the coach.
+        intro = (
+            f"{coach_name} has scheduled this session for {scheduled_date_label} at {scheduled_time_label}."
+            if source == "student-support" and base_event.get("_bookingInitiator") == "coach"
+            else f"{learner_name} has booked this session for {scheduled_date_label} at {scheduled_time_label}."
+        )
         if learner_email:
             details.append(("Learner email", learner_email))
         if clean_text(record.notes):
@@ -12016,6 +12020,18 @@ def coach_timetable_schedule_event(request):
             exclude_record=catchup_record,
         ):
             return JsonResponse({"detail": "This learner is busy at that time. Choose another time."}, status=409)
+        if (catchup_record.event_type == "student-support"
+                and (catchup_record.scheduled_date, catchup_record.scheduled_time, catchup_record.duration_minutes)
+                != (scheduled_date, scheduled_time, duration_minutes)):
+            from .booking_availability import CoachAvailabilityUnavailable, ensure_coach_support_slot_available
+            try:
+                ensure_coach_support_slot_available(
+                    owner_email, scheduled_date, scheduled_time, duration_minutes, record=catchup_record,
+                )
+            except LearnerCalendarConflict as exc:
+                return JsonResponse({"detail": str(exc)}, status=409)
+            except CoachAvailabilityUnavailable as exc:
+                return JsonResponse({"detail": str(exc)}, status=503)
         catchup_record.owner_name = owner_name or catchup_record.owner_name
         catchup_record.scheduled_date = scheduled_date
         catchup_record.scheduled_time = scheduled_time
@@ -12039,6 +12055,8 @@ def coach_timetable_schedule_event(request):
             owner_name=owner_name,
             learner=learner_map.get(catchup_record.learner_id),
         )
+        if catchup_record.event_type == "student-support":
+            base_event["_bookingInitiator"] = "coach"
         catchup_record, warning, _attempted = synchronize_reserved_calendar_event(
             catchup_record.pk, base_event
         )
@@ -12424,7 +12442,7 @@ def coach_timetable_book_event(request):
             )
         try:
             replay, warning, _attempted = synchronize_reserved_calendar_event(
-                replay.pk, build_booked_calendar_event(replay)
+                replay.pk, {**build_booked_calendar_event(replay), "_bookingInitiator": "coach"}
             )
         except Exception:
             logger.exception(
@@ -12479,6 +12497,15 @@ def coach_timetable_book_event(request):
     ):
         return JsonResponse({"detail": "This learner is busy at that time. Choose another time."}, status=409)
 
+    if session_type == "student-support":
+        from .booking_availability import CoachAvailabilityUnavailable, ensure_coach_support_slot_available
+        try:
+            ensure_coach_support_slot_available(owner_email, scheduled_date, scheduled_time, duration_minutes)
+        except LearnerCalendarConflict as exc:
+            return JsonResponse({"detail": str(exc)}, status=409)
+        except CoachAvailabilityUnavailable as exc:
+            return JsonResponse({"detail": str(exc)}, status=503)
+
     try:
         record, created = reserve_coach_calendar_booking(
             owner_email=owner_email,
@@ -12495,7 +12522,7 @@ def coach_timetable_book_event(request):
         )
         record, warning, attempted = synchronize_reserved_calendar_event(
             record.pk,
-            build_booked_calendar_event(record),
+            {**build_booked_calendar_event(record), "_bookingInitiator": "coach"},
         )
     except LearnerCalendarConflict as exc:
         return coach_error(
