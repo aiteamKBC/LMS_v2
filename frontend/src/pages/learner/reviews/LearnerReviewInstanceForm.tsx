@@ -13,7 +13,7 @@ import { computeMissingRequiredFieldsForRole, computeVisibleRequiredFields, comp
 import { ReviewSignatures } from '@/components/reviews/ReviewSignatures';
 import { ReviewPdfDownload } from '@/components/reviews/ReviewPdfDownload';
 import { ReviewProgressPanel } from '@/components/reviews/ReviewProgressPanel';
-import { fetchLearnerEventReviewInstance, fetchMigratedReviewForParty, type LearnerReviewDefinition, type MonthlyLogSignatureSync } from '@/api/learnerCalendar';
+import { fetchLearnerCalendarEvents, fetchLearnerEventReviewInstance, fetchMigratedReviewForParty, type LearnerCalendarEvent, type LearnerReviewDefinition, type MonthlyLogSignatureSync } from '@/api/learnerCalendar';
 import { MonthlyLogSignatureStatus } from './MonthlyLogSignatureStatus';
 import { MigratedReviewHistory } from '@/components/reviews/MigratedReviewHistory';
 import { downloadMigratedRevisionForParty } from '@/api/learnerCalendar';
@@ -25,8 +25,10 @@ import { LearnerLogs } from '@/features/monthly-logs/page';
 import monthlyLogDesign from '@/features/old-otjh/design.module.css';
 import monthlyLogJournal from '@/features/old-otjh/journal.module.css';
 import monthlyLogStyles from '@/features/monthly-logs/monthlyLogs.module.css';
-import { isNextMeetingQuestion, reviewBookingFamily } from '@/pages/shared/nextReviewBooking';
+import { answersAfterConfirmedMcmBooking, confirmedNextMcmBooking, isNextMcmDateQuestion, isNextMeetingQuestion, nextReviewBooking, reviewBookingFamily, withNextMcmDelayReasonLabel, type NextBookingResult } from '@/pages/shared/nextReviewBooking';
 import { NextReviewBookingLink } from '@/pages/shared/NextReviewBookingLink';
+import { NextMcmBookingDetails } from '@/pages/shared/NextMcmBookingDetails';
+import { useLinkedLearner } from '@/hooks/useMyLearner';
 
 function savedLearnerSignatureKey(name: string): string {
   return `learner-review-signature:${name.trim().toLowerCase() || 'learner'}`;
@@ -61,7 +63,7 @@ function seedAnswersFromDefinition(definition: LearnerReviewDefinition): Record<
 
 export function LearnerReviewInstanceForm({
   definition: incomingDefinition, onSign, onDownload, signatoryName = 'Learner',
-  viewerRole = 'participant', onSaveAnswers, mcmMonthlyLog, monthlyLogSync, onRetryMonthlyLogSignature, canBookNext = false, onBookNext, nextBookingFeedback,
+  viewerRole = 'participant', onSaveAnswers, mcmMonthlyLog, monthlyLogSync, onRetryMonthlyLogSignature, canBookNext = false, onBookNext, nextBookingFeedback, nextMcmEvents, nextBookingCompleted,
 }: {
   definition: LearnerReviewDefinition;
   onSign?: (signature: string, options?: { applyMonthlyLogSignature?: boolean }) => Promise<void>;
@@ -81,7 +83,10 @@ export function LearnerReviewInstanceForm({
   canBookNext?: boolean;
   onBookNext?: (currentInstanceId: string) => void;
   nextBookingFeedback?: ReactNode;
+  nextMcmEvents?: LearnerCalendarEvent[];
+  nextBookingCompleted?: { eventId: string; revision: number } | null;
 }) {
+  const linkedLearner = useLinkedLearner();
   const [savedPersonalSupport, setSavedPersonalSupport] = useState<LearnerReviewDefinition | null>(null);
   useEffect(() => setSavedPersonalSupport(null), [incomingDefinition]);
   const definition = savedPersonalSupport || incomingDefinition;
@@ -98,8 +103,46 @@ export function LearnerReviewInstanceForm({
   const [answers, setAnswers] = useState<Record<string, unknown>>(() => seedAnswersFromDefinition(definition));
   const [savingAnswers, setSavingAnswers] = useState(false);
   const [saveAnswersError, setSaveAnswersError] = useState('');
+  const [mcmBookingRevision, setMcmBookingRevision] = useState(0);
+  const processedBookingRevision = useRef(0);
+  const [mcmBookingState, setMcmBookingState] = useState<{
+    instanceId: string;
+    result: NextBookingResult<LearnerCalendarEvent> | null;
+    error: string;
+  } | null>(null);
+  const mcmInstanceId = viewerRole === 'participant' && reviewBookingFamily(definition.template.reviewTypeCode) === 'mcm'
+    ? definition.instance?.id || '' : '';
+  const mcmFields = useMemo(() => mcmInstanceId ? flattenReviewFields(definition.sections) : [], [definition.sections, mcmInstanceId]);
+  const mcmConfirmationField = mcmFields.find(field => isNextMeetingQuestion(field, definition.template.reviewTypeCode));
+  const mcmConfirmationFieldId = mcmConfirmationField?.id || '';
+  const mcmDateField = mcmFields.find(field => isNextMcmDateQuestion(field, definition.template.reviewTypeCode));
+  const mcmBookingFromPage = nextMcmEvents && mcmInstanceId ? nextReviewBooking(nextMcmEvents, mcmInstanceId) : null;
+  const currentMcmBooking = nextMcmEvents ? { result: mcmBookingFromPage, error: '' }
+    : mcmBookingState?.instanceId === mcmInstanceId ? mcmBookingState : null;
+  const confirmedMcmBooking = confirmedNextMcmBooking(currentMcmBooking?.result || null);
   const answerVersion = useRef(definition.answerVersion);
   const savingAnswersRef = useRef(false);
+
+  useEffect(() => {
+    if (!mcmInstanceId || !mcmConfirmationFieldId || nextMcmEvents) return;
+    if (String(definition.instance?.learnerId) !== String(linkedLearner.id)) {
+      setMcmBookingState({ instanceId: mcmInstanceId, result: null, error: 'Learner identity mismatch.' });
+      return;
+    }
+    let active = true;
+    setMcmBookingState(null);
+    void fetchLearnerCalendarEvents(linkedLearner.kind, linkedLearner.id, { revalidate: true })
+      .then(calendar => {
+        if (active) setMcmBookingState({ instanceId: mcmInstanceId,
+          result: nextReviewBooking(calendar.events, mcmInstanceId), error: '' });
+      })
+      .catch(reason => {
+        if (active) setMcmBookingState({ instanceId: mcmInstanceId, result: null,
+          error: reason instanceof Error ? reason.message : 'Unable to verify the next MCM booking.' });
+      });
+    return () => { active = false; };
+  }, [mcmInstanceId, mcmConfirmationFieldId, nextMcmEvents, linkedLearner.kind, linkedLearner.id,
+    definition.instance?.learnerId, mcmBookingRevision]);
 
   function focusSignatureSection() {
     signatureSection.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -169,6 +212,19 @@ export function LearnerReviewInstanceForm({
   // Writing follows the same lifecycle rule the backend enforces: once the
   // review reaches the signature step, its answers are frozen for everyone.
   const canWriteAnswers = Boolean(onSaveAnswers) && !submitted && (!definition.migratedForm || !definition.readOnly);
+  const displaySections = useMemo(() => !submitted && viewerRole === 'participant'
+    ? withNextMcmDelayReasonLabel(definition.sections, definition.template.reviewTypeCode)
+    : definition.sections, [submitted, definition.sections, definition.template.reviewTypeCode, viewerRole]);
+  useEffect(() => {
+    if (!canWriteAnswers || !mcmConfirmationField || !confirmedMcmBooking?.scheduledDate
+        || !writableFieldIds.has(mcmConfirmationField.id)) return;
+    const writableDateField = mcmDateField && writableFieldIds.has(mcmDateField.id) ? mcmDateField : undefined;
+    const bookingJustSaved = Boolean(nextBookingCompleted && nextBookingCompleted.revision > processedBookingRevision.current
+      && nextBookingCompleted.eventId === confirmedMcmBooking.id);
+    if (bookingJustSaved) processedBookingRevision.current = nextBookingCompleted!.revision;
+    if (answersAfterConfirmedMcmBooking(answers, mcmConfirmationField, writableDateField, confirmedMcmBooking.scheduledDate, bookingJustSaved) === answers) return;
+    setAnswers(current => answersAfterConfirmedMcmBooking(current, mcmConfirmationField, writableDateField, confirmedMcmBooking.scheduledDate, bookingJustSaved));
+  }, [canWriteAnswers, mcmDateField, mcmConfirmationField, confirmedMcmBooking, answers, writableFieldIds, nextBookingCompleted]);
   const visibleRespondentFieldIds = useMemo(
     () => computeVisibleWritableFieldIds(definition.sections, answers, viewerRole),
     [definition.sections, answers, viewerRole],
@@ -201,12 +257,17 @@ export function LearnerReviewInstanceForm({
 
   const handleAnswerChange = useCallback((fieldId: string, value: unknown) => {
     if (!canWriteAnswers || (definition.migratedForm && savingAnswersRef.current) || !writableFieldIds.has(fieldId)) return;
+    if (fieldId === mcmConfirmationField?.id && String(value).toLowerCase() === 'yes' && !confirmedMcmBooking) return;
     setAnswers(current => ({ ...current, [fieldId]: value }));
     setSaveAnswersError('');
-  }, [canWriteAnswers, definition.migratedForm, writableFieldIds]);
+  }, [canWriteAnswers, definition.migratedForm, writableFieldIds, mcmConfirmationField?.id, confirmedMcmBooking]);
 
   const saveAnswers = async () => {
     if (!onSaveAnswers || !canWriteAnswers || savingAnswersRef.current) return;
+    if (mcmConfirmationField && String(answers[mcmConfirmationField.id] || '').toLowerCase() === 'yes' && !confirmedMcmBooking) {
+      setSaveAnswersError('The next MCM must have a confirmed date and time in the booking system before you can confirm it.');
+      return;
+    }
     savingAnswersRef.current = true;
     setSavingAnswers(true);
     setSaveAnswersError('');
@@ -337,7 +398,7 @@ export function LearnerReviewInstanceForm({
       {saveAnswersError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{saveAnswersError}</p>}
 
       <ReviewFormRenderer
-        sections={definition.sections}
+        sections={displaySections}
         renderSectionContent={definition.mcmPlanning || definition.reviewPlanning ? (section, renderFields) => {
           const imported = definition.source === 'aptem';
           const fields = imported ? reviewPlanningFields(section, definition.template.reviewFamily) : mcmPlanningFields(section);
@@ -355,9 +416,11 @@ export function LearnerReviewInstanceForm({
         }
           : definition.source === 'aptem' && viewerRole === 'participant'
             ? (section, renderFields) => renderImportedSection(section, answers, renderFields) : undefined}
-        renderFieldInput={definition.source === 'aptem' && viewerRole === 'participant'
-          ? (field, context) => context.readOnly ? <ImportedValue value={context.value} label={field.title} fieldType={field.fieldType} /> : undefined
-          : undefined}
+        renderFieldInput={(field, context) => !submitted && viewerRole === 'participant' && isNextMcmDateQuestion(field, definition.template.reviewTypeCode)
+          ? <NextMcmBookingDetails result={currentMcmBooking?.result || null} loading={!currentMcmBooking}
+              error={currentMcmBooking?.error} onRetry={() => setMcmBookingRevision(value => value + 1)} />
+          : definition.source === 'aptem' && viewerRole === 'participant' && context.readOnly
+            ? <ImportedValue value={context.value} label={field.title} fieldType={field.fieldType} /> : undefined}
         answers={answers}
         onAnswerChange={handleAnswerChange}
         readOnly
@@ -369,6 +432,12 @@ export function LearnerReviewInstanceForm({
         renderFieldFooter={(field) => {
           const code = definition.template.reviewTypeCode;
           const family = reviewBookingFamily(code);
+          if (family === 'mcm' && viewerRole === 'participant' && isNextMeetingQuestion(field, code)) return <>
+            {(!confirmedMcmBooking || String(answers[field.id] || '').toLowerCase() === 'no' || ((submitted || !mcmDateField) && String(answers[field.id] || '').toLowerCase() === 'yes')) && <div className="mt-3"><NextMcmBookingDetails result={currentMcmBooking?.result || null} loading={!currentMcmBooking}
+              error={currentMcmBooking?.error} onRetry={() => setMcmBookingRevision(value => value + 1)} /></div>}
+            {canBookNext && onBookNext && String(answers[field.id] || '').toLowerCase() === 'no' && (!confirmedMcmBooking || confirmedMcmBooking.status === 'scheduled') &&
+              <NextReviewBookingLink family={family} booked={Boolean(confirmedMcmBooking)} onBook={() => onBookNext(definition.instance!.id)} feedback={nextBookingFeedback} />}
+          </>;
           if (!family || !canBookNext || !onBookNext || viewerRole !== 'participant' || !isNextMeetingQuestion(field, code)
               || String(answers[field.id] || '').toLowerCase() !== 'no') return null;
           return <NextReviewBookingLink family={family} onBook={() => onBookNext(definition.instance.id)} feedback={nextBookingFeedback} />;

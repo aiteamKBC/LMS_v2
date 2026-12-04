@@ -63,8 +63,9 @@ import { CoachMeetingArtifactsPanel } from './CoachMeetingArtifactsPanel';
 import { EvidencePdfActions } from '@/pages/coaching-recordings/SavedEvidencePdf';
 import { loadPreviousReviewTranscriptPdf } from '@/api/coachReviewTranscriptPdf';
 import { MigratedSummaryActions } from './MigratedSummaryActions';
-import { isNextMeetingQuestion, nextReviewBooking, reviewBookingFamily } from '@/pages/shared/nextReviewBooking';
+import { answersAfterConfirmedMcmBooking, confirmedNextMcmBooking, isNextMcmDateQuestion, isNextMeetingQuestion, nextReviewBooking, reviewBookingFamily, withNextMcmDelayReasonLabel, type NextBookingResult } from '@/pages/shared/nextReviewBooking';
 import { NextReviewBookingLink } from '@/pages/shared/NextReviewBookingLink';
+import { NextMcmBookingDetails } from '@/pages/shared/NextMcmBookingDetails';
 import { MonthlyLog } from '@/features/monthly-logs/page';
 import { getLogMonth, getLogSummary } from '@/features/monthly-logs/api';
 import monthlyLogDesign from '@/features/old-otjh/design.module.css';
@@ -315,6 +316,39 @@ function ReviewInstanceContent({
   const [nextBookingNotice, setNextBookingNotice] = useState('');
   const [findingNextBooking, setFindingNextBooking] = useState(false);
   const findingNextBookingRef = useRef(false);
+  const [mcmBookingRevision, setMcmBookingRevision] = useState(0);
+  const autoConfirmAfterBookingRef = useRef(false);
+  const [mcmBookingState, setMcmBookingState] = useState<{
+    instanceId: string;
+    revision: number;
+    result: NextBookingResult<CoachCalendarEvent> | null;
+    error: string;
+  } | null>(null);
+  const mcmInstanceId = definition && reviewBookingFamily(definition.template.reviewTypeCode) === 'mcm' ? definition.instance.id : '';
+  const mcmFields = useMemo(() => definition && mcmInstanceId ? flattenReviewFields(definition.sections) : [], [definition, mcmInstanceId]);
+  const mcmConfirmationField = mcmFields.find(field => isNextMeetingQuestion(field, definition?.template.reviewTypeCode));
+  const mcmConfirmationFieldId = mcmConfirmationField?.id || '';
+  const mcmDateField = mcmFields.find(field => isNextMcmDateQuestion(field, definition?.template.reviewTypeCode));
+  const currentMcmBooking = mcmBookingState?.instanceId === mcmInstanceId ? mcmBookingState : null;
+  const confirmedMcmBooking = confirmedNextMcmBooking(currentMcmBooking?.result || null);
+
+  useEffect(() => {
+    if (!mcmInstanceId || !mcmConfirmationFieldId) return;
+    let active = true;
+    setMcmBookingState(null);
+    void fetchCoachCalendarEvents(undefined, { includeLiveSessions: false, includeSchedulerQueues: false })
+      .then(calendar => {
+        if (!active) return;
+        setMcmBookingState({ instanceId: mcmInstanceId, revision: mcmBookingRevision,
+          result: nextReviewBooking(normalizeResolvedReviews(calendar.events || []), mcmInstanceId), error: '' });
+      })
+      .catch(reason => {
+        if (!active) return;
+        setMcmBookingState({ instanceId: mcmInstanceId, revision: mcmBookingRevision, result: null,
+          error: reason instanceof Error ? reason.message : 'Unable to verify the next MCM booking.' });
+      });
+    return () => { active = false; };
+  }, [mcmInstanceId, mcmConfirmationFieldId, mcmBookingRevision]);
   const bookNextMeeting = async (currentInstanceId: string) => {
     if (isViewingAsCoach || findingNextBookingRef.current) return;
     findingNextBookingRef.current = true;
@@ -325,7 +359,7 @@ function ReviewInstanceContent({
         includeLiveSessions: false, includeSchedulerQueues: false,
       });
       const result = nextReviewBooking(normalizeResolvedReviews(calendar.events || []), currentInstanceId);
-      if (result.kind === 'book') setNextBookingEvent(result.event);
+      if (result.kind === 'book' || (mcmInstanceId && result.kind === 'booked' && result.event.status === 'scheduled')) setNextBookingEvent(result.event);
       else setNextBookingNotice(result.kind === 'booked' ? 'The next review is already booked.' : result.reason);
     } catch (reason) {
       setNextBookingNotice(reason instanceof Error ? reason.message : 'Unable to load the next review booking.');
@@ -700,6 +734,27 @@ function ReviewInstanceContent({
     && !allRequiredSignaturesSaved,
   );
   const formReadOnly = isViewingAsCoach || isImportedReadOnly || isSignatureStage || templateSyncConflict;
+  const displaySections = useMemo(() => definition && !isSignatureStage
+    ? withNextMcmDelayReasonLabel(definition.sections, definition.template.reviewTypeCode)
+    : definition?.sections || [], [definition, isSignatureStage]);
+  useEffect(() => {
+    if (!mcmConfirmationField || !confirmedMcmBooking?.scheduledDate || formReadOnly) return;
+    if (currentMcmBooking?.revision !== mcmBookingRevision) return;
+    const bookingJustSaved = autoConfirmAfterBookingRef.current;
+    const updated = answersAfterConfirmedMcmBooking(answers, mcmConfirmationField, mcmDateField, confirmedMcmBooking.scheduledDate, bookingJustSaved);
+    if (bookingJustSaved) autoConfirmAfterBookingRef.current = false;
+    if (updated === answers) return;
+    if (definition?.migratedForm) {
+      if (updated[mcmConfirmationField.id] !== answers[mcmConfirmationField.id]) editedFieldsRef.current.add(mcmConfirmationField.id);
+      if (mcmDateField && updated[mcmDateField.id] !== answers[mcmDateField.id]) editedFieldsRef.current.add(mcmDateField.id);
+    }
+    setAnswers(current => {
+      const next = answersAfterConfirmedMcmBooking(current, mcmConfirmationField, mcmDateField, confirmedMcmBooking.scheduledDate, bookingJustSaved);
+      answersRef.current = next;
+      return next;
+    });
+  }, [mcmDateField?.id, mcmConfirmationField?.id, confirmedMcmBooking?.scheduledDate,
+    formReadOnly, answers, mcmDateField, mcmConfirmationField, confirmedMcmBooking, definition?.migratedForm, currentMcmBooking, mcmBookingRevision]);
   // PSP appointments can be managed while their imported form remains read-only.
   const independentBooking = definition?.source === 'aptem' && definition.booking?.formRequired === false;
   const hasImportedBooking = Boolean(definition?.migratedForm || independentBooking);
@@ -737,6 +792,7 @@ function ReviewInstanceContent({
 
   const handleAnswerChange = (fieldId: string, value: unknown) => {
     if (formReadOnly || saving || (checkingSession && !generatingMigratedSummary)) return;
+    if (fieldId === mcmConfirmationField?.id && String(value).toLowerCase() === 'yes' && !confirmedMcmBooking) return;
     if (definition?.migratedForm && fieldId !== MCM_TARGETS_KEY && fieldId !== MCM_OUTCOMES_KEY) editedFieldsRef.current.add(fieldId);
     setAnswers((current) => {
       const next = { ...current, [fieldId]: value };
@@ -847,6 +903,10 @@ function ReviewInstanceContent({
 
   const complete = async () => {
     if (!definition || isViewingAsCoach) return;
+    if (mcmConfirmationField && String(answers[mcmConfirmationField.id] || '').toLowerCase() === 'yes' && !confirmedMcmBooking) {
+      setError('The next MCM must have a confirmed date and time in the booking system before you can confirm it.');
+      return;
+    }
     if (definition.reviewPlanning && !previousSession) {
       setError('Load the previous review context before submitting targets.');
       return;
@@ -1549,8 +1609,8 @@ function ReviewInstanceContent({
 
             <ReviewFormRenderer
               sections={definition.source === 'aptem' && !definition.migratedForm && definition.progressSnapshot
-                ? definition.sections.filter((section) => section.title.trim().toLocaleLowerCase() !== 'learning progress')
-                : definition.sections}
+                ? displaySections.filter((section) => section.title.trim().toLocaleLowerCase() !== 'learning progress')
+                : displaySections}
               answers={answers}
               onAnswerChange={handleAnswerChange}
               errors={showErrors ? { missingFieldIds } : undefined}
@@ -1611,6 +1671,13 @@ function ReviewInstanceContent({
               renderFieldFooter={(field) => {
                 const code = definition.template.reviewTypeCode;
                 const family = reviewBookingFamily(code);
+                if (family === 'mcm' && isNextMeetingQuestion(field, code)) return <>
+                  {(!confirmedMcmBooking || String(answers[field.id] || '').toLowerCase() === 'no' || ((isSignatureStage || !mcmDateField) && String(answers[field.id] || '').toLowerCase() === 'yes')) && <div className="mt-3"><NextMcmBookingDetails result={currentMcmBooking?.result || null} loading={!currentMcmBooking}
+                    error={currentMcmBooking?.error} onRetry={() => setMcmBookingRevision(value => value + 1)} /></div>}
+                  {String(answers[field.id] || '').toLowerCase() === 'no' && !isViewingAsCoach && !definition.previewOnly && (!confirmedMcmBooking || confirmedMcmBooking.status === 'scheduled') &&
+                    <NextReviewBookingLink family={family} booked={Boolean(confirmedMcmBooking)} busy={findingNextBooking} feedback={nextBookingNotice && <p role="status" className="mt-2 font-semibold">{nextBookingNotice}</p>}
+                      onBook={() => { void bookNextMeeting(definition.instance.id); }} />}
+                </>;
                 if (!family || !isNextMeetingQuestion(field, code) || String(answers[field.id] || '').toLowerCase() !== 'no'
                     || isViewingAsCoach || definition.previewOnly) return null;
                 return <NextReviewBookingLink family={family} busy={findingNextBooking} feedback={nextBookingNotice && <p role="status" className="mt-2 font-semibold">{nextBookingNotice}</p>}
@@ -1720,7 +1787,10 @@ function ReviewInstanceContent({
                   </div>
                 </div>
               ) : null}
-              renderFieldInput={(field, context) => field.configuration?.semanticKey === 'meeting_summary' && (
+              renderFieldInput={(field, context) => !isSignatureStage && isNextMcmDateQuestion(field, definition.template.reviewTypeCode)
+                ? <NextMcmBookingDetails result={currentMcmBooking?.result || null} loading={!currentMcmBooking}
+                    error={currentMcmBooking?.error} onRetry={() => setMcmBookingRevision(value => value + 1)} />
+                : field.configuration?.semanticKey === 'meeting_summary' && (
                 definition.source !== 'aptem' || definition.migratedForm || isMigratedTemplatePreview
               ) ? (
                 <MeetingSummaryInlineEditor
@@ -1909,12 +1979,16 @@ function ReviewInstanceContent({
           onClose={() => setNextBookingEvent(null)}
           onSaved={(_updated, notice, options) => {
             setNextBookingNotice(notice);
+            if (mcmInstanceId) autoConfirmAfterBookingRef.current = true;
+            setMcmBookingRevision(value => value + 1);
             if (!options?.keepOpen) setNextBookingEvent(null);
           }} />
       : <CoachNextReviewBookingDialog key={nextBookingEvent.eventKey || nextBookingEvent.id}
-          event={nextBookingEvent} onClose={() => setNextBookingEvent(null)}
+          event={nextBookingEvent} heading={mcmInstanceId && nextBookingEvent.status === 'scheduled' ? 'Reschedule next Monthly Coaching Meeting' : undefined} onClose={() => setNextBookingEvent(null)}
           onBooked={(_updated, warning) => {
             setNextBookingNotice(warning || 'The next review has been booked.');
+            if (mcmInstanceId) autoConfirmAfterBookingRef.current = true;
+            setMcmBookingRevision(value => value + 1);
             setNextBookingEvent(null);
           }} />
   );
