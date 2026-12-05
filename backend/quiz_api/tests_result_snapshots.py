@@ -45,7 +45,26 @@ class ResultSnapshotTests(SimpleTestCase):
         saved = {'chosenAnswerId':[4], 'correctAnswerId':[5], 'answerOptions':[{'id':4,'text':'Original'}]}
         result = resolve_question_result(saved, {}, {4:'Edited',5:'New key'})
         self.assertEqual(result['chosenText'], 'Original')
-        self.assertNotEqual(result['correctText'], 'New key')
+        self.assertIsNone(result['correctText'])
+
+    def test_missing_historical_answer_never_renders_a_database_identifier(self):
+        result = resolve_question_result(
+            {'chosenAnswerId': [4], 'correctAnswerId': [999999]},
+            {},
+            {4: 'Saved selection'},
+        )
+
+        self.assertEqual(result['chosenText'], 'Saved selection')
+        self.assertIsNone(result['correctText'])
+
+    def test_partially_missing_multi_answer_key_is_unavailable_as_a_whole(self):
+        result = resolve_question_result(
+            {'correctAnswerId': [5, 999999]},
+            {},
+            {5: 'Verified label'},
+        )
+
+        self.assertIsNone(result['correctText'])
 
     def test_staff_serializer_uses_the_same_resolution(self):
         result = _serialize_attempt_for_student({'grade':0,'questions':[self.saved]}, {1:{'text':'New','possible':100}}, {4:'New',5:'New'})

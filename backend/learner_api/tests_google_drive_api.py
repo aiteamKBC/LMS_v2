@@ -113,17 +113,17 @@ class DriveApiTransportTests(SimpleTestCase):
 class CourseLinkTests(SimpleTestCase):
     def test_matches_live_components_by_their_video_fields(self):
         with patch('curriculum_api.models.ModuleAuthoringComponent.objects') as components:
-            components.filter.return_value.filter.return_value.exists.return_value = True
+            components.exclude.return_value.filter.return_value.exists.return_value = True
             self.assertTrue(drive.is_course_linked(FILE_ID))
-        components.filter.assert_called_once_with(deleted_at__isnull=True)
-        condition = components.filter.return_value.filter.call_args.args[0]
+        components.exclude.assert_called_once_with(status__iexact='inactive')
+        condition = components.exclude.return_value.filter.call_args.args[0]
         self.assertEqual(sorted(child[0] for child in condition.children),
                          ['settings_json__embedCode__regex', 'settings_json__videoUrl__regex'])
         self.assertTrue(all(child[1] == FILE_ID for child in condition.children))
 
     def test_an_unreadable_curriculum_fails_closed(self):
         with patch('curriculum_api.models.ModuleAuthoringComponent.objects') as components:
-            components.filter.side_effect = DatabaseError('offline')
+            components.exclude.side_effect = DatabaseError('offline')
             self.assertFalse(drive.is_course_linked(FILE_ID))
 
 

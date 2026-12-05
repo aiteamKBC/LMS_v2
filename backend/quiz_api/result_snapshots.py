@@ -23,7 +23,14 @@ def resolve_question_result(saved, current=None, answer_lookup=None):
         values = ids if isinstance(ids, list) else [ids]
         if not values:
             return None
-        return ', '.join(str(answer_lookup.get(str(value), value)) for value in values)
+        # A database identifier is not an answer label. Historical attempts can
+        # outlive an archived/deleted answer row; when no saved label exists,
+        # leave the presentation unavailable instead of exposing the raw ID as
+        # though it were verified quiz content.
+        resolved = [answer_lookup.get(str(value)) for value in values]
+        if any(value is None for value in resolved):
+            return None
+        return ', '.join(str(value) for value in resolved)
 
     def answer(text, alias, ids):
         if text in saved:

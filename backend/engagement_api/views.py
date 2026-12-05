@@ -1726,6 +1726,18 @@ def _is_placeholder_training_value(value):
     return 'test' in text or 'delete' in text
 
 
+TRAINING_PLAN_OPTIONS_SQL = '''
+    select p.name,m.title,m.programme_id
+    from curriculum.modules m
+    join curriculum.programmes p on p.programme_id=m.programme_id
+    where coalesce(trim(p.name),'')<>''
+      and coalesce(trim(m.title),'')<>''
+      and lower(btrim(coalesce(m.status,'')))<>'inactive'
+      and lower(btrim(coalesce(p.status,'')))<>'inactive'
+    order by p.name,m.title
+'''
+
+
 def training_plan_options(request):
     """Programme/module options for the deck builder's selectors."""
     if request.method != 'GET':
@@ -1738,16 +1750,7 @@ def training_plan_options(request):
             # being mislabelled as the programme id here (module_catalogue_id
             # is unrelated to which programme a module belongs to). Mirrors
             # quiz_api.views.training_plan_options' simplest fallback query.
-            cursor.execute(
-                '''
-                select p.name as programme_name, m.title, m.programme_id
-                from curriculum.modules m
-                join curriculum.programmes p on p.programme_id = m.programme_id
-                where coalesce(trim(p.name), '') <> ''
-                  and coalesce(trim(m.title), '') <> ''
-                order by p.name, m.title
-                '''
-            )
+            cursor.execute(TRAINING_PLAN_OPTIONS_SQL)
             rows = cursor.fetchall()
     except Exception:
         rows = []

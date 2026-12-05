@@ -35,7 +35,8 @@ class Command(BaseCommand):
         existing_programmes = set()
         from django.db import connections
         with connections['enrolment'].cursor() as cursor:
-            cursor.execute("select name from curriculum.programmes where lower(btrim(coalesce(status,''))) <> 'inactive'")
+            cursor.execute("select name from curriculum.programmes "
+                           "where lower(btrim(coalesce(status,''))) <> 'inactive'")
             existing_programmes = {row[0] for row in cursor.fetchall()}
         programmes = {}
         for profile in profiles:

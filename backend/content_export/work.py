@@ -97,29 +97,43 @@ def ksb_items(conn, module, component):
     if not items:
         items = list(
             conn.execute(
-                """SELECT d.ksb_code AS code FROM curriculum.ksb_component_mappings m
-            JOIN curriculum.ksb_standard_definitions d ON d.id=m.standard_ksb_id
-            WHERE m.component_id=%s AND m.status='active'
-            AND d.ksb_code IS NOT NULL AND d.ksb_code<>'' ORDER BY d.ksb_code LIMIT 1001""",
+                """SELECT d.ksb_code AS code,d.ksb_type AS type,
+                d.ksb_description AS description,d.standard_ref,d.standard_version
+                FROM curriculum.ksb_component_mappings m
+                JOIN curriculum.ksb_standard_definitions d ON d.id=m.standard_ksb_id
+                WHERE m.component_id=%s AND m.status='active'
+                AND nullif(btrim(d.ksb_code),'') IS NOT NULL
+                ORDER BY d.ksb_code,m.id LIMIT 1001""",
                 [component["id"]],
             )
         )
     # A programme takes its KSBs from its apprenticeship standard, chosen by
-    # programme_id alone (never by name).
+    # programme_id alone (never by name) and by its exact standard version.
     chosen = []
     programme_id = module.get("programme_id") or ""
     if programme_id:
-        chosen = list(
-            conn.execute(
-                """SELECT d.ksb_code AS code,d.ksb_description AS description,d.ksb_type AS type
-            FROM curriculum.programmes p
-            JOIN curriculum.ksb_standard_definitions d
-              ON d.standard_ref=p.standard_ref AND d.standard_version=p.standard_version
-            WHERE p.programme_id=%s AND d.ksb_code IS NOT NULL AND d.ksb_code<>''
-            ORDER BY d.ksb_type,d.ksb_code,d.id LIMIT 1001""",
-                [programme_id],
+        selected = conn.execute(
+            """SELECT standard_ref,standard_version FROM curriculum.programmes
+            WHERE programme_id=%s AND lower(btrim(coalesce(status,'')))<>'inactive'
+            LIMIT 1""",
+            [programme_id],
+        ).fetchone()
+        standard_ref = str((selected or {}).get("standard_ref") or "").strip()
+        standard_version = str((selected or {}).get("standard_version") or "").strip()
+        if standard_ref and standard_version:
+            chosen = list(
+                conn.execute(
+                    """SELECT ksb_code AS code,ksb_description AS description,ksb_type AS type
+                    FROM curriculum.ksb_standard_definitions
+                    WHERE lower(btrim(standard_ref))=lower(btrim(%s))
+                    AND lower(btrim(standard_version))=lower(btrim(%s))
+                    AND lower(btrim(coalesce(status,'')))<>'inactive'
+                    AND nullif(btrim(ksb_code),'') IS NOT NULL
+                    ORDER BY ksb_type,ksb_code,id LIMIT 1001""",
+                    [standard_ref, standard_version],
+                )
             )
-        )
+    # No programme standard: fall back to the module's own component mappings.
     if not chosen:
         chosen = list(
             conn.execute(

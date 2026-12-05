@@ -150,12 +150,16 @@ class ModuleProgressReachesCompletionTests(SimpleTestCase):
             with self.subTest(kind=kind):
                 source = learner(kind)
                 profile = MagicMock()
+                profile.pk = 1001
+                profile.enrolment_id = source.pk
+                profile._state.db = 'enrolment'
                 profile.progress_entries.using.return_value.filter.return_value.exclude.return_value.values.return_value = []
                 cursor = MagicMock()
                 cursor.fetchall.return_value = [('M1', 'Module One')]
                 connection = MagicMock()
                 connection.cursor.return_value.__enter__.return_value = cursor
                 with patch('learner_api.learning_plan.effective_training_plan', return_value=[{'moduleId': 'M1'}]), \
+                        patch('learner_api.learning_plan.install_canonical_training_plan_progress'), \
                         patch('learner_api.mappers.get_training_plan', return_value=[]), \
                         patch('learner_api.mappers.flatten_training_plan', return_value=([], [], [])), \
                         patch('learner_api.learner_detail._resolve_from_master', return_value=([], [], [])), \

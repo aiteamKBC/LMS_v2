@@ -20,7 +20,9 @@ class EmployerSubjectAssignmentsTests(SimpleTestCase):
         cursor.fetchall.side_effect = [list(planned), list(submitted)]
         cursor.fetchone.return_value = ('visibility' if registry else None,)
         source = SimpleNamespace(pk=101, aptem_id='500')
-        with patch.object(performance, 'connections', {'enrolment': SimpleNamespace(cursor=lambda: cursor)}):
+        profile = SimpleNamespace(pk=17, enrolment_id=101)
+        with patch.object(performance, 'connections', {'enrolment': SimpleNamespace(cursor=lambda: cursor)}), \
+                patch('learner_api.identity.learner_profile_for_source', return_value=profile):
             result = performance.module_assignments(source, kind, modules)
         return result, cursor
 

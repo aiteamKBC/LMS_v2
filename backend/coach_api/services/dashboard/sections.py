@@ -155,18 +155,23 @@ def load_section(owner_email: str, section: str) -> dict | None:
     if connections[queryset.db].vendor == "postgresql":
         snapshot = queryset.annotate(
             section_payload=DashboardSectionProjection("payload", section),
-        ).values("section_payload", "schema_version", "refreshed_at").first()
+        ).values("section_payload", "schema_version", "refreshed_at", "expires_at").first()
         if snapshot is None:
             return None
         payload = snapshot["section_payload"]
-        version, refreshed_at = snapshot["schema_version"], snapshot["refreshed_at"]
+        version, refreshed_at, expires_at = snapshot["schema_version"], snapshot["refreshed_at"], snapshot["expires_at"]
     else:
-        snapshot = queryset.only("payload", "schema_version", "refreshed_at").first()
+        snapshot = queryset.only("payload", "schema_version", "refreshed_at", "expires_at").first()
         if snapshot is None:
             return None
         payload = project_section(snapshot.payload, section)
-        version, refreshed_at = snapshot.schema_version, snapshot.refreshed_at
-    payload["readModel"] = {"version": version, "refreshedAt": refreshed_at.isoformat()}
+        version, refreshed_at, expires_at = snapshot.schema_version, snapshot.refreshed_at, snapshot.expires_at
+    from coach_api.dashboard_refresh import read_model_metadata
+    payload["readModel"] = read_model_metadata(
+        version=version,
+        refreshed_at=refreshed_at,
+        expires_at=expires_at,
+    )
     if section != "meetings":
         payload = CoachDashboardService(owner_email).normalize_start_dates(payload, refresh_otjh=True)
         with dashboard_stage("otjh_enrichment"):

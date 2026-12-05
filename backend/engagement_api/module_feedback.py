@@ -16,6 +16,20 @@ from .models import FeedbackDelivery, FeedbackDeliveryRecipient, FeedbackForm, F
 
 MODULE_FORM_TYPES = {'mid_module': 'Wellbeing', 'end_module': 'End-module Feedback'}
 BUSINESS_TZ = ZoneInfo('Europe/London')
+ACTIVE_MODULES_SQL = '''SELECT m.module_catalogue_id,m.title,m.start_date,m.end_date,
+    p.programme_id,p.name AS programme_name,c.cohort_id,c.cohort_name,g.group_id,g.group_name
+    FROM curriculum.modules m
+    JOIN curriculum.groups g ON g.group_id=m.group_id
+    JOIN curriculum.cohorts c ON c.cohort_id=g.cohort_id
+    JOIN curriculum.programmes p ON p.programme_id=c.programme_id
+    WHERE lower(btrim(coalesce(m.status,'')))<>'inactive'
+      AND lower(btrim(coalesce(g.status,'')))<>'inactive'
+      AND lower(btrim(coalesce(c.status,'')))<>'inactive'
+      AND lower(btrim(coalesce(p.status,'')))<>'inactive'
+      AND m.start_date IS NOT NULL AND m.end_date IS NOT NULL AND m.end_date>=m.start_date
+      AND lower(coalesce(c.status,'active'))<>'archived'
+      AND lower(coalesce(p.status,'active'))<>'archived'
+    ORDER BY m.module_catalogue_id'''
 
 
 def module_feedback_date(start, end, form_type):
@@ -42,22 +56,7 @@ def active_modules():
     feedback template is selected separately by sync_module_feedback.
     """
     with connection.cursor() as cursor:
-        cursor.execute('''SELECT m.module_catalogue_id, m.title, m.start_date, m.end_date,
-                                p.programme_id, p.name AS programme_name,
-                                c.cohort_id, c.cohort_name, g.group_id, g.group_name
-                           FROM curriculum.modules m
-                           JOIN curriculum.groups g ON g.group_id = m.group_id
-                           JOIN curriculum.cohorts c ON c.cohort_id = g.cohort_id
-                           JOIN curriculum.programmes p ON p.programme_id = c.programme_id
-                          WHERE lower(trim(coalesce(m.status,''))) <> 'inactive'
-                            AND lower(trim(coalesce(g.status,''))) <> 'inactive'
-                            AND lower(trim(coalesce(c.status,''))) <> 'inactive'
-                            AND lower(trim(coalesce(p.status,''))) <> 'inactive'
-                            AND m.start_date IS NOT NULL AND m.end_date IS NOT NULL
-                            AND m.end_date >= m.start_date
-                            AND lower(COALESCE(c.status, 'active')) <> 'archived'
-                            AND lower(COALESCE(p.status, 'active')) <> 'archived'
-                          ORDER BY m.module_catalogue_id''')
+        cursor.execute(ACTIVE_MODULES_SQL)
         columns = [column[0] for column in cursor.description]
         return [dict(zip(columns, row)) for row in cursor.fetchall()]
 

@@ -120,6 +120,7 @@
           "mappedTotal": 0
         },
         "actualHours": 2,
+        "plannedHours": null,
         "cover": null
       }
     ],

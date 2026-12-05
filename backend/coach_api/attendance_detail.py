@@ -10,9 +10,34 @@ from learner_api import recorded_attendance
 from learner_api.attendance import kbc_attendance_rows
 from learner_api.attendance_rules import INVALID, attendance_outcome
 from learner_api.teams_attendance import fetch_verified_teams_attendance_rows
+from curriculum_api.canonical_read_sql import current_status_sql
 from .attendance_projection import pagination_params
 from .bulk_register import learner_rows as saved_attendance_rows
 from .models import CoachAbsenceReport, CoachManualAttendance
+
+HISTORICAL_FUTURE_SQL = f'''SELECT o.id AS session_id,s.module_catalogue_id,m.title AS module_title,
+    o.scheduled_start,o.scheduled_end,o.session_number,NULL AS updated_at
+    FROM curriculum.live_session_occurrences o
+    JOIN curriculum.live_sessions s ON s.id=o.live_session_id
+    JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
+    WHERE s.module_catalogue_id=ANY(%s) AND o.scheduled_end>%s
+      AND (o.scheduled_start AT TIME ZONE %s)::date=ANY(%s)
+      AND {current_status_sql('m')}
+      AND lower(btrim(s.status)) NOT IN ('cancelled','canceled','deleted','failed','superseded')
+      AND lower(btrim(o.status)) NOT IN ('cancelled','canceled','deleted','failed','superseded')
+    ORDER BY o.scheduled_start,o.id'''
+
+PAGE_COMPONENTS_SQL = f'''SELECT c.id,c.module_catalogue_id,c.type,c.title,
+    jsonb_build_object('teamsOccurrenceId',c.settings_json->'teamsOccurrenceId',
+        'teamsLiveSessionId',c.settings_json->'teamsLiveSessionId',
+        'sessionDate',c.settings_json->'sessionDate',
+        'legacySettings',c.settings_json->'legacySettings') AS settings_json
+    FROM curriculum.components c
+    LEFT JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
+    WHERE c.module_catalogue_id=ANY(%s) AND c.type='live_session'
+      AND {current_status_sql('c')}
+      AND (w.id IS NULL OR {current_status_sql('w')})
+    ORDER BY c.display_order,c.id'''
 
 
 def historical_schedule(source, now, legacy_rows=()):
@@ -34,17 +59,8 @@ def historical_schedule(source, now, legacy_rows=()):
         days = sorted({row['session_date'] for row in legacy_rows
                        if row.get('source') == 'kbc-attendance' and row.get('session_date')})
         if days:
-            cursor.execute('''SELECT o.id AS session_id,s.module_catalogue_id,m.title AS module_title,
-                o.scheduled_start,o.scheduled_end,o.session_number,NULL AS updated_at
-                FROM curriculum.live_session_occurrences o
-                JOIN curriculum.live_sessions s ON s.id=o.live_session_id
-                JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
-                WHERE s.module_catalogue_id=ANY(%s) AND o.scheduled_end>%s
-                  AND (o.scheduled_start AT TIME ZONE %s)::date=ANY(%s)
-                  AND lower(btrim(coalesce(m.status,''))) <> 'inactive'
-                  AND lower(btrim(s.status)) NOT IN ('cancelled','canceled','deleted','failed','superseded')
-                  AND lower(btrim(o.status)) NOT IN ('cancelled','canceled','deleted','failed','superseded')
-                ORDER BY o.scheduled_start,o.id''', [modules, now, timezone.get_current_timezone_name(), days])
+            cursor.execute(HISTORICAL_FUTURE_SQL,
+                           [modules, now, timezone.get_current_timezone_name(), days])
             rows.extend(canonical.dict_rows(cursor))
         return canonical.normalize_native_occurrences(source, rows)
 
@@ -56,16 +72,7 @@ def page_components(rows):
     if not modules:
         return {}
     with connections['enrolment'].cursor() as cursor:
-        cursor.execute('''SELECT c.id,c.module_catalogue_id,c.type,c.title,
-            jsonb_build_object('teamsOccurrenceId',c.settings_json->'teamsOccurrenceId',
-                'teamsLiveSessionId',c.settings_json->'teamsLiveSessionId',
-                'sessionDate',c.settings_json->'sessionDate',
-                'legacySettings',c.settings_json->'legacySettings') AS settings_json
-            FROM curriculum.components c
-            LEFT JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
-            WHERE c.module_catalogue_id=ANY(%s) AND c.type='live_session' AND lower(btrim(coalesce(c.status,''))) <> 'inactive'
-              AND (w.id IS NULL OR (lower(btrim(coalesce(w.status,''))) <> 'inactive'))
-            ORDER BY c.display_order,c.id''', [modules])
+        cursor.execute(PAGE_COMPONENTS_SQL, [modules])
         components = canonical.dict_rows(cursor)
     result = defaultdict(list)
     for component in components:

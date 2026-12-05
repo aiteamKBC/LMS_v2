@@ -93,7 +93,7 @@ class LegacyAttemptEndpointTests(unittest.TestCase):
         canonical = ModuleType('learner_api.canonical_learning')
         canonical.ServiceError = ServiceError
         self.enterContext(patch.dict('sys.modules', {canonical.__name__: canonical}))
-        self.enterContext(patch('learner_api.canonical_learning', canonical))
+        self.enterContext(patch('learner_api.canonical_learning', canonical, create=True))
         self.owned = Mock(return_value=(11, {'title': 'Example quiz', 'completed': False}))
         self.store = SimpleNamespace(start=Mock(return_value='attempt'), finish=Mock(return_value={'completed': True}),
                                      StoreUnavailable=subject_store.StoreUnavailable)

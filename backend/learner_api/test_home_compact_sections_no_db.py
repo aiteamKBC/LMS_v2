@@ -352,7 +352,8 @@ class UpcomingSectionTests(SimpleTestCase):
     def test_the_session_query_is_bounded_to_the_window_in_utc(self):
         cursor = MagicMock()
         _, _, start, end = plan_module.next_week_window(self.NOW)
-        with patch.object(plan_module, 'rows', return_value=[]):
+        with patch.object(plan_module, 'rows', return_value=[]), \
+                patch.object(plan_module, 'read_sql', side_effect=lambda statement, _db=None: statement):
             plan_module._plan_session_rows(cursor, 'learner@example.test', ['MOD-1'], since=start, until=end)
         sql, params = cursor.execute.call_args.args
         self.assertIn(' AND coalesce(o.scheduled_start,s.start_datetime)>=%s'
@@ -363,7 +364,8 @@ class UpcomingSectionTests(SimpleTestCase):
 
     def test_overview_session_query_has_no_time_filter(self):
         cursor = MagicMock()
-        with patch.object(plan_module, 'rows', return_value=[]):
+        with patch.object(plan_module, 'rows', return_value=[]), \
+                patch.object(plan_module, 'read_sql', side_effect=lambda statement, _db=None: statement):
             plan_module.plan_sessions(cursor, 'learner@example.test', ['MOD-1'])
         sql, params = cursor.execute.call_args.args
         self.assertNotIn('>=%s', sql)

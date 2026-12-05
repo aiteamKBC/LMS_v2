@@ -7,6 +7,19 @@ from django.db import connections, transaction
 
 from curriculum_api.session_archive import archive_series, storage_client
 from curriculum_api.session_results import read
+from curriculum_api.canonical_read_sql import current_status_sql
+
+TRANSCRIPT_CANDIDATES_SQL = f'''SELECT a.id,s.id AS series_id,a.occurrence_id
+    FROM curriculum.live_session_artifacts a
+    JOIN curriculum.live_session_occurrences o ON o.id=a.occurrence_id
+    JOIN curriculum.live_sessions s ON s.id=o.live_session_id
+    JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
+    LEFT JOIN curriculum.session_result_archive r ON r.artifact_id=a.id AND r.occurrence_id=o.id
+    WHERE a.artifact_type='transcript' AND coalesce(a.graph_artifact_id,'')<>''
+      AND {current_status_sql('m')}
+      AND s.status NOT IN ('cancelled','deleted','superseded','failed')
+      AND o.status NOT IN ('cancelled','deleted','superseded')
+      AND (coalesce(r.status,'')<>'ready' OR nullif(btrim(r.transcript_text),'') IS NULL)'''
 
 
 class Command(BaseCommand):
@@ -32,17 +45,7 @@ class Command(BaseCommand):
             if values:
                 filters.append(f'{column}=ANY(%s)')
                 params.append(values)
-        selected = read('''SELECT a.id,s.id AS series_id,a.occurrence_id
-            FROM curriculum.live_session_artifacts a
-            JOIN curriculum.live_session_occurrences o ON o.id=a.occurrence_id
-            JOIN curriculum.live_sessions s ON s.id=o.live_session_id
-            JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
-            LEFT JOIN curriculum.session_result_archive r ON r.artifact_id=a.id AND r.occurrence_id=o.id
-            WHERE a.artifact_type='transcript' AND coalesce(a.graph_artifact_id,'')<>''
-              AND lower(btrim(coalesce(m.status,''))) <> 'inactive'
-              AND s.status NOT IN ('cancelled','deleted','superseded','failed')
-              AND o.status NOT IN ('cancelled','deleted','superseded')
-              AND (coalesce(r.status,'')<>'ready' OR nullif(btrim(r.transcript_text),'') IS NULL)'''
+        selected = read(TRANSCRIPT_CANDIDATES_SQL
             + ''.join(' AND ' + condition for condition in filters)
             + ' ORDER BY a.created_datetime,a.id LIMIT %s', [*params, limit])
         self.stdout.write(json.dumps({'mode': 'apply' if options['apply'] else 'inspect',

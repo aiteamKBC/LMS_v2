@@ -53,11 +53,14 @@ class CoachDashboardService:
             cache_ttl=max(int(getattr(settings, "COACH_DASHBOARD_CACHE_TTL", 30)), 1),
         )
         if shared is not None:
+            from coach_api.dashboard_refresh import read_model_metadata
+
             payload = dict(shared.payload)
-            payload["readModel"] = {
-                "version": shared.schema_version,
-                "refreshedAt": shared.refreshed_at.isoformat(),
-            }
+            payload["readModel"] = read_model_metadata(
+                version=shared.schema_version,
+                refreshed_at=shared.refreshed_at,
+                expires_at=shared.expires_at,
+            )
             return self.normalize_start_dates(payload, refresh_otjh=True)
         return self.refresh()
 
@@ -161,11 +164,14 @@ class CoachDashboardService:
     def refresh(self) -> dict:
         payload = self.build_live()
         shared = self._put_shared(payload)
+        from coach_api.dashboard_refresh import read_model_metadata
+
         response_payload = dict(payload)
-        response_payload["readModel"] = {
-            "version": self.SCHEMA_VERSION,
-            "refreshedAt": shared.refreshed_at.isoformat(),
-        }
+        response_payload["readModel"] = read_model_metadata(
+            version=self.SCHEMA_VERSION,
+            refreshed_at=shared.refreshed_at,
+            expires_at=shared.expires_at,
+        )
         return response_payload
 
     def _put_shared(self, payload: dict):

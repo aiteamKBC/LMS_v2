@@ -18,6 +18,7 @@ from django.conf import settings
 from django.db import DatabaseError, IntegrityError, connection, transaction
 
 from curriculum_api import schema_gate as curriculum_schema_gate
+from curriculum_api.canonical_read_sql import current_status_sql
 from django.db.models import Max
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.utils import timezone
@@ -364,7 +365,7 @@ def _extract_text_for_ai(uploaded_file):
 def _extract_pdf_text_with_vision(uploaded_file):
     try:
         import fitz
-        from openai import OpenAI
+        from openai import OpenAI, Timeout
     except ImportError:
         return ""
 
@@ -378,7 +379,8 @@ def _extract_pdf_text_with_vision(uploaded_file):
     if not document.page_count:
         return ""
 
-    client = OpenAI(api_key=settings.OPENAI_API_KEY)
+    # 75 s per attempt (library default: 10 minutes); connect keeps the library's 5 s
+    client = OpenAI(api_key=settings.OPENAI_API_KEY, timeout=Timeout(75, connect=5.0))
     extracted_pages = []
     total_pages = min(document.page_count, AI_GENERATION_MAX_OCR_PDF_PAGES)
 
@@ -561,6 +563,11 @@ def _match_programme_catalogue_id(programme, module, title, supplied_id=None):
         return supplied_text or programme or ""
 
     candidates = _program_candidates(programme)
+    if supplied_text and _is_int_like(supplied_text):
+        legacy_name = _training_plan_programme_for_id(supplied_text)
+        if legacy_name:
+            candidates.extend(_program_candidates(legacy_name))
+    candidates = list(dict.fromkeys(candidates))
     module_text = module or ""
     title_text = title or ""
 
@@ -569,45 +576,44 @@ def _match_programme_catalogue_id(programme, module, title, supplied_id=None):
             programme_clauses = []
             params = []
             for candidate in candidates:
-                candidate_clauses = ["lower(programme_id) = lower(%s)"]
-                params.append(candidate)
-                if _curriculum_column_exists(modules_table, "programme_name"):
-                    candidate_clauses.extend([
-                        "lower(programme_name) = lower(%s)",
-                        "lower(%s) like lower(programme_name) || ' %%'",
-                    ])
-                    params.extend([candidate, candidate])
-                programme_clauses.append(f"({' or '.join(candidate_clauses)})")
+                programme_clauses.append(
+                    "(lower(m.programme_id) = lower(%s) "
+                    "or lower(p.name) = lower(%s) "
+                    "or lower(%s) like lower(p.name) || ' %%')"
+                )
+                params.extend([candidate, candidate, candidate])
 
             where_programme = f"and ({' or '.join(programme_clauses)})" if programme_clauses else ""
             title_order_sql = (
                 """
                 case
-                  when lower(title) = lower(%s) then 0
-                  when lower(%s) like ('%%' || lower(title) || '%%') then 1
-                  when lower(%s) like ('%%' || lower(title) || '%%') then 2
+                  when lower(m.title) = lower(%s) then 0
+                  when lower(%s) like ('%%' || lower(m.title) || '%%') then 1
+                  when lower(%s) like ('%%' || lower(m.title) || '%%') then 2
                   else 3
                 end,
-                length(title) desc,
+                length(m.title) desc,
                 """
                 if _curriculum_column_exists(modules_table, "title")
                 else ""
             )
             timestamp_order_sql = ""
             if _curriculum_column_exists(modules_table, "updated_at"):
-                timestamp_order_sql += "updated_at desc nulls last,"
+                timestamp_order_sql += "m.updated_at desc nulls last,"
             if _curriculum_column_exists(modules_table, "created_at"):
-                timestamp_order_sql += "created_at desc nulls last,"
+                timestamp_order_sql += "m.created_at desc nulls last,"
             cursor.execute(
                 f"""
-                select programme_id
-                from {_curriculum_table_name(modules_table)}
-                where coalesce(trim(programme_id), '') <> ''
+                select m.programme_id
+                from {_curriculum_table_name(modules_table)} m
+                join curriculum.programmes p on p.programme_id = m.programme_id
+                where coalesce(trim(m.programme_id), '') <> ''
+                  and {current_status_sql('m')}
                   {where_programme}
                 order by
                   {title_order_sql}
                   {timestamp_order_sql}
-                  programme_id
+                  m.programme_id
                 limit 1
                 """,
                 [*params, *([module_text, module_text, title_text] if title_order_sql else [])],
@@ -619,24 +625,43 @@ def _match_programme_catalogue_id(programme, module, title, supplied_id=None):
         raise
 
 
+def _training_plan_programme_for_id(plan_id):
+    """Legacy programme name for a numeric Training_plan id; "" once that table is gone."""
+    if not plan_id or not _is_int_like(plan_id):
+        return ""
+    if not _curriculum_table_exists("Training_plan"):
+        return ""
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'select "Program" from curriculum."Training_plan" where id = %s limit 1',
+                [plan_id],
+            )
+            row = cursor.fetchone()
+            return row[0] if row else ""
+    except Exception:
+        return ""
+
+
 def _authoring_programmes():
     modules_table = "modules"
     if not modules_table or not _curriculum_column_exists(modules_table, "programme_id"):
         return []
 
-    programme_name_sql = "programme_name" if _curriculum_column_exists(modules_table, "programme_name") else "programme_id"
     try:
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
                 select
-                  programme_id,
-                  max(nullif({programme_name_sql}, '')) as programme_name,
+                  m.programme_id,
+                  p.name as programme_name,
                   count(*) as rows_count
-                from {_curriculum_table_name(modules_table)}
-                where coalesce(trim(programme_id), '') <> ''
-                group by programme_id
-                order by max(nullif({programme_name_sql}, '')), programme_id
+                from {_curriculum_table_name(modules_table)} m
+                join curriculum.programmes p on p.programme_id = m.programme_id
+                where coalesce(trim(m.programme_id), '') <> ''
+                  and {current_status_sql('m')}
+                group by m.programme_id, p.name
+                order by p.name, m.programme_id
                 """
             )
             programmes = []
@@ -665,16 +690,14 @@ def _authoring_programme_map(programme_ids):
     if not modules_table or not _curriculum_column_exists(modules_table, "programme_id"):
         return {}
 
-    programme_name_sql = "programme_name" if _curriculum_column_exists(modules_table, "programme_name") else "programme_id"
     try:
         with connection.cursor() as cursor:
             placeholders = ", ".join(["%s"] * len(ids))
             cursor.execute(
                 f"""
-                select programme_id, max(nullif({programme_name_sql}, '')) as programme_name
-                from {_curriculum_table_name(modules_table)}
-                where programme_id in ({placeholders})
-                group by programme_id
+                select p.programme_id, p.name as programme_name
+                from curriculum.programmes p
+                where p.programme_id in ({placeholders})
                 """,
                 ids,
             )
@@ -802,13 +825,14 @@ def _quiz_module_options(quiz, include_all_programmes=False):
 
     title_sql = column_sql(modules_table, "m", "title", "m.module_catalogue_id")
     programme_id_sql = column_sql(modules_table, "m", "programme_id", "''")
-    programme_name_sql = column_sql(modules_table, "m", "programme_name", programme_id_sql)
-    cohort_sql = column_sql(modules_table, "m", "cohort_name", "''")
-    group_sql = column_sql(modules_table, "m", "group_name", "''")
+    programme_name_sql = "coalesce(p.name, '')"
+    cohort_sql = "coalesce(co.cohort_name, '')"
+    group_sql = "coalesce(g.group_name, '')"
     start_date_sql = column_sql(modules_table, "m", "start_date", "null")
     clauses = [
         "coalesce(trim(m.module_catalogue_id), '') <> ''",
         f"coalesce(trim(coalesce(nullif({title_sql}, ''), m.module_catalogue_id)), '') <> ''",
+        current_status_sql("m"),
     ]
     params = []
     if (programme_id or programme) and not include_all_programmes:
@@ -843,6 +867,9 @@ def _quiz_module_options(quiz, include_all_programmes=False):
                   coalesce({group_sql}, '') as group_name,
                   {start_date_sql} as start_date
                 from {_curriculum_table_name(modules_table)} m
+                left join curriculum.programmes p on p.programme_id = m.programme_id
+                left join curriculum.cohorts co on co.cohort_id = m.cohort_id
+                left join curriculum.groups g on g.group_id = m.group_id
                 where {where_sql}
                 order by programme_name, module_title, cohort_name, m.module_catalogue_id
                 """
@@ -955,7 +982,11 @@ def _quiz_component_options(quiz):
         return f"{alias}.{_quote_ident(column)}" if _curriculum_column_exists(table, column) else fallback
 
     component_type_sql = column_sql(components_table, "c", "type", "'quiz'")
-    clauses = [f"lower(coalesce({component_type_sql}, '')) in ('quiz', 'checkpoint')"]
+    clauses = [
+        f"lower(coalesce({component_type_sql}, '')) in ('quiz', 'checkpoint')",
+        current_status_sql("c"),
+        current_status_sql("m"),
+    ]
     params = []
     if programme_id or programme:
         programme_clauses = []
@@ -963,16 +994,14 @@ def _quiz_component_options(quiz):
             if _curriculum_column_exists(modules_table, "programme_id"):
                 programme_clauses.append("lower(m.programme_id) = lower(%s)")
                 params.append(programme_id)
-            if _curriculum_column_exists(modules_table, "programme_name"):
-                programme_clauses.append("lower(m.programme_name) = lower(%s)")
-                params.append(programme_id)
+            programme_clauses.append("lower(coalesce(p.name, '')) = lower(%s)")
+            params.append(programme_id)
         if programme:
-            if _curriculum_column_exists(modules_table, "programme_name"):
-                programme_clauses.extend([
-                    "lower(m.programme_name) = lower(%s)",
-                    "lower(%s) like lower(m.programme_name) || ' %%'",
-                ])
-                params.extend([programme, programme])
+            programme_clauses.extend([
+                "lower(coalesce(p.name, '')) = lower(%s)",
+                "lower(%s) like lower(coalesce(p.name, '')) || ' %%'",
+            ])
+            params.extend([programme, programme])
             if _curriculum_column_exists(modules_table, "programme_id"):
                 programme_clauses.append("lower(m.programme_id) = lower(%s)")
                 params.append(programme)
@@ -984,7 +1013,8 @@ def _quiz_component_options(quiz):
 
     where_sql = " and ".join(clauses)
     weeks_join = (
-        f"left join {_curriculum_table_name(weeks_table)} w on w.id = c.week_id"
+        f"left join {_curriculum_table_name(weeks_table)} w "
+        f"on w.id = c.week_id and {current_status_sql('w')}"
         if weeks_table
         else "left join (select null::varchar as id, null::integer as week_number) w on false"
     )
@@ -1002,13 +1032,16 @@ def _quiz_component_options(quiz):
                   {column_sql(components_table, "c", "settings_json", "'{}'")} as settings_json,
                   {column_sql(modules_table, "m", "title", "'Module'")} as module_title,
                   {column_sql(modules_table, "m", "programme_id")} as programme_id,
-                  {column_sql(modules_table, "m", "programme_name")} as programme_name,
-                  {column_sql(modules_table, "m", "cohort_name")} as cohort_name,
-                  {column_sql(modules_table, "m", "group_name")} as group_name,
+                  coalesce(p.name, '') as programme_name,
+                  coalesce(co.cohort_name, '') as cohort_name,
+                  coalesce(g.group_name, '') as group_name,
                   {week_number_sql} as week_number
                 from {_curriculum_table_name(components_table)} c
                 join {_curriculum_table_name(modules_table)} m
                   on m.module_catalogue_id = c.module_catalogue_id
+                left join curriculum.programmes p on p.programme_id = m.programme_id
+                left join curriculum.cohorts co on co.cohort_id = m.cohort_id
+                left join curriculum.groups g on g.group_id = m.group_id
                 {weeks_join}
                 where {where_sql}
                 order by module_title, week_number nulls last, component_title, c.id
@@ -1437,7 +1470,7 @@ def training_plan_options(request):
     try:
         with connection.cursor() as cursor:
             cursor.execute(
-                """
+                f"""
                 select
                   p.name as programme_name,
                   m.title,
@@ -1448,6 +1481,8 @@ def training_plan_options(request):
                 join curriculum.programmes p on p.programme_id = m.programme_id
                 where coalesce(trim(p.name), '') <> ''
                   and coalesce(trim(m.title), '') <> ''
+                  and {current_status_sql('m')}
+                  and {current_status_sql('p')}
                 order by p.name, m.title
                 """
             )
@@ -2496,12 +2531,13 @@ Rules:
 """
 
     try:
-        from openai import OpenAI
+        from openai import OpenAI, Timeout
     except ImportError:
         return JsonResponse({"error": "OpenAI Python package is not installed. Run pip install -r requirements.txt."}, status=503)
 
     try:
-        client = OpenAI(api_key=settings.OPENAI_API_KEY)
+        # 75 s per attempt (library default: 10 minutes); connect keeps the library's 5 s
+        client = OpenAI(api_key=settings.OPENAI_API_KEY, timeout=Timeout(75, connect=5.0))
         response = client.responses.create(
             model=settings.OPENAI_MODEL,
             input=[

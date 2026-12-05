@@ -2,9 +2,9 @@
 
 This is intentionally narrow: it consumes the reviewed dry-run artifact for
 the 89 below-Aptem learners and writes only rows classified ``ADD_ADDITIONAL``.
-The Aptem mirror is read-only.  Existing source identities, exact Journal
-matches, and duration conflicts are never overwritten.  Re-running the
-command is idempotent.
+The canonical learner record supplies the eligibility period. Existing Aptem
+source identities, exact Journal matches, and duration conflicts are never
+overwritten. Re-running the command is idempotent.
 
 Reporting is kept at the evidence month/date level.  No synthetic start/end
 time or daily allocation is invented; those rows remain clearly labelled for
@@ -119,13 +119,13 @@ def validate_and_lock(cur, action: dict[str, Any], evidence: dict[str, Any], *, 
     if not owner:
         raise ValueError(f"Aptem learner {aid} has no canonical owner.")
     period = cur.execute(
-        '''SELECT "Start-Date" AS start_date,"End-Date" AS end_date
-             FROM "Learner"."Aptem_users" WHERE "ID"=%s''', [aid]
+        '''SELECT learner_start_date AS start_date, learner_end_date AS end_date
+             FROM "Learner".learners WHERE aptem_id=%s''', [aid]
     ).fetchone()
     if not period or not period["start_date"] or not period["end_date"]:
-        raise ValueError(f"Aptem learner {aid} has no complete period.")
+        raise ValueError(f"Canonical learner {aid} has no complete learner period.")
     if not (period["start_date"] <= evidence_day <= period["end_date"]):
-        raise ValueError(f"Evidence {eid} is outside the Aptem period.")
+        raise ValueError(f"Evidence {eid} is outside the canonical learner period.")
     if evidence_day.weekday() >= 5 or evidence_day in base.bank_holidays():
         raise ValueError(f"Evidence {eid} falls on a non-working day.")
     source_ref = f"evidence:{eid}"

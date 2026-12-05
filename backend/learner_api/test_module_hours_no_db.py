@@ -120,14 +120,18 @@ class ModuleHoursTests(TestCase):
         self.assertEqual(result[1][0]['actual_seconds'], 3600)
         self.assertEqual(result[2][0]['actual_seconds'], 1800)
 
-    def test_transfer_snapshot_survives_source_change_and_live_projection(self):
+    def test_transfer_snapshot_preserves_learning_facts_without_overriding_current_time(self):
         snapshot = self.record(source_system='old_lms', component_ref='LIVE')
+        original = deepcopy(snapshot)
         current = {**snapshot, 'actual_seconds': 7200}
         facts = {'protected': {}, 'frozen_rows': [], 'lectures': [{
             'records': [current], 'occurrence_id': 'OCC'}]}
         transfers = [{'enrolment_id': 11, 'records': [snapshot], 'items': [{'courseRef': 'legacy:4'}]}]
         result = self.project([current], facts=facts, transfers=transfers)[1]
-        self.assertEqual(result, [snapshot])
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]['actual_seconds'], 7200)
+        self.assertEqual(result[0]['source_system'], 'old_lms')
+        self.assertEqual(snapshot, original)
 
     def test_entered_recording_is_replaced_once_by_verified_live_credit(self):
         saved = self.record(component_ref='LIVE', actual_seconds=None, claimed_seconds=7200,
@@ -176,15 +180,17 @@ class PlannedHoursTests(TestCase):
             db.execute("ATTACH DATABASE ':memory:' AS curriculum")
             db.create_function('greatest', 2, lambda a, b: max(a or 0, b))
             db.create_function('floor', 1, floor)
+            db.create_function('btrim', 1, lambda value: str(value or '').strip())
             db.executescript('''CREATE TABLE curriculum.modules(module_catalogue_id TEXT,total_otjh REAL);
-                CREATE TABLE curriculum.weeks(id TEXT,module_catalogue_id TEXT,deleted_at TEXT);
-                CREATE TABLE curriculum.components(week_id TEXT,module_catalogue_id TEXT,expected_otjh REAL,deleted_at TEXT);
+                CREATE TABLE curriculum.weeks(id TEXT,module_catalogue_id TEXT,status TEXT);
+                CREATE TABLE curriculum.components(week_id TEXT,module_catalogue_id TEXT,expected_otjh REAL,status TEXT);
                 INSERT INTO curriculum.modules VALUES ('M1',99),('M2',77);
-                INSERT INTO curriculum.weeks VALUES ('W1','M1',NULL),('OLD','M1','deleted'),('W2','M2',NULL);
-                INSERT INTO curriculum.components VALUES ('W1','M1',.1667,NULL),('W1','M1',2.5,NULL),
-                    ('W1','M1',8,'deleted'),('OLD','M1',9,NULL),('W2','M2',7,NULL);''')
-            with patch('curriculum_api.week_visibility.visible_child_sql', side_effect=lambda a: f'{a}.deleted_at IS NULL'), \
-                 patch('curriculum_api.week_visibility.visible_week_sql', side_effect=lambda a: f'{a}.deleted_at IS NULL'):
-                target = db.execute('SELECT '+module_hours.planned_module_sql()+
-                    ' FROM curriculum.modules m WHERE m.module_catalogue_id=?', ['M1']).fetchone()[0]
-            self.assertAlmostEqual(target, 2.5 + 10 / 60)
+                INSERT INTO curriculum.weeks VALUES ('W1','M1','active'),('OLD','M1','inactive'),('W2','M2','active');
+                INSERT INTO curriculum.components VALUES ('W1','M1',.1667,'active'),('W1','M1',2.5,'active'),
+                    ('W1','M1',8,'inactive'),('OLD','M1',9,'active'),('W2','M2',7,'active');''')
+            expression = module_hours.planned_module_sql().replace('m_c.expected_otjh::numeric', 'm_c.expected_otjh')
+            expression = expression.replace('ROUND(m_c.expected_otjh * 60)::bigint', 'CAST(ROUND(m_c.expected_otjh * 60) AS integer)')
+            expression = expression.replace('COALESCE((SELECT', 'COALESCE((SELECT').replace('), 0)::numeric', '), 0)')
+            target = db.execute('SELECT '+expression+
+                ' FROM curriculum.modules m WHERE m.module_catalogue_id=?', ['M1']).fetchone()[0]
+            self.assertEqual(target, 2.67)

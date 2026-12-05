@@ -43,8 +43,9 @@ class ModuleFeedbackDateTests(SimpleTestCase):
 
 
 class ModuleFeedbackSourceTests(SimpleTestCase):
-    def test_active_modules_uses_dated_live_scopes_without_a_module_status_column(self):
+    def test_active_modules_uses_canonical_status_and_dated_delivery_scopes(self):
         with closing(sqlite3.connect(':memory:')) as db:
+            db.create_function('btrim', 1, lambda value: value.strip() if value is not None else None)
             db.executescript('''
                 ATTACH DATABASE ':memory:' AS curriculum;
                 CREATE TABLE curriculum.programmes
@@ -57,7 +58,7 @@ class ModuleFeedbackSourceTests(SimpleTestCase):
                     (module_catalogue_id text, title text, start_date text, end_date text,
                      group_id text, status text);
                 INSERT INTO curriculum.programmes VALUES ('P', 'Programme', 'active');
-                INSERT INTO curriculum.programmes VALUES ('P2', 'Archived', 'inactive');
+                INSERT INTO curriculum.programmes VALUES ('P2', 'Inactive', 'inactive');
                 INSERT INTO curriculum.cohorts VALUES ('C', 'P', 'Cohort', 'active');
                 INSERT INTO curriculum.cohorts VALUES ('C2', 'P2', 'Cohort 2', 'active');
                 INSERT INTO curriculum.groups VALUES ('G', 'C', 'Group', 'active');
@@ -65,8 +66,8 @@ class ModuleFeedbackSourceTests(SimpleTestCase):
                 INSERT INTO curriculum.modules VALUES ('valid', 'Valid', '2026-10-01', '2026-10-31', 'G', 'active');
                 INSERT INTO curriculum.modules VALUES ('undated', 'Undated', '2026-10-01', NULL, 'G', 'active');
                 INSERT INTO curriculum.modules VALUES ('reversed', 'Reversed', '2026-10-31', '2026-10-01', 'G', 'active');
-                INSERT INTO curriculum.modules VALUES ('archived-parent', 'Archived', '2026-10-01', '2026-10-31', 'G2', 'active');
-                INSERT INTO curriculum.modules VALUES ('deleted', 'Deleted', '2026-10-01', '2026-10-31', 'G', 'inactive');
+                INSERT INTO curriculum.modules VALUES ('inactive-parent', 'Inactive', '2026-10-01', '2026-10-31', 'G2', 'active');
+                INSERT INTO curriculum.modules VALUES ('inactive', 'Inactive', '2026-10-01', '2026-10-31', 'G', 'inactive');
             ''')
             with mock.patch.object(modules, 'connection', SimpleNamespace(cursor=lambda: closing(db.cursor()))):
                 rows = modules.active_modules()

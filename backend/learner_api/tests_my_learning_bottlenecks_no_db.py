@@ -189,7 +189,8 @@ class BottleneckReadParityTests(SimpleTestCase):
     def test_strict_native_projection_flattens_only_retained_legacy_snapshots(self):
         from . import weekly_learning as weekly
         from .mappers import flatten_training_plan
-        source = SimpleNamespace(id=7, programme='', cohort='', group='')
+        source = SimpleNamespace(id=7, programme='', cohort='', group='',
+                                 _canonical_training_plan=[{'moduleId': 'M1'}])
         legacy = {'moduleTitle': 'Legacy', 'weeks': [{'weekTitle': 'Week 1',
                   'components': [{'componentTitle': 'Historical'}]}]}
         plan = [{'moduleId': 'M1', 'moduleTitle': 'Native', 'weeks': [
@@ -202,7 +203,9 @@ class BottleneckReadParityTests(SimpleTestCase):
              patch.object(weekly, 'flatten_training_plan', wraps=flatten_training_plan) as flatten, \
              patch('learner_api.learner_detail._resolve_from_master', side_effect=lambda m,w,c,**kw: (m,w,c)), \
              patch('learner_api.learner_detail._annotate_otjh', side_effect=required_hours) as annotate, \
-             patch('learner_api.learner_detail._append_week_quizzes', side_effect=lambda w,c,**kw: (w,c)):
+             patch('learner_api.learner_detail._append_week_quizzes', side_effect=lambda w,c,**kw: (w,c)), \
+             patch('learner_api.identity.learner_profile_for_source',
+                   return_value=SimpleNamespace(pk=9, enrolment_id=7)):
             result = weekly.build_learning_content_summary(source, 7, assigned_modules=[{'moduleId': 'M1'}],
                 identities_only=True, preserve_legacy=True, strict=True, resolved_metadata={}, progress=([],[],[]))
         flatten.assert_called_once_with([legacy])
@@ -213,7 +216,8 @@ class BottleneckReadParityTests(SimpleTestCase):
 
     def test_catalogue_keeps_legacy_components_without_loading_recording_access(self):
         from . import weekly_learning as weekly
-        source = SimpleNamespace(id=7, programme='', cohort='', group='')
+        source = SimpleNamespace(id=7, programme='', cohort='', group='',
+                                 _canonical_training_plan=[])
         components = [{'componentId': 'LIVE', 'type': 'live_session', 'component': 'Lecture'},
                       {'component': 'Historical reading', 'type': 'reading'}]
         for identities_only in (True, False):
@@ -226,6 +230,8 @@ class BottleneckReadParityTests(SimpleTestCase):
                 stack.enter_context(patch('learner_api.learner_detail._apply_programme_assignment_template',
                     side_effect=lambda c,*args: c))
                 stack.enter_context(patch('learner_api.learner_detail._annotate_otjh'))
+                stack.enter_context(patch('learner_api.identity.learner_profile_for_source',
+                    return_value=SimpleNamespace(pk=9, enrolment_id=7)))
                 access = stack.enter_context(patch('learner_api.live_session_access.annotate_access',
                     side_effect=lambda s,c: [{**item, 'liveSessionAccess': {'allowed': False}} for item in c]))
                 result = weekly.build_learning_content_summary(source, 7, assigned_modules=[],
@@ -359,7 +365,18 @@ class BottleneckReadParityTests(SimpleTestCase):
             'session_week_day','session_start_time','session_end_time','cohort_id','session_overrides'), module))},
             'weeks': [(wid, mid, title, i, i) for i, (wid, mid, title) in enumerate(weeks)],
             'schedule_components': deepcopy(components)}
-        with patch('curriculum_api.views.cohort_selected_holidays_by_cohort', return_value={'CO1': []}):
+        def project_weeks(_module, _group, rows):
+            from datetime import date, timedelta
+            start = date(2026, 10, 5)
+            for offset, row in enumerate(rows):
+                week_start = start + timedelta(days=offset * 7)
+                row['studyWeekStartDate'] = week_start.isoformat()
+                row['studyWeekEndDate'] = (week_start + timedelta(days=6)).isoformat()
+            return rows
+        with patch('curriculum_api.views.cohort_selected_holidays_by_cohort', return_value={'CO1': []}), \
+             patch('learner_api.weekly_calendar.prepare_weekly_calendars', side_effect=lambda rows: list(rows)), \
+             patch('curriculum_api.delivery_calendar.project_module_session_plan_to_weeks',
+                   side_effect=project_weeks):
             expected = read_builder_activity_dates(cursor, ['M1'])
             reused = MagicMock()
             actual = read_builder_activity_dates(reused, ['M1'], resolved_metadata=metadata)

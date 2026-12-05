@@ -125,8 +125,8 @@ def state(cur) -> dict[str, Any]:
         raise ValueError("The seven-learner roster/module invariant failed.")
 
     aptem = cur.execute(
-        '''SELECT "ID"::bigint aptem_id,"Start-Date" start_date,"End-Date" end_date
-           FROM "Learner"."Aptem_users" WHERE "ID"=ANY(%s)''',
+        '''SELECT aptem_id,learner_start_date AS start_date,learner_end_date AS end_date
+           FROM "Learner".learners WHERE aptem_id=ANY(%s)''',
         [list(ROSTER)],
     ).fetchall()
     if len(aptem) != len(ROSTER):
@@ -135,8 +135,8 @@ def state(cur) -> dict[str, Any]:
 
     evidence = cur.execute(
         '''WITH d AS (
-             SELECT "ID"::bigint aptem_id,"Start-Date" start_date,"End-Date" end_date
-             FROM "Learner"."Aptem_users" WHERE "ID"=ANY(%s)
+             SELECT aptem_id,learner_start_date AS start_date,learner_end_date AS end_date
+             FROM "Learner".learners WHERE aptem_id=ANY(%s)
            )
            SELECT e.*,
              coalesce(e.completed_date_override,e.completed_date,e.submission_date) AS evidence_at

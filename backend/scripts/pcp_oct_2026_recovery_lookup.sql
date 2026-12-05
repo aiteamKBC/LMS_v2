@@ -67,9 +67,12 @@ WHERE module_catalogue_id IN (
 ORDER BY module_catalogue_id, display_order;
 
 \echo '--- 7. KSB mappings for those modules ---'
-SELECT *
-FROM curriculum.ksb_mappings
-WHERE module_catalogue_id IN (
+SELECT mapping.*, definition.ksb_code, definition.ksb_description,
+       definition.standard_ref, definition.standard_version
+FROM curriculum.ksb_component_mappings mapping
+JOIN curriculum.components component ON component.id = mapping.component_id
+JOIN curriculum.ksb_standard_definitions definition ON definition.id = mapping.standard_ksb_id
+WHERE component.module_catalogue_id IN (
     'MOD-20260719080421438402',
     'MOD-20260719080426707816',
     'MOD-20260719080648518324'

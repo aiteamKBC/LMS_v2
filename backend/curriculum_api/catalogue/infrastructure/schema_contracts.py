@@ -59,7 +59,7 @@ def uses_status_lifecycle(table, columns):
 
 
 def is_normalised(table, columns):
-    """True when ``table`` is the normalised shape (any derived column absent).
+    """True when ``table`` uses the canonical status-only lifecycle.
 
     An empty column set means the shape is unknown (table missing, or not
     PostgreSQL): that is never treated as normalised.
@@ -67,8 +67,7 @@ def is_normalised(table, columns):
     columns = set(columns or ())
     if not columns:
         return False
-    derived = DERIVED_COLUMNS.get(table, ())
-    return uses_status_lifecycle(table, columns) or any(column not in columns for column in derived)
+    return uses_status_lifecycle(table, columns)
 
 
 def inactive_condition(prefix=''):

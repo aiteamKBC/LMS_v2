@@ -35,8 +35,12 @@ class CurrentRecoveryPostgresTests(unittest.TestCase):
         capture = json.loads((Path(__file__).parent/'fixtures/legacy_recovery_current_columns.json').read_text())
         self.db.execute('CREATE SCHEMA "Learner"')
         self.db.execute('''CREATE TABLE "Learner".learners(id bigint PRIMARY KEY,aptem_id bigint UNIQUE,
-            programme_id text,enrolment_id bigint,full_name text)''')
-        self.db.execute('''INSERT INTO "Learner".learners(id,aptem_id) VALUES(1,70001),(2,70002)''')
+            programme_id text,enrolment_id bigint,full_name text,
+            learner_start_date date,learner_end_date date)''')
+        self.db.execute('''INSERT INTO "Learner".learners
+            (id,aptem_id,learner_start_date,learner_end_date) VALUES
+            (1,70001,'2026-01-01','2026-12-31'),
+            (2,70002,'2026-02-01','2026-11-30')''')
         self.db.execute('''CREATE TABLE "Learner".source_lms_actual_hours(
             legacy_learner_id bigint NOT NULL,learner_id bigint REFERENCES "Learner".learners(id),
             kind text NOT NULL,ref text NOT NULL,actual_hours numeric,

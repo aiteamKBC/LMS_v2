@@ -26,6 +26,8 @@ class SessionPresentationTests(SimpleTestCase):
                 cursor = Cursor()
                 connection.cursor.return_value = cursor
                 with patch.object(learner_detail, 'connections', {'enrolment': connection}), \
+                     patch.object(learner_detail, 'read_sql',
+                                  side_effect=lambda statement, _db=None: statement), \
                      patch.dict('os.environ', {'LEARNER_MERGE_LINKED_RECORDINGS': 'false'}):
                     _, _, rows = learner_detail._resolve_from_master([], [], [], assigned_modules=[{'moduleId': 'M1'}], **options)
                 self.assertEqual([row['componentId'] for row in rows], ['LS', 'REC'])

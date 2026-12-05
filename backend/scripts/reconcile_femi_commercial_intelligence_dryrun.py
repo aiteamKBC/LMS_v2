@@ -95,8 +95,8 @@ def load_state_fast(cur, target_ids: list[int]) -> dict:
     ).fetchall()
     owner_ids = [int(row["id"]) for row in owners]
     aptem = cur.execute(
-        '''SELECT "ID"::bigint AS aptem_id,"Start-Date" AS start_date,"End-Date" AS end_date
-             FROM "Learner"."Aptem_users" WHERE "ID"=ANY(%s)''',
+        '''SELECT aptem_id,learner_start_date AS start_date,learner_end_date AS end_date
+             FROM "Learner".learners WHERE aptem_id=ANY(%s)''',
         [target_ids],
     ).fetchall()
     evidence = cur.execute(

@@ -20,9 +20,9 @@ class ProgressTransferMigrationTests(SimpleTestCase):
 
     def test_repair_installs_storage_when_original_migration_was_skipped(self):
         original = self.execute_migration('0021_progress_transfer')
-        original.execute.assert_not_called()
-        repaired = self.execute_migration('0022_install_progress_transfer_storage')
         original_sql = import_module('learner_api.migrations.0021_progress_transfer').SQL
+        original.execute.assert_called_once_with(original_sql)
+        repaired = self.execute_migration('0022_install_progress_transfer_storage')
         repaired.execute.assert_called_once_with(original_sql)
 
     def test_repair_does_not_migrate_external_database_aliases(self):

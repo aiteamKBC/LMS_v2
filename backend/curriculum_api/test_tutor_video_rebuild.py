@@ -94,6 +94,15 @@ class TutorVisualRebuildTests(TestCase):
         self.asset.scope['tutor_video_receipt']['visual_revision'] = VISUAL_REVISION
         with self.assertRaises(VideoImportError): self.queue()
 
+    def test_previous_camera_revision_can_be_upgraded_without_replacing_ready_playback(self):
+        self.asset.scope['tutor_video_receipt']['visual_revision'] = 'shared-and-verified-speaker-2'
+        self.asset.save(update_fields=['scope'])
+        replacement = self.queue()
+        self.assertEqual(replacement.scope['tutor_render_revision'], VISUAL_REVISION)
+        self.asset.refresh_from_db()
+        self.assertEqual(self.asset.status, 'ready')
+        self.assertEqual(self.asset.video_id, VIDEO)
+
     def test_replacement_scope_library_collection_and_revision_cannot_be_changed(self):
         replacement = self.queue()
         for field, value in (('library_id','796471'), ('collection_id','different'), ('target_id','other-series')):

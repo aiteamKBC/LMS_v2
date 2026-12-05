@@ -74,8 +74,12 @@ def body(request):
 def module_row(module_id):
     # Direct SELECT: never invoke the authoring schema-repair helpers on a read.
     with connections['enrolment'].cursor() as cursor:
-        from curriculum_api.catalogue.infrastructure.learning_read_routes import read_table
-        cursor.execute(f"SELECT row_to_json(m) FROM {read_table('modules', cursor.db)} m WHERE module_catalogue_id=%s AND deleted_at IS NULL", [module_id])
+        cursor.execute('''SELECT to_jsonb(m) || jsonb_build_object(
+                'programme_name',coalesce(p.name,''))
+            FROM curriculum.modules m
+            LEFT JOIN curriculum.programmes p ON p.programme_id=m.programme_id
+            WHERE m.module_catalogue_id=%s
+              AND lower(btrim(coalesce(m.status,''))) <> 'inactive' ''', [module_id])
         row = cursor.fetchone()
     if not row:
         raise LookupError('This course is no longer available.')

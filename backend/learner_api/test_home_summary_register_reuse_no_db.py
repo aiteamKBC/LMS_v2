@@ -181,6 +181,10 @@ class IsolationTests(SimpleTestCase):
 class HomeCallerTests(SimpleTestCase):
     """read_home_progress: one register per home-summary; defaults unchanged."""
 
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None))
+
     def read(self, *, reuse, attendance_module_ids=('M1', 'M2')):
         src = source()
         metrics = {'otjh': {'actual': 3.0, 'planned': 175.0},
@@ -264,8 +268,10 @@ class GateTests(SimpleTestCase):
     """Staff preview and the learner reach the same home-summary read; the gate is unchanged."""
 
     def call(self, account, pk=ENROLMENT):
+        from django.core.cache import cache
         from django.test import RequestFactory
         from . import overview_week as week
+        cache.clear()
         model = type('Model', (), {'all_learners': MagicMock(), 'DoesNotExist': LookupError})
         model.all_learners.only.return_value.get.return_value = source()
         request = RequestFactory().get(f'/learner_api/overview-week/commercial/{pk}/', {'section': 'home-summary'})

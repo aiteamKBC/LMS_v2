@@ -90,6 +90,8 @@ class GuardedSideEffects(SimpleTestCase):
         self.enterContext(patch.object(view, "_resolve_source", return_value=(LEARNER, None)))
         self.enterContext(patch.object(view, "assigned_course_ids", return_value=["FREE-SAFE"]))
         self.enterContext(patch.object(view, "_scoped_rows", return_value=catalogue()))
+        self.enterContext(patch.object(view, "achievements_by_course", return_value={}))
+        self.enterContext(patch("learner_api.free_course_ksbs.project_configured_evidence"))
 
     def tearDown(self):
         self.assertEqual(self.programme_progress.mock_calls, [])

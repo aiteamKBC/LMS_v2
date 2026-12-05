@@ -25,7 +25,8 @@ from audit_legacy_progress import CACHE, ROOT, config, connect, fetch_page, load
 def database():
     from learner_api.media_proxy import PROGRAMME_AUDIT_MATERIAL_TABLES
     with connect('enrolment') as connection, connection.cursor() as cursor:
-        cursor.execute('SELECT id,type,settings_json FROM curriculum.components WHERE deleted_at IS NULL')
+        cursor.execute("SELECT id,type,settings_json FROM curriculum.components "
+                       "WHERE lower(btrim(coalesce(status,''))) <> 'inactive'")
         save('media-native', cursor.fetchall())
     with connect('audit') as connection, connection.cursor() as cursor:
         rows = []

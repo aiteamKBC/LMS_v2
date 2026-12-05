@@ -56,7 +56,8 @@ class SavedSessionSchemaTests(SimpleTestCase):
             weeks[0]['components'][0]['settings'].update(
                 sessionRescheduled=True, sessionDate='2026-11-10')
 
-        with patch('curriculum_api.views.apply_module_session_plan_to_weeks', side_effect=overlay) as apply:
+        with patch('curriculum_api.catalogue.infrastructure.session_plan_persistence.apply_module_session_plan_to_weeks',
+                   side_effect=overlay) as apply:
             result = active_users.refresh_saved_session_dates(plan)
         apply.assert_called_once()
         self.assertEqual(plan, original)

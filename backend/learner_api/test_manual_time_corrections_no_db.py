@@ -26,20 +26,25 @@ def load_functions(scope, names):
 
 class SignedMonthlyLogCorrectionTests(unittest.TestCase):
     def setUp(self):
-        self.locks = []
+        self.targets = []
         self.signatures = []
         self.finalizations = []
         self.audit_signatures = []
         self.owner = {'id': 31, 'enrolment_id': 17, 'learner_type': 'commercial', 'aptem_id': 456}
         self.queries = []
-        self.repository = SimpleNamespace(query=self.query)
-        self.scope = {'repository': self.repository, 'ServiceError': ServiceError}
+        self.repository = SimpleNamespace(query=self.query,
+                                          _query_alias=SimpleNamespace(get=lambda: None))
+        self.scope = {
+            '__name__': 'learner_api.manual_time_corrections', '__package__': 'learner_api',
+            'repository': self.repository, 'ServiceError': ServiceError,
+            'connections': {'enrolment': SimpleNamespace(vendor='sqlite')},
+        }
         load_functions(self.scope, {'require_open_month'})
 
     def query(self, sql, params):
         self.queries.append(sql)
-        if 'learner_monthly_locks' in sql:
-            return self.locks
+        if 'learner_monthly_targets' in sql:
+            return self.targets
         if 'learner_monthly_signatures' in sql:
             return self.signatures
         if 'manual_month_finalization_events' in sql:
@@ -58,20 +63,21 @@ class SignedMonthlyLogCorrectionTests(unittest.TestCase):
         self.assertEqual(denied.exception.code, 'month_signed')
 
         self.signatures = [{'signer_role': 'learner'}, {'signer_role': 'coach'}]
-        self.locks = [{'source_system': 'lms'}]
+        self.targets = [{'month_status': 'locked'}]
         with self.assertRaises(ServiceError) as denied:
             self.check_month()
         self.assertEqual(denied.exception.code, 'month_locked')
 
     def test_other_locks_and_administrative_finalization_remain_protected(self):
         self.signatures = [{'signer_role': 'learner'}, {'signer_role': 'coach'}]
-        for lock in ({'source_system': 'admin'}, {'source_system': None}):
-            with self.subTest(lock=lock), self.assertRaises(ServiceError) as denied:
-                self.locks = [lock]
+        for status in ('partially_signed', 'locked'):
+            with self.subTest(status=status), self.assertRaises(ServiceError) as denied:
+                self.targets = [{'month_status': status}]
                 self.check_month()
-            self.assertEqual(denied.exception.code, 'month_locked')
+            self.assertEqual(denied.exception.code,
+                             'month_locked' if status == 'locked' else 'month_signed')
 
-        self.locks = []
+        self.targets = []
         self.signatures = []
         self.finalizations = [{'event_type': 'finalized'}]
         with self.assertRaises(ServiceError) as denied:

@@ -113,9 +113,10 @@ class HistoricalReadTests(SimpleTestCase):
         sql = student_activity_data.CURRICULUM_SCHEDULE_SQL
         self.assertNotIn('m.status', sql)
         self.assertIsNone(REMOVED_MODULE_DELETION.search(sql))
-        # Component and week deletion filters are untouched.
-        self.assertIn('c.deleted_at IS NULL', sql)
-        self.assertIn('w.deleted_at IS NULL', sql)
+        # The canonical curriculum relations have no legacy deletion columns;
+        # historical lineage therefore retains the joined component and week.
+        self.assertNotIn('c.deleted_at', sql)
+        self.assertNotIn('w.deleted_at', sql)
 
     def test_attendance_scope_is_not_filtered_by_status(self):
         self.assertNotIn('status', attendance_lectures.ATTENDANCE_SUBJECTS_SQL)

@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from django.db import DatabaseError
 from django.test import RequestFactory, SimpleTestCase
@@ -98,24 +98,41 @@ class BuildWeeklyLearningTests(SimpleTestCase):
         profile = MagicMock()
         profile.progress_entries.exclude.return_value.values_list.return_value = rows
         source = SimpleNamespace(id=265, pk=265, programme='MBA', cohort='C1', group='G1')
+        canonical_plan = [{
+            'moduleId': 'M1',
+            'weeks': [{
+                'weekId': 'W1',
+                'components': [
+                    {'componentId': row.get('componentId')}
+                    for row in components if row.get('componentId')
+                ],
+            }],
+        }]
         forbidden = AssertionError('a write-on-read repair ran')
         with patch.object(learner_detail, 'build_learner_detail', side_effect=forbidden), \
              patch.object(learner_detail, 'advance_learner', side_effect=forbidden), \
-             patch.object(learner_detail, 'hydrate_source_training_plan', side_effect=forbidden), \
              patch.object(learner_detail, 'persist_live_otjh_snapshot', side_effect=forbidden), \
-             patch.object(weekly_learning, 'effective_training_plan', return_value=[{'moduleId': 'M1'}]) as plan, \
+             patch('learner_api.learning_plan.install_canonical_training_plan_modules',
+                   side_effect=lambda selected_source, _profile: setattr(
+                       selected_source, '_canonical_training_plan', canonical_plan)), \
+             patch.object(weekly_learning, 'effective_training_plan', return_value=canonical_plan) as plan, \
              patch.object(weekly_learning, 'get_training_plan', return_value=[]), \
              patch.object(learner_detail, '_resolve_from_master', return_value=(['Marketing'], weeks, components)) as resolve, \
              patch.object(learner_detail, '_apply_programme_assignment_template', side_effect=lambda rows, _p: rows), \
              patch.object(learner_detail, '_annotate_otjh', side_effect=lambda rows: (rows, 0.0)) as annotate, \
              patch.object(learner_detail, '_append_week_quizzes', side_effect=lambda weeks, rows, **_k: (weeks, rows)), \
-             patch.object(weekly_learning, 'learner_profile_for_source', return_value=profile) as identity, \
+             patch('learner_api.identity.learner_profile_for_source', return_value=profile) as identity, \
              patch('learner_api.retained_quiz_progress.read_quiz_slots', return_value=list(slots)):
             payload = weekly_learning.build_learning_content_summary(source, 265)
         resolve.assert_called_once_with([], [], [], assigned_modules=plan.return_value, compact=True,
-                                        live_session_ids=False, expected_otjh=True)
+                                        live_session_ids=False, expected_otjh=True,
+                                        plan_owned_only=True)
         # Strictly read-only: the identity self-heal is switched off.
-        identity.assert_called_once_with(source, 265, heal=False)
+        self.assertEqual(identity.call_count, 2)
+        identity.assert_has_calls([
+            call(source, 265, heal=False, fields=('id', 'enrolment_id')),
+            call(source, 265, heal=False),
+        ])
         profile.progress_entries.exclude.assert_called_once_with(kind='activity_event')
         # Only rows without master hours go through the separate lookup.
         annotate.assert_called_once_with([c for c in components if 'expectedOtjh' not in c])
@@ -139,7 +156,8 @@ class BuildWeeklyLearningTests(SimpleTestCase):
         legacy = {key: value for key, value in component(componentId=None, component='Old row').items()
                   if key != 'expectedOtjh'}
         payload = self.build([master, legacy], [])
-        self.assertEqual([row['expectedOtjh'] for row in payload['components']], [1.25, None])
+        self.assertEqual([row['expectedOtjh'] for row in payload['components']], [1.25])
+        self.assertNotIn('Old row', [row['component'] for row in payload['components']])
 
     def test_carries_the_journey_order_the_hero_lecture_link_needs(self):
         week = {'module': 'Marketing', 'week': 'Week 1', 'moduleId': 'M1', 'weekId': 'W1', 'otjh': 3}
@@ -154,7 +172,7 @@ class BuildWeeklyLearningTests(SimpleTestCase):
         self.assertEqual(payload['quizAttempts'][0]['componentId'], 'Q-NEW')
 
     def test_learner_without_a_profile_has_no_completions(self):
-        with patch.object(weekly_learning, 'learner_profile_for_source', return_value=None):
+        with patch('learner_api.identity.learner_profile_for_source', return_value=None):
             self.assertEqual(weekly_learning._progress(None), ([], [], []))
 
 

@@ -1,5 +1,6 @@
 """Exercise the schedule module SELECT against the normalized module schema."""
 import sqlite3
+from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
@@ -7,10 +8,20 @@ from django.test import SimpleTestCase
 from .builder_activity_dates import read_builder_activity_dates, STUDY_WEEK_SCHEDULE_SQL
 
 
+def project_weeks(_module, _group, weeks):
+    start = date(2026, 10, 5)
+    for offset, week in enumerate(weeks):
+        week_start = start + timedelta(days=offset * 7)
+        week['studyWeekStartDate'] = week_start.isoformat()
+        week['studyWeekEndDate'] = (week_start + timedelta(days=6)).isoformat()
+    return weeks
+
+
 class BuilderActivitySchemaTests(SimpleTestCase):
     def test_optional_week_count_uses_schema_tolerant_json_access(self):
-        self.assertIn("to_jsonb(m)->'weeks_number'", STUDY_WEEK_SCHEDULE_SQL)
-        self.assertNotIn('m.weeks_number', STUDY_WEEK_SCHEDULE_SQL)
+        self.assertNotIn('weeks_number', STUDY_WEEK_SCHEDULE_SQL)
+        self.assertNotIn('session_holidays', STUDY_WEEK_SCHEDULE_SQL)
+        self.assertIn('m.week_boundary_mode', STUDY_WEEK_SCHEDULE_SQL)
 
     def test_assignment_dates_load_without_module_deletion_columns(self):
         with sqlite3.connect(':memory:') as db:
@@ -43,7 +54,11 @@ class BuilderActivitySchemaTests(SimpleTestCase):
                 def fetchall(self):
                     return self.result
 
-            with patch('curriculum_api.views.cohort_selected_holidays_by_cohort', return_value={'C1': []}):
+            with patch('curriculum_api.views.cohort_selected_holidays_by_cohort', return_value={'C1': []}), \
+                    patch('learner_api.weekly_calendar.prepare_weekly_calendars',
+                          side_effect=lambda rows: list(rows)), \
+                    patch('curriculum_api.delivery_calendar.project_module_session_plan_to_weeks',
+                          side_effect=project_weeks):
                 result = read_builder_activity_dates(Cursor(), ['M1'], components=[
                     ('A1', 'M1', 'W1', 'Assignment', 'assignment', {'dueTiming': 'end of week'}),
                     ('A2', 'M2', 'W2', 'Other assignment', 'assignment', {}),

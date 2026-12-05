@@ -768,10 +768,14 @@ def build_messages(submission, evidence_text, ksb_text, epa_text="", document=No
 
 def _openai_client():
     try:
-        from openai import OpenAI
+        from openai import OpenAI, Timeout
     except ImportError:
         return None
-    return OpenAI(api_key=settings.OPENAI_API_KEY)
+    # A stalled AI reply ends with an error after 75 s (as in
+    # learner_api.reflection_ai) instead of the library default of 10 minutes
+    # per attempt. connect stays at the library's 5 s: a bare timeout=75 would
+    # also raise it to 75 s. Retries keep the library default.
+    return OpenAI(api_key=settings.OPENAI_API_KEY, timeout=Timeout(75, connect=5.0))
 
 
 def generate_marking_feedback(submission, prompt=None):

@@ -10,7 +10,7 @@ import math
 import unicodedata
 
 VERSION = 'tutor-video-v1'
-ELECTION_REVISION = 'trusted-staff-2'
+ELECTION_REVISION = 'trusted-staff-3'
 WEIGHTS = {'speech': 50, 'long_speech': 25, 'role': 20, 'attendance': 5}
 MIN_SCORE = 70
 MIN_MARGIN = 15

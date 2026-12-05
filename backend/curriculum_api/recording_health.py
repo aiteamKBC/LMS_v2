@@ -123,7 +123,8 @@ def _live_projections(rows):
               AND p.scope->>'live_playback_verified_library_id'=p.library_id))) AS playback,
             EXISTS(SELECT 1 FROM curriculum.components cmp JOIN curriculum.weeks w
              ON w.id=cmp.week_id AND w.module_catalogue_id=cmp.module_catalogue_id
-             WHERE cmp.module_catalogue_id=s.module_catalogue_id AND lower(btrim(coalesce(cmp.status,''))) <> 'inactive'
+             WHERE cmp.module_catalogue_id=s.module_catalogue_id
+             AND lower(btrim(coalesce(cmp.status,''))) <> 'inactive'
              AND lower(btrim(coalesce(w.status,''))) <> 'inactive'
              AND (cmp.settings_json->>'teamsOccurrenceId'=o.id OR
                (cmp.settings_json->>'teamsLiveSessionId'=s.id
@@ -145,7 +146,7 @@ def _live_projections(rows):
              (lower(btrim(coalesce(m.status,''))) <> 'inactive'
               AND s.status NOT IN ('deleted','cancelled','superseded','failed')
               AND o.status NOT IN ('deleted','cancelled','superseded')
-              AND lower(coalesce(pr.status,'')) NOT IN ('archived','deleted')) END AS eligible,
+              AND lower(btrim(coalesce(pr.status,''))) <> 'inactive') END AS eligible,
             j.scope->'failure' AS processor_failure,j.scope->'failure_source_hashes' AS processor_source_hashes
             FROM curriculum_video_import p JOIN curriculum.live_session_artifacts a ON a.id=p.component_id
             JOIN curriculum.live_session_occurrences o ON o.id=a.occurrence_id AND o.live_session_id=p.target_id

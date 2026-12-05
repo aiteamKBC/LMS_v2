@@ -86,12 +86,10 @@ class ActiveProfileAptemTests(SimpleTestCase):
              patch("learner_api.coach_assignment.source_coach_id", return_value=None), \
              patch.object(active_users.transaction, "atomic"), \
              patch("learner_api.placement_links.placement_profile", return_value=existing), \
-             patch.object(active_users, "hydrate_source_training_plan", return_value=source.learning_plan) as hydrate, \
              patch.object(active_users, "LearnerProfile") as model, \
              patch.object(active_users, "replace_training_plan") as replace, \
              patch.object(active_users, "refresh_learner_ksb_snapshot"):
             result = active_users.sync_active_user(source)
-        self.hydrate = hydrate
         self.replace = replace
         return result, model
 
@@ -99,7 +97,6 @@ class ActiveProfileAptemTests(SimpleTestCase):
         existing = SimpleNamespace(aptem_id=123, save=Mock())
         result, model = self.sync('123', existing)
         self.assertIs(result, existing)
-        self.hydrate.assert_not_called()
         self.replace.assert_not_called()
         model.objects.create.assert_not_called()
         existing.save.assert_called_once()

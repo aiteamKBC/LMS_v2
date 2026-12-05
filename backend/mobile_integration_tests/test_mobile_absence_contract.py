@@ -108,10 +108,12 @@ class MobileAbsenceTests(unittest.TestCase):
         self.lecture = {"session_id": "teams:lecture-1", "session_date": date(2026, 10, 20),
                         "session_title": "Synthetic lecture", "session_type": "live-session",
                         "session_start_time": time(18), "session_end_time": time(19),
-                        "attendance_status": "upcoming", "source": "fixture", "learner_id": 501}
+                        "attendance_status": "upcoming", "source": "microsoft-teams",
+                        "occurrence_id": "lecture-1", "learner_id": 501}
         self.meeting = {**self.lecture, "session_id": "meeting:501:appointment-1:2026-10-21:10:00",
                         "session_date": date(2026, 10, 21), "session_title": "Monthly coaching",
-                        "session_type": "mcr", "session_start_time": time(10)}
+                        "session_type": "mcr", "session_start_time": time(10),
+                        "source": "fixture", "occurrence_id": ""}
         self.lecture_rows = [self.lecture]
         self.meeting_rows = [self.meeting]
         fixture(PACKAGE + ".attendance_lectures", lecture_register=lambda learner: self.lecture_rows,
@@ -169,7 +171,7 @@ class MobileAbsenceTests(unittest.TestCase):
         response = self.adapter.absence_reports(self.request("POST", self.payload(meetings=True)))
         self.assertEqual(response.status_code, 201)
         self.assertEqual(self.body(response)["status"], "pending")
-        self.assertEqual((self.reports[0].learner_id, self.reports[0].recovery_method), (501, ""))
+        self.assertEqual((self.reports[0].learner_profile_id, self.reports[0].recovery_method), (991, ""))
         self.canonical._recording_recovery_event.assert_not_called()
         self.record_absence.assert_not_called()
         self.notify.assert_called_once()
@@ -198,7 +200,7 @@ class MobileAbsenceTests(unittest.TestCase):
         fields = self.record_absence.call_args.kwargs
         self.assertEqual((fields["source_kind"], fields["source_learner_id"], fields["learner_profile_id"]),
                          ("commercial", 501, 991))
-        self.assertEqual(self.reports[0].learner_id, 501)
+        self.assertEqual(self.reports[0].learner_profile_id, 991)
 
     def test_canonical_rejects_changed_or_foreign_session_without_saving(self):
         for field, value in (("sessionId", "teams:foreign"), ("sessionTitle", "Someone else's lecture"),

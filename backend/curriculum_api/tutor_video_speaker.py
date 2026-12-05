@@ -1,8 +1,8 @@
 """One approved full-speaker layout, with the same verified lecturer identity."""
-from .tutor_video_vision import CameraTracker, crop
+from .tutor_video_vision import CameraTracker, centered_camera, crop
 
-VISUAL_REVISION = 'shared-and-verified-speaker-2'
-SUPPORTED_VISUAL_REVISIONS = frozenset({'shared-and-verified-speaker-1', VISUAL_REVISION})
+VISUAL_REVISION = 'shared-and-verified-speaker-3'
+SUPPORTED_VISUAL_REVISIONS = frozenset({'shared-and-verified-speaker-1', 'shared-and-verified-speaker-2', VISUAL_REVISION})
 
 
 def speaker_geometry(width, height):
@@ -11,6 +11,7 @@ def speaker_geometry(width, height):
                      for index, value in enumerate(values))
     return {'cameras': [rect((0, 68, 1674, 946))], 'labels': [rect((0, 1030, 330, 50))],
             'gap': rect((1674, 152, 244, 8)), 'sidebar': rect((1674, 8, 244, 140)),
+            'vertical_gap': rect((1674, 180, 244, 16)),
             'name_remainder': rect((330, 1030, 1344, 50))}
 
 
@@ -31,7 +32,8 @@ def speaker_layout(frame, layout):
             and dark(frame[y+2:y+max(8, round(20*frame.shape[0]/1080)), :w]) <= 0.90
             and dark(frame[:max(1, y-2), :w]) >= 0.97
             and dark(frame[min(frame.shape[0]-1, y+h+2):, :w]) >= 0.90
-            and dark(crop(frame, layout['gap'])) >= 0.95
+            and (dark(crop(frame, layout['gap'])) >= 0.95
+                 or dark(crop(frame, layout['vertical_gap'])) >= 0.95)
             and dark(crop(frame, layout['sidebar'])) <= 0.90)
 
 
@@ -72,5 +74,4 @@ class SpeakerTracker(CameraTracker):
         # and reference face must agree using the existing guarded tracker.
         if self.locate(frame, speaker_id, speaker_name, second) is None:
             return None
-        return self.cv.resize(crop(frame, self.layout['cameras'][0]),
-                              (self.width, self.height), interpolation=self.cv.INTER_CUBIC)
+        return centered_camera(self.cv, self.background, crop(frame, self.layout['cameras'][0]))

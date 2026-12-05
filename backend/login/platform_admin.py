@@ -413,7 +413,7 @@ def overview(request):
         """
     )
 
-    curriculum_counts = _optional_scalars((
+    curriculum_counts = _optional_scalars(
         """
         SELECT
           (SELECT count(DISTINCT name) FROM curriculum.programmes
@@ -422,7 +422,7 @@ def overview(request):
              WHERE cohort_name IS NOT NULL AND cohort_name <> '')                             AS cohorts,
           (SELECT count(*) FROM curriculum.modules)                                           AS modules
         """
-    ))
+    )
 
     # Learner.learners is the required canonical delivery relation. Preserve
     # the section-level availability contract, but surface a real schema/query
@@ -1396,7 +1396,7 @@ def curriculum(request):
     """
     # Learners link to a programme by programme_id; Created_users no longer
     # carries the "Programme" name column.
-    error, programmes = _optional_rows((
+    error, programmes = _optional_rows(
         '''SELECT p.name AS name,
                   (SELECT count(*) FROM curriculum.cohorts c
                      WHERE c.programme_id = p.programme_id)
@@ -1410,7 +1410,7 @@ def curriculum(request):
                  WHERE lower(btrim(coalesce(status, ''))) <> 'inactive') p
            WHERE p.name IS NOT NULL
            ORDER BY p.name'''
-    ))
+    )
 
     programme_filter = (request.GET.get("programme") or "").strip()
     cohort_sql = '''
@@ -1744,7 +1744,7 @@ DRILL_METRICS = {
     "curriculum.programmes": {
         "label": "Programmes",
         "table": "curriculum.programmes",
-        "predicate": "coalesce(is_archived, false) = false",
+        "predicate": "lower(btrim(coalesce(status, ''))) <> 'inactive'",
         "columns": "DISTINCT name",
         "order": "name",
         "note": "The report counts DISTINCT name, so programmes sharing a name appear once.",

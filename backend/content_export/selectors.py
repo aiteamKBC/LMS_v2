@@ -9,6 +9,7 @@ from psycopg.adapt import AdaptersMap
 from psycopg.rows import dict_row
 from psycopg.types.json import JsonbLoader, JsonLoader
 
+from .canonical import active, programme_current
 from .contract import ExportError, revision
 
 
@@ -45,8 +46,8 @@ def source_connection():
         yield conn
 
 
-MODULE_FIELDS = """module_catalogue_id, programme_id, cohort_id, group_id, title,
-    start_date, end_date, schedule_mode, status"""
+MODULE_FIELDS = """m.module_catalogue_id,m.programme_id,m.cohort_id,m.group_id,m.title,
+    m.start_date,m.end_date,m.schedule_mode,m.status"""
 
 
 def inventory(config):
@@ -58,15 +59,18 @@ def inventory(config):
     with source_connection() as conn:
         modules = list(
             conn.execute(
-                f"SELECT {MODULE_FIELDS} FROM curriculum.modules WHERE module_catalogue_id=ANY(%s) ORDER BY module_catalogue_id",
+                f"""SELECT {MODULE_FIELDS},
+                NOT ({programme_current()}) AS unavailable
+                FROM curriculum.modules m LEFT JOIN curriculum.programmes p USING(programme_id)
+                WHERE m.module_catalogue_id=ANY(%s) ORDER BY m.module_catalogue_id""",
                 [list(config.modules)],
             )
         )
         weeks = {
             r["module_catalogue_id"]: r
             for r in conn.execute(
-                """
-            SELECT module_catalogue_id, count(*) FILTER (WHERE lower(btrim(coalesce(status,''))) <> 'inactive') AS count,
+                f"""
+            SELECT module_catalogue_id, count(*) FILTER (WHERE {active('w')}) AS count,
                 md5(string_agg(md5(to_jsonb(w)::text), '' ORDER BY id)) AS fingerprint
             FROM curriculum.weeks w WHERE module_catalogue_id=ANY(%s) GROUP BY module_catalogue_id
             """,
@@ -76,9 +80,9 @@ def inventory(config):
         components = {
             r["module_catalogue_id"]: r
             for r in conn.execute(
-                """
-            SELECT module_catalogue_id, count(*) FILTER (WHERE lower(btrim(coalesce(status,''))) <> 'inactive') AS count,
-                coalesce(array_agg(DISTINCT type ORDER BY type) FILTER (WHERE lower(btrim(coalesce(status,''))) <> 'inactive'), '{}') AS types,
+                f"""
+            SELECT module_catalogue_id, count(*) FILTER (WHERE {active('c')}) AS count,
+                coalesce(array_agg(DISTINCT type ORDER BY type) FILTER (WHERE {active('c')}), '{{}}') AS types,
                 md5(string_agg(md5(to_jsonb(c)::text), '' ORDER BY id)) AS fingerprint
             FROM curriculum.components c WHERE module_catalogue_id=ANY(%s) GROUP BY module_catalogue_id
             """,
@@ -88,10 +92,10 @@ def inventory(config):
         quizzes = {
             r["module_catalogue_id"]: r["fingerprint"]
             for r in conn.execute(
-                """
+                f"""
             WITH linked AS (SELECT DISTINCT module_catalogue_id, settings_json->>'linkedQuizId' AS quiz_id
-                FROM curriculum.components WHERE module_catalogue_id=ANY(%s)
-                AND lower(btrim(coalesce(status,''))) <> 'inactive' AND type='quiz')
+                FROM curriculum.components c WHERE module_catalogue_id=ANY(%s)
+                AND {active('c')} AND type='quiz')
             SELECT l.module_catalogue_id, md5(string_agg(md5(to_jsonb(q)::text || coalesce((
                 SELECT md5(string_agg(md5(to_jsonb(qq)::text || coalesce((
                     SELECT md5(string_agg(md5(to_jsonb(a)::text),'' ORDER BY a.id))
@@ -126,7 +130,8 @@ def inventory(config):
         component = components.get(key, {})
         payload = json.loads(json.dumps(module, default=str))
         payload.pop("module_catalogue_id")
-        deleted = str(payload.pop("status", "") or "").strip().lower() == "inactive"
+        deleted = bool(payload.pop("unavailable"))
+        payload.pop("status", None)
         payload.update(
             week_count=week.get("count", 0),
             component_count=component.get("count", 0),

@@ -9,6 +9,7 @@ answers each SELECT and refuses anything else.
 import inspect
 import re
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.db.models import Model
@@ -105,7 +106,7 @@ class DashboardModulesTests(SimpleTestCase):
                 patch.object(dashboard_header.canonical_learning, 'curriculum_module_ids_for', return_value=[]), \
                 patch.object(dashboard_header, 'connections', {'enrolment': recorder}), \
                 patch.object(Model, 'save', side_effect=AssertionError('write during Home read')):
-            ids, modules = dashboard_header.dashboard_modules(object(), {'id': 30}, include_coach=include_coach)
+            ids, modules = dashboard_header.dashboard_modules(SimpleNamespace(), {'id': 30}, include_coach=include_coach)
         return ids, modules, recorder.calls
 
     def test_names_are_read_through_ids_and_returned_unchanged(self):

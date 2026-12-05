@@ -25,9 +25,13 @@ class Connection:
     def __init__(
         self,
         *,
+        standard_ref="",
+        standard_version="",
         mappings=None,
         standard=None,
     ):
+        self.standard_ref = standard_ref
+        self.standard_version = standard_version
         self.mappings = mappings or []
         self.standard = standard or []
         self.sql = []
@@ -40,10 +44,16 @@ class Connection:
             re.IGNORECASE,
         )
         self.sql.append(query)
-        if "FROM curriculum.programmes" in query:
-            return Rows(self.standard)
-        if "FROM curriculum.ksb_mappings" in query or "FROM curriculum.ksb_component_mappings" in query:
+        if "FROM curriculum.ksb_component_mappings" in query:
             return Rows(self.mappings)
+        if "FROM curriculum.programmes" in query:
+            return Rows(
+                [{"standard_ref": self.standard_ref, "standard_version": self.standard_version}]
+                if self.standard_ref and self.standard_version
+                else []
+            )
+        if "FROM curriculum.ksb_standard_definitions" in query:
+            return Rows(self.standard)
         raise AssertionError("Unexpected SQL")
 
 
@@ -51,17 +61,28 @@ class WorkRequirementsTests(unittest.TestCase):
     def setUp(self):
         self.module = {"id": "m1", "programme_id": "p1", "programme_name": "Programme"}
 
-    def test_programme_standard_ksbs_are_unioned_with_component_codes(self):
+    def test_component_mappings_union_with_the_programmes_exact_standard_version(self):
         conn = Connection(
+            standard_ref="ST123",
+            standard_version="1.0",
             standard=[{"code": "1", "type": "Knowledge", "description": "Standard"}],
-            mappings=[{"code": "S9"}],
         )
         rows = work.ksb_items(
             conn, self.module, {"id": "c1", "ksb_mappings": [{"code": "S1"}]}
         )
         self.assertEqual({r["code"] for r in rows}, {"K1", "S1"})
-        self.assertFalse(any("ksb_profiles" in sql for sql in conn.sql))
+        self.assertFalse(any("ksb_profiles" in sql or "standard_ksbs" in sql for sql in conn.sql))
         self.assertTrue(all("programme_id=%s" in sql for sql in conn.sql if "curriculum.programmes" in sql))
+
+    def test_standard_and_component_table_fallback_use_only_authored_curriculum(self):
+        conn = Connection(
+            standard_ref="ST123",
+            standard_version="1.0",
+            standard=[{"code": "K2", "description": "Standard"}],
+            mappings=[{"code": "S2"}],
+        )
+        rows = work.ksb_items(conn, self.module, {"id": "c1"})
+        self.assertEqual({r["code"] for r in rows}, {"K2", "S2"})
 
     def test_module_mappings_are_used_when_the_programme_has_no_standard(self):
         conn = Connection(mappings=[{"code": "S2"}])

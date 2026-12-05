@@ -279,7 +279,8 @@ def sync_due_people(*, limit=10, series_ids=()):
             JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
             WHERE (s.status='active' OR (s.status='week-meeting' AND s.meeting_type='week-additional'
               AND EXISTS (SELECT 1 FROM curriculum.components c
-                WHERE c.module_catalogue_id=s.module_catalogue_id AND lower(btrim(coalesce(c.status,''))) <> 'inactive'
+                WHERE c.module_catalogue_id=s.module_catalogue_id
+                  AND lower(btrim(coalesce(c.status,''))) <> 'inactive'
                   AND c.settings_json->>'extraTeamsLiveSessionId'=s.id)))
               AND lower(btrim(coalesce(m.status,''))) <> 'inactive'
               AND coalesce(s.online_meeting_id,'')<>'' AND coalesce(s.join_url,'')<>''

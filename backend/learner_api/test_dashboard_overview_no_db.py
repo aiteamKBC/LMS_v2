@@ -544,6 +544,7 @@ class OverviewProjectionTests(LiveDeliveryFixture):
              patch.object(overview.canonical, 'entries_for', return_value=records) as entries, \
              patch.object(overview.canonical, 'targets_for', return_value={'2026-10': 10}), \
              patch.object(overview.canonical, 'query', return_value=[]), \
+             patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None), \
              patch.object(overview.canonical, 'metrics', return_value=metrics) as totals, \
              patch.object(overview, 'connections', {'enrolment': SimpleNamespace(cursor=lambda: MagicMock())}), \
              patch.object(overview.schedule, 'plan_module_ids', return_value=(['M1'], {})), \

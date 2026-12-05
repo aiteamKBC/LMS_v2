@@ -53,6 +53,9 @@ def home_sequence():
 
 
 class ReadScopeReuseTests(SimpleTestCase):
+    def setUp(self):
+        self.enterContext(patch.object(canonical_learning, '_owner_coach_sql', return_value="null AS coach_name,null AS coach_email"))
+
     def run_sequence(self, *, scoped):
         statements = Statements()
         with patch.object(repository, '_query_rows', side_effect=statements):
@@ -117,6 +120,8 @@ class ViewScopeTests(SimpleTestCase):
     staff = SimpleNamespace(role='staff', subject_id=900, subject_type='staff', is_active=True)
 
     def call(self, account, section, kind='commercial'):
+        from django.core.cache import cache
+        cache.clear()
         seen = {}
 
         def read_week(source, **kwargs):
@@ -132,6 +137,7 @@ class ViewScopeTests(SimpleTestCase):
                 patch('login.permissions._auth_gate_enabled', return_value=True), \
                 patch('login.permissions.session_unreadable', return_value=False), \
                 patch('login.permissions.authenticate_request', return_value=account), \
+                patch('login.permissions.staff_owns_learner', return_value=True), \
                 patch.object(week, 'read_week', side_effect=read_week):
             response = week.overview_week(request, kind=kind, pk=ENROLMENT)
         return response, seen

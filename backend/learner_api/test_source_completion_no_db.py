@@ -27,7 +27,7 @@ class SourceCompletionTests(unittest.TestCase):
                 return copy.deepcopy(self.rows)
             # Attendance and protected-month reads have their own row shapes.
             for table, expected in (
-                ('learner_monthly_signatures', [7]),
+                ('learner_monthly_signatures', [7] * 5),
                 ('SELECT learner_id,report_month FROM "Learner".learner_monthly_targets', [7, 7, 7]),
                 ('live_session_learner_attendance', [7]),
             ):
@@ -54,7 +54,7 @@ class SourceCompletionTests(unittest.TestCase):
         self.assertEqual(result['otjh']['actual'], 2.5)
         ledger_calls = [call for call in self.query.call_args_list if 'WITH canonical AS' in call.args[0]]
         self.assertEqual(len(ledger_calls), 1)
-        self.assertEqual(self.query.call_count, 4)  # Ledger plus three bounded attendance/protection reads.
+        self.assertEqual(self.query.call_count, 2)  # Ledger plus one bounded attendance/protection read.
         sql, args = ledger_calls[0].args
         self.assertEqual(args, [7])
         self.assertIn('s.learner_id=p.learner_id', sql)

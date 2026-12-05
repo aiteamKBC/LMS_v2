@@ -11,16 +11,13 @@ INACTIVE_STATUSES = ('inactive', 'archived')
 
 
 class LegacyLifecycleQuerySet(models.QuerySet):
-    """Bridge for code outside Curriculum that still queries the old columns.
+    """Compatibility bridge for retained callers and historical test fixtures.
 
     The normalised schema dropped ``deleted_at`` and ``is_programme_deleted``
     (one ``status`` instead) and the copied ``*_name`` columns (read by id).
-    learner_api, coach_api and engagement_api still filter with
-    ``deleted_at__isnull=True`` / ``is_programme_deleted=False`` and ask for
-    ``.only(..., 'group_name')``. This translates exactly those spellings so
-    their code keeps its meaning without edits; Curriculum's own code uses
-    ``status`` directly. Owners of those apps should move to ``status`` and
-    drop these spellings; then this class can go.
+    Active cross-domain consumers use ``status`` and canonical name readers.
+    The narrow translation remains for compatibility projections and immutable
+    test/recovery fixtures that deliberately exercise the former spellings.
 
     Translated: ``deleted_at__isnull=<bool>``, ``is_programme_deleted=<bool>``
     (in filter/exclude); unknown names in ``only()``/``defer()`` are dropped.

@@ -1,7 +1,5 @@
 """Canonical KSB display metadata regressions; no Django startup, DB or network."""
-import sys
 import unittest
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from learner_api.test_canonical_learning_no_db import adapter
@@ -20,7 +18,7 @@ class KsbPointDisplayTests(unittest.TestCase):
             {'id': 3, 'ksbs': ['K2.3'], 'accepted': True,
              'ksb_definitions': [{'ksb_code': 'K2.3', 'ksb_definition_id': 202, 'definition_code': 'K2.4'}]},
         ]
-        with patch.dict(sys.modules, {'learner_api.journal_sources': SimpleNamespace(enabled=lambda: False)}):
+        with patch('learner_api.journal_sources.enabled', return_value=False):
             plain = self.scope['metrics_from_records'](records, {})
             detailed = self.scope['metrics_from_records'](records, {}, include_ksb_points=True)
         points = detailed['ksb'].pop('points')
@@ -50,7 +48,7 @@ class KsbPointDisplayTests(unittest.TestCase):
         def query(sql, params):
             # The lock query also joins learners; it must not receive owner rows.
             for table, expected in (
-                ('learner_monthly_signatures', [700, 701]),
+                ('learner_monthly_signatures', [700, 701] * 5),
                 ('SELECT learner_id,report_month FROM "Learner".learner_monthly_targets', [700, 701] * 3),
                 ('live_session_learner_attendance', [700, 701]),
             ):
@@ -59,18 +57,18 @@ class KsbPointDisplayTests(unittest.TestCase):
                     return []
             if 'u.id AS account_record_id' in sql:
                 return owners
+            if 'WITH canonical AS MATERIALIZED' in sql:
+                self.assertEqual(params, [[700, 701], [1, 2]])
+                self.assertIn("d.id=k.standard_ksb_id", sql)
+                return [dict(progress_id=1+i, ksb_code='B1', ksb_definition_id=101+i,
+                             definition_code=f'B1.{i+1}') for i in range(2)]
             if 'FROM "Learner".learner_progress_entries p' in sql:
                 self.assertEqual(params, [[700, 701]])
                 return [dict(owner_id=700+i, id=1+i, accepted=bool(i), actual_seconds=0)
                         for i in range(2)]
-            if 'ksb_learner_progress' in sql:
-                self.assertEqual(params, [[1, 2]])
-                self.assertIn("d.id=k.standard_ksb_id", sql)
-                return [dict(progress_id=1+i, ksb_code='B1', ksb_definition_id=101+i,
-                             definition_code=f'B1.{i+1}') for i in range(2)]
             return []
         self.query.side_effect = query
-        with patch.dict(sys.modules, {'learner_api.journal_sources': SimpleNamespace(enabled=lambda: False)}):
+        with patch('learner_api.journal_sources.enabled', return_value=False):
             result = self.scope['metrics_bulk']([10, 11], include_ksb_points=True)
         self.assertEqual(result[10]['ksb']['points'][0]['definitionCode'], 'B1.1')
         self.assertEqual(result[11]['ksb']['points'][0]['definitionCode'], 'B1.2')

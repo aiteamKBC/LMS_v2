@@ -38,13 +38,16 @@ class EmployerAbsenceNotificationTests(unittest.TestCase):
             employer_portal,
             "SOURCE_MODELS",
             {"apprenticeship": SimpleNamespace(all_learners=learner_manager)},
-        ), patch.object(employer_portal.CoachAbsenceReport, "objects", report_manager):
+        ), patch.object(employer_portal, "_active_profile_ids",
+                        return_value={("apprenticeship", 12): 112, ("apprenticeship", 13): 113}), \
+                patch.object(employer_portal.CoachAbsenceReport, "objects", report_manager):
             response = inspect.unwrap(employer_portal.employer_absence_notifications)(request, 7)
 
         self.assertEqual(response.status_code, 200)
-        learner_manager.filter.assert_called_once_with(employer_id=7)
+        self.assertEqual(learner_manager.filter.call_args_list[0].kwargs, {"employer_id": 7})
+        self.assertEqual(learner_manager.filter.call_args_list[1].kwargs, {"id__in": [12, 13]})
         report_manager.filter.assert_called_once_with(
-            enrolment_id__in=[12, 13],
+            learner_profile_id__in=[112, 113],
             recovery_method="recorded",
         )
         payload = json.loads(response.content)

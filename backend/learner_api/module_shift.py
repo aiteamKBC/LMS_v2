@@ -89,7 +89,6 @@ from .models import (
 )
 from .submission_audit import SUBMISSION_AUDIT_SQL, record_submission_row
 from .training_plan_writes import (
-    TrainingPlanConflict,
     TrainingPlanWriteError,
     training_plan_snapshot,
 )
@@ -1108,13 +1107,6 @@ def _replace_mirrored_module(profile, from_id, target):
         ).delete()
     return True
 
-
-def _save_shifted_plan(learner, shifted_plan, from_id="", to_id=""):
-    """Retired JSON-first writer retained only to fail closed for old imports."""
-    raise TrainingPlanConflict(
-        "legacy_writer_retired",
-        "The legacy JSON-first Module Shift writer is retired.",
-    )
 
 def _save_canonical_shifted_plan(learner, shifted_plan, from_id="", to_id=""):
     """Mutate canonical rows first, then project their exact result to JSON."""

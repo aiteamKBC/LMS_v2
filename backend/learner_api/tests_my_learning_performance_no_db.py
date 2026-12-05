@@ -138,7 +138,7 @@ class CataloguePerformanceTests(SimpleTestCase):
         module_row=('M1','Module','https://assets.example.test/cover.png',date(2026,1,1),date(2026,12,31),
             'Tutor','P','Programme','C','G',12,2,'mba-legacy','00050',None,None,None,None,None)
         def execute(sql,params):
-            if 'FROM curriculum.weeks w' in sql:
+            if sql.lstrip().startswith('SELECT w.id'):
                 cur.description=[(key,) for key in ('id','module_catalogue_id','week_number','title','display_order')]
                 cur.fetchall.return_value=[('W1','M1',1,'Week 1',1),('W0','M1',0,'Introduction',0)]
             else:
