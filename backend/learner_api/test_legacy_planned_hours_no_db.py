@@ -179,6 +179,46 @@ class LegacyPlannedHoursTests(SimpleTestCase):
         self.assertIsNone(unknown['hours'])
         self.assertIsNone(learning_plan._totals([unknown])['totalHours'])
 
+    def test_owned_historical_cards_resolve_targets_outside_the_current_module_plan(self):
+        card = {'id': 'legacy:8', 'moduleId': 'M-old', 'actualHours': 12.5, 'planModule': None}
+        metadata = {'modules': {}, 'current_subjects': [], 'record_ids': []}
+        context = ([], [], [], {'components': []}, [], [], set(), set(), {}, metadata, [])
+        cursor = MagicMock()
+        cursor.db = SimpleNamespace(vendor='sqlite')
+        cursor.__enter__.return_value = cursor
+        cursor.description = [(key,) for key in ('id', 'total_otjh', 'weeks_number', 'source_type')]
+        connection = SimpleNamespace(cursor=lambda: cursor)
+        for start, programme, weeks, target in (
+            ('2026-01-31', 'PCP', 13, 78), ('2026-02-01', 'PCP', 13, 117),
+            ('2026-02-01', 'Marketing', 13, 104), ('2026-02-01', 'Marketing', None, None),
+        ):
+            with self.subTest(start=start, programme=programme, weeks=weeks), \
+                 patch.object(my_learning, 'load_context', return_value=context), \
+                 patch.object(my_learning, 'assemble_cards', side_effect=lambda *a, **kw: ([deepcopy(card)], {})), \
+                 patch.object(my_learning, 'connections', {'enrolment': connection}), \
+                 patch('learner_api.my_learning_ksbs.read_card_ksb_mappings', return_value={}):
+                cursor.fetchall.return_value = [('M-old', 160.4, weeks, 'mba-legacy')]
+                result = module_learning_metrics(SimpleNamespace(), 'apprenticeship',
+                    {'start_date': start, 'programme': programme},
+                    [{'id': 'legacy:8', 'moduleId': 'M-old', 'detail': {'total_otjh': 160.4}}])
+                self.assertEqual(result['legacy:8']['hoursProgress'], {'actual': 12.5, 'planned': target})
+                self.assertEqual(cursor.execute.call_args.args[1], [['M-old']])
+                self.assertIn('deleted_at IS NULL', cursor.execute.call_args.args[0])
+        self.assertEqual(metadata['modules'], {})
+        self.assertIsNone(card['planModule'])
+
+    def test_unmapped_historical_card_does_not_read_an_unrelated_module_target(self):
+        card = {'id': 'legacy:8', 'actualHours': 12.5, 'planModule': None}
+        metadata = {'modules': {}, 'current_subjects': [], 'record_ids': []}
+        context = ([], [], [], {'components': []}, [], [], set(), set(), {}, metadata, [])
+        with patch.object(my_learning, 'load_context', return_value=context), \
+             patch.object(my_learning, 'assemble_cards', return_value=([card], {})), \
+             patch.object(my_learning, 'connections', {}), \
+             patch('learner_api.my_learning_ksbs.read_card_ksb_mappings', return_value={}):
+            result = my_learning.read_catalogue(SimpleNamespace(), 'apprenticeship',
+                {'start_date': '2025-01-01'}, card_metrics_only=True)['modules'][0]
+        self.assertIsNone(result['plannedHours'])
+
     def test_programme_fallback_sums_weekly_targets_without_touching_native_or_free_course_rules(self):
         from . import training_plan_dashboard as schedule
         owner = {'start_date': '2025-05-01', 'programme': 'PCP'}

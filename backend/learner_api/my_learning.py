@@ -620,8 +620,21 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
     with projection_stage('card_aggregation'):
         cards, summary = assemble_cards(native, metadata['current_subjects'], courses, definitions, done, started, hours, metadata, records, modules, credits,
                                        show_current_replacements=True, ksb_mappings=ksb_mappings)
+        # Owned historical courses can map to modules outside the current plan.
+        # Read only their target metadata; do not add them to native assignments.
+        missing_ids = sorted({card['moduleId'] for card in cards
+            if card['id'].startswith('legacy:') and card.get('moduleId')
+            and card['moduleId'] not in modules})
+        planned_modules = modules
+        if missing_ids:
+            from .training_plan_dashboard import rows
+            with connections['enrolment'].cursor() as cur:
+                cur.execute(read_sql('''SELECT module_catalogue_id AS id,total_otjh,weeks_number,source_type
+                    FROM curriculum.modules WHERE module_catalogue_id=ANY(%s)
+                      AND (deleted_at IS NULL OR COALESCE(deleted_via_parent,'')<>'')''', cur.db), [missing_ids])
+                planned_modules = {**modules, **{row['id']: row for row in rows(cur)}}
         for card in cards:
-            module = modules.get(card.get('moduleId') or card['id'].removeprefix('current:')) or {}
+            module = planned_modules.get(card.get('moduleId') or card['id'].removeprefix('current:')) or {}
             if is_imported_module(card['id'], module):
                 card['plannedHours'] = planned_hours(card['id'], module, owner)
                 if card.get('planModule') is not None:
