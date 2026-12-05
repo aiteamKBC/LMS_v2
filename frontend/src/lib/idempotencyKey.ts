@@ -27,7 +27,7 @@ function newKey(): string {
 }
 
 /** A stable text for the body, or null when it can't be compared (streams). */
-export function bodyFingerprint(body: BodyInit | null | undefined): string | null {
+export function bodyFingerprint(body: RequestInit['body']): string | null {
   if (body == null) return '';
   if (typeof body === 'string') return `s:${body}`;
   if (body instanceof URLSearchParams) return `u:${body.toString()}`;
@@ -42,7 +42,7 @@ export function bodyFingerprint(body: BodyInit | null | undefined): string | nul
   return null;
 }
 
-function resendable(body: BodyInit | null | undefined): boolean {
+function resendable(body: RequestInit['body']): boolean {
   return typeof ReadableStream === 'undefined' || !(body instanceof ReadableStream);
 }
 

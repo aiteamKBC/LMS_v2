@@ -29,7 +29,7 @@ describe('Idempotency-Key on LMS writes', () => {
     vi.useRealTimers();
   });
 
-  const post = (body: BodyInit = '{"a":1}', url = QUIZ) => fetch(url, { method: 'POST', body });
+  const post = (body: RequestInit['body'] = '{"a":1}', url = QUIZ) => fetch(url, { method: 'POST', body });
 
   it('adds a key to API writes only', async () => {
     await post();
