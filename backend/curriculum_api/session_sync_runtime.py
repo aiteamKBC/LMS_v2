@@ -46,8 +46,9 @@ def run_worker(*, series_id=None, scheduled=False):
     output = io.StringIO()
     try:
         close_old_connections()
+        # A single series is one item; the scheduled pass uses SESSION_RESULTS_BATCH_SIZE
         call_command('process_session_results', scheduled=scheduled,
-                     limit=1 if series_id else 10,
+                     limit=1 if series_id else None,
                      live_session_ids=[series_id] if series_id else [],
                      stdout=output, stderr=io.StringIO())
     except CommandError as error:
