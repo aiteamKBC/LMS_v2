@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   sessions: vi.fn(),
   roster: vi.fn(),
   directory: vi.fn(),
+  cohorts: vi.fn(),
   kbcHistory: vi.fn(),
   kbcRecent: vi.fn(),
   dayLearners: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock('@/lib/curriculumApi', () => ({
 }));
 vi.mock('@/api/bulkAttendanceLearners', () => ({
   fetchBulkAttendanceLearners: mocks.directory,
+  fetchBulkAttendanceCohorts: mocks.cohorts,
   fetchBulkAttendanceKbcHistory: mocks.kbcHistory,
   fetchBulkAttendanceKbcRecent: mocks.kbcRecent,
   fetchBulkAttendanceDayLearners: mocks.dayLearners,
@@ -77,6 +79,7 @@ beforeEach(() => {
   resetKbcRecentCache();
   mocks.overview.mockResolvedValue(overview);
   mocks.groups.mockResolvedValue([]);
+  mocks.cohorts.mockResolvedValue([]);
   mocks.sessions.mockResolvedValue([]);
   mocks.roster.mockResolvedValue({ assignedLearners: [] });
   mocks.directory.mockResolvedValue({ learners: directory, warnings: [] });

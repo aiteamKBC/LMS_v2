@@ -8,7 +8,7 @@ from pptx.enum.text import PP_ALIGN
 from pptx.oxml.ns import qn
 
 
-MODEL_VERSION = 8
+MODEL_VERSION = 10
 
 
 RENDER_DIR_NAME = '_slide_renders'
@@ -124,3 +124,8 @@ DIAGRAM_URI = 'http://schemas.openxmlformats.org/drawingml/2006/diagram'
 
 
 DIAGRAM_DRAWING_RT_SUFFIX = '/diagramDrawing'
+
+VIDEO_EXTENSIONS = {".mp4", ".m4v", ".webm", ".ogv", ".ogg"}
+VIDEO_MAX_BYTES = 300 * 1024 * 1024
+LINE_SPACING_BASE = 1.2
+DEFAULT_INSETS = {"lIns": 91440, "rIns": 91440, "tIns": 45720, "bIns": 45720}

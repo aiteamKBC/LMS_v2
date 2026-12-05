@@ -1320,17 +1320,81 @@ def _sync_quiz_assignment_count(quiz, *, persist=True):
     return quiz
 
 
-# Only the two keys _sync_quiz_assignment_counts reads. The full settings_json of
-# every quiz/checkpoint component is ~7 MB on the new database (~30 KB needed),
-# and crossing the connection with it was most of the Quiz Workspace list time.
-# A missing key reads as null, which .get() already treats the same way; a
-# non-object value is passed through untouched so the parsing below is unchanged.
-_QUIZ_LINK_SETTINGS_SQL = (
-    "case when jsonb_typeof(settings_json) = 'object' then jsonb_build_object("
-    "'linkedQuizId', settings_json->'linkedQuizId', "
-    "'selectedGroupNames', settings_json->'selectedGroupNames') "
-    "else settings_json end as settings_json"
-)
+_COLUMN_TYPE_CACHE = {}
+
+
+def _curriculum_column_type(table, column):
+    """information_schema data_type of a curriculum column ('' if unknown)."""
+    if connection.vendor != "postgresql":
+        return "text"
+    key = (table, column)
+    if key not in _COLUMN_TYPE_CACHE:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "select data_type from information_schema.columns "
+                    "where table_schema = 'curriculum' and table_name = %s and column_name = %s limit 1",
+                    [table, column],
+                )
+                row = cursor.fetchone()
+        except DatabaseError:
+            logger.exception("quiz_api column type lookup: database read failed")
+            raise
+        _COLUMN_TYPE_CACHE[key] = (row[0] if row else "") or ""
+    return _COLUMN_TYPE_CACHE[key]
+
+
+def _settings_link(settings_json):
+    """(linkedQuizId, selectedGroupNames) from one component's settings, or None."""
+    if isinstance(settings_json, str):
+        try:
+            settings_json = json.loads(settings_json or "{}")
+        except json.JSONDecodeError:
+            settings_json = {}
+    if not isinstance(settings_json, dict):
+        return None
+    return str(settings_json.get("linkedQuizId") or "").strip(), settings_json.get("selectedGroupNames")
+
+
+def _quiz_component_links(table):
+    """(component id, linked quiz id, selected group names) for every quiz and
+    checkpoint component of a curriculum table, for the quiz list counts.
+
+    With a json/jsonb settings column Postgres extracts the two keys, so the
+    rest of each component's settings (which can be large) is never sent to
+    or parsed by Python. That parsing made the quiz list slow (GET
+    /quiz_api/quizzes/: p95 8.5 s with 50 ms of database time, 1-5 Dec 2026).
+    Text columns keep the Python parsing.
+    """
+    table_sql = _curriculum_table_name(table)
+    data_type = _curriculum_column_type(table, "settings_json")
+    is_quiz = "lower(coalesce(type, '')) in ('quiz', 'checkpoint')"
+    with connection.cursor() as cursor:
+        if data_type in ("json", "jsonb"):
+            # Only JSON objects can hold a link, exactly as before: Django's
+            # cursor returns json/jsonb as text, and a JSON string or array
+            # never parsed to a dict.
+            cursor.execute(
+                f"""
+                select id, coalesce(settings_json->>'linkedQuizId', ''),
+                       settings_json->'selectedGroupNames'
+                from {table_sql}
+                where {is_quiz} and {data_type}_typeof(settings_json) = 'object'
+                """
+            )
+            for component_id, linked_quiz_id, raw_groups in cursor.fetchall():
+                if isinstance(raw_groups, str):
+                    try:
+                        raw_groups = json.loads(raw_groups)
+                    except json.JSONDecodeError:
+                        raw_groups = None
+                yield component_id, str(linked_quiz_id or "").strip(), raw_groups
+            return
+        cursor.execute(f"select id, settings_json from {table_sql} where {is_quiz}")
+        for component_id, settings_json in cursor.fetchall():
+            link = _settings_link(settings_json)
+            if link is not None:
+                yield (component_id, *link)
 
 
 def _sync_quiz_assignment_counts(quizzes, *, persist=True):
@@ -1343,64 +1407,21 @@ def _sync_quiz_assignment_counts(quizzes, *, persist=True):
     linked_module_ids = defaultdict(set)
     linked_group_names = defaultdict(set)
     components_table = "components"
+    sources = []
     if components_table and _curriculum_column_exists(components_table, "settings_json"):
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    f"""
-                    select id, {_QUIZ_LINK_SETTINGS_SQL if connection.vendor == 'postgresql' else 'settings_json'}
-                    from {_curriculum_table_name(components_table)}
-                    where lower(coalesce(type, '')) in ('quiz', 'checkpoint')
-                    """
-                )
-                for component_id, settings_json in cursor.fetchall():
-                    if isinstance(settings_json, str):
-                        try:
-                            settings_json = json.loads(settings_json or "{}")
-                        except json.JSONDecodeError:
-                            settings_json = {}
-                    if not isinstance(settings_json, dict):
-                        continue
-                    linked_quiz_id = str(settings_json.get("linkedQuizId") or "").strip()
-                    if linked_quiz_id in quiz_ids:
-                        linked_component_ids[linked_quiz_id].add(str(component_id))
-                        raw_groups = settings_json.get("selectedGroupNames")
-                        if isinstance(raw_groups, list):
-                            for name in raw_groups:
-                                cleaned = str(name).strip()
-                                if cleaned:
-                                    linked_group_names[linked_quiz_id].add(cleaned.lower())
-        except DatabaseError:
-            logger.exception("quiz_api _sync_quiz_assignment_counts: database read failed")
-            raise
-
+        sources.append(components_table)
     if _curriculum_table_exists("week_template_components"):
+        sources.append("week_template_components")
+    for table in sources:
         try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    f"""
-                    select id, {_QUIZ_LINK_SETTINGS_SQL if connection.vendor == 'postgresql' else 'settings_json'}
-                    from curriculum."week_template_components"
-                    where lower(coalesce(type, '')) in ('quiz', 'checkpoint')
-                    """
-                )
-                for component_id, settings_json in cursor.fetchall():
-                    if isinstance(settings_json, str):
-                        try:
-                            settings_json = json.loads(settings_json or "{}")
-                        except json.JSONDecodeError:
-                            settings_json = {}
-                    if not isinstance(settings_json, dict):
-                        continue
-                    linked_quiz_id = str(settings_json.get("linkedQuizId") or "").strip()
-                    if linked_quiz_id in quiz_ids:
-                        linked_component_ids[linked_quiz_id].add(str(component_id))
-                        raw_groups = settings_json.get("selectedGroupNames")
-                        if isinstance(raw_groups, list):
-                            for name in raw_groups:
-                                cleaned = str(name).strip()
-                                if cleaned:
-                                    linked_group_names[linked_quiz_id].add(cleaned.lower())
+            for component_id, linked_quiz_id, raw_groups in _quiz_component_links(table):
+                if linked_quiz_id in quiz_ids:
+                    linked_component_ids[linked_quiz_id].add(str(component_id))
+                    if isinstance(raw_groups, list):
+                        for name in raw_groups:
+                            cleaned = str(name).strip()
+                            if cleaned:
+                                linked_group_names[linked_quiz_id].add(cleaned.lower())
         except DatabaseError:
             logger.exception("quiz_api _sync_quiz_assignment_counts: database read failed")
             raise

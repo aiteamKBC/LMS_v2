@@ -7,13 +7,17 @@ import { dateKey } from '@/pages/learner/training-plan-timeline/model';
 import { monthRange } from '@/pages/learner/training-plan-timeline/monthlyHours';
 import styles from '@/pages/learner/training-plan-timeline/trainingPlan.module.css';
 import layout from '@/pages/learner/training-plan-timeline/TrainingPlanDetails.module.css';
+import type { AttendanceWorkspace } from '@/api/attendanceLectures';
+import { lectureProgressBreakdown, moduleLectureProgress } from '@/pages/learner/attendance/lectureProgress';
 import { overviewMeasures, overviewModulesForDisplay, overviewRatio } from './overviewFacts';
 
-export function OverviewCharts({ payload, programmeStartDate, programmeEndDate, targetAsOfToday, officialTarget, officialRequest }: {
+export function OverviewCharts({ payload, programmeStartDate, programmeEndDate, targetAsOfToday, officialTarget, officialRequest, lectureWorkspace }: {
   payload: DashboardOverviewPayload; programmeStartDate?: string | null; programmeEndDate?: string | null;
   targetAsOfToday?: number | null;
   officialTarget?: OfficialTarget;
   officialRequest?: OfficialTarget['request'];
+  /** Full-plan lecture totals for the learner progress consumer. */
+  lectureWorkspace?: AttendanceWorkspace | null;
 }) {
   const [params] = useSearchParams();
   const { hash } = useLocation();
@@ -30,8 +34,17 @@ export function OverviewCharts({ payload, programmeStartDate, programmeEndDate, 
   const [selection, setSelection] = useState(params.get('subject') || '');
   const selected = modules.find(module => module.id === selection)
     || modules.find(module => module.start && module.start.slice(0, 7) <= month && module.end.slice(0, 7) >= month);
-  const displayed = useMemo<DisplayProgressModule[]>(() => modules.map(module => ({ id: module.id, title: module.title, start: module.start,
-    value: overviewRatio(module.activities.completed, module.activities.total), measures: overviewMeasures(module) })), [modules]);
+  const displayed = useMemo<DisplayProgressModule[]>(() => modules.map(module => {
+    const measures = overviewMeasures(module);
+    if (lectureWorkspace !== undefined) {
+      const progress = lectureWorkspace && moduleLectureProgress(lectureWorkspace, module);
+      measures[0] = { label: 'Lecture progress', value: progress?.percent ?? null,
+        detail: progress ? `${progress.attended} / ${progress.total} lectures attended` : 'Lecture progress unavailable',
+        note: progress ? lectureProgressBreakdown(progress) : 'Check this module in Attendance' };
+    }
+    return { id: module.id, title: module.title, start: module.start,
+      value: overviewRatio(module.activities.completed, module.activities.total), measures };
+  }), [modules, lectureWorkspace]);
   const programmeRows = useMemo(() => {
     const byId = new Map<string, DisplayProgressModule>();
     for (const module of displayed) if (!byId.has(module.id)) byId.set(module.id, module);

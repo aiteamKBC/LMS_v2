@@ -15,7 +15,7 @@ describe('Marking API contract', () => {
   it('passes status, kind and bounded page request fields exactly once', async () => {
     coachFetch.mockResolvedValue(new Response(JSON.stringify({ items: [], summary: {}, pagination: {} }), { status: 200 }));
     await fetchMarkingQueue({ scope: 'official', status: 'pending', kind: 'assignment', page: 2 });
-    expect(coachFetch).toHaveBeenCalledExactlyOnceWith('/coach_api/coach/marking-queue?status=pending&kind=assignment&page=2&page_size=25');
+    expect(coachFetch).toHaveBeenCalledExactlyOnceWith('/coach_api/coach/marking-queue?status=pending&kind=assignment&page=2&page_size=25', { signal: undefined });
   });
 
   it('loads detail before the distinct sidebar queue without duplicating detail', async () => {

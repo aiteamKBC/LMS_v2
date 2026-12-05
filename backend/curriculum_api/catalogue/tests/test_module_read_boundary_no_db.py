@@ -34,6 +34,12 @@ def without_row_facts(modules):
 @contextmanager
 def original_module_reads():
     with ExitStack() as stack:
+        dependencies = json.loads((Path(__file__).parents[2] /
+            'catalogue/tests/fixtures/legacy_snapshots/read_dependencies_snapshot.json').read_text())
+        for helper in ('module_delivery_signature', 'authoring_summary_delivery_signature'):
+            namespace = dict(vars(views))
+            exec(compile(dependencies['functions'][helper]['source'], '<historical-identity>', 'exec'), namespace)
+            stack.enter_context(patch.object(views, helper, namespace[helper], create=True))
         for name, entry in SNAPSHOT.items():
             if isinstance(getattr(views, name), Mock):
                 continue
@@ -223,7 +229,17 @@ class ModuleReadBoundaryParity(SimpleTestCase):
             for modules in cases:
                 for list_only in (False, True):
                     reads.reset_mock()
-                    self.compare('enrich_modules_with_authoring', modules, True, False, list_only=list_only)
+                    if any(row.get('moduleCatalogueId') for row in modules):
+                        self.compare('enrich_modules_with_authoring', modules, True, False, list_only=list_only)
+                    else:
+                        # Canonical Dev identity no longer joins unrelated
+                        # deliveries by title or collapses their distinct IDs.
+                        before = deepcopy(modules)
+                        with original_module_reads():
+                            catalogue = views.enrich_modules_with_authoring([], True, False, list_only=list_only)
+                        actual = views.enrich_modules_with_authoring(modules, True, False, list_only=list_only)
+                        self.assertEqual(actual, [*before, *catalogue])
+                        self.assertEqual(modules, before)
                     self.assertEqual(reads.call_count, 2)
                     self.assertEqual(reads.call_args_list[0], reads.call_args_list[1])
             errors.assert_not_called()

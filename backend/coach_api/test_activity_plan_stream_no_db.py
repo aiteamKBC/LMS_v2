@@ -18,6 +18,8 @@ class ActivityPlanStreamTests(SimpleTestCase):
         with ExitStack() as stack:
             stack.enter_context(patch('login.permissions.authenticate_request', return_value=account if authenticated else None))
             stack.enter_context(patch('login.permissions._accesses_of', return_value=frozenset({role})))
+            stack.enter_context(patch('coach_api.auth._find_canonical_coach',
+                side_effect=lambda email: SimpleNamespace(pk='canonical-' + email, email=email)))
             stack.enter_context(patch('coach_api.auth._staff_access', side_effect=lambda user: user.access))
             users = stack.enter_context(patch('coach_api.auth.StaffUser.objects'))
             users.filter.return_value.only.return_value.first.return_value = SimpleNamespace(id=1, email='coach-a@example.invalid', access=role)

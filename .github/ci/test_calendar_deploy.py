@@ -64,6 +64,13 @@ case "$1 $2" in
     while [ "$#" -gt 0 ]; do
       case "$1" in --image-tag) tag=$2; shift 2;; --image-manifest) manifest=$2; shift 2;; *) shift;; esac
     done
+    if [ "$tag" = "$COMMIT" ]; then
+      case "${COMMIT_TAG:-new}" in
+        immutable) echo "An error occurred (ImageTagAlreadyExistsException) when calling the PutImage operation: The image tag '$COMMIT' already exists"; exit 254;;
+        same) echo 'An error occurred (ImageAlreadyExistsException) when calling the PutImage operation'; exit 254;;
+        broken) echo 'An error occurred (AccessDeniedException) when calling the PutImage operation'; exit 254;;
+      esac
+    fi
     if [ "$tag" = live ]; then
       [ ! -f .deploy-state/pushed ] || echo 'promotion-intent-present' >> "$EVENTS"
       echo "$manifest" > .mock-live
@@ -144,6 +151,25 @@ esac
         self.assertIn('--image-tag live --image-manifest CANDIDATE', events)
         self.assertIn('promotion-intent-present', events)
         self.assertNotIn('ecs update-service', events)
+
+    def assert_existing_commit_tag_promotes(self, state):
+        result = self.run_step('promote', COMMIT_TAG=state)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('--image-tag live --image-manifest CANDIDATE', self.events())
+        self.assertEqual('already names an earlier build' in result.stdout, state == 'immutable')
+
+    def test_existing_immutable_commit_tag_does_not_block_promotion(self):
+        self.assert_existing_commit_tag_promotes('immutable')
+
+    def test_existing_identical_commit_tag_does_not_block_promotion(self):
+        self.assert_existing_commit_tag_promotes('same')
+
+    def test_commit_tag_error_stops_before_live_write(self):
+        result = self.run_step('promote', COMMIT_TAG='broken')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('AccessDeniedException', result.stderr)
+        self.assertNotIn('--image-tag live', self.events())
+        self.assertFalse((self.root / '.deploy-state/pushed').exists())
 
     def test_ambiguous_live_write_failure_retains_rollback_marker(self):
         result = self.run_step('promote', FAIL_PROMOTE='1')

@@ -19,7 +19,8 @@ from curriculum_api.learning_storage import read_sql
 class MyLearningScheduleTests(unittest.TestCase):
     def test_combined_schedule_omits_unused_readers_and_batches_session_counts(self):
         path = Path(__file__).with_name('training_plan_dashboard.py')
-        node = next(n for n in ast.parse(path.read_text(encoding='utf-8')).body
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        node = next(n for n in tree.body
                     if isinstance(n, ast.FunctionDef) and n.name == 'read_dashboard')
         cursor = Mock()
         connection = Mock()
@@ -53,7 +54,11 @@ class MyLearningScheduleTests(unittest.TestCase):
         live = ModuleType('learner_api.live_session_progress')
         live.read_live_credits = Mock(return_value=[])
         live.supplement_module_hours = Mock(side_effect=lambda progress, *args: progress)
-        exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), scope)
+        constants = [n for n in tree.body if isinstance(n, ast.Assign)
+                     and any(isinstance(t, ast.Name) and t.id in
+                             {'LIVE_SESSION_COUNT_COLUMN', 'LIVE_SESSION_COUNTS_JOIN'} for t in n.targets)]
+        self.assertEqual(len(constants), 2)
+        exec(compile(ast.Module(body=[*constants, node], type_ignores=[]), str(path), 'exec'), scope)
         with patch.dict(sys.modules, {'learner_api.weekly_hours': hours, 'learner_api.live_session_progress': live}):
             result = scope['read_dashboard'](SimpleNamespace(pk=1, email='synthetic@example.test',
                 _canonical_profile={'id': 2}), section='my-learning')

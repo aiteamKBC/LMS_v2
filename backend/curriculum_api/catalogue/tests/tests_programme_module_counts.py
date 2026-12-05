@@ -251,8 +251,8 @@ class ProgrammeModuleCountTests(TestCase):
 
     # Learner assignment counts come from the enrolment database and play no part
     # in counting modules; both sides of the comparison skip them alike.
-    @composition_fixture(views, 'attach_module_assignment_counts', lambda modules: None)
     def test_programmes_endpoint_matches_a_full_enrichment(self):
+        self.enterContext(composition_fixture(views, 'attach_module_assignment_counts', lambda modules: None))
         self._seed()
         factory = RequestFactory()
         for visibility in ('operational', 'all'):

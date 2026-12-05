@@ -117,7 +117,7 @@ class StudyWeekTeamsGuardTests(SimpleTestCase):
         self.assertFalse(any(method == 'DELETE' for method, _ in self.calls))
 
     def test_missing_target_or_empty_plan_does_not_read_or_delete(self):
-        for variant in ('missing-module', 'missing-id', 'empty-targets', 'no-holidays'):
+        for variant in ('missing-module', 'missing-id', 'empty-targets'):
             with self.subTest(variant=variant):
                 self.reset_transport()
                 self.module = None if variant == 'missing-module' else {'week_boundary_mode': 'calendar'}
@@ -129,17 +129,27 @@ class StudyWeekTeamsGuardTests(SimpleTestCase):
                 self.assertEqual(result, (set(), []))
                 self.assertEqual(self.calls, [])
 
-    def test_cancelled_or_nonholiday_occurrences_are_preserved(self):
-        for variant in ('cancelled', 'outside-holiday'):
+    def test_cancelled_or_authored_occurrences_are_preserved(self):
+        for variant in ('cancelled', 'authored'):
             with self.subTest(variant=variant):
                 self.reset_transport()
                 if variant == 'cancelled':
                     self.events[0]['isCancelled'] = True
                 else:
                     self.events[0]['start']['dateTime'] = '2027-03-15T09:00:00Z'
+                    self.authored_dates.append('2027-03-15')
                 self.assertEqual(self.prune(), (set(), []))
                 self.assertEqual(len(self.events), 1)
                 self.assertFalse(any(method == 'DELETE' for method, _ in self.calls))
+
+    def test_untracked_filler_between_reviewed_dates_does_not_require_a_holiday(self):
+        # Main proves filler through the authored calendar and occurrence
+        # identity; it no longer requires the old holiday-only planner path.
+        self.events[0]['start']['dateTime'] = '2027-03-15T09:00:00Z'
+        with patch('curriculum_api.views.module_session_plan_for_weeks',
+                   side_effect=AssertionError('obsolete holiday-only planner')):
+            self.assertEqual(self.prune(), ({'AUTO-PADDING'}, []))
+        self.assertEqual([method for method, _ in self.calls], ['GET', 'DELETE', 'GET'])
 
     def test_unproven_later_candidate_prevents_deleting_any_earlier_candidate(self):
         for field in ('id', 'seriesMasterId', 'type'):

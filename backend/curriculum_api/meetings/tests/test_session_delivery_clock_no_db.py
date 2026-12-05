@@ -45,10 +45,8 @@ class SessionDeliveryClockTests(unittest.TestCase):
             'resolved_live_session_date',
             'live_session_booked_on_module_calendar', 'module_has_booked_series', 'live_session_meeting_scope',
         }
-        tree = ast.parse((ROOT / 'views.py').read_text(encoding='utf-8-sig'))
-        nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
-        assert {node.name for node in nodes} == names
-        cls.code = compile(ast.Module(body=nodes, type_ignores=[]), str(ROOT / 'views.py'), 'exec')
+        cls.names = names
+
 
     def setUp(self):
         network = patch('socket.socket', side_effect=AssertionError('Network forbidden'))
@@ -81,7 +79,8 @@ class SessionDeliveryClockTests(unittest.TestCase):
             'normalise_component_type': lambda value: value.replace('-', '_'),
             'component_builder_settings': lambda row: row['settings_json'],
             'AUTHORING_WEEKS_TABLE': 'weeks', 'AUTHORING_COMPONENTS_TABLE': 'components',
-            'AUTHORING_MODULES_TABLE': 'modules', 'csrf_exempt': lambda function: function,
+            'AUTHORING_MODULES_TABLE': 'modules', 'GROUPS_TABLE': 'groups',
+            'hydrate_module_calendars': lambda rows: list(rows), 'csrf_exempt': lambda function: function,
             'resolve_stored_module_catalogue_id': lambda value: value,
             'JsonResponse': lambda payload: payload,
             'json_error': lambda *args, **kwargs: self.fail('Unexpected endpoint error'),
@@ -90,9 +89,12 @@ class SessionDeliveryClockTests(unittest.TestCase):
             'LIVE_SESSION_TYPE_SQL': "type = 'live_session'", 'authoring_fetch_all': self.fetch,
             'LIVE_SESSION_MEETING_SCOPE_KEY': 'teamsMeetingScope', 'LIVE_SESSION_MEETING_SCOPES': ('main', 'additional'),
         }
-        exec(self.code, self.n)
+        from curriculum_api.meetings.tests.source_loader import load_current_functions
+        load_current_functions(self.names, self.n)
 
     def fetch(self, table, *args, **kwargs):
+        if table == 'groups':
+            return [{'id': 'GROUP-CLOCK', 'session_start_time': '09:00', 'session_end_time': '11:00'}]
         if table == 'modules':
             return [self.module]
         if table == 'weeks':

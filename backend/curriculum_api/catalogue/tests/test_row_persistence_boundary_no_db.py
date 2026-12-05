@@ -8,6 +8,7 @@ from django.db import DatabaseError
 from django.test import SimpleTestCase
 from curriculum_api import views, content_cache, module_live
 from curriculum_api.catalogue.tests.parity.row_persistence_oracle import SNAPSHOT
+from curriculum_api.catalogue.tests.parity.authoring_storage_oracle import runtime_source
 from curriculum_api.catalogue.tests.test_module_commands_boundary_no_db import recording
 from curriculum_api.catalogue.tests.test_hierarchy_commands_boundary_no_db import FrozenClock
 
@@ -23,7 +24,7 @@ def persistence_scope(original=False, **ports):
                 if name in ports:
                     continue
                 env = dict(vars(views))
-                exec(compile(entry['source'], '<pre-row-persistence>', 'exec'), env)
+                exec(compile(runtime_source(entry['source']), '<pre-row-persistence>', 'exec'), env)
                 fn = env[name]
                 old = FunctionType(fn.__code__, vars(views), name, fn.__defaults__)
                 old.__kwdefaults__ = fn.__kwdefaults__

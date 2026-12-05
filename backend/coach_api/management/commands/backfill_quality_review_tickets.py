@@ -1,4 +1,4 @@
-"""Create missing Quality tickets for completed coaching audits with a Red rating."""
+"""Create missing Quality tickets for completed coaching audits with Red or Amber."""
 import json
 import uuid
 
@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, connections
 
 from coach_api.quality_review_store import ReviewUnavailable, connect
-from coach_api.quality_review_tickets import RED_SQL, process
+from coach_api.quality_review_tickets import CONCERN_SQL, process
 from learner_api.support_tickets import TicketError
 
 
@@ -16,7 +16,7 @@ ELIGIBLE = """
     WHERE r.status = 'completed'
       AND COALESCE(r.payload->>'scope', 'coaching') = 'coaching'
       AND t.review_id IS NULL
-      AND """ + RED_SQL
+      AND """ + CONCERN_SQL
 
 
 def _verified_quality(connection, options):
@@ -39,7 +39,7 @@ def _verified_ticketing(options):
 
 
 class Command(BaseCommand):
-    help = 'Preview or create missing tickets for completed coaching Quality audits with Red ratings.'
+    help = 'Preview or create missing tickets for completed coaching Quality audits with Red or Amber ratings.'
     requires_system_checks = []
 
     def add_arguments(self, parser):
@@ -66,7 +66,7 @@ class Command(BaseCommand):
                         JOIN lms_quality.review r ON r.id = input.review_id
                         WHERE r.status = 'completed'
                           AND COALESCE(r.payload->>'scope', 'coaching') = 'coaching'
-                          AND ''' + RED_SQL + '''
+                          AND ''' + CONCERN_SQL + '''
                         ON CONFLICT (review_id) DO NOTHING
                         RETURNING review_id''', [review_ids, ticket_ids]).fetchall()
                     created = [row['review_id'] for row in inserted]

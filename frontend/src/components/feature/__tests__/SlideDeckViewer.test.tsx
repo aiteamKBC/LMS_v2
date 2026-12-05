@@ -45,7 +45,7 @@ function textShape(text: string) {
     defaultTextColor: '#111111',
     valign: 'top' as const,
     paragraphs: [{
-      align: 'left' as const, level: 0, bullet: null, lineSpacing: null, lineHeightPx: null,
+      align: 'left' as const, level: 0, bullet: null, lineSpacing: null, lineHeightPx: null, spaceBeforePx: null, spaceAfterPx: null, marginLeftPx: null, indentPx: null,
       runs: [{ text, sizePx: 24, bold: false, italic: false, underline: false, color: null, font: null }],
     }],
   };

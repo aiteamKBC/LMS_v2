@@ -12,8 +12,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT.parent))
 from curriculum_api.meetings.tests.calendar_oracle import restore_tree
-from curriculum_api.meetings.tests.policy_composition_oracle import assert_export_contract, assert_owner_imports
-from curriculum_api.meetings.tests.approved_dev_contracts import DEV_PORTS, reference_source
+from curriculum_api.meetings.tests.policy_composition_oracle import assert_export_contract
+from curriculum_api.meetings.tests.approved_dev_contracts import DEV_PORTS
+from curriculum_api.meetings.tests.reviewed_calendar_contracts import assert_owner_imports, reference_source
 
 SNAPSHOT_PATH = Path(__file__).parent / 'fixtures/calendar_snapshot.json'
 SNAPSHOT = json.loads(SNAPSHOT_PATH.read_text(encoding='utf-8'))
@@ -65,9 +66,25 @@ class CalendarBoundaryContracts(unittest.TestCase):
                 self.assertEqual({k.arg for k in call.keywords}, set(entry['capabilities']) | set(DEV_PORTS.get(name, ())) | {a.arg for a in old.args.kwonlyargs})
                 for k in call.keywords:
                     direct_owner_bindings = {'apply_shared_teams_settings_to_weeks', 'teams_delivery_metadata_from_live_session'}
-                    self.assertEqual(ast.unparse(k.value), "globals().get('teams_module_owner_id')" if k.arg == 'teams_module_owner_id' and name not in direct_owner_bindings else k.arg)
+                    expected_binding = "globals().get('teams_module_owner_id')" if k.arg == 'teams_module_owner_id' and name not in direct_owner_bindings else k.arg
+                    if name == 'teams_calendar_sync_verdicts' and k.arg == 'authoring_fetch_all':
+                        expected_binding = 'read_calendar_inputs'
+                    self.assertEqual(ast.unparse(k.value), expected_binding)
+                if name == 'teams_calendar_sync_verdicts':
+                    # Dev's canonical module calendar must hydrate module rows,
+                    # even when the cohort is archived; other reads pass through.
+                    reader = next(n for n in actual.body if isinstance(n, ast.FunctionDef) and n.name == 'read_calendar_inputs')
+                    expected_reader = ast.parse('''
+def read_calendar_inputs(table, *args, **kwargs):
+    rows = authoring_fetch_all(table, *args, **kwargs)
+    if table == AUTHORING_MODULES_TABLE:
+        from .catalogue.infrastructure.module_calendar import hydrate_module_calendars
+        rows = hydrate_module_calendars(rows)
+    return rows
+''').body[0]
+                    self.assertEqual(ast.dump(reader), ast.dump(expected_reader))
                 if entry['deferred_imports']:
-                    deferred = next(n for n in actual.body if isinstance(n, ast.FunctionDef))
+                    deferred = next(n for n in actual.body if isinstance(n, ast.FunctionDef) and n.name == 'calendar_fallback')
                     self.assertEqual(ast.unparse(deferred.body[0]), 'from .catalogue.infrastructure.country_calendar_reads import CalendarUnavailable')
                     delayed = deferred.body[1]
                     self.assertIsInstance(delayed, ast.FunctionDef)

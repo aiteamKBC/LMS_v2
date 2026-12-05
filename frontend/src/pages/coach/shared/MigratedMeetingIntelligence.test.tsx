@@ -121,9 +121,14 @@ describe('independent imported resources', () => {
     expect(screen.queryByRole('button', { name: /Play/ })).not.toBeInTheDocument();
   });
   it('previews the saved content of an off-window transcript inside Review Details', async () => {
-    const preview = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true,
-      text: async () => 'WEBVTT\n\n00:00.000 --> 00:02.000\nVerified off-window decisions',
-    } as Response);
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:synthetic-transcript');
+    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const preview = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      if (String(input).includes('/transcript-pdf/')) return new Response('%PDF-1.4 synthetic transcript',
+        { headers: { 'Content-Type': 'application/pdf' } });
+      return new Response(JSON.stringify({ attendance: empty.attendance, version: 'v1', learner: null, targets: [], candidates: [], activeLinks: [], history: [] }),
+        { headers: { 'Content-Type': 'application/json' } });
+    });
     try {
       api.fetch.mockResolvedValue({ ...empty,
         event: { scheduledDate: '2026-10-24', scheduledTime: '10:00', status: 'in-progress' },
@@ -132,12 +137,18 @@ describe('independent imported resources', () => {
         intelligence: { ...empty.intelligence, transcriptStatus: 'available' },
       });
       render(<MigratedMeetingIntelligence instanceId={id} family="aptem_mcm" status="in-progress" viewAs={false} />);
-      fireEvent.click(await screen.findByRole('button', { name: 'Preview' }));
-      expect(await screen.findByText('Verified off-window decisions')).toBeVisible();
-      expect(preview).toHaveBeenCalledWith(expect.stringContaining('/artifacts/transcript/combined/content'),
-        expect.objectContaining({ credentials: 'include' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Preview PDF' }));
+      expect(await screen.findByRole('dialog', { name: 'Transcript PDF' })).toBeVisible();
+      await waitFor(() => expect(preview).toHaveBeenCalledWith(expect.stringContaining('/transcript-pdf/combined'),
+        expect.objectContaining({ credentials: 'include', signal: expect.any(AbortSignal) })));
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Download PDF' })).toBeEnabled();
+      });
     } finally {
+      cleanup();
       preview.mockRestore();
+      createUrl.mockRestore();
+      revokeUrl.mockRestore();
     }
   });
   it('keeps incomplete resource enumeration visible as pending', async () => {

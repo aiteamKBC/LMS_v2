@@ -367,6 +367,13 @@ def publish_outcome(asset):
     state = 'ready' if asset.status == 'ready' else 'failed' if asset.status == 'failed' else 'pending'
     payload = {'state': state, 'libraryId': asset.library_id, 'videoId': asset.video_id,
                'collectionId': asset.collection_id, 'importId': str(asset.pk)}
+    reviewed = None
+    if asset.scope.get('tutor_part_exclusion'):
+        from .tutor_video_evidence import prelecture_exclusion
+        reviewed = prelecture_exclusion(asset)
+        if reviewed:
+            payload.update(state='excluded', teachingExclusion='before_verified_teaching',
+                           sourceSha256=reviewed['source_sha256'])
     with transaction.atomic(), connections['default'].cursor() as cursor:
         cursor.execute('''UPDATE curriculum.live_session_artifacts a
             SET metadata=jsonb_set(coalesce(a.metadata::jsonb,'{}'::jsonb),'{lmsBunnyRecording}',%s::jsonb),updated_at=now()
@@ -381,12 +388,13 @@ def publish_outcome(asset):
               AND o.status NOT IN ('deleted','cancelled','superseded')
               AND ((a.id=%s AND a.graph_artifact_id=%s) OR
                    (%s<>'' AND a.content_correlation_id=%s AND (a.call_id=%s OR a.call_id='' OR %s='')))
+              AND (%s=false OR a.id=%s)
             RETURNING a.id''',
             [json.dumps(payload), asset.scope['occurrence_id'], asset.target_id, asset.scope['module_id'],
              asset.scope['programme_id'], asset.scope['cohort_id'], asset.scope['group_id'],
              asset.component_id, asset.scope['graph_artifact_id'],
              asset.scope.get('content_correlation_id', ''), asset.scope.get('content_correlation_id', ''),
-             asset.scope.get('call_id', ''), asset.scope.get('call_id', '')])
+             asset.scope.get('call_id', ''), asset.scope.get('call_id', ''),bool(reviewed),asset.component_id])
         artifact_ids = [row[0] for row in cursor.fetchall()]
         if asset.component_id not in artifact_ids:
             raise VideoImportError('The recording changed while Bunny was processing it.')
@@ -401,6 +409,12 @@ def publish_outcome(asset):
                 [artifact_id, asset.scope['occurrence_id'], BUNNY_CONTAINER,
                  asset.library_id + '/' + asset.video_id, state, asset.error, BUNNY_CONTAINER,
                  asset.video_id, asset.library_id + '/' + asset.video_id])
+    if reviewed:
+        # A crash before this final import save leaves a retryable processing
+        # row; replaying this projection performs no provider/media operation.
+        asset.status = 'superseded'
+        asset.scope = {**asset.scope, 'tutor_part_exclusion': {
+            **asset.scope['tutor_part_exclusion'], 'published':True}}
 
 
 def recording_player(row, *, download=False, referrer=''):

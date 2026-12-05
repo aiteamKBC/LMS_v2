@@ -12,6 +12,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT.parent.parent))
+from curriculum_api.catalogue.tests.parity.public_source_contracts import public_function
 SNAPSHOT = json.loads((ROOT / 'tests/fixtures/legacy_snapshots/statistics_snapshot.json').read_text(encoding='utf-8'))
 READS = json.loads((ROOT / 'tests/fixtures/legacy_snapshots/statistics_reads_snapshot.json').read_text(encoding='utf-8'))
 MODULES = sorted({entry['module'] for entry in SNAPSHOT.values()} | {
@@ -49,12 +50,12 @@ class StatisticsSourceContracts(unittest.TestCase):
 
     def test_public_signatures_and_decorators_preserved(self):
         for filename, snapshot in (('views.py', SNAPSHOT), ('ksb_stats_reads.py', READS)):
-            current = nodes((ROOT.parent / filename).read_text(encoding='utf-8-sig'))
             for name, entry in snapshot.items():
                 with self.subTest(name=name):
                     before = nodes(entry['source'])[name]
-                    self.assertEqual(ast.dump(before.args), ast.dump(current[name].args))
-                    self.assertEqual(entry['decorators'], [ast.unparse(d) for d in current[name].decorator_list])
+                    current = public_function(ROOT.parent / filename, name)
+                    self.assertEqual(ast.dump(before.args), ast.dump(current.args))
+                    self.assertEqual(entry['decorators'], [ast.unparse(d) for d in current.decorator_list])
 
     def test_unsplit_source_bodies_are_exact(self):
         split = {'_programme_component_ksb_mapping_count', '_programme_ksb_expected_weights', 'programme_learner_ksb_progress'}
@@ -62,14 +63,40 @@ class StatisticsSourceContracts(unittest.TestCase):
             if name not in split:
                 with self.subTest(name=name):
                     expected = nodes(entry['source'])[name]
+                    if name == 'programme_config_ksb_source':
+                        expected.body = ast.parse('''
+"""Programme source comes from the official standard/version pair."""
+config = config or {}
+reference, version = config.get('standard_ref'), config.get('standard_version')
+if reference and version:
+    return 'standard', f"{reference.lower()}-v{version.replace('.', '-')}"
+return '', ''
+''').body
+                    elif name == 'programme_applied_ksb_profile':
+                        expected.body = ast.parse('''
+"""Manual profiles are retired; programme names cannot assign standards."""
+return None
+''').body
+                    elif name == 'applied_standard_required_codes':
+                        # Preserve the complete definition-cache algorithm;
+                        # replace only the retired source-column resolution.
+                        expected.body[:4] = ast.parse('''
+"""Required codes of the standard a programme applies, or None.
+
+    The official standard_ref/standard_version pair is authoritative, as it is
+    for the programme source and label. None means no resolved definitions.
+    ``cache`` is per build, keyed by standard.
+    """
+source_type, standard_id = _programme_config_ksb_source(config)
+if source_type != 'standard' or not standard_id:
+    return None
+''').body
                     # Deliberate identity corrections have executable frozen-source
                     # coverage in test_ksb_identity_boundary_no_db. Check that all
                     # other statements retain their exact original structure.
                     if name == 'get_ksb_profile_for_program':
                         loop = next(n for n in expected.body if isinstance(n, ast.For))
                         loop.body.insert(0, ast.parse('if not ksb_profile_source_id(profile):\n    continue').body[0])
-                    elif name == 'programme_applied_ksb_profile':
-                        expected.body.insert(3, ast.parse('ksb_profiles = [profile for profile in ksb_profiles or [] if ksb_profile_source_id(profile)]').body[0])
                     elif name == 'programme_row_ksb_source':
                         start = next(i for i, n in enumerate(expected.body) if isinstance(n, ast.For))
                         expected.body[start:start+1] = ast.parse('''
@@ -92,6 +119,8 @@ for row in rows:
             ('programme_learner_ksb_progress', 'apply_programme_progress', 'achieved'),
         ):
             body = nodes(SNAPSHOT[old]['source'])[old].body
+            if old == 'programme_learner_ksb_progress':
+                body[0].value.value = body[0].value.value.replace('learner_progress_ksbs', 'ksb_learner_progress')
             start = next(i for i, n in enumerate(body) if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id == first)
             self.assertEqual(dump(body[start:]), dump(self.owners[new].body), old)
             self.assertEqual(dump(body[:start]), dump(self.owners[old].body[:-1]), old)
@@ -105,14 +134,35 @@ for row in rows:
         def calls(tree):
             return [ast.dump(n) for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'fetch_all']
         old = RemoveLegacyQualifiers().visit(nodes(READS['progress_totals']['source'])['progress_totals'])
-        self.assertEqual(calls(old), calls(self.owners['progress_outcomes']) + calls(self.owners['latest_progress_weights']))
-        for name in ('values', 'params', 'exclusion', 'sql'):
-            before = next(n for n in old.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id == name)
-            after = next(n for n in self.owners['latest_progress_weights'].body if isinstance(n, ast.Assign) and n.targets[0].id == name)
-            self.assertEqual(ast.dump(before), ast.dump(after))
+        self.assertEqual(calls(old)[:1], calls(self.owners['progress_outcomes']))
+        from curriculum_api.reporting.infrastructure.statistics_reads import latest_progress_weights
+        for eligible, parameters, outcome in (
+            ([], [], 'false'),
+            ([{'kind': None, 'passed': None}], [], '(p.kind is null and p.passed is null)'),
+            ([{'kind': 'quiz', 'passed': True}, {'kind': 'component', 'passed': False}],
+             ['quiz', 'component'], '(p.kind = %s and p.passed is true) or (p.kind = %s and p.passed is false)'),
+        ):
+            captured = []
+            result = latest_progress_weights(eligible, [19], ['K1'], _STRIP_CHARS=' \t',
+                and_not_excluded=None, connection=None,
+                fetch_all=lambda sql, params: captured.append((sql, params)) or [('synthetic',)])
+            self.assertEqual(result, [('synthetic',)])
+            self.assertEqual(len(captured), 1)
+            sql, params = captured[0]
+            self.assertEqual(params, [*parameters, [19], ' \t', ['K1']])
+            sql = ' '.join(sql.split())
+            for fragment in (f'where ({outcome}) and p.learner_id = any(%s) and p.deleted_at is null',
+                    'ksb_learner_progress', "k.mapping_status = 'verified'", 'k.is_excluded = false',
+                    'entry.free_course_ref is null', 'entry.free_component_ref is null',
+                    'link.standard_ref = version.standard_ref', 'link.standard_version = version.standard_version',
+                    'partition by learner_id, component_key, case when component_key is null then progress_id end, ksb_code',
+                    'order by submitted_at desc nulls last, progress_id desc', 'where attempt_rank = 1',
+                    'where k.ksb_code = any(%s)', 'group by learner_id, ksb_code'):
+                self.assertIn(fragment, sql)
+            self.assertNotIn('"learner_progress_ksbs"', sql)
 
     def test_import_closure_has_no_infrastructure_or_views_back_edge(self):
-        imports = {'re', 'hashlib', 'json', 'Counter', 'mapped_ksb_count', 'expected_ksb_weights', 'apply_programme_progress', 'sum_ordered_progress_weights'}
+        imports = {'re', 'hashlib', 'json', 'Counter', 'mapped_ksb_count', 'expected_ksb_weights', 'apply_programme_progress', 'sum_ordered_progress_weights', '_programme_config_ksb_source', 'official_progress_relation', 'official_progress_link_ctes', 'progress_component_sql'}
         def globals_used(table):
             return {s.get_name() for s in table.get_symbols() if s.is_global() and s.is_referenced()} | set().union(*(globals_used(c) for c in table.get_children()))
         for module in MODULES:
@@ -122,7 +172,9 @@ for row in rows:
                 if isinstance(node, ast.Import):
                     self.assertTrue(all(a.name in {'re', 'hashlib', 'json'} for a in node.names))
                 if isinstance(node, ast.ImportFrom):
-                    self.assertIn((node.level, node.module), {(0, 'collections'), (2, 'domain.programme_statistics')})
+                    self.assertIn((node.level, node.module), {(0, 'collections'), (2, 'domain.programme_statistics'),
+                        (0, 'curriculum_api.reporting.domain.source_values'), (0, 'learner_api.ksb_domain'),
+                        (0, 'curriculum_api.catalogue.domain.read_contracts')})
             if module.startswith(('domain.', 'application.')):
                 names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
                 self.assertFalse(names & {'request', 'connection', 'cursor', 'settings', 'fetch_all', 'JsonResponse'})

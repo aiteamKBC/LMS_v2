@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 function render(ui: Parameters<typeof testingRender>[0]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return testingRender(ui, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+  return testingRender(ui, { wrapper: ({ children }) => <QueryClientProvider client={client}><MemoryRouter>{children}</MemoryRouter></QueryClientProvider> });
 }
 
 import { act, cleanup, fireEvent, render as testingRender, screen, waitFor, within } from '@testing-library/react';
@@ -11,6 +11,8 @@ import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReviewInstanceModal } from './ReviewInstanceModal';
+import { loadPreviousReviewTranscriptPdf } from '@/api/coachReviewTranscriptPdf';
+vi.mock('@/api/coachReviewTranscriptPdf', () => ({ loadPreviousReviewTranscriptPdf: vi.fn() }));
 import { personalSupportBooking } from './__tests__/importedBookingFixtures';
 import { metricParityExample, progressExample, skillsExample } from '@/pages/learner/reviews/imported/presentationFixtures';
 import { ImportedReviewSection } from '@/pages/learner/reviews/imported/ImportedReviewSection';
@@ -76,7 +78,7 @@ function mcmDefinition(status = 'awaiting-signature'): ReviewInstanceFormDefinit
 function migratedDefinition(status = 'in-progress'): ReviewInstanceFormDefinition {
   const base = definition(status);
   return {
-    ...base, source: 'aptem', migratedForm: true, formAvailable: true, summaryOnly: false,
+    ...base, source: 'aptem', migratedForm: true, formAvailable: true, summaryOnly: false, answerVersion: 'fixture-version',
     readOnly: !['not-scheduled', 'scheduled', 'in-progress'].includes(status), localStatus: status, sourceStatus: 'Scheduled',
     instance: { ...base.instance, id: 'imported-review:synthetic', reviewTemplateId: '', occurrenceNumber: null },
     pdf: { available: status === 'completed', reason: '', source: 'lms-migrated' },
@@ -109,22 +111,23 @@ function mount(instanceId = 'instance-1') {
     onStatusChanged: onStatusChange,
   };
   const view = render(
-    <MemoryRouter><ReviewInstanceModal
+    <ReviewInstanceModal
       {...props}
-    /></MemoryRouter>,
+    />,
   );
-  return { onStatusChange, onClose, rerender: () => view.rerender(<MemoryRouter><ReviewInstanceModal {...props} /></MemoryRouter>) };
+  return { onStatusChange, onClose, rerender: () => view.rerender(<ReviewInstanceModal {...props} />) };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(loadPreviousReviewTranscriptPdf).mockResolvedValue(new Blob(['%PDF-1.4 synthetic'], { type: 'application/pdf' }));
   nativeArtifacts.mockResolvedValue({ artifacts: [], attendance: null, meetingSummary: null });
   vi.mocked(fetchCoachReviewSlots).mockResolvedValue(['09:00', '10:00', '10:30', '11:00', '12:00', '14:30', '15:00']);
   account.name = 'Sam Coach';
   coachMode.email = 'coach@example.invalid';
   coachMode.isInitialized = true;
   coachMode.isViewingAsCoach = false;
-  vi.mocked(fetchReviewInstanceForm).mockResolvedValue(definition());
+  vi.mocked(fetchReviewInstanceForm).mockReset().mockResolvedValue(definition());
   vi.mocked(saveReviewInstanceAnswers).mockResolvedValue(definition());
   vi.mocked(completeReviewInstance).mockResolvedValue(definition('awaiting-signature'));
   vi.mocked(reopenReviewInstance).mockResolvedValue(definition('in-progress'));
@@ -860,8 +863,8 @@ describe('review reopen flow', () => {
       .mockResolvedValueOnce(pending).mockRejectedValue(new Error('A second read must not hide the prepared form'));
     vi.mocked(initializeMigratedReview).mockResolvedValue(initialized);
     const onStatusChanged = vi.fn();
-    render(<MemoryRouter><ReviewInstanceModal instanceId={pending.instance.id} presentation={presentation}
-      onClose={vi.fn()} onStatusChanged={onStatusChanged} /></MemoryRouter>);
+    render(<ReviewInstanceModal instanceId={pending.instance.id} presentation={presentation}
+      onClose={vi.fn()} onStatusChanged={onStatusChanged} />);
 
     expect(await screen.findByRole('textbox')).toHaveValue('Saved answer from the prepared form');
     expect(screen.getByRole('textbox')).toBeEnabled();
@@ -1117,7 +1120,7 @@ describe('review reopen flow', () => {
 
   it('clears migrated conditional answers when the coach changes branches', async () => {
     const migrated: ReviewInstanceFormDefinition = {
-      ...definition(), source: 'aptem', migratedForm: true, localStatus: 'in-progress', readOnly: false,
+      ...definition(), source: 'aptem', migratedForm: true, localStatus: 'in-progress', readOnly: false, answerVersion: 'conditional-v1',
       instance: { ...definition().instance, id: 'imported-review:conditional', occurrenceNumber: null, reviewTemplateId: '' },
       sections: [{ id: 'conditional-section', title: 'Conditional questions', estimatedMinutes: 0, displayOrder: 0, enabled: true,
         fields: [{ id: 'check', title: 'Any concern?', fieldType: 'boolean_case_block', required: true, displayOrder: 0,
@@ -1130,7 +1133,7 @@ describe('review reopen flow', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^no$/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalledWith(
-      'imported-review:conditional', { check: 'no' },
+      'imported-review:conditional', { check: 'no' }, { answerVersion: 'conditional-v1', editedFields: ['check'], reviewPlanning: undefined },
     ));
   });
 
@@ -1325,7 +1328,8 @@ describe('coach review page presentation', () => {
 
     await waitFor(() => expect(fetchPreviousReviewSession).toHaveBeenCalledWith('instance-1', expect.any(AbortSignal)));
     expect(await screen.findByText('Prior coaching summary.')).toBeVisible();
-    expect(screen.getByLabelText('Previous session transcript')).toHaveTextContent('Coach: Let us review the agreed action.');
+    expect(screen.getByLabelText('Transcript PDF')).toBeVisible();
+    await waitFor(() => expect(loadPreviousReviewTranscriptPdf).toHaveBeenCalledWith('instance-1', expect.any(AbortSignal)));
   });
 
   it.each(['MCM', 'PR', 'PR_SKILLS_RADAR'] as const)('loads Aptem %s context without occurrence numbers or changing draft answers', async (family) => {
@@ -1531,7 +1535,7 @@ describe('coach review signature workflow', () => {
       meetingLink: 'https://example.invalid/meeting', syncState: 'synced' };
     initial.sections[0].fields[0] = { ...initial.sections[0].fields[0], title: 'Meeting Summary', answer: '',
       configuration: { migrated: true, semanticKey: 'meeting_summary', aptemType: 13 } };
-    const saved = { ...initial, answerVersion: 'scheduled-v2' };
+    const saved = { ...initial, answerVersion: 'scheduled-v2', sections: initial.sections.map(section => ({ ...section, fields: section.fields.map(field => ({ ...field, answer: 'Coach approved summary' })) })) };
     const submitted = { ...saved, localStatus: 'awaiting-signature', readOnly: true,
       instance: { ...saved.instance, status: 'awaiting-signature' } };
     vi.mocked(fetchReviewInstanceForm).mockResolvedValue(initial);
@@ -1589,7 +1593,7 @@ describe('coach review signature workflow', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Approved review answers' } });
     fireEvent.click(submit);
     await waitFor(() => expect(submitMigratedReview).toHaveBeenCalledWith(initial.instance.id,
-      { 'field-1': 'Approved review answers' }));
+      { 'field-1': 'Approved review answers' }, { answerVersion: 'fixture-version', editedFields: ['field-1'] }));
     await waitFor(() => expect(screen.getByRole('textbox')).toBeDisabled());
     expect(bookMigratedReview).not.toHaveBeenCalled();
     expect(startMigratedReview).not.toHaveBeenCalled();
@@ -1614,7 +1618,7 @@ describe('coach review signature workflow', () => {
     vi.mocked(submitMigratedReview).mockResolvedValue(migratedDefinition('awaiting-signature'));
     mount('imported-review:synthetic');
     fireEvent.click(await screen.findByRole('button', { name: 'Submit Review' }));
-    expect(submitMigratedReview).toHaveBeenCalledWith('imported-review:synthetic', { 'field-1': 'Review the next module' });
+    expect(submitMigratedReview).toHaveBeenCalledWith('imported-review:synthetic', { 'field-1': 'Review the next module' }, { answerVersion: 'fixture-version', editedFields: [] });
     expect(completeReviewInstance).not.toHaveBeenCalled();
     expect(await screen.findByText('0 of 2 required signatures saved')).toBeVisible();
     expect(screen.getByRole('textbox')).toBeDisabled();
@@ -1837,7 +1841,7 @@ describe('Review Meeting Summary integration', () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: /Meeting Summary/ }));
     expect(await screen.findByDisplayValue('AI generated coaching summary.')).toBeVisible();
-    expect(screen.getByText(/not saved automatically/i)).toBeVisible();
+    expect(screen.getByText(/Save the draft to make it part of this Review/i)).toBeVisible();
     expect(saveReviewInstanceAnswers).not.toHaveBeenCalled();
     expect(generateReviewMeetingSummary).not.toHaveBeenCalled();
   });
@@ -1898,7 +1902,7 @@ describe('Review Meeting Summary integration', () => {
     );
     fireEvent.change(screen.getByLabelText('Select .vtt transcript'), { target: { files: [transcript] } });
 
-    await waitFor(() => expect(generateReviewMeetingSummary).toHaveBeenCalledWith('instance-1', transcript));
+    await waitFor(() => expect(generateReviewMeetingSummary).toHaveBeenCalledWith('instance-1', transcript, { 'field-1': 'Review the next module' }));
     expect(await screen.findByDisplayValue('Summary from uploaded transcript.')).toBeVisible();
     expect(saveReviewInstanceAnswers).not.toHaveBeenCalled();
   });
@@ -2232,7 +2236,7 @@ describe('Monthly Coaching Meeting completion without a booking', () => {
     review.meetingSummarySource = { fieldId: 'summary-field', status: 'unavailable', summaryText: '' };
     review.template.reviewTypeCode = typeCode;
     if (typeCode === 'aptem_mcm') {
-      Object.assign(review, { source: 'aptem', migratedForm: true, localStatus: status, readOnly: false });
+      Object.assign(review, { source: 'aptem', migratedForm: true, localStatus: status, readOnly: false, answerVersion: 'fixture-version' });
       review.instance.id = 'imported-review:synthetic';
       review.meetingSummarySource = undefined;
     }
@@ -2243,10 +2247,10 @@ describe('Monthly Coaching Meeting completion without a booking', () => {
     pending.localStatus = 'awaiting-signature';
     vi.mocked(submitMigratedReview).mockResolvedValue(pending);
     vi.mocked(completeReviewInstance).mockResolvedValue(pending);
-    render(<MemoryRouter><ReviewInstanceModal instanceId={review.instance.id} presentation="page" onClose={vi.fn()} /></MemoryRouter>);
+    render(<ReviewInstanceModal instanceId={review.instance.id} presentation="page" onClose={vi.fn()} />);
     await screen.findByRole('heading', { name: 'Next steps' });
     const completeButton = await screen.findByRole('button', { name: 'Complete review' });
-    expect(completeButton.closest('section')).toHaveAttribute('id', 'review-section-section-1');
+    expect(completeButton.closest('footer')).toHaveClass('sticky');
     fireEvent.click(completeButton);
     expect(await screen.findByRole('alert')).toHaveTextContent('Please complete every required field');
     expect(completeReviewInstance).not.toHaveBeenCalled();
@@ -2256,7 +2260,8 @@ describe('Monthly Coaching Meeting completion without a booking', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
     const submit = typeCode === 'mcm' ? completeReviewInstance : submitMigratedReview;
     await waitFor(() => expect(submit).toHaveBeenCalledWith(review.instance.id,
-      { 'field-1': 'Review the next module', 'summary-field': 'Coach-approved summary' }));
+      { 'field-1': 'Review the next module', 'summary-field': 'Coach-approved summary' },
+      ...(typeCode === 'aptem_mcm' ? [{ answerVersion: 'fixture-version', editedFields: ['summary-field'] }] : [])));
     expect(await screen.findByRole('heading', { name: 'Coach signature required' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Complete review' })).not.toBeInTheDocument();
     expect(bookMigratedReview).not.toHaveBeenCalled();
@@ -2550,7 +2555,7 @@ describe('Progress Review learning progress snapshot', () => {
 
 describe('migrated progress snapshot', () => {
   function migratedProgress(family: 'PR' | 'PR_SKILLS_RADAR', status = 'in-progress', snapshot: ReviewProgressSnapshot | null = null) {
-    return { ...migratedPrDefinition(status, family), progressSnapshot: snapshot, progressVersion: 'v1',
+    return { ...migratedPrDefinition(status, family), progressSnapshot: snapshot, progressVersion: 'v1', answerVersion: 'v1',
       canCalculateProgress: ['not-scheduled', 'scheduled', 'in-progress'].includes(status) };
   }
 
@@ -2644,7 +2649,7 @@ describe('migrated progress snapshot', () => {
     'calculates %s explicitly in %s and preserves unsaved answers', async (family, status) => {
     const initial = migratedProgress(family as 'PR' | 'PR_SKILLS_RADAR', status);
     vi.mocked(fetchReviewInstanceForm).mockResolvedValue(initial);
-    vi.mocked(calculateMigratedReviewProgress).mockResolvedValue({ ...initial, progressSnapshot: snapshotFixture(), progressVersion: 'v2' });
+    vi.mocked(calculateMigratedReviewProgress).mockResolvedValue({ ...initial, progressSnapshot: snapshotFixture(), progressVersion: 'v2', answerVersion: 'v2' });
     mount(initial.instance.id);
     const button = await screen.findByRole('button', { name: 'Calculate' });
     expect(calculateMigratedReviewProgress).not.toHaveBeenCalled();
@@ -2686,7 +2691,7 @@ describe('migrated progress snapshot', () => {
     const initial = { ...migratedProgress(family, 'in-progress', hasSnapshot ? snapshotFixture() : null),
       readOnly: true, canCalculateProgress: true };
     vi.mocked(fetchReviewInstanceForm).mockResolvedValue(initial);
-    vi.mocked(calculateMigratedReviewProgress).mockResolvedValue({ ...initial, progressSnapshot: snapshotFixture(), progressVersion: 'v2' });
+    vi.mocked(calculateMigratedReviewProgress).mockResolvedValue({ ...initial, progressSnapshot: snapshotFixture(), progressVersion: 'v2', answerVersion: 'v2' });
     mount(initial.instance.id);
     const button = await screen.findByRole('button', { name: hasSnapshot ? 'Recalculate' : 'Calculate' });
     expect(button).toBeEnabled();

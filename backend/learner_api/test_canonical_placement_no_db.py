@@ -32,7 +32,15 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 def function(relative, name, **namespace):
     """Execute an unchanged function body, isolating conflicted endpoint imports."""
-    namespace.setdefault('__package__', relative.split('/')[0])
+    owners = {
+        ('learner_api/learning_plan.py', '_preset_ids_for'): 'learner_api/learning_plans/infrastructure/assignment_reads.py',
+        ('curriculum_api/learner_status_counts.py', 'members_for_lineages'): 'curriculum_api/directory/infrastructure/membership_runtime.py',
+        ('curriculum_api/learner_status_counts.py', 'counts_for_lineages'): 'curriculum_api/directory/infrastructure/membership_runtime.py',
+        ('curriculum_api/views.py', 'narrow_learners_to_placement'): 'curriculum_api/catalogue/domain/row_values.py',
+        ('curriculum_api/views.py', 'authoring_select_sql'): 'curriculum_api/catalogue/infrastructure/authoring_runtime.py',
+    }
+    relative = owners.get((relative, name), relative)
+    namespace.setdefault('__package__', relative.rsplit('/', 1)[0].replace('/', '.'))
     namespace.setdefault('__name__', relative.removesuffix('.py').replace('/', '.'))
     tree = ast.parse((BACKEND / relative).read_text(encoding='utf-8'))
     node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
@@ -178,6 +186,8 @@ class CanonicalPlacementTests(unittest.TestCase):
         source = SimpleNamespace(programme='Old', group='Old', programme_id=None, group_id=None)
         catalogue, groups = Mock(), Mock()
         namespace = dict(placement_ids=placement_ids, _programme_modules=catalogue, _group_module_ids=groups)
+        namespace['_hours_owner'] = function('learner_api/learning_plan.py', '_hours_owner',
+                                             _parse_day=lambda value: value, _s=lambda value: str(value or '').strip())
         for name in ('learner_programme_modules', 'learner_group_module_ids'):
             self.assertEqual(function('learner_api/learning_plan.py', name, **namespace)(source), [])
         preset = function('learner_api/learning_plan.py', '_preset_ids_for', **namespace,
@@ -190,9 +200,11 @@ class CanonicalPlacementTests(unittest.TestCase):
         catalogue, groups = Mock(return_value=['M']), Mock(return_value=['M'])
         row = profile()
         namespace = dict(placement_ids=placement_ids, _programme_modules=catalogue, _group_module_ids=groups)
+        namespace['_hours_owner'] = function('learner_api/learning_plan.py', '_hours_owner',
+                                             _parse_day=lambda value: value, _s=lambda value: str(value or '').strip())
         function('learner_api/learning_plan.py', 'learner_programme_modules', **namespace)(row)
         function('learner_api/learning_plan.py', 'learner_group_module_ids', **namespace)(row)
-        catalogue.assert_called_once_with('', 'P')
+        catalogue.assert_called_once_with('', 'P', owner={'start_date': None, 'programme': 'Programme'})
         groups.assert_called_once_with('', '', group_id='G')
 
     def test_affected_readers_no_longer_call_learner_compat_fill_or_only(self):
@@ -217,7 +229,7 @@ class CanonicalPlacementTests(unittest.TestCase):
                             _same_cohort=same, _cohort_members=lambda target, cache: {'M': {'7'}})
         payload = function('curriculum_api/learner_assignments.py', '_payload',
                            _row=row, _plan_row_counts=lambda: {'7': 1},
-                           _assigned=assigned)
+                           _assigned=assigned, _module_payload=Mock(side_effect=AssertionError('Not a module request')))
         target = dict(id='C', name='Cohort', scope='cohort', programmeId='P', programmeName='Programme', moduleIds=['M'])
         with patch.dict(sys.modules, {facts.__name__: facts}):
             result = payload(target, [source])
@@ -229,19 +241,19 @@ class CanonicalPlacementTests(unittest.TestCase):
 
     def test_attendance_projection_reads_profile_ids_not_registration_ids(self):
         from unittest.mock import MagicMock
-        cursor = MagicMock()
-        cursor.fetchall.return_value = [(7, 'Synthetic', 'learner@example.invalid', 'Programme', 'Group',
-                                         'P', 'C', 'G', [], [])]
-        connection = MagicMock()
-        connection.cursor.return_value.__enter__.return_value = cursor
-        reader = function('learner_api/attendance_assignments.py', 'roster_sources',
-                          connections={'enrolment': connection}, SimpleNamespace=SimpleNamespace)
-        rows = reader()
-        self.assertEqual(placement_ids(rows[0]), dict(programme_id='P', cohort_id='C', group_id='G'))
-        sql = cursor.execute.call_args.args[0]
-        self.assertIn('l.enrolment_id = u.id', sql)
-        self.assertIn('l.programme_id, l.cohort_id, l.group_id', sql)
-        self.assertNotIn('u.programme_id', sql)
+        from learner_api.attendance_assignments import module_roster
+        profiles, sources = MagicMock(), MagicMock()
+        profiles.using.return_value.filter.return_value.values.return_value.distinct.return_value = [
+            {'id': 90, 'enrolment_id': 7, 'email': 'old@example.invalid', 'full_name': 'Old name'}]
+        sources.using.return_value.filter.return_value.values.return_value = [
+            {'id': 7, 'email': 'learner@example.invalid', 'username': 'Synthetic'}]
+        with patch.object(LearnerProfile, 'objects', profiles), patch.object(EnrolmentUser, 'all_learners', sources):
+            rows = module_roster.__wrapped__('M')
+        self.assertEqual(rows, [{'learner_profile_id': 90, 'learner_email': 'learner@example.invalid',
+                                 'learner_name': 'Synthetic'}])
+        profiles.using.return_value.filter.assert_called_once_with(
+            plan_modules__curriculum_module_id='M', enrolment_id__isnull=False)
+        sources.using.return_value.filter.assert_called_once_with(pk__in=[7])
 
     def test_assignment_count_reader_does_not_lookup_a_namesake_when_group_fk_missing(self):
         plans = SimpleNamespace(_s=lambda value: str(value or '').strip(), _group_module_ids=Mock())
@@ -401,11 +413,15 @@ class CanonicalPlacementTests(unittest.TestCase):
                          archive_state=SimpleNamespace(uses_status=lambda table: True),
                          LEGACY_LIFECYCLE_READ_COLUMNS={'deleted_at'},
                          authoring_table_name=lambda table: 'curriculum.' + table)
-        reader = function('curriculum_api/views.py', 'authoring_select_sql', **namespace)
+        from curriculum_api.catalogue.infrastructure.authoring_sql import authoring_select_sql
+        from functools import partial
+        reader = partial(authoring_select_sql, **{key: namespace[key] for key in
+            ('column_names', 'derived_placement_names_sql', 'quote_ident', 'authoring_table_name')},
+            learning_read_table=lambda table: 'curriculum.' + table)
         with patch.object(schema_compat, 'connection', Mock(vendor='postgresql')), \
                 patch.object(schema_compat, 'columns_of', return_value=physical):
             sql = reader('groups', 'cohort_name = %s', 'programme_name, group_name',
-                         ensure_tables=False, columns=['group_id', 'cohort_name'])
+                         columns=['group_id', 'cohort_name'])
             self.assertIn('"cohort_name"', sql)
             self.assertTrue(sql.endswith('where cohort_name = %s order by programme_name, group_name'))
             ksb = schema_compat.read_relation('ksb_mappings', {'id', 'component_id', 'standard_ksb_id', 'status'})

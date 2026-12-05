@@ -50,10 +50,12 @@ class HoursApiTests(MigratedTemplateManagementTests):
 class MigratedHoursTests(TestCase):
     @classmethod
     def setUpClass(cls):
-        super().setUpClass()
         if connection.vendor != "sqlite":
             from unittest import SkipTest
             raise SkipTest("This fixture is isolated SQLite; PostgreSQL has a separate runner.")
+        # Check the fixture backend before TestCase opens its class transaction.
+        # unittest does not call tearDownClass when setUpClass raises SkipTest.
+        super().setUpClass()
         with connection.cursor() as cursor:
             cursor.execute(f'''CREATE TABLE {hours.table("learners")} (id integer primary key,enrolment_id integer,aptem_id integer,completed_hours numeric)''')
             cursor.execute(f'''CREATE TABLE {hours.table("reviews")} (id integer primary key,learner_id integer,aptem_review_id text,

@@ -9,6 +9,46 @@ from django.utils import timezone as django_timezone
 from . import dashboard_overview as overview
 
 
+class LectureProgressClassificationTests(SimpleTestCase):
+    def test_non_lecture_classification_keeps_attendance_and_links(self):
+        from .attendance_lectures import build_lectures
+        row = {'session_id': 'occurrence-1', 'source': 'microsoft-teams', 'module_catalogue_id': 'M1',
+               'module_title': 'Module', 'session_date': date(2020, 1, 1), 'session_start_time': None,
+               'session_end_time': None, 'session_title': 'Session', 'attendance_status': 'present',
+               'learner_id': 101, 'updated_at': None, 'live_session_id': 'live-1', 'session_number': 1}
+        component = {'id': 'component-1', 'module_catalogue_id': 'M1', 'week_id': 'week-1',
+                     'week_title': 'Additional session', 'type': 'live_session', 'title': 'Live session',
+                     'description': '', 'ksb_mappings': [], 'mapped_ksbs': [], 'completed': False,
+                     'settings': {'teamsOccurrenceId': 'occurrence-1'}}
+        included = build_lectures([row], {}, [], [component], 'commercial', 101)[0]
+        excluded_component = {**component, 'settings': {**component['settings'], 'countsTowardLectureProgress': False}}
+        excluded = build_lectures([row], {}, [], [excluded_component], 'commercial', 101)[0]
+        self.assertTrue(included['countsTowardLectureProgress'])
+        self.assertFalse(excluded['countsTowardLectureProgress'])
+        self.assertEqual({k: v for k, v in included.items() if k != 'countsTowardLectureProgress'},
+                         {k: v for k, v in excluded.items() if k != 'countsTowardLectureProgress'})
+        self.assertEqual(excluded['status'], 'present')
+        self.assertTrue(excluded['counted'])
+        self.assertIn('/component-1', excluded['componentHref'])
+        # A classification belongs to the exact occurrence and module only.
+        other = {**row, 'session_id': 'occurrence-2'}
+        self.assertTrue(build_lectures([other], {}, [], [excluded_component], 'commercial', 101)[0]['countsTowardLectureProgress'])
+
+    def test_component_reader_retains_explicit_false_in_the_compact_settings(self):
+        from . import attendance_lectures as lectures
+        cursor = MagicMock()
+        cursor.__enter__.return_value = cursor
+        cursor.fetchall.return_value = [('M1',)]
+        component = {'id': 'component-1', 'settings_json': {'countsTowardLectureProgress': False}}
+        with patch.object(lectures, 'connections', {'enrolment': SimpleNamespace(cursor=lambda: cursor)}), \
+             patch.object(lectures, 'effective_assigned_module_ids', return_value=['M1']), \
+             patch.object(lectures, 'dict_rows', return_value=[component]), \
+             patch.object(lectures, '_direct_progress_records', return_value=[]):
+            components, _ = lectures.read_native_components(SimpleNamespace(id=101), ['M1'])
+        self.assertFalse(components[0]['settings']['countsTowardLectureProgress'])
+        self.assertIn("'countsTowardLectureProgress',c.settings_json->'countsTowardLectureProgress'", cursor.execute.call_args.args[0])
+
+
 class HistoricalAssignmentCountTests(SimpleTestCase):
     """Execute the count/union against synthetic in-memory tables, never Django databases."""
 
@@ -572,6 +612,7 @@ class OverviewProjectionTests(LiveDeliveryFixture):
         self.assertNotIn('points', result['metrics']['ksb'])
         self.assertEqual(result['attendance'], {'present': 3, 'sessions': 4, 'attendanceRate': 75})
         self.assertEqual(result['modules'][0]['attendance'], {'attended': 3, 'total': 4})
+        self.assertEqual(result['modules'][0]['moduleId'], 'M1')
         old_attendance.assert_called_once_with(source)
         live_attendance.assert_called_once()
         self.assertEqual(live_attendance.call_args.args[0][0].id, 17)

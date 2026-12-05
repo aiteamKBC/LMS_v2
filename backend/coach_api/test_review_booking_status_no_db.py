@@ -44,7 +44,14 @@ class ReviewBookingStatusTests(unittest.TestCase):
         self.base = harness['AssignmentBookingTests']()
         self.base.setUp()
         self.addCleanup(self.base.doCleanups)
+        ownership = SimpleNamespace(settings=SimpleNamespace(APTEM_MEETING_OWNERSHIP_ENABLED=True),
+            MeetingOwnershipError=type('MeetingOwnershipError', (Exception,), {}))
+        load(BACKEND / 'coach_api/imported_meeting_ownership.py', {'required_for_record'}, ownership.__dict__)
+        catchup = SimpleNamespace(CATCHUP_CHANGE_CLOSED_MESSAGE='Catch-up change window closed.',
+            catchup_change_closed=Mock(side_effect=AssertionError('Native review must not invoke catch-up timing')))
         reconciliation_storage = patch.dict(sys.modules, {
+            'coach_api.imported_meeting_ownership': ownership,
+            'learner_api.coach_availability': catchup,
             'coach_api.reconciliation_links': SimpleNamespace(
                 for_calendar=Mock(return_value=None), require_schedulable=Mock(return_value=None),
                 records_for_key=Mock(return_value=[]), for_native=Mock(return_value=None)),
@@ -113,6 +120,7 @@ class ReviewBookingStatusTests(unittest.TestCase):
             clean_text=lambda value: str(value or '').strip(),
             clean_email=lambda value: str(value or '').strip().lower(),
             lock_learner_calendar=Mock(), ensure_learner_calendar_available=Mock(),
+            ensure_coach_booking_available=Mock(),
             ensure_learner_session_not_booked_in_week=Mock(),
             england_non_delivery_reason=lambda _day: None,
             review_infrastructure_template_rows=SimpleNamespace(get_review_template_row=Mock(return_value={'id': 'REV-SYNTHETIC'})),
@@ -127,7 +135,7 @@ class ReviewBookingStatusTests(unittest.TestCase):
         self.coach.public_graph_sync_warning = lambda warning: warning
         self.coach.synchronize_reserved_calendar_event.side_effect = self.graph
         self.base.ns['CoachCalendarEvent'] = model
-        load(BACKEND / 'learner_api/calendar.py', {'learner_calendar_reschedule'}, self.base.ns)
+        load(BACKEND / 'learner_api/calendar.py', {'learner_calendar_reschedule', '_learner_catchup_change_error', '_catchup_change_closed'}, self.base.ns)
         self.base.ns.update(_learner_booking_record=Mock(side_effect=lambda *a: self.read_record()),
                             _record_enrolment_review=Mock())
         self.coach.build_booked_calendar_event = Mock(return_value=self.base.event)
@@ -148,6 +156,7 @@ class ReviewBookingStatusTests(unittest.TestCase):
 
     def read_record(self):
         row = SimpleNamespace(**copy.deepcopy(self.record))
+        row.learner_id = row.learner_profile_id  # Model's retained legacy FK alias.
 
         def save(update_fields=None):
             for field in update_fields or self.record:
@@ -308,7 +317,7 @@ class ReviewBookingStatusTests(unittest.TestCase):
 
     def test_status_failure_rolls_back_booking(self):
         before = copy.deepcopy((self.record, self.instance))
-        self.curriculum.update_rows = Mock(return_value=[])
+        self.engine['update_rows'] = Mock(return_value=[])
         result = self.base.book()
         self.assertEqual(result.status_code, 409, result)
         self.assertEqual((self.record, self.instance), before)
@@ -361,6 +370,7 @@ class ReviewBookingStatusTests(unittest.TestCase):
 
     def test_instance_lock_is_opt_in_and_sqlite_reads_still_work(self):
         self.curriculum.fetch_all = Mock(return_value=[self.instance])
+        self.engine['fetch_all'] = self.curriculum.fetch_all
         self.engine['get_review_instance'](self.instance['id'])
         self.assertNotIn('for update', self.curriculum.fetch_all.call_args.args[0])
         with self.atomic():

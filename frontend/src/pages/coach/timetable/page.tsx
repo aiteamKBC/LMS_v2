@@ -1,3 +1,4 @@
+import { reviewDisplayTitle, reviewDisplayLabel } from '@/lib/reviewDisplay';
 import { LoadingControl, LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { ukOffsetForDate } from '@/lib/timeZones';
 import { canRescheduleReconciledReview, isImportedPersonalSupportPlan } from '../shared/resolvedReviewRows';
@@ -44,7 +45,7 @@ import {
   statusPillClass,
 } from '@/pages/coach/shared/calendarEvents';
 import type { CoachCalendarEvent } from '@/pages/coach/shared/calendarEvents';
-import { COACH_SESSION_MIN_TIME, COACH_SESSION_TIME_HINT, coachSessionTimeError } from '@/pages/coach/shared/bookingHours';
+import { COACH_SESSION_MIN_TIME, COACH_SESSION_TIME_HINT, COACH_SUPPORT_INTERVAL_HINT, coachSessionTimeError, coachSupportIntervalError } from '@/pages/coach/shared/bookingHours';
 import {
   ModernDatePicker,
   ModernDurationPicker,
@@ -262,11 +263,17 @@ const TEAMS_SYNC_TEMPORARY_MESSAGE = 'Saved locally. Microsoft Calendar sync is 
 const TEAMS_SYNC_LINK_MISSING_MESSAGE = 'The meeting time is saved, but Teams did not return a meeting link. Retry calendar sync after Microsoft access is available.';
 
 async function readApiJson<T>(response: Response): Promise<T> {
-  const data = await response.json().catch(() => ({})) as { detail?: unknown };
+  const data = await response.json().catch(() => ({})) as { detail?: unknown; message?: unknown; error?: unknown };
   if (!response.ok) {
+    // `coach_error` puts the machine code in `error` and the readable reason in
+    // `message`; the bare code must never reach the coach.
     const message = typeof data.detail === 'string' && data.detail.trim()
       ? data.detail
-      : `Request failed with ${response.status}`;
+      : typeof data.message === 'string' && data.message.trim()
+        ? data.message
+        : typeof data.error === 'string' && data.error.trim()
+          ? data.error
+          : `Request failed with ${response.status}`;
     const error = new Error(message) as ApiError;
     error.status = response.status;
     throw error;
@@ -767,7 +774,8 @@ function formatCompactDate(value?: string | null) {
 }
 
 function sourceSessionLabel(event: TimetableEvent) {
-  if (!isSchedulableSource(event.source)) return event.title;
+  if (reviewDisplayLabel(event)) return reviewDisplayTitle(event);
+  if (!isSchedulableSource(event.source)) return reviewDisplayTitle(event);
   const baseLabel = eventSourceLabel(event.source);
   if (event.source === 'catch-up') return event.schedulerOnly ? 'New Catch-up Session' : baseLabel;
   return event.sequence ? `${baseLabel} ${event.sequence}` : baseLabel;
@@ -1240,8 +1248,10 @@ export default function CoachTimetablePage() {
   }, [scheduleEventOptions, scheduleModalEventKey]);
   const isReviewSchedule = ['mcr', 'progress-review', 'review'].includes(scheduleModalType);
   const isSupportSchedule = ['catch-up', 'student-support'].includes(scheduleModalType);
-  const createSessionTimeError = coachSessionTimeError(createSessionType, createSessionTime);
-  const scheduleSessionTimeError = coachSessionTimeError(scheduleModalType, scheduleModalTime);
+  const createSessionTimeError = coachSessionTimeError(createSessionType, createSessionTime)
+    || coachSupportIntervalError(createSessionType, createSessionTime);
+  const scheduleSessionTimeError = coachSessionTimeError(scheduleModalType, scheduleModalTime)
+    || coachSupportIntervalError(scheduleModalType, scheduleModalTime);
 
   useEffect(() => {
     setCreateReviewTimes([]);
@@ -2732,7 +2742,7 @@ export default function CoachTimetablePage() {
           <div className="space-y-4">
             {selectedEvent && !scheduleModalOpen && !createSessionOpen && !progressReviewCompletionEvent && (
               <CalendarEventDialog
-                title={selectedEvent.title}
+                title={reviewDisplayTitle(selectedEvent)}
                 onClose={() => { if (!eventActionBusy) setSelectedEvent(null); }}
                 badges={<>
                   <span className="rounded-full px-2.5 py-1" style={{ backgroundColor: calendarColors.meetingTypes[getMeetingTypeKey(selectedEvent)].background, color: calendarColors.meetingTypes[getMeetingTypeKey(selectedEvent)].accent }}>{meetingTypeLabelForEvent(selectedEvent)}</span>
@@ -2893,7 +2903,7 @@ export default function CoachTimetablePage() {
                         <AppIcon className="ri-survey-line"></AppIcon>
                       </span>
                       <div className="flex-1">
-                        <p className="text-xs font-bold text-secondary-900">{selectedEvent.title} form</p>
+                        <p className="text-xs font-bold text-secondary-900">{reviewDisplayTitle(selectedEvent)} form</p>
                         <p className="mt-1 text-[12px] text-secondary-700">{selectedEvent.reviewSource === 'aptem' ? 'Open this migrated review to book its LMS meeting and work on the approved form.' : 'The questions for this review come from Curriculum. Answers save as you go and can be finished later.'}</p>
                       </div>
                       <button
@@ -3418,6 +3428,7 @@ export default function CoachTimetablePage() {
                       <input
                         type="time"
                         min={COACH_SESSION_MIN_TIME}
+                        step={createSessionType === 'student-support' ? 900 : undefined}
                         value={createSessionTime}
                         aria-invalid={Boolean(createSessionTimeError)}
                         aria-describedby="create-session-time-hint"
@@ -3425,6 +3436,7 @@ export default function CoachTimetablePage() {
                         className="w-full rounded-lg border border-background-200 bg-white px-4 py-2.5 text-sm font-medium text-foreground-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-200"
                       />
                       <span id="create-session-time-hint" className="mt-1 block text-xs text-foreground-500">{COACH_SESSION_TIME_HINT}</span>
+                      {createSessionType === 'student-support' && <span className="mt-1 block text-xs text-foreground-500">{COACH_SUPPORT_INTERVAL_HINT}</span>}
                     </>
                   )}
                 </label>
@@ -3733,6 +3745,7 @@ export default function CoachTimetablePage() {
                         <>
                           <ScheduleTimeInput value={scheduleModalTime} onChange={setScheduleModalTime} min={isSupportSchedule ? COACH_SESSION_MIN_TIME : undefined} />
                           {isSupportSchedule && <span className="mt-1 block text-xs text-foreground-500">{COACH_SESSION_TIME_HINT}</span>}
+                          {scheduleModalType === 'student-support' && <span className="mt-1 block text-xs text-foreground-500">{COACH_SUPPORT_INTERVAL_HINT}</span>}
                         </>
                       )}
                     </label>

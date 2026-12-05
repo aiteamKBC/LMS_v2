@@ -380,3 +380,4 @@
   :global(.dashboard-theme .workspace-main) > .scope.page { width: 100% !important; margin-inline: auto !important; padding-inline: 0 !important; }
 }
 @media (prefers-reduced-motion: reduce) { .lift, .progress > div, .primaryButton, .secondaryButton { transition: none; } .lift:hover { transform: none; } }
+.hero { composes: workspace-page-banner from global; }

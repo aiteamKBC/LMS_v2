@@ -201,8 +201,10 @@ class LookupChoicesTests(SimpleTestCase):
         cn.invalidate()
         lookup_sql = cursor.execute.call_args[0][0]
         self.assertIn("union all select 'h'", lookup_sql)
-        self.assertIn("nullif(to_jsonb(h)->>'decision', '') = 'include'", lookup_sql)
-        self.assertIn("nullif(to_jsonb(h)->>'decision', '') = 'exclude'", lookup_sql)
+        self.assertIn("h.decision = 'include'", lookup_sql)
+        self.assertIn("h.decision = 'exclude'", lookup_sql)
+        self.assertIn('ch.id = h.calendar_holiday_id', lookup_sql)
+        self.assertNotIn('to_jsonb(h)', lookup_sql)
         self.assertNotIn('h.is_selected', lookup_sql)
         self.assertNotIn('h.is_excluded', lookup_sql)
         self.assertEqual(data['cohort_holidays']['C-1'], {'selected': ['1200', '1113'], 'excluded': ['1101']})

@@ -44,6 +44,7 @@ beforeEach(() => {
   transport = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes('/learner-summary/')) return json({ id: url.includes('/601/') ? '601' : '502', name: url.includes('/601/') ? 'Other Learner' : 'Aya Example', programmeStatus: 'Active' });
+    if (url.includes('/lectures/')) return json({ lectures: [], modules: [], summary: null, mode: 'apprenticeship', recentActivity: [] });
     if (url.includes('section=upcoming')) return json({ events: [] });
     if (url.includes('section=home-summary')) return json({ weekStart: '2026-11-02', weekEnd: '2026-11-08', modules: [], homeProgress: {
       period: { start: null, end: '2026-11-08' }, otjh: { actual: 0, submitted: 0, planned: null, percent: null },
@@ -71,6 +72,7 @@ it.each(['commercial', 'apprenticeship'])('restores the selected %s learner on b
   await waitFor(() => expect(calls('section=home-summary')).toHaveLength(1));
   expect(calls('/learner-summary/')).toHaveLength(1);
   expect(calls('section=upcoming')).toHaveLength(1);
+  expect(calls('/lectures/')).toHaveLength(1);
   expect(transport.mock.calls.every(([url]) => String(url).includes(`/${kind}/502/`))).toBe(true);
 });
 
@@ -120,14 +122,14 @@ it('requires a fresh explicit selection for old unowned storage', async () => {
 it('drops mounted Home data on an account switch even when the explicit learner URL stays the same', async () => {
   mount('/workspace/learner/commercial/502');
   await screen.findByRole('heading', { name: 'Aya' });
-  await waitFor(() => expect(transport).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(transport).toHaveBeenCalledTimes(4));
   let finish!: (response: Response) => void;
   transport.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
   session.account = { ...session.account, id: 8 };
   fireEvent.click(screen.getByRole('button', { name: 'Switch account' }));
-  await waitFor(() => expect(transport).toHaveBeenCalledTimes(4));
+  await waitFor(() => expect(transport).toHaveBeenCalledTimes(5));
   expect(screen.queryByRole('heading', { name: 'Aya' })).not.toBeInTheDocument();
   await act(async () => finish(json({ id: '502', name: 'Verified Again', programmeStatus: 'Active' })));
   expect(await screen.findByRole('heading', { name: 'Verified' })).toBeVisible();
-  await waitFor(() => expect(transport).toHaveBeenCalledTimes(6));
+  await waitFor(() => expect(transport).toHaveBeenCalledTimes(8));
 });

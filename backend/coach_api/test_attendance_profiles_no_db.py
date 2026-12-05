@@ -1,5 +1,6 @@
 """Run directly with Python: synthetic ORM doubles, no Django setup, DB or network."""
 import ast
+from contextlib import nullcontext
 import json
 import re
 import sys
@@ -17,7 +18,19 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 
 def load_functions(path, names, namespace):
+    if path == BACKEND / "curriculum_api/views.py":
+        owners = {
+            "teams_series_email_list": "curriculum_api/meetings/domain/invitation_policy.py",
+            "parse_json_value": "curriculum_api/catalogue/domain/values.py",
+            "clean_str": "curriculum_api/catalogue/domain/values.py",
+        }
+        for name in names:
+            load_functions(BACKEND / owners[name], {name}, namespace)
+        return
     tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+    namespace.setdefault('RawSQL', lambda sql, params: (sql, params))
+    namespace.setdefault('projection_operation', lambda *_a, **_kw: nullcontext())
+    namespace.setdefault('projection_call', lambda _label, operation, *a, **kw: operation(*a, **kw))
     nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
     assert len(nodes) == len(names)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), namespace)
@@ -30,7 +43,8 @@ def matches(row, key, value):
         if lookup == "date":
             actual = actual.date() if actual else None
         elif lookup == "in":
-            return actual in value
+            selected = [next(iter(item.values())) if isinstance(item, dict) and len(item) == 1 else item for item in value]
+            return actual in selected
         elif lookup == "isnull":
             return (actual is None) == value
         elif lookup == "gte":
@@ -40,7 +54,7 @@ def matches(row, key, value):
         elif lookup == "exact":
             return actual == value
         else:
-            raise AssertionError(f"Unsupported lookup: {lookup}")
+            actual = getattr(actual, lookup)
     return actual == value
 
 
@@ -79,15 +93,23 @@ class Rows:
         return self
 
     def annotate(self, **expressions):
+        if set(expressions) == {"_group_display_name"}:
+            return Rows([SimpleNamespace(**vars(row), _group_display_name=row.group_name) for row in self.rows])
         assert set(expressions) == {"normalized_email"}
         return Rows([SimpleNamespace(**vars(row), normalized_email=str(row.email or "").strip().lower())
                      for row in self.rows])
 
-    def values_list(self, *fields):
+    def values(self, *fields):
+        return [dict(zip(fields, values)) for values in self.values_list(*fields)]
+
+    def values_list(self, *fields, flat=False):
         def value(row, field):
             for part in field.split("__"):
                 row = getattr(row, part)
             return row
+        if flat:
+            assert len(fields) == 1
+            return [value(row, fields[0]) for row in self.rows]
         return [tuple(value(row, field) for field in fields) for row in self.rows]
 
     def order_by(self, *fields):
@@ -123,9 +145,9 @@ class AttendanceProfilesTests(unittest.TestCase):
                         self.record("O1", "destination@example.invalid", [(0, 5)])]
         self.launches = (defaultdict(set), defaultdict(set))
         self.plan_modules = [
-            SimpleNamespace(module_ref="M1", learner=self.profiles[0]),
-            SimpleNamespace(module_ref="M2", learner=self.profiles[1]),
-            SimpleNamespace(module_ref="M3", learner=self.profiles[2]),
+            SimpleNamespace(curriculum_module_id="M1", learner=self.profiles[0]),
+            SimpleNamespace(curriculum_module_id="M2", learner=self.profiles[1]),
+            SimpleNamespace(curriculum_module_id="M3", learner=self.profiles[2]),
         ]
         self.replaced_sources = {
             "D1": {"occurrence_id": "O1", "attendance_report_id": "report-O1"},
@@ -172,10 +194,12 @@ class AttendanceProfilesTests(unittest.TestCase):
         self.namespace["attendance_display_name"] = policy_namespace["attendance_display_name"]
         self.namespace["attendance_name_key"] = policy_namespace["attendance_name_key"]
         policy_namespace['defaultdict'] = defaultdict
+        load_functions(BACKEND / 'curriculum_api/attendance_identity.py', {'_text', 'raw_of', 'teams_identity'}, policy_namespace)
         load_functions(BACKEND / "curriculum_api/session_results_policy.py", {"attendance_identity"}, policy_namespace)
         load_functions(BACKEND / "curriculum_api/attendance_link_policy.py",
-                       {"identity_key", "record_key", "ambiguous_guest_names", "apply_reviewed_identities"}, policy_namespace)
+                       {"identity_key", "record_key", "ambiguous_guest_names", "apply_reviewed_identities", "series_identity_emails", "_name_parts", "_one_typo", "_partial_candidates", "_source_identity_keys", "attendance_bot"}, policy_namespace)
         self.namespace["apply_reviewed_identities"] = policy_namespace["apply_reviewed_identities"]
+        self.namespace["series_identity_emails"] = policy_namespace["series_identity_emails"]
         self.namespace["identity_rules"] = lambda *_args: []
         self.bind_rows()
         load_functions(BACKEND / "learner_api/teams_attendance.py",
@@ -243,7 +267,7 @@ class AttendanceProfilesTests(unittest.TestCase):
         ]
         self.profiles.extend(extra_profiles)
         self.plan_modules.extend(
-            SimpleNamespace(module_ref="M3", learner=learner)
+            SimpleNamespace(curriculum_module_id="M3", learner=learner)
             for learner in extra_profiles
         )
         # The saved source report has eight of the destination module's
@@ -362,7 +386,7 @@ class AttendanceProfilesTests(unittest.TestCase):
 
     def test_one_learner_filter_does_not_hide_same_name_elsewhere_in_module(self):
         self.profiles[1].full_name = self.profiles[0].full_name
-        self.plan_modules.append(SimpleNamespace(module_ref='M1', learner=self.profiles[1]))
+        self.plan_modules.append(SimpleNamespace(curriculum_module_id='M1', learner=self.profiles[1]))
         guest = self.record('O1', '', [(0, 5)])
         guest.display_name = self.profiles[0].full_name
         self.records = [guest]

@@ -62,6 +62,28 @@ class LearnerSlotHoursTests(SimpleTestCase):
         slots = availability.free_slots(self.owner, date(2099, 1, 5), 0, uk_working_hours=True)
         self.assertEqual((slots[0], slots[-1]), ("09:00", "16:00"))
 
+    def test_coach_support_can_use_outlook_hours_without_learner_date_range(self):
+        day = date(2099, 1, 5)
+        with patch("learner_api.booking_calendar.booking_date_restriction", return_value=object()):
+            self.assertEqual(availability.free_slots(self.owner, day, 0), [])
+            slots = availability.free_slots(self.owner, day, 0, enforce_learner_date_restriction=False)
+        self.assertIn("09:00", slots)
+
+    def test_recording_recovery_does_not_hide_coach_slots_but_real_meeting_does(self):
+        recovery = CoachCalendarEvent(
+            event_type="recorded-recovery", status=CoachCalendarEvent.STATUS_SCHEDULED,
+            sync_state=CoachCalendarEvent.SYNC_SYNCED, scheduled_date=date(2099, 1, 5),
+            scheduled_time=time(12), duration_minutes=120,
+        )
+        self.query.__iter__.side_effect = lambda: iter([recovery])
+        slots = availability.free_slots(self.owner, date(2099, 1, 5), 0)
+        self.assertIn("12:00", slots)
+
+        recovery.event_type = "student-support"
+        slots = availability.free_slots(self.owner, date(2099, 1, 5), 0)
+        self.assertNotIn("12:00", slots)
+        self.assertIn("14:00", slots)
+
     def test_availability_endpoint_applies_support_rule_to_both_learner_kinds(self):
         model = MagicMock()
         model.all_learners.filter.return_value.first.return_value = SimpleNamespace(coach_email=self.owner)

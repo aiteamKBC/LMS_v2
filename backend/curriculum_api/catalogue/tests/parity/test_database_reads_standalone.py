@@ -77,6 +77,9 @@ class DatabaseReadSourceParity(unittest.TestCase):
         for name, entry in SNAPSHOT['owned'].items():
             expected = entry['old'].replace('from .catalogue.infrastructure.schema_reads', 'from .schema_reads')
             expected = expected.replace('from .free_course_contract', 'from curriculum_api.catalogue.infrastructure.free_course_contract')
+            if name in {'table_name', 'authoring_table_name'}:
+                expected = expected.replace(f'def {name}(table):',
+                    f'def {name}(table):\n    from curriculum_api.canonical_read_sql import ksb_physical_table\n    table = ksb_physical_table(table)')
             self.assertEqual(ast.dump(functions[name]), ast.dump(ast.parse(expected).body[0]), name)
         for rel, entry in SNAPSHOT['source_changes'].items():
             tree = ast.parse((ROOT / rel).read_text(encoding='utf-8-sig'))

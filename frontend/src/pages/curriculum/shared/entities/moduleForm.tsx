@@ -1025,12 +1025,6 @@ export function ModuleFormDrawer({
   const tutorFullyEmailed = emailLedgerReady && totalDeliveries > 0 && emailedDeliveries === totalDeliveries;
   // Some told, some not -- the drawer must not claim either.
   const tutorPartlyEmailed = emailLedgerReady && emailedDeliveries > 0 && emailedDeliveries < totalDeliveries;
-  const tutorEmailBoxRef = useRef<HTMLInputElement | null>(null);
-  useEffect(() => {
-    if (tutorEmailBoxRef.current) {
-      tutorEmailBoxRef.current.indeterminate = tutorPartlyEmailed && !notifyTutor;
-    }
-  }, [tutorPartlyEmailed, notifyTutor, selectedTutorName]);
   const groupDeliveryDayMessage = groupDeliveryDayMissing
     ? `${cleanText(selectedGroup?.name) || 'This module’s group'} has no delivery day, so this module has no sessions to place a tutor on. Set the delivery day on the group, then come back and choose the tutor.`
     : '';
@@ -1368,7 +1362,7 @@ export function ModuleFormDrawer({
         if (startDate && totalSessions > 0 && weeklySchedule.length) {
           const review = await previewModuleSessionPlan({ moduleCatalogueId: canonicalModuleId, cohortId, ...(holidayDecisionChange || {}), startDate, endDate, numberOfSessions: totalSessions,
             ...((scheduleMode === 'custom' || usesCalendarWeeks) ? { scheduleMode, weeksNumber: weeksEntered, weekStartsOn, weekBoundaryMode } : {}),
-            weeklySchedule, holidays: cohortHolidays, calendarPolicy });
+            weeklySchedule, holidays: cohortHolidays, calendarPolicy: effectiveCalendarPolicy });
           dates = review.sessions.map(session => session.date);
         }
       } catch (reason) {
@@ -1975,7 +1969,7 @@ export function ModuleFormDrawer({
               }`}
             >
               <input
-                ref={tutorEmailBoxRef}
+                ref={node => { if (node) node.indeterminate = tutorPartlyEmailed && !notifyTutor; }}
                 type="checkbox"
                 checked={tutorFullyEmailed || notifyTutor}
                 onChange={event => setNotifyTutor(event.target.checked)}

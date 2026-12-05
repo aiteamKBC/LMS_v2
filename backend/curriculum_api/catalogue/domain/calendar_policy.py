@@ -2,7 +2,7 @@
 
 import hashlib
 from datetime import date
-from curriculum_api.catalogue.domain.holiday_identity import resolve_holiday_identity
+from curriculum_api.catalogue.domain.holiday_identity import england_calendar_rows, holiday_row_source, resolve_holiday_identity
 
 DAYS = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
 FIELDS = ('calendar_country_code', 'observe_public_holidays', 'weekend_days_mode', 'weekend_days')
@@ -181,18 +181,19 @@ def normalise_compatibility_policy(value, reference):
 
 
 def apply_holiday_choices(policy, holidays):
-    """Preserve manual closures even with public holidays switched off."""
+    """Only official dates in the effective country can close delivery."""
+    country = policy.get('country', 'GB') if policy else 'GB'
+    rows = england_calendar_rows(holidays) if country == 'GB' else [
+        item for item in holidays or [] if isinstance(item, dict) and holiday_row_source(item) == 'calendarific'
+        and (item.get('country_code') or item.get('country')) == country]
     if policy is None:
-        return list(holidays or [])
-    excluded = set(policy['excludedHolidayIds'])
-    rows = [*(holidays or []), *policy['manualHolidays']]
-    eligible_ids = {str(item.get('id')) for item in rows
-                    if policy['observePublicHolidays'] or item.get('source') == 'authored'}
-    for identifier in excluded & eligible_ids:
-        resolve_holiday_identity(identifier, rows)
-    return [item for item in rows
-            if str(item.get('id')) not in excluded and
-            (policy['observePublicHolidays'] or item.get('source') == 'authored')]
+        return rows
+    if not policy['observePublicHolidays']:
+        return []
+    excluded = set(policy.get('excludedHolidayIds', []))
+    for identifier in excluded:
+        resolve_holiday_identity(identifier, holidays or [])
+    return [item for item in rows if str(item.get('id')) not in excluded]
 
 
 def non_delivery_reason(day, policy, holidays):

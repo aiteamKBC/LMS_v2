@@ -207,7 +207,7 @@ describe('ScopeAchievementPanel', () => {
     await renderPanel('module');
 
     expect(fetchImpact).toHaveBeenCalledWith(
-      'module', 'COHORT-1', { learnerStatus: 'all', view: 'achievement' }, expect.anything(),
+      'module', 'COHORT-1', { learnerStatus: 'all', view: 'achievement' }, expect.any(AbortSignal),
     );
   });
 

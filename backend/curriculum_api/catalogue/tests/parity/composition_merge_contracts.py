@@ -13,8 +13,12 @@ def fingerprint(tree):
 
 
 def restore_tree(tree, relative):
+    if getattr(tree, '_composition_merge_restored', False):
+        return tree
+    from .canonical_dev_contracts import restore_tree as restore_canonical
+    tree = restore_canonical(tree, relative)
     entry = REFERENCE['files'].get(relative)
-    if entry is None or getattr(tree, '_composition_merge_restored', False):
+    if entry is None:
         return tree
     assert fingerprint(tree) == entry['current_sha256'], f'Unreviewed source change: {relative}'
     lines = ast.unparse(tree).splitlines()

@@ -96,10 +96,13 @@ class CalendarReferenceRules(unittest.TestCase):
                 policy.policy_column_update(value, INHERIT, REFERENCE)
             self.assertEqual(value, before)
 
-    def test_manual_draft_calculation_remains_supported(self):
+    def test_manual_draft_is_retained_but_excluded_from_delivery(self):
         value = policy.normalise_compatibility_policy(dict(country='SA', observePublicHolidays=False,
             manualHolidays=[dict(label='Private', startDate='2030-01-01')]), REFERENCE)
-        self.assertEqual([r['label'] for r in policy.apply_holiday_choices(value, [])], ['Private'])
+        before = deepcopy(value)
+        self.assertEqual(policy.apply_holiday_choices(value, []), [])
+        self.assertEqual(value, before)
+        self.assertEqual(value['manualHolidays'][0]['label'], 'Private')
 
     def test_bulk_projection_loads_reference_and_parents_once_and_does_not_mutate(self):
         rows = [dict(INHERIT, module_catalogue_id=str(i), cohort_id='C') for i in range(50)]
@@ -150,8 +153,9 @@ class CalendarReferenceRules(unittest.TestCase):
 
     def test_inherited_module_does_not_reapply_cohort_exclusions(self):
         from curriculum_api.catalogue.infrastructure import delivery_calendar_runtime as runtime
-        selected = [{'id': 'already-selected'}]
-        with patch.object(runtime, 'module_policy', return_value={'country': 'GB'}), patch.object(runtime, 'get_holiday_rows_safe') as read:
+        selected = [{'id': 'already-selected', 'source': 'gov.uk'}]
+        effective = policy.effective_configuration({}, None, REFERENCE)
+        with patch.object(runtime, 'module_policy', return_value=effective), patch.object(runtime, 'get_holiday_rows_safe') as read:
             self.assertEqual(runtime.module_holidays(dict(INHERIT, cohort_id='C'), selected), selected)
             read.assert_not_called()
 

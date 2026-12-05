@@ -1,6 +1,6 @@
 """Run directly with Python: a group with no delivery day takes no tutor.
 
-Production functions from views.py, loaded from source. No Django, no database.
+Current production functions with explicit storage/response ports; no database.
 
 The rule under test: a group holding a clock and no weekday has a slot nobody
 can date -- its modules fall back to counting weeks off their start date and
@@ -11,36 +11,27 @@ sentence naming the group the day has to be set on.
 The other half of the same rule lives in `test_group_delivery_pattern_no_db`:
 the module's own stored day must not stand in for the day its group lacks.
 """
-import ast
 import unittest
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
 sys.path.insert(0, str(ROOT.parent))
-NAMES = {'clean_str', 'schedule_day_part', 'schedule_time_parts',
-         'module_delivery_day_gap', 'tutor_assignment_delivery_day_error',
-         'tutor_delivery_schedule'}
-
-
 def load():
-    namespace = {
-        '__package__': 'curriculum_api', '__name__': 'curriculum_api.views',
-        're': __import__('re'),
-        'staff_assignment_key': lambda value: (
-            '' if str(value or '').strip().lower() in ('', 'unassigned')
-            else ' '.join(str(value).lower().split())
-        ),
-        # Stands in for the JsonResponse: the tests read the sentence and the
-        # machine-readable parts, not the HTTP object.
-        'json_error': lambda message, **extra: {'error': message, **extra},
-        'safe_group_delivery_rows': lambda: {},
+    from functools import partial
+    from curriculum_api.catalogue.api.authoring_guards import tutor_assignment_delivery_day_error
+    from curriculum_api.catalogue.application.delivery_schedules import module_delivery_day_gap
+    from curriculum_api.catalogue.domain.delivery_pattern import tutor_delivery_schedule
+    from curriculum_api.catalogue.domain.staff_identity import staff_assignment_key
+    from curriculum_api.catalogue.domain.values import clean_str
+    gap = partial(module_delivery_day_gap, safe_group_delivery_rows=lambda: {})
+    return {
+        'module_delivery_day_gap': gap,
+        'tutor_delivery_schedule': tutor_delivery_schedule,
+        'tutor_assignment_delivery_day_error': partial(tutor_assignment_delivery_day_error,
+            module_delivery_day_gap=gap, staff_assignment_key=staff_assignment_key,
+            clean_str=clean_str, json_error=lambda message, **extra: {'error': message, **extra}),
     }
-    tree = ast.parse((ROOT / 'views.py').read_text(encoding='utf-8-sig'))
-    nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in NAMES]
-    assert len(nodes) == len(NAMES), NAMES - {node.name for node in nodes}
-    exec(compile(ast.Module(body=nodes, type_ignores=[]), 'views.py', 'exec'), namespace)
-    return namespace
 
 
 views = load()

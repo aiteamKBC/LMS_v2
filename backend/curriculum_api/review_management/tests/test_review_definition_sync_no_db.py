@@ -178,7 +178,8 @@ class EditableReviewDefinitionSyncTests(SimpleTestCase):
         }
         template_row = {'id': 'REV-1', 'name': 'Monthly Coaching Meeting', 'review_type_id': 'TYPE-MCM'}
 
-        with instance_fixture('get_review_template_row', return_value=template_row,
+        with patch('curriculum_api.review_management.application.instance_planning.find_review_instance', return_value=None
+        ), instance_fixture('get_review_template_row', return_value=template_row,
         ), instance_fixture('build_definition_snapshot', return_value=live,
         ), instance_fixture('get_review_instance_answers', return_value={},
         ), instance_fixture('get_review_instance_signatures', return_value={},
@@ -200,6 +201,7 @@ class EditableReviewDefinitionSyncTests(SimpleTestCase):
 
     def test_save_accepts_a_new_live_field_after_refreshing_the_locked_snapshot(self):
         refreshed = self.instance(snapshot={
+            'reviewTypeCode': 'mcm',
             'sections': [section('SUMMARY', 'Meeting Summary', [
                 field('SUMMARY-FIELD', 'Summary', configuration={'semanticKey': 'meeting_summary'}),
             ])],

@@ -1,7 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { lecturePublicFeedbackApi, type PublicLectureFeedback } from '@/api/lecturePublicFeedback';
 import PublicLectureFeedbackPage from './page';
 
@@ -26,6 +26,7 @@ const completedFeedback: PublicLectureFeedback = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.history.replaceState(null, '', '/lecture-feedback');
   vi.mocked(lecturePublicFeedbackApi.discover).mockResolvedValue({ token: 'synthetic-selection' });
 });
 
@@ -70,3 +71,5 @@ it('rejects an unknown email without opening a lecture', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('Invalid email.');
   expect(lecturePublicFeedbackApi.read).not.toHaveBeenCalled();
 });
+
+afterEach(cleanup);

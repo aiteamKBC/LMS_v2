@@ -7,7 +7,7 @@ from unittest.mock import patch
 from django.db import DatabaseError
 from django.test import RequestFactory, SimpleTestCase
 
-from curriculum_api import bulk_attendance_recorded as reporting
+from curriculum_api.attendance.infrastructure import recorded_outcomes as reporting
 
 
 class BulkAttendanceCorrectionTests(SimpleTestCase):
@@ -90,7 +90,7 @@ class BulkAttendanceCorrectionTests(SimpleTestCase):
         self.assertEqual(contexts['live:3']['source_id'], 'O1:M2')
 
     def test_history_and_recent_reads_use_the_corrected_outcome(self):
-        from curriculum_api.bulk_attendance_kbc_history import _with_warnings
+        from curriculum_api.attendance.api.history import _with_warnings
 
         for payload in ({'records': self.records}, {'recent': {'101': [self.records[0]], '102': [self.records[1]]}}):
             with self.subTest(payload=next(iter(payload))):
@@ -101,7 +101,8 @@ class BulkAttendanceCorrectionTests(SimpleTestCase):
                 self.assertEqual(response['Cache-Control'], 'private, no-store')
 
     def test_day_and_month_reads_use_the_corrected_outcome(self):
-        from curriculum_api import bulk_attendance_live_day_records as views
+        from curriculum_api.attendance.api import live_register as views
+        from curriculum_api.attendance.infrastructure import live_register_reads as reader
 
         rows_by_model = {
             'LiveSession': [{'id': 'S1', 'module_catalogue_id': 'M1', 'module_title': 'Example module', 'repeat_pattern': 'weekly'}],
@@ -112,13 +113,13 @@ class BulkAttendanceCorrectionTests(SimpleTestCase):
                                               'learner_profile_id': 7, 'attendance_status': 'absent'}],
         }
         for model, rows in rows_by_model.items():
-            manager = self.enterContext(patch.object(getattr(views, model), 'objects'))
+            manager = self.enterContext(patch.object(getattr(reader, model), 'objects'))
             query = manager.using.return_value.filter.return_value
             query.filter.return_value = query
             query.exclude.return_value = query
             query.values.return_value = rows
-        self.enterContext(patch.object(views, '_aptem_ids_by_profile', return_value={7: '101'}))
-        self.enterContext(patch.object(views, 'saved_parallel_links', return_value=({}, {})))
+        self.enterContext(patch.object(reader, 'aptem_ids_by_profile', return_value={7: '101'}))
+        self.enterContext(patch.object(reader, 'saved_parallel_links', return_value=({}, {})))
         factory = RequestFactory()
         for endpoint, params in (
             (views.bulk_attendance_live_day_records, {'date': '2026-11-10'}),

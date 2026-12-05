@@ -115,6 +115,43 @@ class SessionBunnyTests(TestCase):
              patch.object(session_bunny, 'enqueue_recording', side_effect=VideoImportError('Bunny is disabled.')):
             self.assertEqual(archive_series('S', artifact_ids=['A']), ['Bunny is disabled.'])
 
+    def test_processing_recordings_wait_without_becoming_archive_errors(self):
+        from .session_archive import archive_series
+        for state in ('queued', 'processing', 'uploading'):
+            with self.subTest(state=state), \
+                 patch('curriculum_api.session_archive.read', side_effect=[
+                     [self.series], [self.module], [self.occurrence], [self.artifact]]), \
+                 patch.object(session_bunny, 'enqueue_recording', return_value=Mock(pk='IMPORT')), \
+                 patch.object(video_imports, 'process', return_value=Mock(status=state, error='', scope={})), \
+                 patch('curriculum_api.session_archive.storage_client', side_effect=AssertionError('No new upload')):
+                result = archive_series('S', artifact_ids=['A'])
+            self.assertEqual(result, [])
+            self.assertEqual(result.pending_recordings, ['A'])
+
+    def test_waiting_recording_does_not_hide_another_recordings_failure(self):
+        from .session_archive import archive_series
+        other = {**self.artifact, 'id': 'B', 'graph_artifact_id': 'OTHER'}
+        with patch('curriculum_api.session_archive.read', side_effect=[
+                [self.series], [self.module], [self.occurrence], [self.artifact, other]]), \
+             patch.object(session_bunny, 'enqueue_recording', return_value=Mock(pk='IMPORT')), \
+             patch.object(video_imports, 'process', side_effect=[
+                 Mock(status='processing', error='', scope={}),
+                 Mock(status='failed', error='The prepared video needs review.', scope={})]):
+            result = archive_series('S', artifact_ids=['A', 'B'])
+        self.assertEqual(result, ['The prepared video needs review.'])
+        self.assertEqual(result.pending_recordings, ['A'])
+
+    def test_processing_with_a_saved_error_still_requires_attention(self):
+        from .session_archive import archive_series
+        with patch('curriculum_api.session_archive.read', side_effect=[
+                [self.series], [self.module], [self.occurrence], [self.artifact]]), \
+             patch.object(session_bunny, 'enqueue_recording', return_value=Mock(pk='IMPORT')), \
+             patch.object(video_imports, 'process', return_value=Mock(
+                 status='processing', error='The saved source needs review.', scope={})):
+            result = archive_series('S', artifact_ids=['A'])
+        self.assertEqual(result, ['The saved source needs review.'])
+        self.assertEqual(result.pending_recordings, [])
+
     def test_existing_worker_attaches_captions_after_video_processing_without_changing_its_endpoint(self):
         from curriculum_api.session_archive import archive_series
         transcript = {'id': 'T', 'occurrence_id': 'O', 'artifact_type': 'transcript', 'saved_status': 'ready',

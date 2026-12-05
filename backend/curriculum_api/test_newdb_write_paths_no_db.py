@@ -32,6 +32,7 @@ class StructureRevisionTests(SimpleTestCase):
         views.AUTHORING_KSB_MAPPINGS_TABLE: {'id', 'component_id', 'status', 'created_at'},
         views.AUTHORING_COMPLETION_TABLE: {'module_catalogue_id', 'rule'},
         views.AUTHORING_ADVANCED_TABLE: {'module_catalogue_id', 'notes'},
+        'module_calendar_holidays': {'module_catalogue_id', 'calendar_holiday_id', 'decision'},
     }
     RAW = {
         views.AUTHORING_MODULES_TABLE: [{'module_catalogue_id': 'MOD-1', 'title': 'M', 'tutor_id': 'TUTOR-1', 'status': 'active'}],
@@ -41,6 +42,8 @@ class StructureRevisionTests(SimpleTestCase):
         views.AUTHORING_KSB_MAPPINGS_TABLE: [],
         views.AUTHORING_COMPLETION_TABLE: [{'module_catalogue_id': 'MOD-1', 'rule': 'all'}],
         views.AUTHORING_ADVANCED_TABLE: [],
+        'module_calendar_holidays': [{'module_catalogue_id': 'MOD-1',
+                                     'calendar_holiday_id': 'HOL-1', 'decision': 'exclude'}],
     }
     DERIVED = {
         views.AUTHORING_MODULES_TABLE: {'programme_name': 'P', 'tutor_name': 'Tutor', 'deleted_at': None,
@@ -70,6 +73,18 @@ class StructureRevisionTests(SimpleTestCase):
                 composition_fixture(views, 'column_names', side_effect=lambda table: self.STORED[table]):
             before = views.module_structure_revision('MOD-1', source_rows=self.RAW)
             after = views.module_structure_revision('MOD-1', source_rows=changed)
+        self.assertNotEqual(before, after)
+
+    def test_a_canonical_holiday_decision_changes_the_revision(self):
+        changed = {**self.RAW, 'module_calendar_holidays': [
+            {**self.RAW['module_calendar_holidays'][0], 'decision': 'include'}]}
+        with composition_fixture(views, 'connection', mock.Mock(vendor='sqlite')), \
+                composition_fixture(views, 'ensure_module_authoring_tables'), \
+                composition_fixture(views, 'column_names', side_effect=lambda table: self.STORED[table]):
+            before = views.module_structure_revision('MOD-1', source_rows=self.RAW)
+            after = views.module_structure_revision('MOD-1', source_rows=changed)
+        self.assertTrue(before)
+        self.assertTrue(after)
         self.assertNotEqual(before, after)
 
 

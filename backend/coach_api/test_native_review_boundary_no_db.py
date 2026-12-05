@@ -32,12 +32,15 @@ class NativeReviewBoundaryTests(SimpleTestCase):
         mappings = self.stack.enter_context(patch("coach_api.reconciliation_schema.CompatibleReconciliationQuerySet.filter"))
         mappings.return_value.first.return_value = None
         mappings.return_value.select_related.return_value.first.return_value = None
+        mappings.return_value.select_related.return_value.defer.return_value.first.return_value = None
         mappings.return_value.select_related.return_value.__iter__.return_value = iter(())
         self.person = profile()
         self.enrolment = source()
         self.enrolment.username = "Synthetic learner"
         profiles = self.stack.enter_context(patch("learner_api.models.LearnerProfile.objects.only"))
         profiles.return_value.filter.return_value.first.side_effect = lambda: self.person
+        canonical_profiles = self.stack.enter_context(patch("learner_api.models.LearnerProfile.objects.using"))
+        canonical_profiles.return_value.only.return_value.get.side_effect = lambda **_: self.person
         enrolments = self.stack.enter_context(patch("learner_api.models.EnrolmentUser.all_learners.only"))
         enrolments.return_value.filter.return_value.first.side_effect = lambda: self.enrolment
         self.enrolments = enrolments

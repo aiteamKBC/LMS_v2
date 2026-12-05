@@ -11,6 +11,7 @@ from django.db import connection, connections, transaction
 from django.utils import timezone
 
 from learner_api.models import EnrolmentUser
+from learner_api.placement_links import with_placements
 
 from .models import FeedbackDelivery, FeedbackDeliveryRecipient, FeedbackForm, FeedbackResponse
 
@@ -111,7 +112,8 @@ def sync_module_feedback(learner_id=None):
     with transaction.atomic():
         forms = list(FeedbackForm.objects.select_for_update().filter(
             form_type__in=MODULE_FORM_TYPES, status='published', is_current=True,
-        ).order_by('-published_at', '-id'))
+        ).only('id', 'form_type', 'delivery_scope', 'module_catalogue_id', 'published_at', 'start_date')
+          .order_by('-published_at', '-id'))
         if not forms:
             return
         modules = active_modules()
@@ -119,22 +121,24 @@ def sync_module_feedback(learner_id=None):
         memberships = module_memberships(wanted, learner_id) if wanted else {}
         existing_deliveries = {row.occurrence_key: row for row in FeedbackDelivery.objects.select_related('form').filter(
             attendance_source='module_dates', module_catalogue_id__in=wanted,
-        )}
+        ).only('id', 'occurrence_key', 'status', 'form_id', 'form__id', 'form__published_at')}
         recipient_scope = {'delivery_id__in': [row.id for row in existing_deliveries.values()]}
         if learner_id is not None:
             recipient_scope['enrolment_id'] = str(learner_id)
         # Lock existing recipients in one read. Writes take the same row lock
         # before starting a response, so rescheduling cannot race a first save.
         existing_recipients = {(row.delivery_id, str(row.enrolment_id)): row for row in
-                               FeedbackDeliveryRecipient.objects.select_for_update().filter(**recipient_scope)}
+                               FeedbackDeliveryRecipient.objects.select_for_update().filter(**recipient_scope)
+                               .only('id', 'delivery_id', 'enrolment_id', 'revoked_at', 'available_at')}
         preloaded_delivery_ids = {row.id for row in existing_deliveries.values()}
         # Recipients of pre-existing deliveries are already loaded (and locked)
         # above, so their revocations are decided here and written in one UPDATE
         # instead of one round trip per delivery on every read of the forms list.
         revoke_ids = []
-        learners = {str(row.pk): row for row in EnrolmentUser.all_learners.filter(
-            pk__in=[key for key, ids in memberships.items() if ids],
-        ).only('id', 'username', 'email', 'programme_id')}
+        # Existing recipients already own their saved name/programme. Only a
+        # new recipient needs the learner directory; keep that read local to
+        # this sync and perform it at most once, without caching eligibility.
+        learners = None
         for module in modules:
             module_id = module['module_catalogue_id']
             for phase, label in MODULE_FORM_TYPES.items():
@@ -164,7 +168,7 @@ def sync_module_feedback(learner_id=None):
                         defaults={
                             'form': form, 'module_catalogue_id': module_id,
                             'module_name': module['title'], 'attendance_source': 'module_dates',
-                            'session_title': f"{module['title']} — {label}",
+                            'session_title': f"{module['title']} â€” {label}",
                             'available_at': available_at, 'starts_at': available_at, 'ends_at': available_at,
                             **{field: module[field] or '' for field in (
                                 'programme_id', 'programme_name', 'cohort_id', 'cohort_name', 'group_id', 'group_name',
@@ -186,10 +190,14 @@ def sync_module_feedback(learner_id=None):
                         recipients = recipients.filter(enrolment_id=str(learner_id))
                     recipients.exclude(enrolment_id__in=assigned_ids).filter(revoked_at__isnull=True).update(revoked_at=now)
                 for member_id in assigned_ids:
-                    learner = learners[member_id]
                     recipient = existing_recipients.get((delivery.id, member_id))
                     created = False
                     if recipient is None:
+                        if learners is None:
+                            learners = {str(row.pk): row for row in with_placements(EnrolmentUser.all_learners.filter(
+                                pk__in=[key for key, ids in memberships.items() if ids],
+                            ).only('id', 'username', 'email'))}
+                        learner = learners[member_id]
                         recipient, created = FeedbackDeliveryRecipient.objects.select_for_update().get_or_create(
                             delivery=delivery, enrolment_id=member_id,
                             defaults={

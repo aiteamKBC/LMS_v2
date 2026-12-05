@@ -117,7 +117,7 @@ def image_keys(definition):
         item['id'] for section in definition['sections'] for item in section['criteria'] if item['type']=='image'}
 
 
-def clean_answers(value, status, definition):
+def clean_answers(value, status, definition, *, enforce_completion_details=True, teaching=False):
     if status not in ('draft','completed') or not isinstance(value,dict) or set(value)-{'header','criteria','actions','images','sources','answers','attachments'}:
         raise InvalidReview('Choose a valid review status and form.')
     header = value.get('header',{})
@@ -131,6 +131,13 @@ def clean_answers(value, status, definition):
             except ValueError: raise InvalidReview('Enter valid form dates.')
     if header['startDate'] and header['endDate'] and header['endDate'] < header['startDate']:
         raise InvalidReview('Planned end date must follow the start date.')
+    if status == 'completed' and enforce_completion_details:
+        required = ('programme', 'activityDate') if teaching else header_keys
+        labels = {'employer': 'Employer', 'programme': 'Programme / standard', 'activityDate': 'Activity date',
+                  'startDate': 'Start date', 'endDate': 'Planned end date'}
+        for key in required:
+            if not header[key]:
+                raise InvalidReview(f'Complete {labels[key]} before completing the review.')
     fields = {item['id']:item for section in definition['sections'] for item in section['criteria']}
     ratings = value.get('criteria',{}); answers = value.get('answers',{})
     rating_ids = {key for key,item in fields.items() if item['type']=='rating'}
@@ -217,6 +224,8 @@ def clean_answers(value, status, definition):
     sources=value.get('sources',[])
     if not isinstance(sources,list) or any(key not in ('recording','transcript','ai','portfolio','other') for key in sources):
         raise InvalidReview('Choose valid evidence sources.')
+    if status == 'completed' and enforce_completion_details and not sources:
+        raise InvalidReview('Select at least one evidence source before completing the review.')
     return {'header':header,'criteria':cleaned_ratings,'answers':cleaned_answers,'actions':plan,
             'images':cleaned_images,'sources':list(dict.fromkeys(sources)),
             **({'attachments':cleaned_attachments} if 'attachments' in value else {})}

@@ -36,6 +36,12 @@ def original_hierarchy_preparation():
 
 
 class HierarchyPreparationParity(SimpleTestCase):
+    def setUp(self):
+        self.enterContext(patch(
+            'curriculum_api.catalogue.infrastructure.calendar_country_reads.calendar_countries',
+            return_value={'GB': {'country_code': 'GB', 'country_name': 'United Kingdom',
+                                'is_supported': True, 'default_weekend_days': ('Saturday', 'Sunday')}}))
+
     def compare(self, name, *args, watched=(), allow_error=False, **kwargs):
         def calls(mock):
             normalized = []
@@ -67,6 +73,11 @@ class HierarchyPreparationParity(SimpleTestCase):
         with observe_export(views, owner, name, wraps=getattr(owner, name)) as called:
             actual = invoke(new_args, new_kwargs)
         called.assert_called_once()
+        if name == 'authoring_mapping_payload' and expected[0] == 'return':
+            expected[1]['standard_ksb_id'] = args[1].get('standard_ksb_id') or args[1].get('standardKsbId')
+        if name == 'normalise_component_ksb_mappings' and expected[0] == 'return':
+            for row in expected[1][1]:
+                row['standard_ksb_id'] = None  # No definition assigned in this fixture.
         self.assertEqual(actual, expected, name)
         self.assertEqual((new_args, new_kwargs), (old_args, old_kwargs), name)
         self.assertEqual([calls(mock) for mock in watched], expected_calls, name)
@@ -101,7 +112,8 @@ class HierarchyPreparationParity(SimpleTestCase):
                           {'epaMonths': 5, 'apprenticeshipEndOverride': '2028-03-01'}, {'excludedHolidayIds': []}):
                 result = self.compare('cohort_authoring_payload', {**base, **extra},
                                       holiday_rows=[{'id': 'H-KEEP', 'label': 'Synthetic holiday',
-                                                     'start_date': '2026-12-25', 'end_date': '2026-12-25'}],
+                                                     'start_date': '2026-12-25', 'end_date': '2026-12-25',
+                                                     'source': 'gov.uk', 'country': 'GB'}],
                                       extra={'color': 'override'}, watched=tuple(mocks.values()))
                 self.assertEqual(result['color'], 'override')
                 if not extra:
@@ -113,16 +125,31 @@ class HierarchyPreparationParity(SimpleTestCase):
         events = Mock()
         events.write.return_value = {'calendar_policy': {'synthetic': True}}
         events.holidays.return_value = []
-        with self.hierarchy(), composition_fixture(delivery_calendar, 'policy_write', events.write), \
+        with self.hierarchy() as ports, composition_fixture(delivery_calendar, 'policy_write', events.write), \
              composition_fixture(delivery_calendar, 'policy_holidays', events.holidays), \
              patch('curriculum_api.calendar_policy.read_policy', events.read):
             events.read.return_value = {'synthetic': True}
-            self.compare('cohort_authoring_payload', {'id': 'C', 'programmeId': 'PROG-P',
-                         'calendarPolicy': {}, 'startDate': '2026-09-01', 'durationMonths': 12}, watched=(events,))
+            payload = {'id': 'C', 'programmeId': 'PROG-P', 'calendarPolicy': {},
+                       'startDate': '2026-09-01', 'durationMonths': 12}
+            with original_hierarchy_preparation():
+                expected = views.cohort_authoring_payload(payload)
+            events.reset_mock()
+            actual = views.cohort_authoring_payload(payload)
+            self.assertEqual(actual, expected)
             self.assertEqual([c[0] for c in events.mock_calls], ['write', 'read', 'holidays'])
+            stored = ports['fetch_cohort_row'].return_value
+            events.write.assert_called_once_with(payload, stored, views.COHORT_AUTHORING_DETAILS_TABLE)
+            events.read.assert_called_once_with({
+                'calendar_country_code': None, 'observe_public_holidays': None,
+                'weekend_days_mode': 'inherit', 'weekend_days': [],
+                **stored, 'calendar_policy': {'synthetic': True}})
+            events.holidays.assert_called_once_with({'synthetic': True}, '2026-09-01', '2027-08-31', [])
             events.write.side_effect = ValueError('synthetic invalid calendar')
-            result = self.compare('cohort_authoring_payload', {'calendarPolicy': {}}, watched=(events,), allow_error=True)
-            self.assertEqual(result, ValueError)
+            events.reset_mock()
+            with self.assertRaisesRegex(ValueError, 'synthetic invalid calendar'):
+                views.cohort_authoring_payload({'calendarPolicy': {}})
+            events.read.assert_not_called()
+            events.holidays.assert_not_called()
 
     def test_group_payload_and_canonical_programme_read_contracts(self):
         with self.hierarchy() as mocks:

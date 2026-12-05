@@ -1,5 +1,8 @@
 """Live/frozen definition selection and form/signing read results."""
 from __future__ import annotations
+from curriculum_api.review_display import display_metadata
+from curriculum_api.review_management.domain.classification import REVIEW_TYPE_CODE_MCM
+from .instance_planning import _mcm_planning_payload
 
 from curriculum_api.review_management.domain.template_rules import CONDITIONAL_FIELD_TYPE
 from curriculum_api.review_management.domain.instance_rules import EDITABLE_DEFINITION_STATUSES
@@ -33,7 +36,9 @@ from curriculum_api.review_management.infrastructure.type_rows import review_typ
 
 
 def build_definition_snapshot(template_row):
-    return json_safe(review_template_detail_payload(template_row))
+    snapshot = json_safe(review_template_detail_payload(template_row))
+    snapshot.update(display_metadata(snapshot.get('name'), snapshot.get('reviewTypeCode')))
+    return snapshot
 
 
 def review_instance_signing_definitions(instance_rows):
@@ -180,6 +185,8 @@ def effective_review_definition_snapshot(
         answers_by_field.keys(),
     )
     snapshot['fieldCount'] = len(_flatten_snapshot_fields(snapshot['sections']))
+    snapshot.update(display_metadata(live_snapshot.get('name'),
+                                    snapshot.get('reviewTypeCode') or live_snapshot.get('reviewTypeCode')))
     return snapshot
 
 
@@ -238,6 +245,7 @@ def review_instance_form_definition(instance_row):
         'template': {
             'id': instance_row.get('review_template_id'),
             'name': live_name,
+            **{key: snapshot[key] for key in ('displayName', 'displayTopic') if key in snapshot},
             # Classification is part of the frozen definition. Only legacy
             # snapshots that predate Review Types fall back to the live row;
             # the display title above deliberately remains live.
@@ -261,6 +269,8 @@ def review_instance_form_definition(instance_row):
         # never calculated reads as None and a signed one keeps its figures.
         'progressSnapshot': review_instance_progress_snapshot(instance_row),
     }
+    if result['template']['reviewTypeCode'] == REVIEW_TYPE_CODE_MCM:
+        result['mcmPlanning'] = _mcm_planning_payload(instance_row, answers_by_field, snapshot.get('sections', []))
     if result['template']['reviewTypeCode'] == REVIEW_TYPE_CODE_PROGRESS_REVIEW:
         # Only this Review Type presents a RAG history, and only from the
         # learner's own completed Progress Reviews -- each row showing the RAG

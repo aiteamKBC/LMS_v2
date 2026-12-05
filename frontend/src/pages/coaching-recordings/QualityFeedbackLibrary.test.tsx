@@ -78,13 +78,16 @@ describe('Feedback forms and original evidence', () => {
     fireEvent.click(na);
     expect(na).toBeChecked();
     expect(screen.getByText('1 of 1 criteria rated')).toBeInTheDocument();
+    fillCompletionDetails();
     fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
     await screen.findByText('Completed · Version 1 saved');
     expect(saveQualityReview).toHaveBeenCalledOnce();
     expect(vi.mocked(saveQualityReview).mock.calls[0][0]).toMatchObject({
-      learnerId: '1', reviewType: card.reviewType, status: 'completed',
+      ...(card.reviewType === 'FORM_TEACHING' ? {} : { learnerId: '1' }), reviewType: card.reviewType, status: 'completed',
       form: { criteria: { 'criterion-1': { rating: 'na', evidence: '' } } },
     });
+    if (card.reviewType === 'FORM_TEACHING') expect(vi.mocked(saveQualityReview).mock.calls[0][0].learnerId).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Session observation' }));
     expect(screen.getByRole('radio', { name: 'N/A' })).toBeChecked();
     expect(screen.getByRole('button', { name: 'Preview PDF' })).toBeEnabled();
   });
@@ -99,6 +102,7 @@ describe('Feedback forms and original evidence', () => {
     expect(saveQualityReview).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('radio', { name: 'Green' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Evidence observed and impact on the learner' }), { target: { value: 'Verified portfolio evidence.' } });
+    fillCompletionDetails();
     fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
     await screen.findByText('Completed · Version 1 saved');
     expect(vi.mocked(saveQualityReview).mock.calls[0][0]).toMatchObject({ reviewType: 'FORM_PORTFOLIO_SAMPLING', status: 'completed' });
@@ -141,9 +145,21 @@ describe('Feedback forms and original evidence', () => {
   it('validates required file questions without treating false or zero as empty answers', () => {
     const template = definition('FORM_EPA'); template.sections[0].criteria = [{ id: 'file', text: 'Original evidence', type: 'file', required: true }, { id: 'confirmed', text: 'Confirmed', type: 'boolean', required: true }, { id: 'count', text: 'Count', type: 'number', required: true }];
     const form = blankQualityForm(template, '2026-10-26');
+    form.header = { employer: 'Synthetic employer', programme: 'Synthetic programme', activityDate: '2026-10-26', startDate: '2026-01-01', endDate: '2026-12-31' };
+    form.sources = ['recording'];
     form.answers = { confirmed: false, count: 0 };
-    expect(qualityCompletionIssue(template, form)).toBe('Attach evidence: Original evidence');
+    expect(qualityCompletionIssue(template, form)).toEqual({ message: 'Attach evidence: Original evidence', section: template.sections[0].id, target: 'file:file' });
     form.attachments = { file: ['saved-file'] };
-    expect(qualityCompletionIssue(template, form)).toBe('');
+    expect(qualityCompletionIssue(template, form)).toBeNull();
   });
 });
+
+function fillCompletionDetails() {
+  fireEvent.click(screen.getByRole('button', { name: /^(Learner|Session) and evidence details$/ }));
+  for (const [label, value] of [['Employer', 'Synthetic employer'], ['Programme / standard', 'Synthetic programme'], ['Activity date', '2026-10-20'], ['Start date', '2026-01-01'], ['Planned end date', '2026-12-31']]) {
+    const input = screen.queryByLabelText(label);
+    if (input) fireEvent.change(input, { target: { value } });
+  }
+  const source = screen.getByRole('checkbox', { name: 'Recording' });
+  if (!(source as HTMLInputElement).checked) fireEvent.click(source);
+}

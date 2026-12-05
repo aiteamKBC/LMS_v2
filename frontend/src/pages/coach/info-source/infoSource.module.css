@@ -138,3 +138,4 @@
   :global(#root) .page .sourceTable :is(thead th, tbody th, tbody td) { padding: 10px 8px; font-size: 11px; }
 }
 @media (prefers-reduced-motion: reduce) { .toggle svg { transition: none; } }
+.hero { composes: workspace-page-banner from global; }

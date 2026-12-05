@@ -1,3 +1,5 @@
+import { reviewDisplayTitle } from '@/lib/reviewDisplay';
+import { ReviewTopic } from '@/components/feature/ReviewTopic';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { ImportedReviewSection, ImportedValue } from '../reviews/imported/ImportedReviewSection';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -39,12 +41,6 @@ function formatDate(value?: string | null, long = false): string {
     : { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-function monthLabel(value?: string | null): string {
-  if (!value) return '';
-  const date = new Date(`${value}T00:00:00`);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
-}
 
 function formatTime(value?: string | null): string {
   if (!value) return '-';
@@ -59,11 +55,7 @@ function reviewDate(review?: LearnerCalendarEvent | null): string | null {
 }
 
 function progressReviewTitle(review?: LearnerCalendarEvent | null): string {
-  if (review?.importedReview) return review.importedReview.name || review.title || 'Review';
-  const occurrence = review?.occurrenceNumber ?? review?.sequence;
-  if (review?.reviewTemplateId) return `${review.title}${occurrence != null ? ` #${occurrence}` : ' — Manual Review'}`;
-  const month = monthLabel(reviewDate(review));
-  return `Progress Review${month ? ` — ${month}` : ''}${occurrence != null ? ` #${occurrence}` : ''}`;
+  return reviewDisplayTitle(review, 'Progress Review');
 }
 
 function reviewTypeLabel(review?: LearnerCalendarEvent | null): string {
@@ -287,7 +279,7 @@ function ProgressReviewsList() {
     handledBookingAfter.current = bookingAfter;
     const result = nextReviewBooking(reviews, bookingAfter);
     if (!attendance.canAct) setNextBookingMessage('Booking is unavailable in this view.');
-    else if (result.kind === 'book') booking.openBooking(result.event);
+    else if (result.kind === 'book' || (result.kind === 'booked' && result.event.status === 'scheduled')) booking.openBooking(result.event);
     else setNextBookingMessage(result.kind === 'booked' ? 'The next Progress Review is already booked.' : result.reason);
     const updated = new URLSearchParams(bookingParams);
     updated.delete('bookNextAfter');
@@ -372,7 +364,7 @@ export default function ProgressReviewsPage() {
   const bookNextReview = (currentId: string) => {
     setNextBookingMessage('');
     const result = nextReviewBooking(reviews, currentId);
-    if (result.kind === 'book') booking.openBooking(result.event);
+    if (result.kind === 'book' || (result.kind === 'booked' && result.event.status === 'scheduled')) booking.openBooking(result.event);
     else setNextBookingMessage(result.kind === 'booked' ? 'The next Progress Review is already booked.' : result.reason);
   };
   const selectedPresentation = selected ? reviewOverview([selected], attendance.data?.sessions || [],
@@ -489,7 +481,7 @@ export default function ProgressReviewsPage() {
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                     <div className="relative">
                       <span className={`inline-flex rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-bold text-white/80`}>{statusLabel(selected?.status)}</span>
-                      <h2 className="mt-2 text-xl font-bold text-primary-800">{progressReviewTitle(selected)}</h2>
+                      <h2 className="mt-2 text-xl font-bold text-primary-800">{progressReviewTitle(selected)}</h2><ReviewTopic review={selected} />
                       <p className="mt-1 text-sm text-foreground-500">{formatDate(reviewDate(selected), true)} at {formatTime(selected?.scheduledTime)}</p>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -540,7 +532,7 @@ export default function ProgressReviewsPage() {
                 </div>
               </section>
 
-              {reviewInstance.loading ? <div className="rounded-xl border border-background-200 bg-white p-5"><RowsSkeleton rows={4} /></div> : reviewInstance.error ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{reviewInstance.error}<button type="button" onClick={reviewInstance.refresh} className="ml-2 underline">Retry review</button></p> : reviewInstance.definition ? <LearnerReviewInstanceForm definition={reviewInstance.definition} canBookNext={canProgress && !previewImported} onBookNext={bookNextReview} nextBookingFeedback={booking.notice || nextBookingMessage} onDownload={previewImported ? undefined : migratedEvent ? () => downloadMigratedReviewForParty(selected.formEventKey || selected.eventKey || selected.id) : undefined} onSign={canProgress && !previewImported ? saveSignature : undefined} signatoryName={learner?.name || 'Learner'} onSaveAnswers={migratedEvent ? (canProgress && !previewImported ? (answers, version) => saveMigratedReviewPartyAnswers(selected.formEventKey || selected.eventKey || selected.id, answers, version) : undefined) : answers => saveLearnerEventReviewAnswers(myLearner.kind, myLearner.id, selected.eventKey || selected.id, answers)} /> : instanceBacked ? <p className="p-4 text-sm text-foreground-500">This review form is not available.</p> : <>
+              {reviewInstance.loading ? <div className="rounded-xl border border-background-200 bg-white p-5"><RowsSkeleton rows={4} /></div> : reviewInstance.error ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{reviewInstance.error}<button type="button" onClick={reviewInstance.refresh} className="ml-2 underline">Retry review</button></p> : reviewInstance.definition ? <LearnerReviewInstanceForm definition={reviewInstance.definition} canBookNext={canProgress && !previewImported} onBookNext={bookNextReview} nextBookingFeedback={booking.notice || nextBookingMessage} nextMcmEvents={reviews} onDownload={previewImported ? undefined : migratedEvent ? () => downloadMigratedReviewForParty(selected.formEventKey || selected.eventKey || selected.id) : undefined} onSign={canProgress && !previewImported ? saveSignature : undefined} signatoryName={learner?.name || 'Learner'} onSaveAnswers={migratedEvent ? (canProgress && !previewImported ? (answers, version) => saveMigratedReviewPartyAnswers(selected.formEventKey || selected.eventKey || selected.id, answers, version) : undefined) : answers => saveLearnerEventReviewAnswers(myLearner.kind, myLearner.id, selected.eventKey || selected.id, answers)} /> : instanceBacked ? <p className="p-4 text-sm text-foreground-500">This review form is not available.</p> : <>
               {selected.importedReview ? <div className="space-y-3">
                 {selected.importedReview.sections.map((section, index) => <Accordion key={section.id} id={`imported-section:${section.id}`} title={section.name.replace(/\s+(completed|incomplete)$/i, '').trim()} icon="ri-file-list-3-line" open={openSections.includes(`imported-section:${section.id}`) || (!openSections.some((id) => id.startsWith('imported-section:')) && index === 0)} onToggle={toggleSection}>
                   <ImportedReviewSections review={{ ...selected.importedReview, sections: [section] }} />

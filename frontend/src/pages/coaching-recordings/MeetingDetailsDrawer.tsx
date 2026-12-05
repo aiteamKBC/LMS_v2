@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -85,7 +86,7 @@ export default function MeetingDetailsDrawer({ meeting, reference, timeZone, now
       <RecordingsDetailsHeader eyebrow="Meeting details" title={meetingTitle(meeting)} titleId={titleId} closeLabel="Close meeting details" onClose={onClose} closeButtonRef={closeButton} />
       <div className={detailsStyles.tabBar}>
         <div role="tablist" aria-label="Meeting detail sections" className={`${detailsStyles.tabs} scrollbar-slim`}>
-          {visibleTabs.map(({ id, label, icon: Icon }) => <button key={id} id={`${titleId}-tab-${id}`} type="button" role="tab"
+          {visibleTabs.map(({ id, label, icon: Icon }) => <RecordingButton key={id} id={`${titleId}-tab-${id}`} type="button" role="tab"
             aria-selected={selectedTab === id} aria-controls={`${titleId}-panel`} tabIndex={selectedTab === id ? 0 : -1}
             onClick={() => selectTab(id)} onKeyDown={event => {
               const index = visibleTabs.findIndex(tab => tab.id === id);
@@ -95,7 +96,7 @@ export default function MeetingDetailsDrawer({ meeting, reference, timeZone, now
               document.getElementById(`${titleId}-tab-${visibleTabs[next].id}`)?.focus();
             }} className={`${detailsStyles.tab} inline-flex min-h-10 shrink-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-2 text-[11px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 ${selectedTab === id ? 'bg-primary-600 text-white shadow-sm' : 'text-foreground-600 hover:bg-white hover:text-primary-800'}`}>
             <Icon size={13} aria-hidden="true" />{label}
-          </button>)}
+          </RecordingButton>)}
         </div>
       </div>
       <div ref={body} role="tabpanel" id={`${titleId}-panel`} aria-labelledby={`${titleId}-tab-${selectedTab}`} tabIndex={0} className={`${detailsStyles.body} scrollbar-slim focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-primary-500`}>
@@ -111,8 +112,8 @@ export default function MeetingDetailsDrawer({ meeting, reference, timeZone, now
         {Boolean(meeting.cancellationSources?.length) && <p className="mt-3 rounded-lg bg-rose-50 p-3 text-xs text-rose-900">Cancellation source: {meeting.cancellationSources!.map(source => source === 'lms' ? 'LMS' : 'Microsoft').join(' + ')}{phase !== 'cancelled' ? ' · Microsoft still shows an active meeting; needs review.' : ''}</p>}
         </div>
         {qualityEnabled && <div hidden={selectedTab !== 'quality'}>
-          <button type="button" onClick={() => { setReviewId(undefined); setQualityOpen(true); }}
-            className={`${detailsStyles.quality} w-full text-left text-sm font-semibold`}>Quality Check<span className="mt-1 block text-xs font-normal">Choose a feedback form and complete a review for one learner</span></button>
+          <RecordingButton variant="surface" type="button" onClick={() => { setReviewId(undefined); setQualityOpen(true); }}
+            className={`${detailsStyles.quality} w-full text-left text-sm font-semibold`}>Quality Check<span className="mt-1 block text-xs font-normal">Choose a feedback form and complete a review for one learner</span></RecordingButton>
           <MeetingQualityChecks meetingId={meeting.meetingId} refresh={qualityRefresh} onOpen={id => { setReviewId(id); setQualityOpen(true); }} onPreviewChange={setReportOpen} />
         </div>}
         <div hidden={selectedTab === 'overview' || selectedTab === 'quality'}>

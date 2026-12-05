@@ -33,7 +33,7 @@ class ApprovedSourceContracts(unittest.TestCase):
                 self.assertEqual(contracts.fingerprint(restored), entry['historical_ast_sha256'])
                 # Validate the pinned new readiness calls before comparing with
                 # the unchanged dev-merge fingerprint. No snapshot is rewritten.
-                approved = contracts.restore_review_readiness(current, relative)
+                approved = contracts.prepare_reviewed_tree(current, relative)
                 self.assertEqual(contracts.fingerprint(approved), entry['approved_ast_sha256'])
                 self.assertIs(contracts.restore_tree(restored, relative), restored)
 

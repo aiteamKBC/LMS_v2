@@ -10,7 +10,8 @@ from curriculum_api import calendar_policy as policy, country_calendars as provi
 
 
 def holiday(identity='official-a', day='2026-09-22', **extra):
-    return dict(id=identity, label='Synthetic public holiday', startDate=day, endDate=day, source='calendarific', **extra)
+    return dict(id=identity, label='Synthetic public holiday', startDate=day, endDate=day,
+                source='calendarific', country='SA', **extra)
 
 
 from curriculum_api.catalogue.domain.calendar_policy import country_reference
@@ -43,10 +44,11 @@ class DeliveryCalendarPolicyTests(TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 policy.normalise_policy(value)
 
-    def test_manual_is_preserved_when_public_holidays_are_disabled(self):
+    def test_manual_input_is_preserved_but_excluded_when_public_holidays_are_disabled(self):
         manual = {'label': 'Local workshop', 'startDate': '2026-09-22'}
         selected = policy.normalise_policy({'country': 'SA', 'observePublicHolidays': False, 'manualHolidays': [manual]})
-        self.assertEqual([row['label'] for row in policy.apply_holiday_choices(selected, [holiday()])], ['Local workshop'])
+        self.assertEqual(policy.apply_holiday_choices(selected, [holiday()]), [])
+        self.assertEqual(selected['manualHolidays'][0]['label'], 'Local workshop')
         self.assertEqual(manual, {'label': 'Local workshop', 'startDate': '2026-09-22'})
 
     def test_exclusions_survive_provider_refresh_without_mutating_either_source(self):
@@ -71,7 +73,7 @@ class DeliveryCalendarPolicyTests(TestCase):
         self.assertIn('weekly rest day', policy.non_delivery_reason(date(2026, 9, 25), selected, []))
 
     def test_legacy_path_does_not_request_another_country(self):
-        rows = [{**holiday('existing-england'), 'source':'gov.uk'}]
+        rows = [{**holiday('existing-england'), 'source':'gov.uk', 'country':'GB'}]
         with composition_fixture(delivery_calendar, 'holidays_for_period', side_effect=AssertionError('No provider read')):
             self.assertEqual(delivery_calendar.policy_holidays(None, None, None, rows), rows)
             self.assertEqual(delivery_calendar.policy_holidays(policy.normalise_policy({}), None, None, rows), rows)

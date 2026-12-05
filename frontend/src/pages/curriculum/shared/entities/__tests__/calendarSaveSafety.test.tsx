@@ -20,7 +20,7 @@ vi.mock('@/lib/curriculumApi', async original => ({ ...(await original<typeof ap
   previewTutorAvailabilityRoster: vi.fn(async () => ({ sessionDates: [], startTime: '', endTime: '', bookable: false, results: [], availableCount: 0, busyCount: 0 })),
 }));
 const closure: api.CurriculumHoliday = { id: 'manual:synthetic', label: 'Draft break', startDate: '2026-10-01', endDate: '2026-10-01', source: 'authored' };
-const holiday: api.CurriculumHoliday = { id: 'local:synthetic', label: 'Existing holiday', startDate: '2026-11-01', endDate: '2026-11-01', source: 'authored' };
+const holiday: api.CurriculumHoliday = { id: 'england-and-wales:synthetic', label: 'Existing holiday', startDate: '2026-11-01', endDate: '2026-11-01', source: 'gov.uk' };
 const policy: api.DeliveryCalendarPolicy = { country: 'GB', weekendDays: ['Saturday', 'Sunday'], observePublicHolidays: true, manualHolidays: [], excludedHolidayIds: [] };
 const programmes = [{ id: 'P', name: 'Synthetic programme' }] as api.CurriculumProgramme[];
 const cohort = { id: 'C', name: 'Synthetic cohort', programmeId: 'P', startDate: '2026-09-01', endDate: '2026-12-31', durationMonths: 4, calendarPolicy: policy } as api.CurriculumCohort;
@@ -56,23 +56,21 @@ describe('calendar persistence contract', () => {
     const saved = renderCohort({ ...policy, manualHolidays: [closure] });
     fireEvent.click(screen.getByRole('button', { name: /Save cohort/i }));
     expect(await screen.findAllByText(/Your draft has been kept/)).not.toHaveLength(0);
-    expect(screen.getByRole('checkbox', { name: /Draft break/ })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Restore England default' })).toBeDisabled();
+    expect(screen.queryByRole('checkbox', { name: /Draft break/ })).not.toBeInTheDocument();
     expect(api.updateCurriculumCohort).not.toHaveBeenCalled();
     expect(saved).not.toHaveBeenCalled();
   });
 
-  it('keeps an unfinished hidden draft and refuses a save until explicitly discarded', async () => {
+  it('does not offer new private closures and allows supported settings to save', async () => {
     renderCohort();
-    fireEvent.click(screen.getByRole('button', { name: 'Add custom holiday' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Holiday name' }), { target: { value: 'Unfinished' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Hide custom holiday form' }));
+    expect(screen.queryByRole('button', { name: 'Add custom holiday' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Holiday name' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Saturday'));
     fireEvent.click(screen.getByRole('button', { name: /Save cohort/i }));
-    expect(api.updateCurriculumCohort).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Add custom holiday' }));
-    expect(screen.getByRole('textbox', { name: 'Holiday name' })).toHaveValue('Unfinished');
-    fireEvent.click(screen.getByRole('button', { name: 'Discard unfinished holiday draft' }));
-    fireEvent.click(screen.getByRole('button', { name: /Save cohort/i }));
-    await waitFor(() => expect(api.updateCurriculumCohort).toHaveBeenCalled());
+    await waitFor(() => expect(api.updateCurriculumCohort).toHaveBeenCalledWith('C', expect.objectContaining({
+      calendarPolicy: expect.objectContaining({ weekendDays: ['Sunday'], manualHolidays: [] }),
+    })));
   });
 
   it('saves supported settings and Cohort exclusions through their existing relationship fields', async () => {
@@ -84,28 +82,30 @@ describe('calendar persistence contract', () => {
     fireEvent.click(editor.getByLabelText('Sunday'));
     fireEvent.click(screen.getByRole('button', { name: /Save cohort/i }));
     await waitFor(() => expect(api.updateCurriculumCohort).toHaveBeenCalledWith('C', expect.objectContaining({
-      excludedHolidayIds: ['local:synthetic'], holidayIds: [],
+      excludedHolidayIds: ['england-and-wales:synthetic'], holidayIds: [],
       calendarPolicy: expect.objectContaining({ observePublicHolidays: false, weekendDays: [], manualHolidays: [], excludedHolidayIds: [] }),
     })));
   });
 
-  it('preserves closure drafts during settings edits and prevents a reset from silently deleting them', () => {
+  it('preserves historical closure data during settings edits and blocks implicit deletion', () => {
     render(<Preview />);
     fireEvent.click(screen.getByLabelText('Apply public holidays'));
-    expect(screen.getByRole('checkbox', { name: /Draft break/ })).toBeVisible();
+    expect(JSON.parse(screen.getByRole('status').textContent || '{}')).toMatchObject({
+      observePublicHolidays: false, manualHolidays: [closure],
+    });
+    expect(screen.queryByRole('checkbox', { name: /Draft break/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Restore England default' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Remove Draft break' }));
-    expect(screen.getByRole('button', { name: 'Restore England default' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Remove Draft break' })).not.toBeInTheDocument();
   });
 
   it('retains existing Cohort relationship exclusions until the author explicitly reselects them', async () => {
-    renderCohort(policy, ['local:synthetic']);
+    renderCohort(policy, ['england-and-wales:synthetic']);
     const choice = screen.getByRole('checkbox', { name: /Existing holiday/ });
     expect(choice).not.toBeChecked();
     fireEvent.click(choice);
     fireEvent.click(screen.getByRole('button', { name: /Save cohort/i }));
     await waitFor(() => expect(api.updateCurriculumCohort).toHaveBeenCalledWith('C', expect.objectContaining({
-      excludedHolidayIds: [], holidayIds: ['local:synthetic'],
+      excludedHolidayIds: [], holidayIds: ['england-and-wales:synthetic'],
     })));
   });
 

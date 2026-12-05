@@ -1,4 +1,4 @@
-"""Dependency-free request correlation and structured production logging."""
+"""Request correlation and structured production logging (trace IDs from config/tracing.py)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import logging
 import time
 import uuid
 from datetime import datetime, timezone
+
+from config.tracing import annotate_request, current_trace_id
 
 
 request_id_context = contextvars.ContextVar("request_id", default="")
@@ -70,6 +72,9 @@ class JsonLogFormatter(logging.Formatter):
         request_id = getattr(record, "request_id", "") or request_id_context.get()
         if request_id:
             payload["request_id"] = request_id
+        trace_id = current_trace_id()
+        if trace_id:
+            payload["trace_id"] = trace_id  # X-Ray trace of this request (config/tracing.py)
         for field in SAFE_LOG_FIELDS:
             value = getattr(record, field, None)
             if value not in (None, ""):
@@ -95,6 +100,7 @@ class RequestObservabilityMiddleware:
         # Inbound IDs are intentionally ignored: no trusted proxy contract exists.
         request.request_id = str(uuid.uuid4())
         token = request_id_context.set(request.request_id)
+        annotate_request(request.path)
         started = time.perf_counter()
         try:
             response = self.get_response(request)

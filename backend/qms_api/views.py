@@ -109,6 +109,23 @@ def _merged_operational(authoritative, overrides):
     return operational
 
 
+def _bil_overrides(existing, value):
+    """Change only the Quality BIL decision; None restores the Aptem value."""
+    if value is not None and not isinstance(value, bool):
+        raise ValueError("BIL record must be Yes, No, or use the Aptem value.")
+    overrides = dict(existing or {})
+    compliance = dict(overrides.get("compliance") or {})
+    if value is None:
+        compliance.pop("bilRecord", None)
+    else:
+        compliance["bilRecord"] = value
+    if compliance:
+        overrides["compliance"] = compliance
+    else:
+        overrides.pop("compliance", None)
+    return overrides
+
+
 def _normal(value):
     return re.sub(r"[^a-z0-9]", "", _text(value).casefold())
 
@@ -177,7 +194,50 @@ def _lms_summary_context(learner_ids):
     }
 
 
-def _lms_context(learner_ids):
+def _merge_review_calendar(operational, events):
+    """Overlay the learner calendar's reconciled reviews on the reporting plan."""
+    merged = dict(operational)
+    for group, sources in (("mcm", {"mcr"}), ("pr", {"progress-review"})):
+        relevant = [event for event in events if event.get("source") in sources]
+        if not relevant:
+            continue
+        schedule = dict(merged.get(group) or {"last": "", "next": "", "lastCompleted": "", "dates": []})
+        dates = [dict(item) for item in schedule.get("dates") or []]
+        positions = {item["number"]: index for index, item in enumerate(dates)}
+        next_number = max(positions, default=0) + 1
+        for event in relevant:
+            # Imported rows without an LMS booking already live in the Aptem
+            # reporting plan. A linked booking takes precedence in its slot.
+            linked = bool(event.get("calendarEventKey"))
+            if event.get("reviewSource") == "aptem" and not linked:
+                continue
+            number = event.get("sequence") or event.get("occurrenceNumber")
+            if not isinstance(number, int) or number < 1:
+                number = next_number
+            date_value = _metric_text(event.get("date") or event.get("scheduledDate") or event.get("targetDate"))
+            status_value = _metric_text(event.get("status"))
+            if status_value in {"not-scheduled", "scheduled", "in-progress", "awaiting-signature", "completed", "cancelled"}:
+                status_value = status_value.replace("-", " ").title()
+            if number in positions and linked and event.get("reviewSource") == "aptem":
+                old_date = dates[positions[number]]["date"]
+                for summary_field in ("last", "next", "lastCompleted"):
+                    if old_date and schedule.get(summary_field) == old_date:
+                        schedule[summary_field] = date_value
+                dates[positions[number]] = {"number": number, "date": date_value, "status": status_value}
+            elif number in positions:
+                # A separate LMS meeting must not replace an unrelated plan row.
+                dates.append({"number": next_number, "date": date_value, "status": status_value})
+                next_number += 1
+            else:
+                dates.append({"number": number, "date": date_value, "status": status_value})
+                positions[number] = len(dates) - 1
+                next_number = max(next_number, number + 1)
+        schedule["dates"] = sorted(dates, key=lambda item: item["number"])
+        merged[group] = schedule
+    return merged
+
+
+def _lms_context(learner_ids, *, include_review_calendar=False):
     """Read the authoritative learner fields for the current QMS response.
 
     Deep Dive rows keep workbook/planning fields locally, but identity and
@@ -381,6 +441,27 @@ def _lms_context(learner_ids):
         except (DatabaseError, LookupError, TypeError, ValueError):
             operational_by_aptem_id = {}
 
+    bil_by_aptem_id = {}
+    if numeric_aptem_ids:
+        try:
+            placeholders = ", ".join(["%s"] * len(numeric_aptem_ids))
+            with connections["default"].cursor() as cursor:
+                cursor.execute(
+                    f'SELECT DISTINCT ON (learner_id) learner_id, '
+                    f'"Break in learning" ->> \'has_break_in_learning\' '
+                    f'FROM fetching_evidence.aptem_cv_contracts_probe '
+                    f'WHERE learner_id IN ({placeholders}) '
+                    f'ORDER BY learner_id, fetched_at DESC NULLS LAST, id DESC',
+                    [int(value) for value in numeric_aptem_ids],
+                )
+                bil_by_aptem_id = {
+                    str(learner_id): flag == "true"
+                    for learner_id, flag in cursor.fetchall()
+                    if flag in {"true", "false"}
+                }
+        except (DatabaseError, LookupError, TypeError, ValueError):
+            bil_by_aptem_id = {}
+
     # These are source columns in Created_users rather than learner-profile
     # fields. Keep them as optional operational context so the detail view can
     # show the real exemption/declaration values when the sheet supplied them.
@@ -444,10 +525,28 @@ def _lms_context(learner_ids):
         return _text((plan_dates_by_learner_id.get(str(learner.id)) or {}).get(field, ""))
 
     def operational_value(learner):
-        return {
+        operational = {
             **(operational_by_aptem_id.get(_text(getattr(learner, "aptem_id", ""), 64)) or {}),
             **(source_flags_by_learner_id.get(str(learner.id)) or {}),
+            "compliance": {"bilRecord": bil_by_aptem_id.get(_text(getattr(learner, "aptem_id", ""), 64))},
         }
+        if include_review_calendar:
+            from learner_api.calendar import coaching_events_for_learner
+
+            # The detail endpoint has one learner. The calendar owns the stable
+            # Aptem-review-to-LMS-booking link and native review reconciliation.
+            try:
+                profile = LearnerProfile.objects.filter(enrolment_id=learner.id).first()
+                events = coaching_events_for_learner(
+                    EnrolmentUser.all_learners.get(pk=learner.pk), profile,
+                    only_sources={"mcr", "progress-review"},
+                    dates_only=True, include_unlinked_bookings=True,
+                )
+            except DatabaseError:
+                operational["meetingsUnavailable"] = True
+            else:
+                operational = _merge_review_calendar(operational, events)
+        return operational
 
     return {
         str(learner.id): {
@@ -512,6 +611,14 @@ def _serialize(record, context=None, reviewer_names=None):
             **raw,
             **{key: value for key, value in authoritative.items() if value},
         }
+    operational = _merged_operational(authoritative, record.operational_overrides)
+    source_bil = ((authoritative or {}).get("operational") or {}).get("compliance", {}).get("bilRecord")
+    bil_override = "bilRecord" in ((record.operational_overrides or {}).get("compliance") or {})
+    operational["compliance"] = {
+        **(operational.get("compliance") or {}),
+        "bilSource": source_bil,
+        "bilOverridden": bil_override,
+    }
     return {
         "id": str(record.id),
         "identityKey": record.identity_key,
@@ -533,7 +640,7 @@ def _serialize(record, context=None, reviewer_names=None):
         "plannedGatewayDate": record.planned_gateway_date or (authoritative or {}).get("plannedGatewayDate", ""),
         "plannedEpaDate": record.planned_epa_date or (authoritative or {}).get("plannedEpaDate", ""),
         "postcode": postcode,
-        "operational": _merged_operational(authoritative, record.operational_overrides),
+        "operational": operational,
         "observer": record.observer,
         "reviewedBy": reviewer_label,
         "notes": record.notes,
@@ -715,15 +822,9 @@ def _postcode_ordered_candidates(learners, existing_ids, postcodes):
     return sorted(eligible, key=sort_key)
 
 
-def _sync_in_scope(learner):
-    return _text(getattr(learner, "programme_status", "")).casefold() in {"active", "delivery"}
-
-
 def _monthly_sync_selection(learners, existing_ids, monthly_ids, postcodes):
-    eligible = [learner for learner in learners if _sync_in_scope(learner)]
-    eligible_ids = {learner.id for learner in eligible}
-    slots = max(0, 30 - sum(learner_id in eligible_ids for learner_id in monthly_ids))
-    pending = _postcode_ordered_candidates(eligible, existing_ids, postcodes)
+    slots = max(0, 30 - len(monthly_ids))
+    pending = _postcode_ordered_candidates(learners, existing_ids, postcodes)
     return pending[:slots], max(0, len(pending) - slots), slots
 
 
@@ -775,6 +876,53 @@ def deep_dive_records(request):
     return JsonResponse({"count": len(rows), "records": [_serialize(row, context, reviewer_names) for row in rows]})
 
 
+def _deep_dive_name_key(value):
+    return _text(value).strip().lower()
+
+
+def _directory_rows_for_records(rows):
+    """The learner-directory row for each Deep Dive record, read for these learners only.
+
+    The table used to download the whole learner directory to enrich a few
+    dozen rows. This applies the same mapper and the same matching (LMS id,
+    then the exact learner name; the later learner wins a shared name) to the
+    learners the records actually reference.
+    """
+    from django.db.models.functions import Lower, Trim
+    from learner_api.directory import learner_directory_queryset
+    from learner_api.mappers import to_list_row
+
+    ids = set()
+    for row in rows:
+        try:
+            if row.lms_learner_id is not None:
+                ids.add(int(row.lms_learner_id))
+        except (TypeError, ValueError):
+            continue
+    by_id = {}
+    if ids:
+        by_id = {learner.id: to_list_row(learner) for learner in learner_directory_queryset().filter(id__in=ids)}
+
+    def linked(row):
+        try:
+            return by_id.get(int(row.lms_learner_id)) if row.lms_learner_id is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    names = {_deep_dive_name_key(row.full_name) for row in rows if linked(row) is None} - {""}
+    by_name = {}
+    if names:
+        named = learner_directory_queryset().annotate(_deep_dive_name=Lower(Trim("username"))).filter(_deep_dive_name__in=names)
+        for learner in named:  # ordered by id, so a later learner replaces an earlier namesake
+            by_name[_deep_dive_name_key(learner.username)] = to_list_row(learner)
+    matched = {}
+    for row in rows:
+        learner = linked(row) or by_name.get(_deep_dive_name_key(row.full_name))
+        if learner:
+            matched[str(row.id)] = learner
+    return matched
+
+
 @staff_only()
 def deep_dive_record_summaries(request):
     if request.method != "GET":
@@ -783,9 +931,12 @@ def deep_dive_record_summaries(request):
         rows = list(DeepDiveRecord.objects.all()[:10000])
         context = _lms_summary_context(row.lms_learner_id for row in rows)
         reviewer_names = _reviewer_names(rows)
+        learners = _directory_rows_for_records(rows)
     except DatabaseError:
         return JsonResponse({"error": "Deep Dive records could not be loaded."}, status=502)
-    return JsonResponse({"count": len(rows), "records": [_serialize(row, context, reviewer_names) for row in rows]})
+    return JsonResponse({"count": len(rows), "records": [
+        {**_serialize(row, context, reviewer_names), "lmsLearner": learners.get(str(row.id))} for row in rows
+    ]})
 
 
 @staff_only()
@@ -881,7 +1032,7 @@ def deep_dive_import(request):
 
 
 def _sync_created_users(month_key, actor):
-    """Copy up to 30 currently eligible learners into this month's batch."""
+    """Copy up to 30 learners of any programme status into this month's batch."""
     from learner_api.models import EnrolmentUser
 
     with transaction.atomic():
@@ -900,7 +1051,7 @@ def _sync_created_users(month_key, actor):
             source_sheet="Created_users", lms_learner_id__isnull=False,
             created_at__gte=month_start, created_at__lt=month_end,
         ).values_list("lms_learner_id", flat=True))
-        postcodes = _ilr_postcodes_for_learners([learner for learner in learners if _sync_in_scope(learner)])
+        postcodes = _ilr_postcodes_for_learners(learners)
         candidates, remaining, slots = _monthly_sync_selection(learners, existing_ids, monthly_ids, postcodes)
         if existing_run and not slots:
             return existing_run, [], remaining, True
@@ -925,7 +1076,7 @@ def _sync_created_users(month_key, actor):
 @csrf_exempt
 @staff_only(writes_only=True)
 def deep_dive_sync(request):
-    """Keep the monthly Created_users batch at 30 Active/Delivery learners.
+    """Keep the monthly Created_users batch at 30 learners of any status.
 
     This copies existing learner rows into Deep Dive only. It never creates or
     changes an enrolment user, and the identity key makes retries idempotent.
@@ -940,7 +1091,7 @@ def deep_dive_sync(request):
     except DatabaseError:
         return JsonResponse({"error": "Learner or ILR data could not be read, or Deep Dive rows could not be saved."}, status=502)
     if complete:
-        return JsonResponse({"error": f"Deep Dive already has 30 Active/Delivery learners for {month_key}.", "month": month_key, "added": run.added_count}, status=409)
+        return JsonResponse({"error": f"Deep Dive already has 30 learners for {month_key}.", "month": month_key, "added": run.added_count}, status=409)
     context = _lms_context(record.lms_learner_id for record in added)
     reviewer_names = _reviewer_names(added)
     return JsonResponse({"month": month_key, "added": len(added), "remaining": remaining, "records": [_serialize(record, context, reviewer_names) for record in added], "runId": run.id})
@@ -954,7 +1105,7 @@ def deep_dive_record_detail(request, record_id):
     except DeepDiveRecord.DoesNotExist:
         return JsonResponse({"error": "Deep Dive record not found."}, status=404)
     if request.method == "GET":
-        context = _lms_context([record.lms_learner_id])
+        context = _lms_context([record.lms_learner_id], include_review_calendar=True)
         return JsonResponse({"record": _serialize(record, context, _reviewer_names([record]))})
     if request.method != "PATCH":
         return JsonResponse({"error": "Method not allowed."}, status=405)
@@ -969,7 +1120,7 @@ def deep_dive_record_detail(request, record_id):
             record.version += 1
             record.updated_by = record.reviewed_by
             record.save(update_fields=["reviewed_by", "reviewed_at", "version", "updated_by", "updated_at"])
-            context = _lms_context([record.lms_learner_id])
+            context = _lms_context([record.lms_learner_id], include_review_calendar=True)
             return JsonResponse({"record": _serialize(record, context, _reviewer_names([record]))})
         updates = {
             FIELD_MAP[key]: _text(payload[key], 10000 if key == "notes" else 511 if key == "fullName" else 255)
@@ -978,6 +1129,13 @@ def deep_dive_record_detail(request, record_id):
         }
         if "operational" in payload:
             updates["operational_overrides"] = _operational_overrides(payload["operational"])
+            existing_compliance = (record.operational_overrides or {}).get("compliance")
+            if isinstance(existing_compliance, dict):
+                updates["operational_overrides"]["compliance"] = dict(existing_compliance)
+        if "bilRecord" in payload:
+            updates["operational_overrides"] = _bil_overrides(
+                updates.get("operational_overrides", record.operational_overrides), payload["bilRecord"],
+            )
         if not updates:
             return JsonResponse({"error": "No editable Deep Dive fields were supplied."}, status=400)
         for attr, value in updates.items():
@@ -989,6 +1147,6 @@ def deep_dive_record_detail(request, record_id):
         return JsonResponse({"error": "The edit payload is invalid."}, status=400)
     except DatabaseError:
         return JsonResponse({"error": "Deep Dive record could not be saved."}, status=502)
-    context = _lms_context([record.lms_learner_id])
+    context = _lms_context([record.lms_learner_id], include_review_calendar=True)
     return JsonResponse({"record": _serialize(record, context, _reviewer_names([record]))})
 

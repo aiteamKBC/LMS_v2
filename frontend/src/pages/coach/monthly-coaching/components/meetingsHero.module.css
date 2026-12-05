@@ -94,3 +94,4 @@
 }
 .cardTitle { color: var(--hero-card-title); }
 .cardText { color: var(--hero-card-text); }
+.hero { composes: workspace-page-banner from global; }

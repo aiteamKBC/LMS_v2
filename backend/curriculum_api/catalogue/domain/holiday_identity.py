@@ -34,13 +34,15 @@ def resolve_holiday_identity(identifier, rows):
 
 
 def england_calendar_rows(rows):
-    """GB official holidays and authored closures with global or GB ownership."""
+    """Official England dates only; retain authored records outside planning."""
     result = []
     for row in rows or []:
+        if not isinstance(row, dict):
+            continue
         source = holiday_row_source(row)
         country = str(row.get('country_code') or row.get('country') or '').strip().upper()
-        if source == _default_HOLIDAY_SOURCE_GOVUK or (
-                source == _default_HOLIDAY_SOURCE_AUTHORED and country in {'', 'GB'}):
+        if (source == _default_HOLIDAY_SOURCE_GOVUK and country in {'', 'GB'}
+                and row.get('division') in (None, '', 'england-and-wales')):
             result.append(row)
     return result
 

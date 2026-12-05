@@ -3,6 +3,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HomeProgress } from '@/api/learnerOverview';
 import { ProgressCard } from './ProgressCard';
+import { lectureFixture } from '@/test/lectureProgressFixture';
+import { lectureProgress } from '../attendance/lectureProgress';
 
 const data: HomeProgress = {
   period: { start: '2026-01-02', end: '2026-09-13' },
@@ -10,15 +12,15 @@ const data: HomeProgress = {
   activities: { completed: 21, total: 150 }, assignments: { completed: 3, total: 12 },
   lectures: { completed: 8, total: 10 }, modules: { completed: 1, total: 5 }, undatedActivities: 0,
 };
-function show(changes: Partial<Parameters<typeof ProgressCard>[0]> = {}) {
+function show(changes: Partial<Parameters<typeof ProgressCard>[0]> = {}, lectureState: 'ready' | 'pending' | 'failed' = 'ready') {
   const refresh = vi.fn();
-  render(<MemoryRouter><ProgressCard data={data} error="" loading={false} refresh={refresh} dashboardHref="/workspace/learner/dashboard" {...changes}/></MemoryRouter>);
+  render(<MemoryRouter><ProgressCard data={data} error="" loading={false} refresh={refresh} dashboardHref="/workspace/learner/dashboard" lectureRead={{ data: null, progress: lectureState === 'ready' ? lectureProgress(Array.from({ length: 10 }, (_, i) => lectureFixture(String(i), i < 8 ? 'completed' : 'upcoming'))) : null, loading: lectureState === 'pending', isFetching: false, error: lectureState === 'failed' ? 'Attendance unavailable' : '', refresh }} {...changes}/></MemoryRouter>);
   return refresh;
 }
 afterEach(cleanup);
 describe('home progress card', () => {
   it('shows placeholders rather than dashes until the first read lands', () => {
-    show({ data: undefined, loading: true });
+    show({ data: undefined, loading: true }, 'pending');
     expect(screen.getByRole('complementary')).toHaveAttribute('aria-busy', 'true');
     expect(screen.getByRole('status')).toHaveTextContent('Loading progress…');
     expect(screen.queryByText('—')).not.toBeInTheDocument();
@@ -32,7 +34,7 @@ describe('home progress card', () => {
     expect(screen.getByText('2 Jan 2026 – 13 Sept 2026')).toBeVisible();
     expect(screen.getByRole('link', { name: /21 of 150 Activities completed/ })).toHaveAttribute('href', '/learner/my-learning');
     expect(screen.getByRole('link', { name: /3 of 12 Assignments completed/ })).toHaveAttribute('href', '/learner/monthly-submission');
-    expect(screen.getByRole('link', { name: /8 of 10 Lectures attended/ })).toHaveAttribute('href', '/learner/attendance');
+    expect(screen.getByRole('link', { name: /8 of 10 Lecture progress/ })).toHaveAttribute('href', '/learner/attendance');
     expect(screen.getByRole('link', { name: /1 of 5 Modules completed Whole programme/ })).toBeVisible();
   });
   it('does not present missing hours or a missing start date as zero progress', () => {
@@ -59,9 +61,9 @@ describe('home progress card', () => {
     expect(retry).toHaveBeenCalledOnce();
   });
   it('keeps other totals available when attendance fails', () => {
-    const retry = show({ data: { ...data, lectures: null } });
+    const retry = show({ data: { ...data, lectures: null } }, 'failed');
     expect(screen.getByRole('progressbar')).toBeVisible();
-    expect(screen.getByRole('link', { name: /Lectures attended/ })).toHaveTextContent('—');
+    expect(screen.getByRole('link', { name: /Lecture progress/ })).toHaveTextContent('—');
     fireEvent.click(screen.getByRole('button', { name: 'Retry lecture attendance' }));
     expect(retry).toHaveBeenCalledOnce();
   });

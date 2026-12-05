@@ -37,6 +37,12 @@ def module_row(catalogue_id, title, tutor, start_time='11:00', end_time='13:00',
         'session_week_day': 'Monday',
         'session_start_time': start_time,
         'session_end_time': end_time,
+        'holidayCalendar': {
+            'effectivePolicy': {'country': 'GB', 'observePublicHolidays': True,
+                                'weekendDays': ['Saturday', 'Sunday'],
+                                'excludedHolidayIds': [], 'manualHolidays': []},
+            'effectiveHolidays': [],
+        },
         **extra,
     }
 

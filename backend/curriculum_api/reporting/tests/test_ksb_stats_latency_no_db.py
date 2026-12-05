@@ -87,14 +87,15 @@ class StatsScopeTests(SimpleTestCase):
             full = views.authoring_scope_data('programme', 'P1')
             grouped = views.authoring_scope_data('programme', 'P1', stats_only=True)
         self.assertEqual(grouped[0], full[0])
-        self.assertEqual(grouped[0][0]['module_catalogue_id'], 'M2')
+        # Canonical identity preserves distinct modules even with identical titles.
+        self.assertEqual([row['module_catalogue_id'] for row in grouped[0]], ['M1', 'M2'])
         full_coverage = build_coverage([], full[3], *full[:3])
         totals = build_coverage([], grouped[3], *grouped[:3], totals_only=True)
         self.assertEqual(totals['items'], [{'code': item['code'], 'raw_total_weight': item['raw_total_weight']}
                                          for item in full_coverage['items']])
-        self.assertEqual(totals['items'], [{'code': 'K1', 'raw_total_weight': .36}, {'code': 'K2', 'raw_total_weight': 5}])
-        self.assertEqual(len(grouped[3]), 2)
-        self.assertEqual(sum(row['_stats_count'] for row in grouped[3]), 4)
+        self.assertEqual(totals['items'], [{'code': 'K1', 'raw_total_weight': 4.36}, {'code': 'K2', 'raw_total_weight': 9}])
+        self.assertEqual(len(grouped[3]), 4)
+        self.assertEqual(sum(row['_stats_count'] for row in grouped[3]), 6)
 
     def test_projection_keeps_duplicate_delivery_selection_and_deletion_flags(self):
         modules = [
@@ -130,7 +131,7 @@ class StatsScopeTests(SimpleTestCase):
             full = views.authoring_scope_data('programme', 'P1')
             slim = views.authoring_scope_data('programme', 'P1', stats_only=True)
         self.assertEqual(slim[0], full[0])
-        self.assertEqual([row['module_catalogue_id'] for row in slim[0]], ['M2'])
+        self.assertEqual([row['module_catalogue_id'] for row in slim[0]], ['M1', 'M2'])
         self.assertEqual([len(rows) for rows in slim], [len(rows) for rows in full])
         self.assertEqual(build_coverage([], slim[3], slim[0], slim[1], slim[2], totals_only=True),
                          build_coverage([], full[3], full[0], full[1], full[2], totals_only=True))
@@ -164,9 +165,10 @@ class LearnerProgressStatsTests(SimpleTestCase):
         self.assertEqual(params[-1], ['K1'])
         self.assertIn('with canonical as materialized', sql)
         self.assertIn('p.deleted_at is null', sql)
-        self.assertIn('FROM canonical entry', sql)
-        self.assertIn("k.is_excluded=false AND k.mapping_status='verified'", sql)
-        self.assertNotIn('EXISTS (SELECT 1 FROM', sql)
+        normalized_sql = ''.join(sql.lower().split())
+        self.assertIn('fromcanonicalentry', normalized_sql)
+        self.assertIn("k.is_excluded=falseandk.mapping_status='verified'", normalized_sql)
+        self.assertNotIn('exists(select1from', normalized_sql)
         self.assertIn('row_number() over', sql)
 
     def test_no_eligible_attempts_need_no_weight_query(self):

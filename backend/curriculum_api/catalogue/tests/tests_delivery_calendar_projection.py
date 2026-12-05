@@ -54,6 +54,32 @@ class DeliveryCalendarProjectionTests(SimpleTestCase):
                 p=patch.object(database_reads,name,value); p.start(); self.addCleanup(p.stop)
         p=patch.object(learner_assignment_counts_sql,'bulk_assigned_learner_counts_sql',lambda *a,**kw:{})
         p.start(); self.addCleanup(p.stop)
+        # Current calendar composition reads canonical settings and decisions
+        # separately. Supply those storage ports, retaining the real hydration,
+        # inheritance, holiday resolution and session projection functions.
+        from curriculum_api.catalogue.infrastructure import module_calendar
+        reference = {'GB': {'country_code': 'GB', 'country_name': 'United Kingdom',
+                           'is_supported': True, 'default_weekend_days': ('Saturday', 'Sunday')}}
+        def calendar_rows(sql, params):
+            if 'FROM curriculum.modules ' in sql:
+                rows, key = self.modules, 'module_catalogue_id'
+            elif 'FROM curriculum.cohorts ' in sql:
+                rows, key = self.cohorts, 'cohort_id'
+            else:
+                raise AssertionError('Unexpected calendar settings query: ' + sql)
+            ids = params[0] if isinstance(params[0], list) else params
+            return [{**row, 'calendar_country_code': 'GB', 'observe_public_holidays': True,
+                     'weekend_days_mode': 'inherit', 'weekend_days': []}
+                    for row in copy.deepcopy(rows) if row[key] in ids]
+        for patcher in (
+            patch('curriculum_api.directory.infrastructure.membership_runtime.learner_facts', return_value=[]),
+            patch.object(module_calendar, 'fetch_all', side_effect=calendar_rows),
+            patch.object(module_calendar, 'calendar_countries', return_value=reference),
+            patch.object(module_calendar.holiday_store, 'calendar_identity_rows', side_effect=lambda **kw: copy.deepcopy(self.holidays)),
+            patch.object(module_calendar.holiday_store, 'module_decisions', return_value={}),
+            patch.object(module_calendar, 'cohort_decisions', return_value={}),
+        ):
+            patcher.start(); self.addCleanup(patcher.stop)
     def fetch_calendar_sql(self, sql, params):
         # The focused PostgreSQL reader projects JSON in SQL. Supply only its
         # I/O boundary here; the real planner/serializers still run on the rows.
@@ -209,7 +235,8 @@ class DeliveryCalendarProjectionTests(SimpleTestCase):
         self.modules[0]['deleted_at']='2030-09-01'
         _,small,calendar=self.compare(); self.assertNotIn('M1',[m['id'] for m in small['modules']]); self.assertEqual(calendar,[])
     def test_holidays_do_not_rewrite_booked_session_dates(self):
-        self.holidays=[dict(id='H1',date='2030-09-04',label='Synthetic holiday')]
+        self.holidays=[dict(id='H1',calendar_holiday_id='H1',date='2030-09-04',
+                            label='Synthetic holiday',source_kind='england_official',country_code='GB')]
         _,_,calendar=self.compare(); self.assertEqual([s['date'] for s in calendar],['2030-09-04','2030-09-11'])
     def test_additional_live_components_keep_distinct_session_identity_and_date(self):
         extra=copy.deepcopy(self.components[0]); extra['id']='EXTRA'; extra['display_order']=1

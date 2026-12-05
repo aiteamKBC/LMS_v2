@@ -171,7 +171,7 @@ class ModuleCatalogueReadTests(SimpleTestCase):
                 stack.enter_context(composition_fixture(views, name, side_effect=AssertionError('unneeded section')))
             result = views.build_curriculum_payload_from_rows(rows, compact=True, module_list=True)
         self.assertEqual([row['id'] for row in result['modules']], ['MOD-ONE'])
-        assignments.assert_called_once_with(result['modules'])
+        assignments.assert_called_once_with(result['modules'], learner_profiles=True)
         self.assertFalse(programmes.call_args.kwargs['include_learner_counts'])
 
     def test_module_endpoint_preserves_filters_and_compresses_without_changing_json(self):

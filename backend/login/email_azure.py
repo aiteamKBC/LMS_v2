@@ -250,7 +250,7 @@ def brand_logo_attachment():
 
 
 def send_mail(*, to, subject, html_body, text_body=None, sender_name=None, save_to_sent=False, attachments=None,
-              sender_mailbox=None, reply_to=None, redact_logs=False, configuration=None):
+              sender_mailbox=None, reply_to=None, redact_logs=False, configuration=None, cc=None):
     """Send one message. Returns ``(sent, detail)``.
 
     ``save_to_sent`` keeps a copy in the sender mailbox's Sent Items. Off by
@@ -267,6 +267,7 @@ def send_mail(*, to, subject, html_body, text_body=None, sender_name=None, save_
     (content as bytes), sent as Graph file attachments -- e.g. a calendar invite.
     An item may also carry ``content_id`` and an optional ``is_inline`` flag.
     The brand logo is appended automatically when the HTML references its CID.
+    ``cc`` is an optional list of server-selected email addresses.
 
     ``sent`` is True only when Graph accepted it. When Azure is not configured
     this returns ``(False, "not-configured: …")`` after logging the message —
@@ -323,6 +324,7 @@ def send_mail(*, to, subject, html_body, text_body=None, sender_name=None, save_
                     "subject": subject,
                     "body": {"contentType": "HTML", "content": html_body},
                     "toRecipients": [{"emailAddress": {"address": to}}],
+                    **({"ccRecipients": [{"emailAddress": {"address": address}} for address in cc]} if cc else {}),
                     **({"replyTo": [{"emailAddress": {"address": reply_to}}]} if reply_to else {}),
                     **({"attachments": [_file_attachment(item) for item in attachments]} if attachments else {}),
                     # Keep the configured mailbox as the authenticated sender,

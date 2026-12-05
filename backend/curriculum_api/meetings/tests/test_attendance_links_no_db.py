@@ -130,7 +130,8 @@ class AutomaticNameTests(unittest.TestCase):
         self.assertEqual(mapped[1]['email'], 'a@example.invalid')
 
     def test_manual_choice_and_revocation_override_name_match(self):
-        mapped = apply_reviewed_identities([record()], learners=self.learners,
+        learners = {**self.learners, 'b@example.invalid': {'name': 'Learner B', 'learnerProfileId': 8}}
+        mapped = apply_reviewed_identities([record()], learners=learners,
             rules=[rule(canonical_email='b@example.invalid', learner_profile_id=8)])[0]
         self.assertEqual(mapped['email'], 'b@example.invalid')
         revoked = apply_reviewed_identities([record()], learners=self.learners, rules=[rule(active=False)])[0]
@@ -368,10 +369,11 @@ class ReportedAccountMatchingTests(unittest.TestCase):
         raw = {**record(name='Unrelated'), 'email': 'alex.morgan@example.invalid', 'role': 'presenter'}
         self.assertEqual(apply_reviewed_identities([raw], learners=self.learners)[0]['email'], raw['email'])
         raw['email'] = 'alex@another.invalid'
+        learners = {**self.learners, 'reviewed@example.invalid': {'name': 'Reviewed Learner', 'learnerProfileId': 8}}
         for active in (True, False):
-            mapped = apply_reviewed_identities([raw], learners=self.learners, rules=[rule(
+            mapped = apply_reviewed_identities([raw], learners=learners, rules=[rule(
                 identity_kind='email', identity_value=raw['email'], active=active,
-                canonical_email='reviewed@example.invalid')])[0]
+                canonical_email='reviewed@example.invalid', learner_profile_id=8)])[0]
             self.assertEqual(mapped['email'], 'reviewed@example.invalid' if active else raw['email'])
 
     def test_staff_or_other_roster_identity_is_never_guessed(self):

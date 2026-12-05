@@ -22,6 +22,24 @@ def snapshot():
 
 
 class IncidentTests(unittest.TestCase):
+    def test_ready_video_caption_bug_needs_repeated_failures_before_paid_code_repair(self):
+        value=snapshot();row=value['rows'][0]
+        row.update(status='ready',published=True,component_linked=True,transcript_ready=True,
+                   captions_ready=False,age_seconds=900,failures=1)
+        self.assertEqual(incidents.group_incidents(value),{})
+        row['failures']=3
+        self.assertTrue(next(iter(incidents.group_incidents(value).values()))['can_propose'])
+
+    def test_verified_render_replacement_resolves_the_retained_file_without_fake_publication(self):
+        value=snapshot();row=value['rows'][0]
+        row.update(status='replaced',reason='none',review_reason='verified_render_replacement',
+                   published=False,component_linked=True,transcript_ready=True,captions_ready=True)
+        checked=incidents.validate_snapshot(value,NOW)
+        self.assertEqual(incidents.group_incidents(checked),{})
+        self.assertTrue(incidents.confirmed_delivery(checked,[row['id']]))
+        row['review_reason']='unknown'
+        self.assertFalse(incidents.confirmed_delivery(value,[row['id']]))
+
     def test_multiple_lectures_share_one_code_incident_despite_line_number_changes(self):
         value=snapshot()
         second=deepcopy(value['rows'][0]);second['id']='b'*24
@@ -46,6 +64,30 @@ class IncidentTests(unittest.TestCase):
         owned=deepcopy(value['rows'][0]);owned.update(id='b'*24,current_worker_failure=True)
         value['rows'].append(owned)
         self.assertTrue(next(iter(incidents.group_incidents(value).values()))['can_propose'])
+
+    def test_missing_camera_is_a_diagnostic_incident_even_after_file_delivery(self):
+        for review in ('lecturer_identity_unverified','lecturer_camera_unconfirmed'):
+            value=snapshot();value['rows'][0].update(status='ready',reason='privacy_review',error_type='Unknown',
+                locations=[],review_reason=review,published=True,component_linked=True,transcript_ready=True,captions_ready=True)
+            groups=incidents.group_incidents(incidents.validate_snapshot(value,NOW))
+            self.assertEqual(len(groups),1)
+            self.assertTrue(next(iter(groups.values()))['can_propose'])
+            self.assertFalse(incidents.confirmed_delivery(value,['a'*24]))
+
+    def test_known_layout_hold_can_request_diagnosis_without_approving_media(self):
+        value=snapshot();value['rows'][0].update(reason='privacy_review',review_reason='shared_content_not_confirmed')
+        self.assertTrue(next(iter(incidents.group_incidents(incidents.validate_snapshot(value,NOW)).values()))['can_propose'])
+        value['rows'][0]['review_reason']='provider_access_requires_review'
+        self.assertFalse(next(iter(incidents.group_incidents(value).values()))['can_propose'])
+
+    def test_explicit_reviewed_exclusion_resolves_without_claiming_media_delivery(self):
+        value=snapshot();value['rows'][0].update(status='excluded',reason='none',
+            review_reason='prelecture_excluded',published=False,component_linked=True)
+        incidents.validate_snapshot(value,NOW)
+        self.assertEqual(incidents.group_incidents(value),{})
+        self.assertTrue(incidents.confirmed_delivery(value,['a'*24]))
+        value['rows'][0]['review_reason']='unknown'
+        self.assertFalse(incidents.confirmed_delivery(value,['a'*24]))
 
     def test_old_or_missing_diagnostics_require_attention_without_inventing_a_code_fix(self):
         value=snapshot();value['rows'][0].update(error_type='Unknown',locations=[],stage='unknown')

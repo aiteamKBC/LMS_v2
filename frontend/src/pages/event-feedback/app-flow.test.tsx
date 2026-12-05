@@ -44,7 +44,7 @@ describe('public event feedback through the full app shell', () => {
     render(<App />);
 
     expect(await screen.findByText('Offline Event')).toBeVisible();
-    expect(screen.getByText('Welcome, Guest Attendee. This personal link gives access only to your event forms.')).toBeVisible();
+    expect(screen.getByText('Welcome, Guest Attendee. This personal link gives access only to your assigned forms.')).toBeVisible();
     expect(window.location.pathname).toBe('/event-feedback');
     expect(screen.queryByText('Your session has ended')).not.toBeInTheDocument();
     expect(screen.queryByText('Welcome back')).not.toBeInTheDocument();

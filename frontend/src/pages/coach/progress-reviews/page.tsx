@@ -429,7 +429,7 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
       return;
     }
     const result = nextReviewBooking(events, bookingAfter.current);
-    if (result.kind === 'book') openScheduleModal(result.event);
+    if (result.kind === 'book' || (result.kind === 'booked' && result.event.status === 'scheduled')) openScheduleModal(result.event);
     else setActionNotice(result.kind === 'booked'
       ? 'The next Progress Review is already booked.' : result.reason);
   }, [loading, events, coach.isViewingAsCoach, openScheduleModal]);

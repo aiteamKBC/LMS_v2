@@ -1,3 +1,4 @@
+import { reviewDisplayTitle, reviewDisplayTopic } from '@/lib/reviewDisplay';
 import { Loader2, RefreshCw } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { useId } from 'react';
@@ -173,8 +174,9 @@ function RagHistory({ entries }: { entries: ReviewRagHistoryEntry[] }) {
         {entries.map((entry) => (
           <li key={entry.reviewInstanceId} className="flex flex-wrap items-baseline justify-between gap-2 text-[13px]">
             <span className="font-semibold text-foreground-700">
-              {entry.reviewName || 'Progress Review'}
+              {reviewDisplayTitle({ name: entry.reviewName, reviewTypeCode: 'progress_review', occurrenceNumber: entry.occurrenceNumber })}
               {entry.targetDate ? ` - ${dateLabel(entry.targetDate)}` : ''}
+              <span className="block text-xs font-normal text-foreground-500">{reviewDisplayTopic({ name: entry.reviewName, reviewTypeCode: 'progress_review' })}</span>
             </span>
             <span className="text-foreground-600">{entry.rag || 'None'}</span>
           </li>

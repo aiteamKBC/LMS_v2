@@ -43,6 +43,12 @@ class DeliveryScheduleParity(SimpleTestCase):
         self.row={'module_catalogue_id':'M','group_id':'G','cohort_id':'C','programme_id':'P','title':'Synthetic',
                   'start_date':'2028-01-03','session_week_day':'Monday','sessions_number':4,'weeks_number':2,
                   'session_start_time':'09:00','session_end_time':'11:00'}
+        self.row['holidayCalendar'] = {
+            'effectivePolicy': {'country': 'GB', 'observePublicHolidays': True,
+                                'weekendDays': ['Saturday', 'Sunday'],
+                                'excludedHolidayIds': [], 'manualHolidays': []},
+            'effectiveHolidays': [],
+        }
         self.group={'session_week_day':'Thursday','session_start_time':'14:00','session_end_time':'16:00'}
         self.weekly=[{'day':'Monday','startTime':'12:00','endTime':'13:00'}]
         self.factory=RequestFactory()
@@ -54,6 +60,16 @@ class DeliveryScheduleParity(SimpleTestCase):
             expected=getattr(views,name)(*old_args,**old_kwargs)
         if name == 'module_schedule_view':
             expected = {**expected, 'week_boundary_mode': None}
+            # Omitted calendar inputs must remain omitted so canonical parent
+            # inheritance is not accidentally replaced with an explicit clear.
+            source = args[0] or {}
+            holidays = next((source[key] for key in ('holidays', 'linkedHolidays', 'selectedHolidays') if key in source), None)
+            if not isinstance(holidays, list):
+                expected.pop('holidays')
+            if not any(key in source for key in ('calendarPolicy', 'calendar_policy')):
+                expected.pop('calendar_policy')
+            if 'holidayCalendar' in source:
+                expected['holidayCalendar'] = deepcopy(source['holidayCalendar'])
         owner=importlib.import_module(SNAPSHOT[name]['module'])
         with observe_export(views, owner, name, wraps=getattr(owner, name)) as invoked:
             actual=getattr(views,name)(*new_args,**new_kwargs)
@@ -184,7 +200,8 @@ class DeliveryScheduleParity(SimpleTestCase):
         rows=[self.row,dict(self.row,module_catalogue_id='ARCHIVED',status='archived'),{'title':'No ID'}]
         links={'M':[{'date':'2028-01-06','componentId':'C2','weekId':'W2','weekTitle':'Second','title':'Session two'},
                     {'date':'2028-01-03','componentId':'C1','weekId':'W1','title':'First'}, {'date':'','componentId':'UNDATED'}]}
-        holidays={'C':[{'startDate':'2028-01-03'}]}
+        holidays={'C':[{'startDate':'2028-01-03', 'source':'gov.uk', 'country':'GB'}]}
+        self.row['holidayCalendar']['effectiveHolidays'] = deepcopy(holidays['C'])
         result=self.compare('build_sessions_from_authoring_modules',rows,holidays,{'G':self.group},session_links=links)
         self.assertEqual([s['componentId'] for s in result],['C2','C1'])
         self.assertEqual([s['date'] for s in result],['2028-01-06','2028-01-03'])

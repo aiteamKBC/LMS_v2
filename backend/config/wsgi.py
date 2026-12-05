@@ -21,6 +21,7 @@ from learner_api.catchup_reminders import CatchupReminderWSGI
 from learner_api.monthly_actual_scheduler import MonthlyActualWSGI
 
 from engagement_api.quality_ticket_runtime import FeedbackQualityWSGI
+from coach_api.monthly_effectiveness_scheduler import MonthlyEffectivenessWSGI
 
-application = FeedbackQualityWSGI(CountryCalendarWSGI(
-    MonthlyActualWSGI(CatchupReminderWSGI(SessionSyncWSGI(application)))))
+application = MonthlyEffectivenessWSGI(FeedbackQualityWSGI(CountryCalendarWSGI(
+    MonthlyActualWSGI(CatchupReminderWSGI(SessionSyncWSGI(application))))))

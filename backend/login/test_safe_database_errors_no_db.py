@@ -121,6 +121,7 @@ class HelperTests(SimpleTestCase):
 class ForgotPasswordTests(SafeResponseAssertions):
     def setUp(self):
         self.exhausted = self.enterContext(patch.object(views, 'reset_requests_exhausted', return_value=False))
+        self.ip_exhausted = self.enterContext(patch.object(views, 'reset_ip_exhausted', return_value=False))
         self.enterContext(patch.object(views, 'record'))
 
     def call(self, email='person@example.test', **kwargs):
@@ -134,6 +135,10 @@ class ForgotPasswordTests(SafeResponseAssertions):
 
     def test_a_failure_in_the_throttle_read_is_handled_the_same_way(self):
         self.exhausted.side_effect = OperationalError(LEAKY)
+        self.assert_safe_failure(self.call, 'forgot_password')
+
+    def test_a_failure_in_the_ip_throttle_read_is_handled_the_same_way(self):
+        self.ip_exhausted.side_effect = OperationalError(LEAKY)
         self.assert_safe_failure(self.call, 'forgot_password')
 
     known = SimpleNamespace(subject_type='staff', has_password=True, email='person@example.test', id=1)

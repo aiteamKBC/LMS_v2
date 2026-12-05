@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useRef, useState } from 'react';
 import styles from './monthlySubmission.module.css';
@@ -53,18 +54,18 @@ export function AssignmentPdfPreview({ url, filename, label = 'Assignment report
   return <section className={styles.pdfViewer} aria-label={label}>
     <p className="mb-3 break-words text-sm font-semibold">{filename}</p>
     {pdf && <div className={styles.pdfToolbar}>
-      <button type="button" disabled={page === 1 || busy} onClick={() => setPage(value => value - 1)}>Previous page</button>
+      <RecordingButton type="button" disabled={page === 1 || busy} onClick={() => setPage(value => value - 1)}>Previous page</RecordingButton>
       <span>Page {page} of {pdf.numPages}</span>
-      <button type="button" disabled={page === pdf.numPages || busy} onClick={() => setPage(value => value + 1)}>Next page</button>
+      <RecordingButton type="button" disabled={page === pdf.numPages || busy} onClick={() => setPage(value => value + 1)}>Next page</RecordingButton>
       <div className={styles.pdfZoom} aria-label="Report zoom">
-        <button type="button" aria-label="Zoom out report" disabled={zoom <= 50} onClick={() => setZoom(value => value - 25)}>-</button>
+        <RecordingButton variant="icon" type="button" aria-label="Zoom out report" disabled={zoom <= 50} onClick={() => setZoom(value => value - 25)}>-</RecordingButton>
         <output aria-label="Report zoom level">{zoom}%</output>
-        <button type="button" aria-label="Zoom in report" disabled={zoom >= (scrollableZoom ? 400 : 150)} onClick={() => setZoom(value => value + 25)}>+</button>
-        <button type="button" onClick={() => setZoom(100)}>Reset zoom</button>
+        <RecordingButton variant="icon" type="button" aria-label="Zoom in report" disabled={zoom >= (scrollableZoom ? 400 : 150)} onClick={() => setZoom(value => value + 25)}>+</RecordingButton>
+        <RecordingButton type="button" onClick={() => setZoom(100)}>Reset zoom</RecordingButton>
       </div>
     </div>}
     {busy && <p ><LoadingSkeleton label="Loading PDF preview…" variant="rows" /></p>}
-    {error && <div role="alert"><p>{error}</p><button type="button" className="mt-2 text-sm font-semibold text-blue-700" onClick={() => setRetry(value => value + 1)}>Retry preview</button></div>}
+    {error && <div role="alert"><p>{error}</p><RecordingButton type="button" className="mt-2 text-sm font-semibold text-blue-700" onClick={() => setRetry(value => value + 1)}>Retry preview</RecordingButton></div>}
     <div className={`${styles.pdfStage}${scrollableZoom ? ` ${styles.pdfScrollable}` : ''}`}><canvas ref={canvas} aria-label={`Report page ${page}`} style={{ display: busy || error ? 'none' : 'block', width: `${zoom}%`, maxWidth: `${794 * zoom / 100}px`, height: 'auto' }} /></div>
   </section>;
 }

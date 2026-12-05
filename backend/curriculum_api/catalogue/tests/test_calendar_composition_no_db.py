@@ -41,8 +41,8 @@ class CalendarCompositionRuntime(SimpleTestCase):
                 calendar_display.display_cohort_holidays(['BAD'])
 
     def test_inherited_selection_is_not_reapplied_or_refetched(self):
-        selected = [{'date': '2026-11-23'}]
-        with patch.object(delivery_calendar_runtime, 'module_policy', return_value={'country': 'US'}), \
+        selected = [{'date': '2026-11-23', 'source': 'calendarific', 'country': 'US'}]
+        with patch.object(delivery_calendar_runtime, 'module_policy', return_value={'country': 'US', 'observePublicHolidays': True}), \
              patch.object(delivery_calendar_runtime, 'read_policy', return_value=None), \
              patch.object(delivery_calendar_runtime, 'get_holiday_rows_safe') as read:
             result = delivery_calendar_runtime.module_holidays({'cohort_id': 'C'}, selected)
