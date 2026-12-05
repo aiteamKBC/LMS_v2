@@ -8,7 +8,7 @@ import { Link } from 'react-router-dom';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { ReviewFormRenderer } from '@/components/reviews/ReviewFormRenderer';
 import { McmPlanningSection } from '@/components/reviews/McmPlanningSection';
-import { mcmPlanningFields, mcmSummaryAnswers, planningDisplayFields, progressReviewTargetAnswer, reviewPlanningFields } from '@/components/reviews/McmPlanningSection.helpers';
+import { firstTargetGap, mcmPlanningFields, mcmSummaryAnswers, planningDisplayFields, progressReviewTargetAnswer, reviewPlanningFields, type TargetGap } from '@/components/reviews/McmPlanningSection.helpers';
 import { computeMissingRequiredFields, computeVisibleRequiredFields } from "@/components/reviews/ReviewFormRenderer.helpers";
 import { ReviewSignatures } from '@/components/reviews/ReviewSignatures';
 import { ReviewPdfDownload } from '@/components/reviews/ReviewPdfDownload';
@@ -487,6 +487,8 @@ function ReviewInstanceContent({
   };
   const [openSectionId, setOpenSectionId] = useState('');
   const [showErrors, setShowErrors] = useState(false);
+  const [planningFocusRequest, setPlanningFocusRequest] = useState<(TargetGap & { sequence: number }) | null>(null);
+  const planningFocusSequence = useRef(0);
   const [calculating, setCalculating] = useState(false);
   const [generatingSummary, setGeneratingSummary] = useState(false);
   const [uploadingTranscript, setUploadingTranscript] = useState(false);
@@ -656,6 +658,20 @@ function ReviewInstanceContent({
     () => (definition ? computeMissingRequiredFields(definition.sections, answers) : new Set<string>()),
     [definition, answers],
   );
+  const planning = definition?.mcmPlanning || definition?.reviewPlanning;
+  const planningSection = planning && definition?.sections.find(section => section.enabled && (
+    definition.source === 'aptem'
+      ? reviewPlanningFields(section, definition.template.reviewFamily)
+      : mcmPlanningFields(section)
+  ));
+  const planningFields = planningSection && (definition?.source === 'aptem'
+    ? reviewPlanningFields(planningSection, definition.template.reviewFamily)
+    : mcmPlanningFields(planningSection));
+  const planningTargets = (answers[MCM_TARGETS_KEY] as McmTarget[] | undefined) || planning?.targets || [];
+  const missingPlanningField = Boolean(planningFields && (missingFieldIds.has(planningFields.focus.id)
+    || (planningFields.evidence && missingFieldIds.has(planningFields.evidence.id))));
+  const planningGap = planningSection && (definition?.migratedForm || planningTargets.length || missingPlanningField)
+    ? firstTargetGap(planningTargets) : null;
   const meetingSummaryField = useMemo(
     () => definition
       ? flattenReviewFields(definition.sections).find(
@@ -922,6 +938,18 @@ function ReviewInstanceContent({
     }
     if (definition.reviewPlanning && !previousSession) {
       setError('Load the previous review context before submitting targets.');
+      return;
+    }
+    if (planningGap && planningSection) {
+      const targetNumber = planningTargets.findIndex(target => target.id === planningGap.targetId) + 1;
+      const fieldName = planningGap.field === 'focus' ? 'target / action'
+        : planningGap.field === 'evidence' ? 'expected evidence' : 'a valid UK deadline';
+      setShowErrors(true);
+      setOpenSectionId(planningSection.id);
+      setPlanningFocusRequest({ ...planningGap, sequence: ++planningFocusSequence.current });
+      setError(planningGap.field === 'add'
+        ? 'Add a target with its action, expected evidence and deadline before submitting this review.'
+        : `Complete target ${targetNumber}: enter ${fieldName} before submitting this review.`);
       return;
     }
     if (missingFieldIds.size > 0) {
@@ -1641,6 +1669,7 @@ function ReviewInstanceContent({
               answers={answers}
               onAnswerChange={handleAnswerChange}
               errors={showErrors ? { missingFieldIds } : undefined}
+              incompleteSectionIds={!formReadOnly && planningGap && planningSection ? new Set([planningSection.id]) : undefined}
               readOnly={formReadOnly || saving || (checkingSession && !generatingMigratedSummary)}
               renderSectionContent={definition.mcmPlanning || definition.reviewPlanning ? (section, renderFields) => {
                 const imported = definition.source === 'aptem';
@@ -1666,8 +1695,12 @@ function ReviewInstanceContent({
                   reviewLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'Progress Review' : 'MCM'}
                   periodLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'next review' : 'next month'}
                   readOnly={formReadOnly || saving}
-                  invalid={showErrors && (missingFieldIds.has(fields.focus.id) || Boolean(fields.evidence && missingFieldIds.has(fields.evidence.id)))}
+                  invalid={showErrors && Boolean(planningGap && planningSection?.id === section.id)}
+                  focusRequest={planningSection?.id === section.id ? planningFocusRequest : null}
                   onTargetsChange={next => {
+                    setPlanningFocusRequest(null);
+                    setError(current => current?.startsWith('Complete target ')
+                      || current?.startsWith('Add a target with its action,') ? null : current);
                     handleAnswerChange(MCM_TARGETS_KEY, next);
                     if (!fields.preserveOriginal) {
                       if (fields.evidence) {
