@@ -195,7 +195,7 @@ class LegacyPlannedHoursTests(SimpleTestCase):
             with self.subTest(start=start, programme=programme, weeks=weeks), \
                  patch.object(my_learning, 'load_context', return_value=context), \
                  patch.object(my_learning, 'assemble_cards', side_effect=lambda *a, **kw: ([deepcopy(card)], {})), \
-                 patch.object(my_learning, 'connections', {'enrolment': connection}), \
+                 patch('learner_api.planned_module_metadata.connections', {'enrolment': connection}), \
                  patch('learner_api.my_learning_ksbs.read_card_ksb_mappings', return_value={}):
                 cursor.fetchall.return_value = [('M-old', 160.4, weeks, 'mba-legacy')]
                 result = module_learning_metrics(SimpleNamespace(), 'apprenticeship',
@@ -277,3 +277,64 @@ class LegacyPlannedHoursTests(SimpleTestCase):
         index = overview_modules.project_overview_index([], catalogue)
         self.assertEqual(index['modules'][0]['total_otjh'], 120)
         self.assertEqual(module['total_otjh'], 160.4)
+
+    def test_owned_historical_target_is_shared_by_overview_and_training_without_native_assignment(self):
+        from .planned_module_metadata import with_legacy_targets
+
+        subject = {'id': 'legacy:8', 'title': 'Imported', 'activities': []}
+        cursor = MagicMock()
+        cursor.db = SimpleNamespace(vendor='sqlite')
+        cursor.__enter__.return_value = cursor
+        cursor.description = [(key,) for key in ('id', 'total_otjh', 'weeks_number', 'source_type')]
+        cursor.fetchall.return_value = [('M-old', 160.4, 20, 'mba-legacy')]
+        modules = {}
+        links = {'legacy:8': {'id': 'M-old'}}
+        with patch('learner_api.planned_module_metadata.connections',
+                   {'enrolment': SimpleNamespace(cursor=lambda: cursor)}):
+            targets = with_legacy_targets([subject], modules, links=links)
+        result = training.display_modules([subject], targets, links, {},
+            owner={'start_date': '2026-02-01', 'programme': 'PCP'})[0]
+        self.assertEqual(result['detail']['total_otjh'], 180)
+        self.assertEqual(result['moduleId'], 'M-old')
+        self.assertEqual(modules, {})
+        self.assertEqual(cursor.execute.call_args.args[1], [['M-old']])
+
+    def test_deleted_or_unmapped_historical_target_stays_unknown(self):
+        from .planned_module_metadata import with_legacy_targets
+
+        cursor = MagicMock()
+        cursor.db = SimpleNamespace(vendor='sqlite')
+        cursor.__enter__.return_value = cursor
+        cursor.description = [(key,) for key in ('id', 'total_otjh', 'weeks_number', 'source_type')]
+        cursor.fetchall.return_value = []
+        subjects = [{'id': 'legacy:8', 'moduleId': 'deleted-module'},
+                    {'id': 'legacy:9'}, {'id': 'current:not-owned-legacy', 'moduleId': 'native'}]
+        with patch('learner_api.planned_module_metadata.connections',
+                   {'enrolment': SimpleNamespace(cursor=lambda: cursor)}):
+            self.assertEqual(with_legacy_targets(subjects, {}), {})
+        self.assertEqual(cursor.execute.call_args.args[1], [['deleted-module']])
+        self.assertIn('deleted_at IS NULL', cursor.execute.call_args.args[0])
+
+    def test_coach_picker_includes_the_target_of_an_owned_historical_course_outside_native_plan(self):
+        from coach_api import overview_modules
+
+        owner = {'id': 17, 'start_date': '2026-02-01', 'programme': 'Marketing'}
+        cursor = MagicMock()
+        cursor.db = SimpleNamespace(vendor='sqlite')
+        cursor.__enter__.return_value = cursor
+        cursor.description = [(key,) for key in ('id', 'total_otjh', 'weeks_number', 'source_type')]
+        cursor.fetchall.side_effect = [[], [('M-old', 160.4, 20, 'mba-legacy')]]
+        connection = SimpleNamespace(cursor=lambda: cursor)
+        context = SimpleNamespace(source=SimpleNamespace(aptem_id='123'))
+        with patch.object(overview_modules, 'overview_owner', return_value=owner), \
+             patch.object(overview_modules, 'query', return_value=[{
+                 'source_course_ref': '8', 'curriculum_module_ref': 'M-old', 'source_course_title': 'Imported'}]), \
+             patch.object(overview_modules, 'connections', {'enrolment': connection}), \
+             patch('learner_api.planned_module_metadata.connections', {'enrolment': connection}), \
+             patch('learner_api.student_activity_access.student_activity_available', return_value=True), \
+             patch('learner_api.training_plan_dashboard.plan_module_ids', return_value=([], {})):
+            catalogue = overview_modules.read_overview_catalogue(context)
+        self.assertEqual(catalogue['allowed'], {'legacy:8'})
+        result = overview_modules.project_overview_index([], catalogue)['modules'][0]
+        self.assertEqual(result['total_otjh'], 160)
+        self.assertIsNone(result['start_date'])

@@ -30,6 +30,7 @@ from .learning_plan import effective_training_plan, request_preset_cache
 from .progress_rules import progress_counts_as_achieved
 from .activity_requirements import has_required_hours
 from .legacy_planned_hours import is_imported_module, planned_hours
+from .planned_module_metadata import with_legacy_targets
 from .projection_performance import projection_stage, local_catalogue_trace
 
 SOURCE_FIELDS = ('id', 'aptem_id', 'email', 'programme', 'cohort', 'group',
@@ -620,19 +621,7 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
     with projection_stage('card_aggregation'):
         cards, summary = assemble_cards(native, metadata['current_subjects'], courses, definitions, done, started, hours, metadata, records, modules, credits,
                                        show_current_replacements=True, ksb_mappings=ksb_mappings)
-        # Owned historical courses can map to modules outside the current plan.
-        # Read only their target metadata; do not add them to native assignments.
-        missing_ids = sorted({card['moduleId'] for card in cards
-            if card['id'].startswith('legacy:') and card.get('moduleId')
-            and card['moduleId'] not in modules})
-        planned_modules = modules
-        if missing_ids:
-            from .training_plan_dashboard import rows
-            with connections['enrolment'].cursor() as cur:
-                cur.execute(read_sql('''SELECT module_catalogue_id AS id,total_otjh,weeks_number,source_type
-                    FROM curriculum.modules WHERE module_catalogue_id=ANY(%s)
-                      AND (deleted_at IS NULL OR COALESCE(deleted_via_parent,'')<>'')''', cur.db), [missing_ids])
-                planned_modules = {**modules, **{row['id']: row for row in rows(cur)}}
+        planned_modules = with_legacy_targets(cards, modules)
         for card in cards:
             module = planned_modules.get(card.get('moduleId') or card['id'].removeprefix('current:')) or {}
             if is_imported_module(card['id'], module):
@@ -875,6 +864,11 @@ def read_module(source, kind, owner, subject_id):
     with connections['enrolment'].cursor() as cur:
         modules=module_rows(cur,scope_ids,rich_id=mid) if scope_ids else {}
         sessions=plan_sessions(cur,str(source.email or '').strip().casefold(),scope_ids) if scope_ids else []
+    if subject_id.startswith('legacy:') and mid and mid not in modules:
+        targets = with_legacy_targets([{'id': subject_id, 'moduleId': mid}], modules)
+        if mid in targets:
+            from .training_plan_dashboard import plan_module
+            modules[mid] = plan_module({**targets[mid], 'title': owned[subject_id]['source_course_title']})
     if mid in modules:
         modules[mid] = {**modules[mid], 'total_otjh': planned_hours(subject_id, modules[mid], owner)}
     visible_refs = {subject_id, *(f'current:{value}' for value in scope_ids), *(f'legacy:{value}' for value in course_refs)}
