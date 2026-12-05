@@ -13,10 +13,12 @@ import './components/feature/WorkspaceEnrolmentTheme.css'
 import './styles/dropdowns.css'
 import './styles/search-fields.css'
 import { installAuditRequestContext } from './lib/auditRequestContext'
+import { installIdempotencyKeys } from './lib/idempotencyKey'
 import { installPerformanceDiagnostics } from './lib/performanceDiagnostics'
 
 installPerformanceDiagnostics()
 installAuditRequestContext()
+installIdempotencyKeys()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

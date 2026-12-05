@@ -45,13 +45,25 @@ class Command(BaseCommand):
         return list(dict.fromkeys(summaries))
 
     def add_arguments(self, parser):
-        parser.add_argument('--limit', type=int, default=10)
+        parser.add_argument('--limit', type=int, default=None,
+                            help='Items per job queue in this pass (default: SESSION_RESULTS_BATCH_SIZE, 10; at most 100).')
         parser.add_argument('--provision-container', action='store_true')
         parser.add_argument('--scheduled', action='store_true', help='Discover files for linked meetings, including runs before their scheduled date.')
         parser.add_argument('--live-session-id', action='append', dest='live_session_ids', default=[],
                             help='Process only this series. May be supplied more than once.')
 
+    MAX_BATCH = 100
+
+    @classmethod
+    def batch_limit(cls, requested):
+        """One fixed batch size for every queue in this pass (V2 step H5)."""
+        from config.batching import batch_size  # here: the no-db tests load this class on its own
+        if requested is None:
+            return batch_size('SESSION_RESULTS_BATCH_SIZE', 10, cls.MAX_BATCH)
+        return max(1, min(int(requested), cls.MAX_BATCH))
+
     def handle(self, *args, **options):
+        options['limit'] = self.batch_limit(options.get('limit'))
         origin = archive_runtime_preflight()
         run_id = uuid.uuid4().hex
         logger = logging.getLogger(__name__)
@@ -149,7 +161,7 @@ class Command(BaseCommand):
                                             )))))) ''', scope_params)
         processed, failed, waiting = 0, 0, 0
         job_scope = ' AND live_session_id=ANY(%s)' if requested_ids else ''
-        for _ in range(max(1, min(options['limit'], 100))):
+        for _ in range(options['limit']):
             lease = uuid.uuid4().hex
             with transaction.atomic(), connections['default'].cursor() as cursor:
                 cursor.execute('''SELECT live_session_id,force_refresh FROM curriculum.session_result_jobs
