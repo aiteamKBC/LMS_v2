@@ -1,6 +1,7 @@
 from django.urls import path
 from . import employer_feedback
 from . import response_emails
+from . import lecture_recipient_links
 from . import quality_ticket_management
 from . import attendee_feedback
 from . import attendee_emails
@@ -26,6 +27,7 @@ urlpatterns = [
     path('feedback/forms/<int:pk>/duplicate/', feedback.form_duplicate, name='feedback-form-duplicate'),
     path('feedback/forms/<int:pk>/assignments/', feedback.form_assignments, name='feedback-form-assignments'),
     path('feedback/forms/<int:pk>/recipients/', feedback.form_recipients, name='feedback-form-recipients'),
+    path('feedback/deliveries/<int:delivery_id>/recipients/<int:recipient_id>/link/', lecture_recipient_links.issue_recipient_link, name='feedback-lecture-recipient-link'),
     path('feedback/forms/<int:pk>/attendees/', attendee_feedback.roster, name='feedback-form-attendees'),
     path('feedback/forms/<int:pk>/attendee-email/', attendee_emails.email_setting, name='feedback-attendee-email-setting'),
     path('feedback/learners/', feedback.learner_options, name='feedback-learners'),
