@@ -113,7 +113,8 @@ class LibraryCatalogueParity(SimpleTestCase):
                 title TEXT, description TEXT, display_order INTEGER, expected_otjh REAL, status TEXT,
                 updated_at TEXT, settings_json TEXT);
             CREATE TABLE ksb_mappings(id TEXT PRIMARY KEY, component_id TEXT, standard_ksb_id INTEGER, weight REAL, status TEXT);
-            CREATE TABLE standard_ksbs(id INTEGER PRIMARY KEY, ksb_code TEXT, ksb_description TEXT);
+            CREATE TABLE ksb_standard_definitions(id INTEGER PRIMARY KEY, ksb_code TEXT, ksb_description TEXT,
+                standard_ref TEXT DEFAULT 'ST0612', standard_version TEXT DEFAULT '1.0');
             INSERT INTO modules VALUES ('M1','P1','One'), ('M2','P2','Two');
             INSERT INTO weeks VALUES ('W1','M1',1,'First'), ('W2','M2',2,'Second');
             INSERT INTO components VALUES
@@ -122,15 +123,15 @@ class LibraryCatalogueParity(SimpleTestCase):
                 ('B1','M2','W2','reading','B1','text',3,1,'active','2030-01-01','{"readingContent":"synthetic"}'),
                 ('B2','M2','W2','video','B2','text',4,1,'active','2030-01-01','{}'),
                 ('B3','M2','W2','reading','B3','text',5,1,'archived','2030-01-01','{}');
-            INSERT INTO standard_ksbs VALUES (1,'K1','Synthetic KSB');
+            INSERT INTO ksb_standard_definitions(id, ksb_code, ksb_description) VALUES (1,'K1','Synthetic KSB');
             INSERT INTO ksb_mappings VALUES ('MAP1','B1',1,1,'active');
         ''')
-        tables = ('modules','weeks','components','ksb_mappings','standard_ksbs')
+        tables = ('modules','weeks','components','ksb_mappings','ksb_standard_definitions')
         self.columns = {table: {row['name'] for row in self.db.execute('PRAGMA table_info('+table+')')} for table in tables}
         self.calls = []
         def read(sql, params=None):
             self.calls.append((sql, deepcopy(params)))
-            return [dict(row) for row in self.db.execute(sql.replace('%s', '?'), params or [])]
+            return [dict(row) for row in self.db.execute(sql.replace('%s', '?').replace('s.id::text', 'CAST(s.id AS TEXT)'), params or [])]
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
         self.stack.enter_context(composition_fixture(views, 'connection', vendor='sqlite'))

@@ -42,7 +42,7 @@ class MaterialPdfTests(unittest.TestCase):
         with patch.object(material_storage, 'curriculum_archive_url', return_value='/curriculum_api/curriculum/uploads/_legacy_files/9/lesson.pptx'), \
                 patch.object(material_storage, 'read_url') as signed:
             response = scope['source_material_file'](SimpleNamespace(GET={'preview': '1'}), 'commercial', 3, 5, 1)
-            owned.assert_called_once_with('commercial', 3, 5, 1)
+            owned.assert_called_once_with('commercial', 3, 5, 1, demo_preview=True)
             self.assertTrue(response['Location'].endswith('lesson.pptx?preview=1'))
             self.assertEqual(response['Cache-Control'], 'private, no-store')
             signed.assert_not_called()
@@ -106,7 +106,7 @@ class MaterialPdfTests(unittest.TestCase):
         exec(compile(ast.Module(body=[node], type_ignores=[]), 'source-file', 'exec'), scope)
         with patch.object(material_storage, 'pdf_response', return_value={}) as stream:
             result = scope['source_material_file'](None, 'learner', 3, 5, 1)
-            owned.assert_called_once_with('learner', 3, 5, 1)
+            owned.assert_called_once_with('learner', 3, 5, 1, demo_preview=True)
             self.assertEqual(result['Cache-Control'], 'private, no-store')
             self.assertEqual(result['Referrer-Policy'], 'no-referrer')
             stream.reset_mock()

@@ -30,6 +30,7 @@ class CoachLmsTicketsTests(SimpleTestCase):
         self.caseload = self.stub(tickets, 'caseload_learners', side_effect=lambda _: self.learners)
         self.authenticate = self.stub(permissions, 'authenticate_request', side_effect=self.session)
         self.stub(auth.StaffUser.objects, 'filter', return_value=MagicMock()).return_value.only.return_value.first.side_effect = lambda: self.staff
+        self.stub(auth, '_find_canonical_coach', side_effect=lambda email: SimpleNamespace(pk='synthetic-coach', email=email))
         self.stub(auth, '_invalidate_dashboard_after_mutation', side_effect=lambda view, request, response, email: response)
         self.download = self.stub(tickets.files, 'download', return_value=HttpResponse(b'example'))
         self.key, self.file_key = uuid4(), uuid4()

@@ -214,6 +214,8 @@ function freeCourseCatalogue() {
 vi.mock('@/lib/curriculumApi', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/curriculumApi')>()),
   fetchCurriculumStandards: vi.fn(async () => []),
+  fetchFreeCourseCatalogueSummary: vi.fn(async () => ({ learnerCounts: {}, archivedCourseIds: [], archiveAvailable: true })),
+  fetchCurriculumLiveSessionOccurrences: vi.fn(async () => ({ occurrences: [] })),
   fetchCurriculumTutors: vi.fn(async () => [{ id: 1, name: 'Tutor One' }, { id: 2, name: 'Tutor Two' }]),
   fetchCurriculumTeamsMeetingSummaries: vi.fn(async () => []),
   fetchCurriculumOverview: vi.fn(async () => ({ programmes, cohorts, groups, modules })),
@@ -481,8 +483,8 @@ describe('Module Builder delivery catalogue', { timeout: 15000 }, () => {
     await renderCatalogue();
     expect(screen.getByRole('button', { name: 'New module' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Free course' }));
-    expect(await screen.findByRole('heading', { name: 'Add free course' })).toBeVisible();
-    expect(screen.getByLabelText('Course name')).toHaveValue('');
+    expect(await screen.findByPlaceholderText('e.g. Data Modelling')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Continue to components' })).toBeVisible();
   });
 
   it('keeps standalone free courses visible in All modules without a programme', async () => {
@@ -505,7 +507,7 @@ describe('Module Builder delivery catalogue', { timeout: 15000 }, () => {
     await renderCatalogue('?catalogue=free', 'Paid independent study');
     const card = cardFor('Paid independent study');
     expect(card.getByText(/£49\.99/)).toBeInTheDocument();
-    await userEvent.click(card.getByRole('button', { name: 'Edit' }));
+    await userEvent.click(card.getByRole('button', { name: 'Edit components' }));
     expect(await screen.findByLabelText('Price (GBP)')).toHaveValue('49.99');
     expect(fetchFreeCourseAuthoringCourse).toHaveBeenCalledWith('FREE-MOD-PRICED', expect.any(AbortSignal));
   });
@@ -522,7 +524,7 @@ describe('Module Builder delivery catalogue', { timeout: 15000 }, () => {
     await user.click(screen.getByRole('button', { name: 'Free courses' }));
     await screen.findByRole('heading', { name: 'Independent study', level: 3 });
     expect(screen.getAllByRole('article')).toHaveLength(1);
-    expect(cardFor('Independent study').getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    expect(cardFor('Independent study').getByRole('button', { name: 'Edit components' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Programme')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Free courses' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: 'Active' })).toHaveAttribute('aria-pressed', 'false');
@@ -553,7 +555,7 @@ describe('Module Builder delivery catalogue', { timeout: 15000 }, () => {
     vi.mocked(fetchModuleCatalogueActivity).mockImplementation(() => new Promise(() => {}));
     await renderCatalogue('?catalogue=free', 'Independent study');
     expect(screen.getAllByRole('article')).toHaveLength(1);
-    await user.click(cardFor('Independent study').getByRole('button', { name: 'Edit' }));
+    await user.click(cardFor('Independent study').getByRole('button', { name: 'Edit components' }));
     expect(await screen.findByLabelText('Course name')).toHaveValue('Independent study');
     expect(fetchFreeCourseAuthoringCourse).toHaveBeenCalledWith('FREE-MOD-FREE', expect.any(AbortSignal));
   });
@@ -572,7 +574,7 @@ describe('Module Builder delivery catalogue', { timeout: 15000 }, () => {
     await user.click(screen.getByRole('button', { name: 'Free courses' }));
     await waitFor(() => expect(screen.getByTestId('history-location')).toHaveTextContent('catalogue=free'));
     await screen.findByRole('heading', { name: 'Independent study', level: 3 });
-    await user.click(cardFor('Independent study').getByRole('button', { name: 'Edit' }));
+    await user.click(cardFor('Independent study').getByRole('button', { name: 'Edit components' }));
     await screen.findByText('Course structure');
     await waitFor(() => expect(screen.getByTestId('history-location')).toHaveTextContent('freeCourse=FREE-MOD-FREE'));
     expect(new URLSearchParams(router.state.location.search).get('returnTo')).toContain('catalogue=free');
@@ -581,7 +583,7 @@ describe('Module Builder delivery catalogue', { timeout: 15000 }, () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Free courses' })).toHaveAttribute('aria-pressed', 'true'));
     await screen.findByRole('heading', { name: 'Independent study', level: 3 });
     expect(screen.getAllByRole('article')).toHaveLength(1);
-    expect(cardFor('Independent study').getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    expect(cardFor('Independent study').getByRole('button', { name: 'Edit components' })).toBeInTheDocument();
   });
 
   it('defaults to dated live teaching from both LMS sources and reveals the rest only with All modules', async () => {

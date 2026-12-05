@@ -108,7 +108,7 @@ describe('the Reviews page', () => {
     render(<MemoryRouter><OnboardingReviewsPage /></MemoryRouter>);
 
     expect(await screen.findByText('Your enrolment reviews')).toBeInTheDocument();
-    expect(fetchOnboardingReviewSlots).toHaveBeenCalled();
+    await waitFor(() => expect(fetchOnboardingReviewSlots).toHaveBeenCalled());
     expect(screen.queryByText('Reviews open once your enrolment is submitted')).not.toBeInTheDocument();
   });
 });

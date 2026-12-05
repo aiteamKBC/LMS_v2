@@ -103,7 +103,9 @@ def schema_statements():
            created_at timestamp DEFAULT now(),updated_at timestamp DEFAULT now())''',
     ]
     removed = {'calendar_policy','session_holidays','holiday_ids','excluded_holiday_ids',
-               'selected_holidays','holidays_in_range','holiday_summary','training_plan_ids','group_ids','module_names'}
+               'selected_holidays','holidays_in_range','holiday_summary','training_plan_ids','group_ids','module_names',
+               # Replaced below with the constrained canonical fixture columns.
+               'calendar_country_code', 'observe_public_holidays', 'weekend_days_mode', 'weekend_days'}
     captured = capture_definition(provision_module_authoring_tables)
     captured += capture_definition(provision_live_sessions_table)
     captured += capture_definition(provision_live_session_tracking_tables)

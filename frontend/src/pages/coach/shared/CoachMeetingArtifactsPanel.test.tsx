@@ -2,10 +2,14 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { loadCoachReviewTranscriptPdf } from '@/api/coachReviewTranscriptPdf';
 import { CoachMeetingArtifactsPanel } from './CoachMeetingArtifactsPanel';
 import type { CoachMeetingArtifactsResponse, CoachMeetingSummary } from './calendarEvents';
 
-afterEach(() => cleanup());
+vi.mock('@/api/coachReviewTranscriptPdf', () => ({
+  loadCoachReviewTranscriptPdf: vi.fn(async () => new Blob(['%PDF-1.4 synthetic'], { type: 'application/pdf' })),
+}));
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe('stored APTEM portal resources', () => {
   it.each(['MCM', 'PR', 'PR + Skills Radar', 'PSP'])('loads %s without refresh or Coach actions, including during loading', async (family) => {
@@ -248,9 +252,14 @@ describe('Meeting artifact display', () => {
     ]);
     expect(await screen.findAllByText('Transcript')).toHaveLength(2);
     expect(screen.getByText(/Previous meeting/)).toBeInTheDocument();
-    const links = screen.getAllByRole('link', { name: 'Download' });
-    expect(links[0]).toHaveAttribute('href', expect.stringContaining('/transcript/old/content'));
-    expect(links[1]).toHaveAttribute('href', expect.stringContaining('/transcript/new/content'));
+    const previews = screen.getAllByRole('button', { name: 'Preview PDF' });
+    expect(previews).toHaveLength(2);
+    fireEvent.click(previews[0]);
+    await waitFor(() => expect(loadCoachReviewTranscriptPdf).toHaveBeenCalledExactlyOnceWith(event.eventKey, 'old', expect.any(AbortSignal)));
+    fireEvent.click(screen.getByRole('button', { name: 'Close PDF preview' }));
+    fireEvent.click(previews[1]);
+    await waitFor(() => expect(loadCoachReviewTranscriptPdf).toHaveBeenLastCalledWith(event.eventKey, 'new', expect.any(AbortSignal)));
+    expect(loadCoachReviewTranscriptPdf).toHaveBeenCalledTimes(2);
   });
   it('combines transcript segments into one downloadable card while keeping recordings separate', async () => {
     renderArtifacts([
@@ -281,10 +290,10 @@ describe('Meeting artifact display', () => {
     expect((await screen.findAllByText('Transcript'))).toHaveLength(1);
     expect(screen.getAllByText('Recording')).toHaveLength(2);
     const downloadLinks = screen.getAllByRole('link', { name: 'Download' });
-    expect(downloadLinks).toHaveLength(3);
-    expect(downloadLinks[0]).toHaveAttribute(
-      'href',
-      expect.stringContaining('/artifacts/transcript/combined/content'),
-    );
+    expect(downloadLinks).toHaveLength(2);
+    expect(downloadLinks[0]).toHaveAttribute('href', expect.stringContaining('/recording/recording-1/content'));
+    expect(downloadLinks[1]).toHaveAttribute('href', expect.stringContaining('/recording/recording-2/content'));
+    fireEvent.click(screen.getByRole('button', { name: 'Preview PDF' }));
+    await waitFor(() => expect(loadCoachReviewTranscriptPdf).toHaveBeenCalledExactlyOnceWith(event.eventKey, 'combined', expect.any(AbortSignal)));
   });
 });

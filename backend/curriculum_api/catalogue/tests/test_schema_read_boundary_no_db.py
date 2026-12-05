@@ -12,10 +12,36 @@ from unittest.mock import MagicMock, patch
 from django.test import SimpleTestCase
 from curriculum_api import schema_compat as schema, ksb_mapping_placement as placement, views
 from curriculum_api.catalogue.infrastructure import schema_relations, schema_projection, ksb_placement_reads, schema_reads
+from curriculum_api.catalogue.tests.parity.authoring_storage_oracle import runtime_source
 
 RAW = (Path(__file__).parents[2] / 'catalogue/tests/fixtures/legacy_snapshots/schema_read_snapshot.json').read_bytes()
 assert hashlib.sha256(RAW).hexdigest() == '47f31c1395974e0a47c44347ab481d0a9b80cc20a61c2033cbda8f766ca0e7f7'
 SNAPSHOT = json.loads(RAW)
+
+
+def canonical_sql(expected):
+    """Explicit schema changes; retain the rest of each frozen SQL contract."""
+    identifier = "lower(s.standard_ref) || '-v' || replace(s.standard_version, '.', '-') || '-' || s.id::text"
+    expected = expected.replace('"standard_ksbs"', '"ksb_standard_definitions"')
+    expected = expected.replace('only "curriculum"."ksb_mappings"', 'only "curriculum"."ksb_component_mappings"')
+    expected = expected.replace('m.id, m.ksb_id,', 'm.id, ' + identifier + ',')
+    expected = expected.replace('s.ksb_code, s.ksb_description\n', 's.ksb_code, s.ksb_description, m.standard_ksb_id\n')
+    expected = expected.replace('(select m.*, c.module_catalogue_id', '(select m.*, ' + identifier + ' as ksb_id, c.module_catalogue_id')
+    expected = expected.replace('s.id = m.standard_ksb_id) as "ksb_mappings"',
+                                's.id = m.standard_ksb_id where m.component_id is not null) as "ksb_mappings"')
+    if 'sk.id = t.standard_ksb_id)' in expected:
+        expected = expected.replace("coalesce(sk.ksb_code, '')::varchar as \"ksb_code\"",
+                                    identifier.replace('s.', 'sk.') + ' as "ksb_id", ' +
+                                    "coalesce(sk.ksb_code, '')::varchar as \"ksb_code\"")
+        expected = expected.replace('sk.id = t.standard_ksb_id)',
+                                    'sk.id = t.standard_ksb_id where t.component_id is not null)')
+    if ' from only "curriculum"."modules" t ' in expected and ' as "ksb_profile_source_id"' not in expected:
+        expression = ("(select CASE WHEN sp.standard_ref IS NOT NULL AND sp.standard_version IS NOT NULL "
+                      "THEN 'standard:' || lower(sp.standard_ref) || '-v' || replace(sp.standard_version,'.','-') "
+                      "ELSE '' END from only \"curriculum\".\"programmes\" sp where sp.programme_id=t.programme_id)")
+        expected = expected.replace(' from only "curriculum"."modules" t ',
+                                    ', ' + expression + ' as "ksb_profile_source_id" from only "curriculum"."modules" t ')
+    return expected
 
 
 def frozen(filename):
@@ -81,8 +107,14 @@ class SchemaReadParity(SimpleTestCase):
                         for defer in ((), ('ksb_description',), ('programme_name',)):
                             with self.subTest(table=table, vendor=vendor, alias=alias, defer=defer):
                                 self.assertEqual(schema.read_relation(table, columns, alias, defer),
-                                                 self.old.read_relation(table, columns, alias, defer))
-                    self.assertEqual(schema.legacy_read_columns(table, columns), self.old.legacy_read_columns(table, columns))
+                                                 canonical_sql(self.old.read_relation(table, columns, alias, defer))
+                                                 if self.old.read_relation(table, columns, alias, defer) else None)
+                    expected_columns = self.old.legacy_read_columns(table, columns)
+                    if table == 'modules' and vendor == 'postgresql':
+                        expected_columns.append('ksb_profile_source_id')
+                    if table == 'ksb_mappings' and vendor == 'postgresql':
+                        expected_columns.append('ksb_id')
+                    self.assertEqual(schema.legacy_read_columns(table, columns), expected_columns)
 
     def test_sql_translation_and_passthrough_preserve_exact_text(self):
         connection = SimpleNamespace(vendor='postgresql')
@@ -100,8 +132,8 @@ class SchemaReadParity(SimpleTestCase):
             ):
                 with self.subTest(sql=sql):
                     expected = self.old.adapt_sql(sql)
-                    self.assertEqual(schema.adapt_sql(sql), expected)
-                    self.assertEqual(schema.adapt_sql(expected), self.old.adapt_sql(expected))
+                    self.assertEqual(schema.adapt_sql(sql), canonical_sql(expected))
+                    self.assertEqual(schema.adapt_sql(canonical_sql(expected)), canonical_sql(expected))
 
     def test_lifecycle_projection_preserves_existing_values_and_selection(self):
         rows = [{'id': 'a', 'status': 'inactive', 'updated_at': 'then'},
@@ -123,7 +155,7 @@ class SchemaReadParity(SimpleTestCase):
                                  self.old_placement.where(module_ids, week, components))
             for description in (True, False):
                 self.assertEqual(placement.relation(include_description=description),
-                                 self.old_placement.relation(include_description=description))
+                                 canonical_sql(self.old_placement.relation(include_description=description)))
 
     def test_schema_reference_cache_preserves_expiry_missing_and_chunking(self):
         connection, cursor = connection_for([(7, 'K1', 'Synthetic standard text')])
@@ -137,7 +169,7 @@ class SchemaReadParity(SimpleTestCase):
         schema.reset_standard_ksb_texts()
         with patch.object(schema, 'connection', connection), patch.object(schema, 'time', clock):
             self.assertEqual(schema.standard_ksb_texts(wanted), expected)
-            self.assertEqual(cursor.calls, queries)
+            self.assertEqual(cursor.calls, [(canonical_sql(sql), params) for sql, params in queries])
             cursor.calls.clear()
             self.assertEqual(schema.standard_ksb_texts([7]), expected)
             self.assertEqual(cursor.calls, [])
@@ -154,14 +186,14 @@ class SchemaReadParity(SimpleTestCase):
         cursor.calls.clear()
         with patch.object(schema, 'connection', connection):
             self.assertEqual(schema.component_mapping_items(['C1', None, 'C1']), expected)
-            self.assertEqual(cursor.calls, queries)
+            self.assertEqual(cursor.calls, [(canonical_sql(sql), params) for sql, params in queries])
         cursor.calls.clear()
         with patch('django.db.connection', connection):
             expected = self.old_placement.component_items(['C1', None, 'C1'])
             queries = copy.deepcopy(cursor.calls)
             cursor.calls.clear()
             self.assertEqual(placement.component_items(['C1', None, 'C1']), expected)
-            self.assertEqual(cursor.calls, queries)
+            self.assertEqual(cursor.calls, [(canonical_sql(sql), params) for sql, params in queries])
 
     def test_columns_cache_missing_table_and_postgresql_listing_match(self):
         old = dict(vars(views))
@@ -195,7 +227,7 @@ class SchemaReadParity(SimpleTestCase):
 
     def test_native_free_course_columns_bypass_schema_queries(self):
         old = dict(vars(views))
-        exec(compile(SNAPSHOT['entries']['views.py:column_names']['source'], '<original columns>', 'exec'), old)
+        exec(compile(runtime_source(SNAPSHOT['entries']['views.py:column_names']['source']), '<original columns>', 'exec'), old)
         contract = SimpleNamespace(COLUMNS={'free_courses': [('id', 'text'), ('title', 'text')]})
         forbidden = MagicMock(side_effect=AssertionError('Native columns must not query the database'))
         old.update(native_only=lambda: True, fetch_all=forbidden)

@@ -6,6 +6,7 @@ from pathlib import Path
 import unittest
 
 from . import composition_merge_contracts as contracts
+from .canonical_dev_contracts import restore_tree as restore_canonical
 
 BACKEND = Path(__file__).resolve().parents[4]
 
@@ -23,7 +24,7 @@ class CompositionMergeContracts(unittest.TestCase):
                 restored = contracts.restore_tree(current, relative)
                 self.assertEqual(contracts.fingerprint(restored), entry['historical_sha256'])
                 self.assertIs(contracts.restore_tree(restored, relative), restored)
-                self.assertEqual(contracts.fingerprint(current), entry['current_sha256'])
+                self.assertEqual(contracts.fingerprint(restore_canonical(current, relative)), entry['current_sha256'])
                 with self.assertRaisesRegex(AssertionError, 'Unreviewed source change'):
                     contracts.restore_tree(ast.parse(ast.unparse(restored)), relative)
 

@@ -7,9 +7,9 @@ from unittest.mock import Mock, patch
 from django.test import SimpleTestCase
 from pypdf import PdfReader
 
-from curriculum_api import review_instances
+from curriculum_api.review_management.application import instance_definitions as review_instances
 from curriculum_api.review_display import display_metadata
-from curriculum_api.review_pdf_presentation import render_review_pdf
+from curriculum_api.review_management.infrastructure.pdf_renderer import render_review_pdf
 from coach_api.migrated_review_pdf import review_pdf_data, stored_pdf_response
 from coach_api.migrated_templates import snapshot_for, fingerprint
 from coach_api.migrated_template_sync import synchronize_locked, snapshot_fingerprint
@@ -35,7 +35,7 @@ class ReviewDisplayTests(SimpleTestCase):
     def test_new_native_snapshot_keeps_internal_name_and_freezes_public_name(self):
         payload = {'name': 'MCM Custom Template', 'reviewTypeCode': 'mcm', 'sections': [], 'signatures': {}}
         original = deepcopy(payload)
-        with patch.object(review_instances.reviews, 'review_template_detail_payload', return_value=payload):
+        with patch.object(review_instances, 'review_template_detail_payload', return_value=payload):
             result = review_instances.build_definition_snapshot({'id': 'template-1'})
         self.assertEqual(result['displayName'], 'Monthly Coaching Meeting')
         self.assertEqual(result['name'], payload['name'])

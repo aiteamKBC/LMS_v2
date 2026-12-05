@@ -34,20 +34,26 @@ class ModuleFeedbackTests(unittest.TestCase):
         self.membership_read = patch.object(modules, 'module_memberships',
             side_effect=lambda wanted, learner_id: self.memberships).start()
         patch.object(modules.timezone, 'now', return_value=self.now).start()
+        def placements(records):
+            records = list(records)
+            for record in records:
+                record.__dict__['_placement_names'] = ('New programme' if record.pk == 901 else 'Other programme', None, None)
+            return records
+        self.placement_read = patch.object(modules, 'with_placements', side_effect=placements).start()
 
     def existing(self, phase='mid_module', member='901', **fields):
         checkpoint = modules.module_feedback_date(self.module['start_date'], self.module['end_date'], phase)
         delivery, _ = FeedbackDelivery.objects.get_or_create(occurrence_key=f'module:{phase}:synthetic-module',
             defaults=dict(form=self.forms[phase], attendance_source='module_dates',
                           module_catalogue_id='synthetic-module', available_at=checkpoint))
-        recipient = FeedbackDeliveryRecipient.objects.create(delivery=delivery, learner_id=member,
+        recipient = FeedbackDeliveryRecipient.objects.create(delivery=delivery, enrolment_id=member,
             learner_name='Saved name', programme='Saved programme', available_at=checkpoint, **fields)
         return delivery, recipient
 
     def learners(self):
         EnrolmentUser.all_learners.bulk_create([
-            EnrolmentUser(id=901, username='New learner', email='synthetic@example.test', programme='New programme'),
-            EnrolmentUser(id=902, username='', email='fallback@example.test', programme='Other programme'),
+            EnrolmentUser(id=901, username='New learner', email='synthetic@example.test', programme_id='synthetic-programme-1'),
+            EnrolmentUser(id=902, username='', email='fallback@example.test', programme_id='synthetic-programme-2'),
         ])
 
     def test_unchanged_sync_uses_compact_rows_and_skips_learner_directory(self):
@@ -71,9 +77,10 @@ class ModuleFeedbackTests(unittest.TestCase):
         directory = [row for row in captured if row['sql'].startswith('SELECT') and
                      EnrolmentUser._meta.db_table in row['sql']]
         self.assertEqual(len(directory), 1)
+        self.placement_read.assert_called_once()
         self.assertEqual(FeedbackDelivery.objects.count(), 2)
         self.assertEqual(FeedbackDeliveryRecipient.objects.count(), 4)
-        self.assertEqual(set(FeedbackDeliveryRecipient.objects.filter(learner_id='902').values_list(
+        self.assertEqual(set(FeedbackDeliveryRecipient.objects.filter(enrolment_id='902').values_list(
             'learner_name', 'programme')), {('fallback@example.test', 'Other programme')})
         with patch.object(EnrolmentUser.all_learners, 'filter', side_effect=AssertionError('Unused directory read')):
             modules.sync_module_feedback()
@@ -95,7 +102,7 @@ class ModuleFeedbackTests(unittest.TestCase):
         delivery, started = self.existing()
         _, unstarted = self.existing(member='902')
         self.memberships['902'] = {'synthetic-module'}
-        FeedbackResponse.objects.create(form=delivery.form, delivery=delivery, learner_id='901', status='in_progress')
+        FeedbackResponse.objects.create(form=delivery.form, delivery=delivery, enrolment_id='901', status='in_progress')
         previous = started.available_at
         self.module['start_date'] = date(2026, 11, 3)
         modules.sync_module_feedback()
@@ -105,7 +112,7 @@ class ModuleFeedbackTests(unittest.TestCase):
         self.assertEqual(unstarted.available_at,
             modules.module_feedback_date(self.module['start_date'], self.module['end_date'], 'mid_module'))
         self.assertEqual((unstarted.learner_name, unstarted.programme), ('Saved name', 'Saved programme'))
-        FeedbackResponse.objects.filter(delivery=delivery, learner_id='901').update(status='completed')
+        FeedbackResponse.objects.filter(delivery=delivery, enrolment_id='901').update(status='completed')
         self.module['start_date'] = date(2026, 11, 5)
         modules.sync_module_feedback()
         started.refresh_from_db()
@@ -131,8 +138,8 @@ class ModuleFeedbackTests(unittest.TestCase):
             self.existing(phase, member='902')
         self.memberships.clear()
         modules.sync_module_feedback('901')
-        self.assertEqual(FeedbackDeliveryRecipient.objects.filter(learner_id='901', revoked_at=self.now).count(), 2)
-        self.assertEqual(FeedbackDeliveryRecipient.objects.filter(learner_id='902', revoked_at__isnull=True).count(), 2)
+        self.assertEqual(FeedbackDeliveryRecipient.objects.filter(enrolment_id='901', revoked_at=self.now).count(), 2)
+        self.assertEqual(FeedbackDeliveryRecipient.objects.filter(enrolment_id='902', revoked_at__isnull=True).count(), 2)
         self.membership_read.assert_called_once_with({'synthetic-module'}, '901')
 
     def test_versions_stay_pinned_and_specific_template_wins_for_new_deliveries(self):

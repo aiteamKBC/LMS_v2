@@ -22,8 +22,9 @@ class GroupedCatalogueTests(SimpleTestCase):
                 id text, module_catalogue_id text, week_id text, type text,
                 title text, expected_otjh real, status text
             );
-            create table standard_ksbs (id integer, ksb_code text, ksb_description text);
-            create table ksb_mappings (id text, component_id text, standard_ksb_id integer, status text);
+            create table ksb_standard_definitions (id integer, ksb_code text, ksb_description text,
+                standard_ref text default 'ST0001', standard_version text default '1.0');
+            create table ksb_component_mappings (id text, component_id text, standard_ksb_id integer, status text);
         ''')
         self.db.executemany('insert into components values (?,?,?,?,?,?,?)', [
             ('C1', 'MOD-ONE', 'W1', 'reading', 'Body one', .125, 'active'),
@@ -38,11 +39,11 @@ class GroupedCatalogueTests(SimpleTestCase):
             ('C10', 'MOD-ONE', 'W2', 'quiz', 'Parent deleted', 99, 'inactive'),
             ('C11', 'MOD-TWO', 'W3', 'quiz', 'Other module', .5, 'active'),
         ])
-        self.db.executemany('insert into standard_ksbs values (?,?,?)', [
+        self.db.executemany('insert into ksb_standard_definitions (id,ksb_code,ksb_description) values (?,?,?)', [
             (1, 'K1', 'Knowledge'), (2, ' K1 ', 'Knowledge'), (3, 'S1', ''), (4, 'S2', ''), (5, 'S3', ''),
             (6, '', ''), (7, 'B1', ''),
         ])
-        self.db.executemany('insert into ksb_mappings values (?,?,?,?)', [
+        self.db.executemany('insert into ksb_component_mappings values (?,?,?,?)', [
             ('KM1', 'C1', 1, 'active'),
             ('KM2', 'C2', 1, 'active'),
             ('KM3', 'C3', 2, 'active'),
@@ -66,6 +67,9 @@ class GroupedCatalogueTests(SimpleTestCase):
         self.sql_calls = []
         def sql_rows(sql, params=None):
             self.sql_calls.append(sql)
+            # Only PostgreSQL's text-cast spelling differs in this query;
+            # execute the real joins, grouping and visibility predicates.
+            sql = sql.replace('s.id::text', 'CAST(s.id AS TEXT)')
             return [dict(row) for row in self.db.execute(sql.replace('%s', '?'), params or [])]
         def fetch(table, where_sql='', params=None, order_sql='', **kwargs):
             if table in ('components', 'ksb_mappings'):
@@ -76,14 +80,16 @@ class GroupedCatalogueTests(SimpleTestCase):
                         'groups': [{'group_id': 'G1', 'coach_name': 'Coach'}]}.get(table, [])
             fields = kwargs.get('columns')
             return [{k:v for k,v in row.items() if not fields or k in fields} for row in rows]
-        columns = {table: {row['name'] for row in self.db.execute(f'pragma table_info("{table}")')}
-                   for table in ('components', 'ksb_mappings', 'standard_ksbs')}
+        def physical(table):
+            return 'ksb_component_mappings' if table == 'ksb_mappings' else table
+        columns = {table: {row['name'] for row in self.db.execute(f'pragma table_info("{physical(table)}")')}
+                   for table in ('components', 'ksb_mappings', 'ksb_standard_definitions')}
         stack = self.enterContext(ExitStack())
         for patcher in (
             composition_fixture(views, 'connection', vendor='postgresql'),
             composition_fixture(views, 'learning_read_table', side_effect=lambda table: f'"{table}"'),
             database_read_fixture('has_column', side_effect=lambda table, col: col in columns.get(table, set())),
-            database_read_fixture('authoring_table_name', side_effect=lambda table: f'"{table}"'),
+            database_read_fixture('authoring_table_name', side_effect=lambda table: f'"{physical(table)}"'),
             composition_fixture(views, 'authoring_fetch_all', side_effect=fetch),
             database_read_fixture('fetch_all', side_effect=sql_rows),
         ):

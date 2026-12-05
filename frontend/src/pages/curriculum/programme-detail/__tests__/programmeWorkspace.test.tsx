@@ -479,7 +479,7 @@ describe('Programme workspace', { timeout: 15000 }, () => {
     expect(api.fetchProgrammeKsbStats).toHaveBeenLastCalledWith('PROG-DATA', undefined, expect.objectContaining({ revalidate: true }));
   });
 
-  it('does not re-read on a return within 30 seconds of the last read', async () => {
+  it('respects the settled-read gap and the shared one-minute return throttle', async () => {
     const api = await import('@/lib/curriculumApi');
     vi.clearAllMocks();
     await renderWorkspace();
@@ -497,8 +497,12 @@ describe('Programme workspace', { timeout: 15000 }, () => {
       expect(api.fetchProgrammeKsbStats).toHaveBeenCalledTimes(1);
       expect(api.fetchCurriculumComponentSummary).toHaveBeenCalledTimes(1);
       expect(api.fetchCurriculumScopeLearnerRoster).toHaveBeenCalledTimes(1);
-      // 30s after the first load settled: exactly one round.
+      // The page gap has elapsed, but the shared return hook also throttles
+      // focus events for a minute after the first return at +5s.
       clock.advance(6_000);
+      await returnToTab();
+      expect(api.fetchCurriculumComponentSummary).toHaveBeenCalledTimes(1);
+      clock.advance(35_000);
       await returnToTab();
       await vi.waitFor(() => expect(api.fetchCurriculumComponentSummary).toHaveBeenCalledTimes(2));
       expect(api.fetchCurriculumProgrammeDetailShell).toHaveBeenCalledTimes(2);

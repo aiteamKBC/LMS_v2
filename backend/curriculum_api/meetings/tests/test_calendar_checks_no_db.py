@@ -264,6 +264,8 @@ class CalendarChecksTests(unittest.TestCase):
         if method == 'GET':
             return copy.deepcopy(event)
         if method == 'PATCH':
+            if self.corrupt == 'privacy-rejected' and payload == {'hideAttendees': True}:
+                raise RuntimeError('Synthetic privacy repair refused')
             if self.corrupt == 'rejected' and key.startswith('instance'):
                 raise RuntimeError('ErrorOccurrenceCrossingBoundary')
             event.update(copy.deepcopy(payload))
@@ -733,6 +735,7 @@ class CalendarChecksTests(unittest.TestCase):
     def test_privacy_failure_is_not_reported_as_a_request_to_move_session_dates(self):
         self.assertEqual(self.create().status_code, 201)
         self.events['event-1']['hideAttendees'] = False
+        self.corrupt = 'privacy-rejected'
         self.payload.update(peopleOnly=True, invitationsOnly=True,
                             attendees=['learner@example.invalid', 'new@example.invalid'])
         held = copy.deepcopy(self.tracked)
@@ -742,7 +745,9 @@ class CalendarChecksTests(unittest.TestCase):
         self.assertEqual(result.status_code, 409, result)
         self.assertEqual(result['code'], 'teams_attendee_privacy_unconfirmed')
         self.assertIn('Updating session dates does not resolve', result['error'])
-        self.assertFalse([call for call in self.calls if call[0] != 'GET'])
+        writes = [call for call in self.calls if call[0] != 'GET']
+        self.assertEqual(len(writes), 1)
+        self.assertEqual((writes[0][0], writes[0][2]), ('PATCH', {'hideAttendees': True}))
         self.assertFalse(self.forwards)
         self.assertEqual(self.tracked, held)
 
@@ -757,6 +762,7 @@ class CalendarChecksTests(unittest.TestCase):
         self.prepare_weekday_path()
         self.assertEqual(self.create().status_code, 201)
         self.events['event-2']['hideAttendees'] = False
+        self.corrupt = 'privacy-rejected'
         self.payload.update(peopleOnly=True, invitationsOnly=True,
                             attendees=['learner@example.invalid', 'new@example.invalid'])
         self.v.stored_calendar_series = lambda series: series.get('calendar_series') or []
@@ -765,7 +771,9 @@ class CalendarChecksTests(unittest.TestCase):
         result = self.v.curriculum_teams_meeting_schedule(types.SimpleNamespace(method='PATCH'), 'LIVE-SYNTHETIC')
         self.assertEqual(result.status_code, 409, result)
         self.assertEqual(result['code'], 'teams_attendee_privacy_unconfirmed')
-        self.assertFalse([call for call in self.calls if call[0] != 'GET'])
+        writes = [call for call in self.calls if call[0] != 'GET']
+        self.assertEqual(len(writes), 1)
+        self.assertEqual((writes[0][0], writes[0][2]), ('PATCH', {'hideAttendees': True}))
         self.assertFalse(self.forwards)
 
     def test_save_invitations_sends_nothing_even_to_the_person_it_added(self):

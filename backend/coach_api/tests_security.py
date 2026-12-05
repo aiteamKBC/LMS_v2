@@ -18,9 +18,10 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from django.test import Client
+from django.db import connections
 from .tests_support.transaction_cases import CoachTransactionTestCase
 
-from learner_api.models import LearnerProfile, PlacementCoach, StaffUser
+from learner_api.models import Employer, EnrolmentUser, LearnerProfile, PlacementCoach, PlacementProgramme, StaffUser
 from login.identity import ensure_account
 from login.models import LoginAccount, LoginSession
 from login.sessions import COOKIE_NAME, issue_session
@@ -138,10 +139,23 @@ class CoachAuthorizationSecurityTests(CoachTransactionTestCase):
         return account
 
     def _make_non_staff_account(self, *, role: str) -> LoginAccount:
+        email = f"{role}-{uuid.uuid4().hex[:10]}@kbc.invalid"
+        subject_id = 9_000_000 + len(self._accounts)
+        if role == 'learner':
+            # A current learner session must resolve to its canonical enrolment.
+            # An account referencing a missing learner is correctly rejected 401.
+            programme, _ = PlacementProgramme.objects.get_or_create(
+                programme_id='security-programme', defaults={'name': 'Synthetic security programme'})
+            learner = EnrolmentUser.objects.create(
+                username='Synthetic learner', email=email, learner_type='apprenticeship',
+                programme_id=programme.pk, status='FullUser', type='User', programme_status='Active')
+            subject_id = learner.pk
+        elif role == 'employer':
+            subject_id = Employer.objects.create(first_name='Synthetic employer', email=email).pk
         account = LoginAccount.objects.create(
             subject_type=role,
-            subject_id=9_000_000 + len(self._accounts),
-            email=f"{role}-{uuid.uuid4().hex[:10]}@kbc.invalid",
+            subject_id=subject_id,
+            email=email,
             display_name=f"Test {role}",
             role=role,
             is_active=True,
@@ -356,6 +370,7 @@ class CoachAuthorizationSecurityTests(CoachTransactionTestCase):
         )
         owned_queryset = MagicMock()
         owned_queryset.update.return_value = 0
+        owned_queryset.exists.return_value = False
         annotate.return_value.filter.return_value = owned_queryset
 
         response = self._request(
@@ -369,7 +384,8 @@ class CoachAuthorizationSecurityTests(CoachTransactionTestCase):
             id=202,
             coach_email_key="coach-a@example.com",
         )
-        owned_queryset.update.assert_called_once_with(coach_rag="red")
+        owned_queryset.exists.assert_called_once_with()
+        owned_queryset.update.assert_not_called()
 
     @patch("coach_api.views.LearnerProfile.objects.annotate")
     def test_coach_cannot_review_another_coachs_marking_submission(
@@ -437,7 +453,12 @@ class CoachAuthorizationSecurityTests(CoachTransactionTestCase):
             lifecycle_status="active", learner_type="apprenticeship",
             coach_id=owner.pk,
         )
-        self.addCleanup(LearnerProfile.objects.filter(pk=learner.pk).delete)
+        def delete_synthetic_profile():
+            # Delete the one child-free fixture row using its real DB FKs;
+            # ORM's collector would query unrelated unmanaged KSB tables.
+            with connections['enrolment'].cursor() as cursor:
+                cursor.execute('DELETE FROM "Learner".learners WHERE id = %s', [learner.pk])
+        self.addCleanup(delete_synthetic_profile)
         report = CoachAbsenceReport.objects.create(
             attendance_id=5001,
             coach_id=owner.pk,
@@ -465,7 +486,7 @@ class CoachAuthorizationSecurityTests(CoachTransactionTestCase):
         "coach_api.views.collect_generated_timetable",
         return_value={"events": [], "summary": {}, "owner_name": "Coach A"},
     )
-    @patch("coach_api.views.fetch_caseload_learner_profiles", return_value=[])
+    @patch("coach_api.views.fetch_caseload_dashboard_profiles", return_value=[])
     def test_super_admin_view_as_reads_the_named_coachs_workspace(
         self,
         profiles,

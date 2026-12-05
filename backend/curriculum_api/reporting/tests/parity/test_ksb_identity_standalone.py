@@ -8,6 +8,8 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT.parent))
+from curriculum_api.catalogue.tests.parity.public_source_contracts import public_function
 SNAPSHOT = json.loads((ROOT / 'reporting/tests/fixtures/legacy_snapshots/ksb_identity_snapshot.json').read_text(encoding='utf-8'))
 
 
@@ -22,7 +24,11 @@ class KsbIdentityContracts(unittest.TestCase):
             filename, name = key.split(':')
             if filename != 'views.py' or name == 'ksb_profile_source_id':
                 continue
-            old = ast.parse(entry['source']).body[0]
+            source = entry['source']
+            if name in {'curriculum_standards', 'curriculum_standard_detail'}:
+                self.assertEqual(source.count("'standard_ksbs'"), 1)
+                source = source.replace("'standard_ksbs'", "'ksb_standard_definitions'")
+            old = ast.parse(source).body[0]
             new = functions(ROOT.parent.joinpath(*entry['owner'].split('.')).with_suffix('.py'))[name]
             self.assertEqual([ast.dump(n) for n in new.body], [ast.dump(n) for n in old.body], name)
 
@@ -33,7 +39,7 @@ class KsbIdentityContracts(unittest.TestCase):
             if filename != 'views.py':
                 continue
             old = ast.parse(entry['source']).body[0]
-            wrapper = wrappers[name]
+            wrapper = public_function(ROOT / 'views.py', name)
             self.assertEqual(ast.dump(wrapper.args), ast.dump(old.args), name)
             self.assertEqual([ast.unparse(n) for n in wrapper.decorator_list], entry['decorators'], name)
             owner = functions(ROOT.parent.joinpath(*entry['owner'].split('.')).with_suffix('.py'))[name]

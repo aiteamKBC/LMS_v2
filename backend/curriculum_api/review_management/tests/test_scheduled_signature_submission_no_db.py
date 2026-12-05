@@ -16,7 +16,8 @@ class ScheduledSignatureSubmissionTests(SimpleTestCase):
             'reviewTypeCode': type_code,
             'signatures': signatures if signatures is not None else {'advisor': True}, 'sections': []}}
         locked = {**row, 'status': locked_status or status}
-        with patch.object(transaction, 'atomic', return_value=nullcontext()), \
+        with patch('coach_api.native_mcm_otjh.record_completion') as record_hours, \
+             patch.object(transaction, 'atomic', return_value=nullcontext()), \
              instance_fixture('get_review_instance', return_value=locked), \
              instance_fixture('_refresh_locked_editable_definition_snapshot', side_effect=lambda row, **_: row), \
              instance_fixture('_save_review_instance_answers_locked', side_effect=lambda row, *a, **kw: row) as save, \
@@ -25,6 +26,11 @@ class ScheduledSignatureSubmissionTests(SimpleTestCase):
              instance_fixture('update_rows',
                           side_effect=lambda table, where, params, values: [{**locked, **values}] if updated else []) as update:
             result = unwrap(review_application_instance_lifecycle.complete_review_instance)(row, actor='coach@example.invalid', answers={})
+            if result[0] and update.call_args.args[3]['status'] == 'completed':
+                record_hours.assert_called_once()
+                self.assertEqual(record_hours.call_args.args[0]['id'], row['id'])
+            else:
+                record_hours.assert_not_called()
             return result, update, save
 
     def test_scheduled_signature_submission_is_guarded_and_does_not_start_meeting(self):

@@ -8,7 +8,12 @@ from pptx.enum.dml import MSO_THEME_COLOR
 from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 from pptx.oxml.ns import qn
 from pptx.text.text import _Run
-from pptx.util import Length
+from pptx.enum.shapes import PP_PLACEHOLDER
+from .presentation_values import BULLETED_PLACEHOLDERS, EMU_PER_PX, LINE_SPACING_BASE, DEFAULT_INSETS
+
+STYLE_FAMILY_TAGS = {"title": "p:titleStyle", "body": "p:bodyStyle", "other": "p:otherStyle"}
+TITLE_PLACEHOLDERS = {PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE, PP_PLACEHOLDER.VERTICAL_TITLE}
+BODY_STYLE_PLACEHOLDERS = BULLETED_PLACEHOLDERS | {PP_PLACEHOLDER.SUBTITLE}
 from .presentation_values import (
     ALIGN_NAMES,
     ANCHOR_NAMES,
@@ -244,7 +249,7 @@ def _normalise_run_text(text):
     return str(text).replace('\x0b', '\n').replace('\r\n', '\n').replace('\r', '\n')
 
 
-def _paragraph_model(paragraph, theme, fallback_pt, default_bulleted, scale):
+def _paragraph_model(paragraph, theme, fallback_pt, default_bulleted, scale, style=None):
     runs = []
     for piece in _paragraph_pieces(paragraph):
         if isinstance(piece, str):
@@ -266,38 +271,68 @@ def _paragraph_model(paragraph, theme, fallback_pt, default_bulleted, scale):
         })
     if not runs:
         return None
+    style = style or {}
+    # A percentage spacing is a multiple of the paragraph's own text size, so
+    # it has to be measured against the runs rather than the placeholder default.
+    body_px = max((run['sizePx'] for run in runs), default=fallback_pt * PT_TO_PX * scale)
+
+    def gap(key):
+        value = style.get(key)
+        if not value:
+            return None
+        kind, amount = value
+        pixels = amount * PT_TO_PX * scale if kind == 'pt' else amount * body_px
+        return round(pixels, 2) or None
+
     line_spacing, line_height_px = None, None
-    try:
-        spacing = paragraph.line_spacing
-        if isinstance(spacing, Length):
-            line_height_px = round(spacing.pt * PT_TO_PX * scale, 2)
-        elif isinstance(spacing, (int, float)):
-            line_spacing = round(float(spacing), 3)
-    except Exception:
-        line_spacing, line_height_px = None, None
+    line = style.get('line')
+    if line:
+        kind, amount = line
+        if kind == 'pt':
+            line_height_px = round(amount * PT_TO_PX * scale, 2)
+        else:
+            line_spacing = round(amount * LINE_SPACING_BASE, 3)
+
+    margin_left, indent = style.get('marL'), style.get('indent')
     return {
         'align': ALIGN_NAMES.get(paragraph.alignment),
         'level': int(paragraph.level or 0),
         'bullet': _bullet_for(paragraph, default_bulleted),
         'lineSpacing': line_spacing,
         'lineHeightPx': line_height_px,
+        'spaceBeforePx': gap('before'),
+        'spaceAfterPx': gap('after'),
+        'marginLeftPx': round(margin_left * scale / EMU_PER_PX, 2) if margin_left is not None else None,
+        'indentPx': round(indent * scale / EMU_PER_PX, 2) if indent is not None else None,
         'runs': runs,
     }
 
 
-def _text_model(text_frame, theme, fallback_pt, default_bulleted, scale):
+def _text_model(text_frame, theme, fallback_pt, default_bulleted, scale,
+                master_styles=None, family='other'):
     font_scale = _font_scale(text_frame) * scale
-    paragraphs = [
-        model for model in (
-            _paragraph_model(paragraph, theme, fallback_pt, default_bulleted, font_scale)
-            for paragraph in text_frame.paragraphs
-        ) if model
-    ]
+    try:
+        own_levels = _list_style_levels(text_frame._txBody.find(qn('a:lstStyle')))
+    except Exception:
+        own_levels = {}
+    master_levels = (master_styles or {}).get(family, {})
+    paragraphs = []
+    for paragraph in text_frame.paragraphs:
+        model = _paragraph_model(
+            paragraph, theme, fallback_pt, default_bulleted, font_scale,
+            _resolved_style(paragraph, own_levels, master_levels),
+        )
+        if model:
+            paragraphs.append(model)
     try:
         anchor = ANCHOR_NAMES.get(text_frame.vertical_anchor, 'top')
     except Exception:
         anchor = 'top'
-    return {'valign': anchor, 'paragraphs': paragraphs}
+    return {
+        'valign': anchor,
+        'paragraphs': paragraphs,
+        **_insets(_body_properties(text_frame), scale),
+    }
 
 
 def _relative_luminance(hex_color):
@@ -371,3 +406,109 @@ def _rotation(shape):
     except Exception:
         return None
     return round(rotation, 2) if rotation else None
+
+
+def _style_family(placeholder):
+    """Which of the master's list styles governs a shape's paragraphs."""
+    if placeholder in TITLE_PLACEHOLDERS:
+        return 'title'
+    if placeholder in BODY_STYLE_PLACEHOLDERS:
+        return 'body'
+    # A plain text box follows otherStyle, which carries no bullet spacing.
+    # Handing it bodyStyle's would space out text the author set solid.
+    return 'other'
+
+
+def _spacing_of(properties, tag):
+    """An a:spcBef / a:spcAft / a:lnSpc child as ('pt', n) or ('pct', n)."""
+    if properties is None:
+        return None
+    node = properties.find(qn(tag))
+    if node is None:
+        return None
+    exact = node.find(qn('a:spcPts'))
+    if exact is not None and exact.get('val'):
+        return ('pt', int(exact.get('val')) / 100)
+    percent = node.find(qn('a:spcPct'))
+    if percent is not None and percent.get('val'):
+        return ('pct', int(percent.get('val')) / 100000)
+    return None
+
+
+def _level_style(properties):
+    """The spacing and indents one pPr-shaped element states, if any."""
+    if properties is None:
+        return {}
+    found = {}
+    for key, tag in (('before', 'a:spcBef'), ('after', 'a:spcAft'), ('line', 'a:lnSpc')):
+        value = _spacing_of(properties, tag)
+        if value is not None:
+            found[key] = value
+    for key in ('marL', 'indent'):
+        raw = properties.get(key)
+        if raw is not None:
+            try:
+                found[key] = int(raw)
+            except (TypeError, ValueError):
+                pass
+    return found
+
+
+def _list_style_levels(container):
+    """{outline level: style} for an a:lstStyle or a p:txStyles child."""
+    levels = {}
+    if container is None:
+        return levels
+    for level in range(9):
+        found = _level_style(container.find(qn('a:lvl%dpPr' % (level + 1))))
+        if found:
+            levels[level] = found
+    return levels
+
+
+def _master_list_styles(master):
+    """{family: {level: style}} from the master's p:txStyles."""
+    styles = {}
+    try:
+        text_styles = master._element.find(qn('p:txStyles'))
+    except Exception:
+        return styles
+    if text_styles is None:
+        return styles
+    for family, tag in STYLE_FAMILY_TAGS.items():
+        levels = _list_style_levels(text_styles.find(qn(tag)))
+        if levels:
+            styles[family] = levels
+    return styles
+
+
+def _resolved_style(paragraph, frame_levels, master_levels):
+    """A paragraph's spacing and indents, the nearest source winning."""
+    level = int(paragraph.level or 0)
+    resolved = {}
+    for source in (master_levels.get(level), frame_levels.get(level),
+                   _level_style(paragraph._pPr)):
+        if source:
+            resolved.update(source)
+    return resolved
+
+
+def _body_properties(text_frame):
+    try:
+        return text_frame._txBody.find(qn('a:bodyPr'))
+    except Exception:
+        return None
+
+
+def _insets(body, scale):
+    """The padding PowerPoint keeps between a shape's edge and its text."""
+    values = {}
+    for attribute, field in (('lIns', 'padLeftPx'), ('rIns', 'padRightPx'),
+                             ('tIns', 'padTopPx'), ('bIns', 'padBottomPx')):
+        raw = body.get(attribute) if body is not None else None
+        try:
+            emu = int(raw) if raw is not None else DEFAULT_INSETS[attribute]
+        except (TypeError, ValueError):
+            emu = DEFAULT_INSETS[attribute]
+        values[field] = round(emu * scale / EMU_PER_PX, 2)
+    return values

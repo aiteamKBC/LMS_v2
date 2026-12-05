@@ -15,7 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).parents[2]
 package = types.ModuleType('curriculum_api')
 package.__path__ = [str(ROOT)]
-sys.modules['curriculum_api'] = package
+sys.modules.setdefault('curriculum_api', package)
 original = types.ModuleType('curriculum_api.teams_original_calendar')
 original.original_calendar_read = lambda view: view
 original.current_calendar = lambda: None

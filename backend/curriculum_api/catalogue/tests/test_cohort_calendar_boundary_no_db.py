@@ -215,7 +215,10 @@ class CohortCalendarParity(SimpleTestCase):
                'calendar_policy':{'country':'GB','observePublicHolidays':False,'manualHolidays':[
                    {'id':'M','label':'Manual','startDate':'2028-01-15','endDate':'2028-01-16'}]}}
         result = self.compare('serialize_cohort_authoring_detail', row, [self.holidays[0]])
-        self.assertEqual(result['holidayIds'], ['manual:M'])
+        # Approved Main rule excludes authored closures from delivery dates.
+        self.assertEqual(result['holidayIds'], [])
+        self.assertEqual(row['calendar_policy']['manualHolidays'], [
+            {'id':'M','label':'Manual','startDate':'2028-01-15','endDate':'2028-01-16'}])
         self.assertEqual(result['calendarError'], '')
 
     def test_country_failure_is_visible_and_never_falls_back_to_england(self):

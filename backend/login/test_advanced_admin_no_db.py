@@ -17,7 +17,7 @@ from login.management.commands.apply_advanced_admin_scope import select_named_ro
 from login.advanced_admin import (
     _admin_marking_submission, _assignment_evidence, _coaching_connection_string, _profile_in_scope,
     _preview_document, learner_enrolment, learner_compliance,
-    learner_compliance_file, learner_messages, learner_monthly_logs,
+    learner_compliance_file, learner_monthly_logs,
     learner_coaching_sessions, learner_inclusion, learner_inclusion_report_pdf,
     learner_legacy_assignment_document, learner_legacy_assignments,
     learner_legacy_marking,
@@ -651,11 +651,15 @@ class AdvancedAdminScopeTests(SimpleTestCase):
             for view, args in ((learner_enrolment, (42,)),
                                (learner_compliance, (42,)),
                                (learner_compliance_file, (42, uuid4())),
-                               (learner_messages, (42,)),
                                (learner_monthly_logs, (42,))):
                 with self.subTest(view=view.__name__):
                     self.assertEqual(view.__wrapped__.__wrapped__(request, *args).status_code, 404)
         databases.__getitem__.assert_not_called()
+
+    def test_retired_message_preview_cannot_expose_learner_data(self):
+        from django.urls import Resolver404, resolve
+        with self.assertRaises(Resolver404):
+            resolve('/advanced-admin/learners/42/messages/', urlconf='login.urls')
 
     def test_enrolment_preview_omits_signature_images(self):
         self.assertEqual(_preview_document({'name': 'Example', 'Signature': 'data:image/png;base64,abc',

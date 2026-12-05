@@ -147,12 +147,13 @@ def context_for_calendar_record(record):
     """
     instance_id = getattr(record, 'review_instance_id', None)
     if isinstance(instance_id, str) and instance_id:
-        from curriculum_api import review_instances
-        instance = review_instances.get_review_instance(instance_id)
+        from curriculum_api.review_management.infrastructure.instance_rows import get_review_instance
+        from curriculum_api.review_management.application.instance_definitions import review_instance_form_definition
+        instance = get_review_instance(instance_id)
         if (instance and instance.get('learner_id') == getattr(record, 'learner_id', None)
                 and str(instance.get('coach_email') or '').casefold() == str(getattr(record, 'owner_email', '')).casefold()
                 and instance.get('calendar_event_id') == getattr(record, 'pk', None)):
-            return build_review_context(review_instances.review_instance_form_definition(instance))
+            return build_review_context(review_instance_form_definition(instance))
         return build_review_context()
     event_key = getattr(record, 'event_key', '')
     if isinstance(event_key, str) and event_key.startswith('imported-review:'):

@@ -30,6 +30,8 @@ interface WorkspaceShellProps {
   /** Optional page-specific actions rendered inside the shared header. */
   headerExtras?: ReactNode;
   notifications?: HeaderNotification[];
+  notificationsLoading?: boolean;
+  notificationsError?: string;
   onNotificationClick?: (notification: HeaderNotification) => void;
   userName?: string;
   userRole?: string;
@@ -156,6 +158,8 @@ export function WorkspaceShell({
   pageSubtitle,
   headerExtras,
   notifications,
+  notificationsLoading,
+  notificationsError,
   onNotificationClick,
   userName,
   userRole,
@@ -425,6 +429,8 @@ export function WorkspaceShell({
             pageSubtitle={pageSubtitle}
             headerExtras={headerExtras}
             notifications={notifications}
+            notificationsLoading={notificationsLoading}
+            notificationsError={notificationsError}
             onNotificationClick={onNotificationClick}
             onOpenSearch={() => setSearchOpen(true)}
             userName={displayName}

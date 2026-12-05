@@ -23,8 +23,15 @@ SNAPSHOT = json.loads((Path(__file__).parents[2] / 'catalogue/tests/fixtures/leg
 def original_workspace():
     """Execute actual frozen bodies in the existing composition globals, never copies of expectations."""
     with ExitStack() as stack:
+        dependencies = json.loads((Path(__file__).parents[2] /
+            'catalogue/tests/fixtures/legacy_snapshots/read_dependencies_snapshot.json').read_text())
+        namespace = dict(vars(views))
+        exec(compile(dependencies['functions']['module_delivery_signature']['source'],
+                     '<historical-delivery-signature>', 'exec'), namespace)
+        stack.enter_context(patch.object(views, 'module_delivery_signature',
+                                        namespace['module_delivery_signature'], create=True))
         for name, code in SNAPSHOT['functions'].items():
-            if isinstance(getattr(views, name), Mock):
+            if isinstance(getattr(views, name, None), Mock):
                 continue
             namespace = dict(vars(views))
             exec(compile(relocated_source(code), '<pre-workspace-boundary>', 'exec'), namespace)
@@ -33,7 +40,11 @@ def original_workspace():
             fn.__kwdefaults__ = source.__kwdefaults__
             for decorator in reversed(SNAPSHOT['decorators'][name]):
                 fn = eval(decorator, vars(views))(fn)
-            stack.enter_context(composition_fixture(views, name, fn))
+            if name in {'training_row_delivery_signature', 'authoring_row_delivery_signature'}:
+                # Retired runtime helpers exist only inside the historical oracle.
+                stack.enter_context(patch.object(views, name, fn, create=True))
+            else:
+                stack.enter_context(composition_fixture(views, name, fn))
         yield
 
 
@@ -141,7 +152,14 @@ class WorkspaceParity(SimpleTestCase):
         self.fixture_scopes()
         for scope, ident in [('', ''), ('module', 'alias'), ('module', 'missing'), ('programme', 'PROG-ONE'),
                              ('programme', 'Programme'), ('cohort', 'C'), ('group', 'G'), ('group', 'Group')]:
-            self.compare('authoring_scope_module_rows', scope, ident)
+            if scope == 'programme' and ident == 'Programme':
+                # Dev's canonical programme FK intentionally rejects a title match.
+                with original_workspace():
+                    self.assertEqual([row['module_catalogue_id'] for row in
+                                      views.authoring_scope_module_rows(scope, ident)], ['MOD-A'])
+                self.assertEqual(views.authoring_scope_module_rows(scope, ident), [])
+            else:
+                self.compare('authoring_scope_module_rows', scope, ident)
 
     def test_stale_programme_name_cannot_override_a_different_canonical_owner(self):
         modules = self.fixture_scopes()

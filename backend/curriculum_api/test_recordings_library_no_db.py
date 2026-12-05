@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from curriculum_api.session_media_policy import artifact_metadata, prelecture_artifact, hidden_artifact_ids
 from curriculum_api.session_results_policy import instant
+from curriculum_api.week_visibility import visible_child_sql
 
 
 SOURCE = Path(__file__).with_name('recordings_library.py')
@@ -43,7 +44,7 @@ def library_namespace():
         'datetime': datetime, 'timedelta': timedelta, 'timezone': timezone,
         'ZoneInfo': ZoneInfo, 'ZoneInfoNotFoundError': ZoneInfoNotFoundError,
         'json': json, 'artifact_metadata': artifact_metadata, 'instant': instant, 'prelecture_artifact':prelecture_artifact,
-        'threading': threading,
+        'threading': threading, 'visible_child_sql': visible_child_sql,
         'TIMEZONE_ALIASES': {'GMT Standard Time': 'Europe/London'},
         'DatabaseError': DatabaseUnavailable, 'JsonResponse': Response,
         'InterfaceError': DatabaseConnectionUnavailable, 'OperationalError': DatabaseConnectionUnavailable,
@@ -264,7 +265,7 @@ class RecordingsLibraryProjectionTests(unittest.TestCase):
     def test_module_labels_are_scoped_to_module_id_and_do_not_mutate_inputs(self):
         rows = [{'module_catalogue_id': 'module-1'}, {'module_catalogue_id': 'module-2'},
                 {'module_catalogue_id': 'missing'}]
-        modules = {'module-1': {'title': 'First', 'group_name': 'Group A', 'deleted_at': '2026-11-01'},
+        modules = {'module-1': {'title': 'First', 'group_name': 'Group A', 'status': 'archived'},
                    'module-2': {'title': 'Second', 'group_name': 'Group B'}}
         original = deepcopy(rows)
         result = self.library['module_details'](rows, modules)

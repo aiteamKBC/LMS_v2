@@ -90,6 +90,7 @@ class CoachProgrammeStatusTests(SimpleTestCase):
 def call_coach_view(view, request, *args, **kwargs):
     """Unit-test view logic below the integration-tested auth boundary."""
     request.coach_email = "coach@example.com"
+    request.coach_id = "synthetic-coach"
     return unwrap(view)(request, *args, **kwargs)
 
 

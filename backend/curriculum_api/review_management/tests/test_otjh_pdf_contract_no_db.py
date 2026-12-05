@@ -50,6 +50,17 @@ def original_pdf():
 
 
 class OtjhPdfContractTests(SimpleTestCase):
+    def test_native_pdf_uses_display_identity_without_changing_saved_template(self):
+        definition = sample_definition()
+        definition['template'].update(displayName='Synthetic coaching session', displayTopic='Synthetic meeting topic')
+        unchanged = deepcopy(definition)
+        response = pdf_responses.mcm_pdf_response(definition, SAMPLE_INFORMATION)
+        self.assertEqual(response.status_code, 200)
+        text = '\n'.join(page.extract_text() for page in PdfReader(BytesIO(response.content)).pages)
+        self.assertIn('Synthetic coaching session', text)
+        self.assertIn('Synthetic meeting topic', text)
+        self.assertEqual(definition, unchanged)
+
     def test_planned_totals_itemisation_cache_and_failure_behavior_match(self):
         rows = [dict(id='T1', name=' Synthetic Review ', counts_towards_otjh=True, expected_otjh='2.5'),
                 dict(id='T2', name='Quarterly', counts_towards_otjh=True, expected_otjh=1),

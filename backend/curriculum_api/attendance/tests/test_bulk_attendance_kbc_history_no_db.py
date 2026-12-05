@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
 import unittest
+from django.db import DatabaseError as DjangoDatabaseError
 from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,7 +48,7 @@ class FakePsycopgError(Exception):
     pass
 
 
-class FakeDatabaseError(Exception):
+class FakeDatabaseError(DjangoDatabaseError):
     pass
 
 
@@ -109,11 +110,21 @@ def load_module():
     return module
 
 
-history = load_module()
-from curriculum_api.attendance.api import history as api
-from curriculum_api.attendance.application import history_queries as queries
-from curriculum_api.attendance.infrastructure import kbc_reads as reads, kbc_source as source
-from curriculum_api.attendance.domain import kbc_history as policy
+with patch.dict(sys.modules):
+    # Keep these synthetic ports local to this suite. Discovery must not replace
+    # Django's database module or the PostgreSQL driver for subsequent suites.
+    for name in list(sys.modules):
+        if name.startswith(('curriculum_api.attendance.api.',
+                            'curriculum_api.attendance.application.',
+                            'curriculum_api.attendance.infrastructure.',
+                            'curriculum_api.attendance.domain.')):
+            del sys.modules[name]
+    history = load_module()
+    from curriculum_api.attendance.api import history as api
+    from curriculum_api.attendance.application import history_queries as queries
+    from curriculum_api.attendance.infrastructure import kbc_reads as reads, kbc_source as source
+    from curriculum_api.attendance.domain import kbc_history as policy
+    from curriculum_api.attendance.domain import live_history as live_policy
 
 
 class KbcHistoryTests(unittest.TestCase):
@@ -432,7 +443,7 @@ class KbcHistoryTests(unittest.TestCase):
 
     def test_live_records_need_a_stable_kbc_id_and_a_past_session(self):
         from datetime import date
-        policy = sys.modules['curriculum_api.attendance.domain.live_history']
+        policy = live_policy
         rows = [
             {'id': 1, 'occurrence_id': 'o1', 'live_session_id': 's', 'learner_profile_id': 10, 'attendance_status': 'present'},
             {'id': 2, 'occurrence_id': 'o2', 'live_session_id': 's', 'learner_profile_id': 10, 'attendance_status': 'absent'},

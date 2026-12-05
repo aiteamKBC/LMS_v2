@@ -6,7 +6,7 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from curriculum_api.meeting_summary_fields import ensure_summary, inherit_summary, require_summary
-from curriculum_api import reviews
+from curriculum_api.review_management.application import template_commands as reviews
 from coach_api.migrated_templates import validate_managed_definition
 
 
@@ -105,9 +105,9 @@ class SummaryCoverageTests(SimpleTestCase):
     def test_native_activation_rejects_missing_summary_before_any_insert(self):
         for code in ('mcm', 'progress_review'):
             with patch.object(reviews, 'validate_review_payload', return_value=({'enabled': True, 'review_type_id': 'type', '_sections': []}, {})), \
-                    patch.object(reviews.review_types, 'get_review_type', return_value={'code': code}), \
-                    patch.object(reviews.curriculum_views, 'insert_row') as insert:
-                result, errors = reviews.create_review('programme', {})
+                    patch.object(reviews, 'get_review_type', return_value={'code': code}), \
+                    patch.object(reviews, 'insert_row') as insert:
+                result, errors = reviews.create_review('programme', {}, invalidate_curriculum_cache=lambda: None)
                 self.assertIsNone(result)
                 self.assertIn('Meeting Summary', errors['sections'])
                 insert.assert_not_called()
@@ -117,17 +117,16 @@ class SummaryCoverageTests(SimpleTestCase):
         with patch.object(reviews, 'get_review_template_row', return_value={'id': 'template', 'programme_id': 'programme',
                 'enabled': True, 'review_type_id': 'type'}), \
                 patch.object(reviews, 'validate_review_payload', return_value=({'name': 'Renamed', '_sections': None}, {})), \
-                patch.object(reviews.review_types, 'get_review_type', return_value={'code': 'progress_review'}), \
+                patch.object(reviews, 'get_review_type', return_value={'code': 'progress_review'}), \
                 patch.object(reviews, 'assemble_review_sections', return_value=mapped['sections']), \
                 patch.object(reviews.transaction, 'atomic', side_effect=nullcontext), \
-                patch.object(reviews.curriculum_views, 'update_rows') as update, \
-                patch.object(reviews.curriculum_views, 'invalidate_curriculum_cache'), \
-                patch.object(reviews, 'save_review_sections') as save:
-            self.assertEqual(reviews.update_review('template', {'name': 'Renamed'}), ('template', None))
+                patch.object(reviews, 'update_rows') as update, \
+                                patch.object(reviews, 'save_review_sections') as save:
+            self.assertEqual(reviews.update_review('template', {'name': 'Renamed'}, invalidate_curriculum_cache=lambda: None), ('template', None))
             save.assert_not_called()
             self.assertEqual(update.call_count, 1)
 
     def test_disabling_or_editing_an_unrelated_native_template_does_not_require_summary(self):
         self.assertEqual(reviews._meeting_summary_activation_errors({'enabled': False}), {})
-        with patch.object(reviews.review_types, 'get_review_type', return_value={'code': 'personal_support_plan'}):
+        with patch.object(reviews, 'get_review_type', return_value={'code': 'personal_support_plan'}):
             self.assertEqual(reviews._meeting_summary_activation_errors({'enabled': True, 'review_type_id': 'psp'}), {})

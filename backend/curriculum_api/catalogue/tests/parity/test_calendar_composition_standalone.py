@@ -150,6 +150,9 @@ def replace_exact(tree, before, after):
 
 
 def historical_input(raw, relative):
+    if relative in {'catalogue/domain/read_contracts.py', 'catalogue/infrastructure/session_plan_composition.py'}:
+        from .canonical_dev_contracts import restore_tree
+        return restore_tree(raw, 'curriculum_api/' + relative)
     # 3D.1 adds only the reviewed batch-calendar read before tutor projection
     # and its public export. Reverse those exact nodes, never the frozen source.
     if relative == 'delivery_calendar.py':
@@ -158,29 +161,18 @@ def historical_input(raw, relative):
     elif relative == 'catalogue/infrastructure/tutor_availability_composition.py':
         raw = replace_exact(raw, 'from curriculum_api.delivery_calendar import hydrate_module_calendars', None)
         raw = replace_exact(raw, 'module_rows = hydrate_module_calendars(surviving_authoring_module_rows(module_rows))', None)
-    # Accepted dev merge 945451457 predates Batch 3A. These exact deltas explain
-    # the stale approved_dev_source_deltas guard; its fingerprints remain intact.
-    if relative == 'catalogue/domain/read_contracts.py':
+    if relative == 'country_calendars.py':
+        # Later Dev exposes recorded failures and catches unavailable reference
+        # data. Reverse these exact adapter changes before the immutable 3C.5
+        # line-indexed delta; keep its hash and historical fingerprints intact.
         raw = replace_exact(raw,
-            "('curriculum', 'tutor_module_notifications', 'module_catalogue_id', 'tutorNotifications', None)", None)
-    elif relative == 'catalogue/infrastructure/session_plan_composition.py':
+            'from .catalogue.domain.calendar_policy import CalendarReferenceUnavailable', None)
         raw = replace_exact(raw,
-            'def calendar(row):\n    from .delivery_calendar_runtime import module_holidays\n    if row.get("module_catalogue_id"):\n        return module_holidays(row, None)\n    return module_cohort_selected_holidays(row)', None)
-        raw = replace_exact(raw, 'query(schedule, cache, module_cohort_selected_holidays=calendar)',
-                            'query(schedule, cache, module_cohort_selected_holidays=module_cohort_selected_holidays)')
-        fn = next(n for n in raw.body if getattr(n, 'name', None) == 'module_week_delivery_slots')
-        assert fn.args.kwonlyargs[-1].arg == 'weeks'
-        assert ast.dump(fn.args.kw_defaults[-1]) == ast.dump(ast.Constant(value=None))
-        fn.args.kwonlyargs.pop()
-        fn.args.kw_defaults.pop()
-        for before, after in (
-            ('from curriculum_api.week_plan_alignment import week_plan_offset', None),
-            ("offset = 0 if module_week_boundary_mode(delivery_module) == 'calendar' else week_plan_offset(weeks, session_plan)", None),
-            ('index + 1 - offset', 'index + 1'),
-            ('from curriculum_api.weekly_schedule import module_week_boundary_mode', None),
-        ):
-            raw = replace_exact(raw, before, after)
-    elif relative == 'country_calendars.py':
+            'from .catalogue.infrastructure.country_calendar_sync import RecordedSyncFailure, record_failure, synchronize',
+            'from .catalogue.infrastructure.country_calendar_sync import record_failure, synchronize')
+        handler = next(n for n in ast.walk(raw) if isinstance(n, ast.ExceptHandler)
+                       and ast.unparse(n.type) == '(CalendarUnavailable, CalendarReferenceUnavailable)')
+        handler.type = ast.Name(id='CalendarUnavailable', ctx=ast.Load())
         # Explicit 3C.5 orchestration change only. Reverse these frozen literal
         # hunks, then keep the complete pre-3C fingerprints below unchanged.
         approved = ROOT / 'catalogue/tests/fixtures/country_sync_3c5_reviewed_edits.json'
@@ -308,6 +300,11 @@ class CalendarCompositionContracts(unittest.TestCase):
             expected = OwnerImports().visit(copy.deepcopy(old[name]))
             if name in APPROVED_CALENDAR_EDITS:
                 expected = ast.parse(reviewed_lines(ast.unparse(expected), APPROVED_CALENDAR_EDITS[name])).body[0]
+            if name == 'policy_holidays':
+                # Approved Main manual-closure exclusion also applies when
+                # no explicit policy exists; canonical module calendar remains.
+                expected = replace_exact(expected, 'return list(legacy_rows or [])',
+                                         'return apply_holiday_choices(None, legacy_rows)')
             if name == 'cohort_authoring_payload':
                 # Approved 3A rejects unsupported private closure persistence
                 # and reads normalized calendar fields; all other code is exact.
@@ -419,6 +416,10 @@ def load_module_policy():
     return module_policy, policy_holidays
 """)
             elif name == 'teams_calendar_sync_verdicts':
+                for index, port in enumerate(('notice_timezones', 'notice_occurrences_by_module')):
+                    expected.args.kwonlyargs.append(ast.arg(arg=port))
+                    expected.args.kw_defaults.append(ast.Constant(value=None))
+                    expected.body[-1].value.keywords.insert(index, ast.keyword(arg=port, value=ast.Name(id=port, ctx=ast.Load())))
                 actual = replace_exact(actual, """
 def read_calendar_inputs(table, *args, **kwargs):
     rows = authoring_fetch_all(table, *args, **kwargs)
@@ -449,6 +450,9 @@ def read_calendar_inputs(table, *args, **kwargs):
                     expected = DirectCapabilities().visit(copy.deepcopy(old[name]))
                     if name in APPROVED_CALENDAR_EDITS:
                         expected = ast.parse(reviewed_lines(ast.unparse(expected), APPROVED_CALENDAR_EDITS[name])).body[0]
+                    if name == 'policy_holidays':
+                        expected = replace_exact(expected, 'return list(legacy_rows or [])',
+                                                 'return apply_holiday_choices(None, legacy_rows)')
                     if owner.endswith('country_calendar_reads') and name == 'holidays_for_period':
                         # Approved 3B batching injects the stored-row reader;
                         # date/year/expiry logic and the default reader stay exact.
@@ -465,14 +469,18 @@ if (module or {}).get('holidayCalendar') is not None:
                         expected.body[:0] = ast.parse("""
 if module.get('source_type') != 'free_course' and (module.get('module_catalogue_id') or module.get('catalogueId') or module.get('holidayCalendar')):
     from curriculum_api.catalogue.infrastructure.module_calendar import effective_module_calendar
-    value = module.get('calendarPolicy', module.get('calendar_policy'))
-    policy = read_policy(module) if value else {}
-    return [*effective_module_calendar(module)['effectiveHolidays'], *(policy.get('manualHolidays') or [])]
+    calendar = effective_module_calendar(module)
+    return apply_holiday_choices(calendar['effectivePolicy'], calendar['effectiveHolidays'])
 """).body
+                        expected = replace_exact(expected, 'return list(inherited or [])', 'return apply_holiday_choices(None, inherited)')
+                        expected = replace_exact(expected, 'return list(inherited)', 'return apply_holiday_choices(policy, inherited)')
                     if name == 'date_non_delivery_reason':
                         expected = ast.parse(ast.unparse(expected).replace(
                             "rows = policy_holidays(policy, module.get('start_date') or day, module.get('end_date') or day, get_holiday_rows_safe())",
                             'rows = module_holidays(module, None)')).body[0]
+                    if owner == 'catalogue.api.delivery_dashboard' and name == 'read_inputs':
+                        expected.body[-1].value.keywords.append(ast.keyword(
+                            arg='prefetch_authoring_reads', value=ast.Name(id='prefetch_authoring_reads', ctx=ast.Load())))
                     current = OwnerImports('curriculum_api.' + owner.rsplit('.', 1)[0]).visit(copy.deepcopy(actual[name]))
                     self.assertEqual(ast.dump(expected), ast.dump(current), (owner, name))
                 old_values = {t.id: n for n in original(relative).body if isinstance(n, ast.Assign)

@@ -97,13 +97,14 @@ it('aborts progress on close and ignores late results after reopening', async ()
   expect(screen.queryByText('12.5%')).not.toBeInTheDocument();
 });
 
-it('loads visible progress in batches of at most five without fetching other pages', async () => {
+it('loads visible progress in batches of two without fetching other pages', async () => {
   const learners = Array.from({ length: 12 }, (_, index) => ({ ...page.learners[0], id: String(index + 1), name: `Learner ${index + 1}` }));
   vi.mocked(fetchAssignedLearners).mockResolvedValue({ ...page, total: 40, filteredTotal: 40, learners });
   render(<LearnerDirectoryProvider><AssignedLearners target={target} /></LearnerDirectoryProvider>);
   await open(); await screen.findAllByText('75%');
-  await waitFor(() => expect(fetchAssignedLearnerProgress).toHaveBeenCalledTimes(3));
-  expect(vi.mocked(fetchAssignedLearnerProgress).mock.calls.map(call => call[1].length)).toEqual([5, 5, 2]);
+  await waitFor(() => expect(fetchAssignedLearnerProgress).toHaveBeenCalledTimes(6));
+  expect(vi.mocked(fetchAssignedLearnerProgress).mock.calls.map(call => call[1].length)).toEqual([2, 2, 2, 2, 2, 2]);
+  expect(vi.mocked(fetchAssignedLearnerProgress).mock.calls.flatMap(call => call[1])).toEqual(learners.map(learner => learner.id));
   expect(fetchAssignedLearners).toHaveBeenCalledTimes(1);
 });
 

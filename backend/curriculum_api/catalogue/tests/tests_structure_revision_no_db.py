@@ -24,7 +24,9 @@ def load_functions():
     """The real ``structure_payload_with_revision`` and its sibling."""
     wanted_functions = {'structure_payload_with_revision', 'stamp_revision_after_write'}
     wanted_constants = {'STRUCTURE_REVISION_UNAVAILABLE'}
-    tree = ast.parse((Path(__file__).parents[2] / 'views.py').read_text(encoding='utf-8-sig'))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+    from curriculum_api.catalogue.tests.parity.current_entry_source import current_entry_tree
+    tree = current_entry_tree()
     nodes = [
         node for node in tree.body
         if (isinstance(node, ast.FunctionDef) and node.name in wanted_functions)

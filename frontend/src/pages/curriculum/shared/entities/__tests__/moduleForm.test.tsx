@@ -1,3 +1,6 @@
+import { emptyModuleCalendar } from './calendarPreviewFixture';
+import * as calendarFixtureApi from '@/lib/curriculumApi';
+import { reloadCalendarCountries } from '../useCalendarCountries';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -67,7 +70,7 @@ vi.mock('@/lib/curriculumApi', async importOriginal => ({
     total: 1, emailed: 0, lastSentAt: null,
     deliveries: [{ moduleId: 'MOD-1', emailed: false, lastSent: null }],
   })),
-  previewModuleSessionPlan: vi.fn(async () => ({
+  previewModuleSessionPlan: vi.fn(async (input: Parameters<typeof calendarFixtureApi.previewModuleSessionPlan>[0]) => ({ holidayCalendar: emptyModuleCalendar(input.moduleCatalogueId),
     sessions: [
       { sessionNumber: 1, date: '2026-09-02', day: 'Wednesday', skippedHolidays: [] },
       { sessionNumber: 2, date: '2026-09-09', day: 'Wednesday', skippedHolidays: [] },
@@ -131,8 +134,8 @@ const groups = [
 ] as unknown as CurriculumGroup[];
 
 const holidays = [
-  { id: '1', label: 'Christmas Day', startDate: '2026-12-25', endDate: '2026-12-25', type: 'Bank holiday' },
-  { id: '2', label: "New Year's Day", startDate: '2027-01-01', endDate: '2027-01-01', type: 'Bank holiday' },
+  { id: '1', label: 'Christmas Day', startDate: '2026-12-25', endDate: '2026-12-25', type: 'Bank holiday', source: 'gov.uk', country: 'GB' },
+  { id: '2', label: "New Year's Day", startDate: '2027-01-01', endDate: '2027-01-01', type: 'Bank holiday', source: 'gov.uk', country: 'GB' },
 ] as CurriculumHoliday[];
 
 const createGroupModuleMock = vi.mocked(createGroupModule);
@@ -212,10 +215,10 @@ describe('ModuleFormDrawer', () => {
 
   it.each([0, 1])('shows the verified count of%i live sessions when partial/holiday weeks reduce it', async count => {
     const previous = previewModuleSessionPlanMock.getMockImplementation();
-    previewModuleSessionPlanMock.mockResolvedValue({
+    previewModuleSessionPlanMock.mockImplementation(async input => ({ ...{
       sessions: Array.from({ length: count }, (_, index) => ({ sessionNumber: index + 1, date: '2026-09-02', day: 'Wednesday', skippedHolidays: [] })),
       skippedHolidays: [], warnings: [], finalEndDate: count ? '2026-09-02' : '',
-    });
+    }, holidayCalendar: emptyModuleCalendar(input.moduleCatalogueId) }));
     try {
       renderDrawer({ lockGroup: true, defaults: { programmeId: 'PROG-DATA', cohortId: 'COHORT-1', groupId: 'GROUP-1' } });
       const weeks = screen.getByRole('spinbutton', { name: /^Weeks/i });
@@ -1488,4 +1491,13 @@ describe('ModuleFormDrawer tutor availability', () => {
     expect(screen.getByRole('option', { name: /^Tutor One.*The availability check failed/ })).toBeEnabled();
     expect(screen.getByRole('option', { name: /^Tutor Two.*The availability check failed/ })).toBeEnabled();
   });
+});
+
+// Current drawers require the bounded country reference before they can save.
+beforeEach(async () => {
+  vi.spyOn(calendarFixtureApi, 'fetchCountryCalendars').mockResolvedValue({
+    countries: [{ code: 'GB', label: 'United Kingdom', coverageLabel: 'England', isSupported: true, weekendDays: ['Saturday', 'Sunday'] }],
+    calendars: [],
+  });
+  await reloadCalendarCountries();
 });

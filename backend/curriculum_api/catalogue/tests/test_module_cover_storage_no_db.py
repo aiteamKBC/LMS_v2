@@ -1,7 +1,7 @@
 """Module artwork is stored as a file and referenced by URL, never inlined.
 
 No database, no Django, no transport: `stored_module_cover_image` is lifted out
-of views.py on its own and asked what it puts in
+of its current concrete owner and asked what it puts in
 ``curriculum.modules.cover_image_url``, against a stubbed upload_storage.
 
 The regression it guards: the builder's picker sends the chosen image as a
@@ -50,24 +50,18 @@ class ModuleCoverStorageTests(unittest.TestCase):
         self.v.ContentFile = lambda raw: types.SimpleNamespace(read=lambda: raw)
         self.v.safe_upload_segment = lambda value, fallback: (str(value or '').strip() or fallback)
         self.v.CoverImageError = type('CoverImageError', (ValueError,), {})
-        # Read from views.py rather than restated, so a change to either the
-        # path shape or the accepted image types is caught here.
-        source = (ROOT / 'views.py').read_text(encoding='utf-8-sig')
-        tree = ast.parse(source)
-        constants = {
-            'COMPONENT_UPLOAD_ROOT', 'MODULE_COVER_UPLOAD_SLOT',
-            'MODULE_COVER_EXTENSIONS', 'MODULE_COVER_DATA_URI',
-        }
-        nodes = [
-            node for node in tree.body
-            if (isinstance(node, ast.FunctionDef) and node.name == 'stored_module_cover_image')
-            or (
-                isinstance(node, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id in constants for t in node.targets)
-            )
-        ]
-        self.assertEqual(len(nodes), len(constants) + 1)
-        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(ROOT / 'views.py'), 'exec'), self.v.__dict__)
+        # Load today's concrete owner and its real constants; only storage is fake.
+        from curriculum_api.catalogue.domain import read_contracts
+        from curriculum_api.catalogue.infrastructure.upload_paths import COMPONENT_UPLOAD_ROOT
+        self.v.COMPONENT_UPLOAD_ROOT = COMPONENT_UPLOAD_ROOT
+        for name in ('MODULE_COVER_UPLOAD_SLOT', 'MODULE_COVER_EXTENSIONS', 'MODULE_COVER_DATA_URI'):
+            setattr(self.v, name, getattr(read_contracts, name))
+        owner = ROOT / 'catalogue/infrastructure/cover_image_storage.py'
+        tree = ast.parse(owner.read_text(encoding='utf-8-sig'))
+        nodes = [node for node in tree.body
+                 if isinstance(node, ast.FunctionDef) and node.name == 'stored_module_cover_image']
+        self.assertEqual(len(nodes), 1)
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(owner), 'exec'), self.v.__dict__)
         self.store = self.v.stored_module_cover_image
 
     def test_an_inline_image_is_stored_and_replaced_by_a_served_url(self):

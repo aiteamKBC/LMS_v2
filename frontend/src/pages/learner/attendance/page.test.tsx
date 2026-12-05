@@ -22,7 +22,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Unexpected network request'); }));
   vi.mocked(useLiveLearnerRead).mockImplementation((_kind, _id, _enabled, reader) => ({
     data: reader === learningSchedule.read ? schedule : workspace,
-    loading: false, error: '', refresh: vi.fn(),
+    loading: false, isFetching: false, error: '', refresh: vi.fn(),
   }) as ReturnType<typeof useLiveLearnerRead>);
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });

@@ -15,7 +15,7 @@ class McmPreviousReviewScopingTests(TestCase):
         django.setup()
 
     def test_only_immediately_previous_review_for_same_learner_and_coach_is_read(self):
-        from curriculum_api import review_instances
+        from curriculum_api.review_management.application import instance_planning as review_instances
         from curriculum_api.mcm_planning import TARGETS_KEY
 
         current = {'review_template_id': 'template-1', 'learner_id': 7,

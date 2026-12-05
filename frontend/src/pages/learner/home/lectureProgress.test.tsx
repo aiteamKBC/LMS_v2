@@ -11,7 +11,7 @@ import type { HomeProgress } from '@/api/learnerOverview';
 
 afterEach(cleanup);
 const workspace = lectureProgressFixture();
-const read = () => ({ data: workspace, progress: programmeLectureProgress(workspace), loading: false, error: '', refresh: vi.fn() });
+const read = () => ({ data: workspace, progress: programmeLectureProgress(workspace), loading: false, isFetching: false, error: '', refresh: vi.fn() });
 const home: HomeProgress = { period: { start: '2026-01-01', end: '2026-12-06' },
   otjh: { actual: 10, submitted: 0, planned: 20, percent: 50, missingPlannedActivities: 0 },
   activities: { completed: 1, total: 2 }, assignments: { completed: 0, total: 1 },

@@ -95,7 +95,9 @@ class IdentityReadTests(SimpleTestCase):
             with self.subTest(kind=kind):
                 self.account.subject_type = self.account.role = kind
                 request = self.request()
-                sessions.authenticate_request(request)
+                with patch.object(identity, 'fetch_subject', return_value=subject) as ownership:
+                    sessions.authenticate_request(request)
+                ownership.assert_called_once_with(kind, 11)
                 with patch.object(identity, 'fetch_subject', return_value=subject) as fetch:
                     response = views.me(request)
                 self.assertEqual(json.loads(response.content),

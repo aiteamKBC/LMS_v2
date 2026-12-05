@@ -37,7 +37,9 @@ READER_PATHS = {
 }
 
 CHILD_READER_PATHS = {
-    'learner_api/training_plan_dashboard.py': 2,
+    # Live-session counts are filtered once in LIVE_SESSION_COUNTS_JOIN and
+    # shared by the plan queries, rather than duplicating the child predicate.
+    'learner_api/training_plan_dashboard.py': 1,
     'learner_api/overview_week.py': 3,
     'learner_api/mobile.py': 2,
     'learner_api/learner_detail.py': 8,  # +2: the shared ksb_mappings read (content_cache); catalogue_facts path uses pre-filtered master_components

@@ -80,6 +80,10 @@ class ReadAfterWriteTests(SimpleTestCase):
 class PrefetchTests(SimpleTestCase):
     def setUp(self):
         self.enterContext(authoring_read_fixture('CURRICULUM_BATCHED_READS', True))
+        # Schema discovery is an independent storage read, not part of the
+        # authoring-row batch whose single round trip is asserted below.
+        self.enterContext(database_read_fixture('column_names', return_value={
+            'id', 'module_catalogue_id', 'display_order'}))
 
     def fake_connection(self, rows_by_sql, *, in_atomic_block=False, fail=False):
         sent = []

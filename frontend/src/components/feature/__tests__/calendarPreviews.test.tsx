@@ -75,7 +75,7 @@ describe('staff calendar previews', () => {
     const user = userEvent.setup();
     render(<MemoryRouter><CoachTimetablePage /></MemoryRouter>);
     await user.click((await screen.findAllByRole('button', { name: /Coaching appointment/ }))[0]);
-    const dialog = screen.getByRole('dialog', { name: 'Coaching appointment' });
+    const dialog = screen.getByRole('dialog', { name: 'Monthly Coaching Meeting' });
     expect(within(dialog).getByText(/Confirmed booking only/)).toBeVisible();
     expect(within(dialog).queryByRole('button', { name: /View details|Open form|Reschedule|Edit schedule|Complete|Sign|Start|Cancel/i })).not.toBeInTheDocument();
     expect(within(dialog).getByRole('link', { name: /^Join meeting$/i })).toHaveAttribute('href', booking.meetingLink);

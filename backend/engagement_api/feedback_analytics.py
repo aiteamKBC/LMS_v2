@@ -21,7 +21,7 @@ from .feedback_question_overrides import effective_question_ids
 
 
 CLASSIFICATION_RESPONSE_FIELDS = (
-    'id', 'form_id', 'delivery_id', 'learner_id', 'learner_name', 'status', 'submitted_at',
+    'id', 'form_id', 'delivery_id', 'enrolment_id', 'learner_name', 'status', 'submitted_at',
     'event_recipient_id', 'rsvp_recipient_id', 'review_delivery_id', 'employer_review_delivery_id',
 )
 

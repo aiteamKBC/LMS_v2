@@ -1,7 +1,7 @@
 """Video first-byte regressions: synthetic media, no Django setup/DB/network."""
 import ast
 import asyncio
-from functools import lru_cache
+from functools import lru_cache, partial
 import mimetypes
 from pathlib import Path
 import re
@@ -28,19 +28,19 @@ from requests.structures import CaseInsensitiveDict
 def uploaded_view():
     # Exercise the real file-serving functions without importing the large
     # curriculum view module, its models, app startup or database configuration.
-    path = Path(__file__).resolve().parents[1] / 'curriculum_api' / 'views.py'
-    names = {'curriculum_uploaded_file', 'parse_byte_range'}
-    nodes = [node for node in ast.parse(path.read_text(encoding='utf-8-sig')).body
-             if isinstance(node, ast.FunctionDef) and node.name in names]
-    for node in nodes:
-        node.decorator_list = []
+    from curriculum_api.catalogue.api.media_delivery import curriculum_uploaded_file, parse_byte_range
+    from curriculum_api.catalogue.domain.read_contracts import MODULE_COVER_FILE_PATH
+    from html import escape
+    from urllib import parse as urllib_parse
     namespace = dict(upload_storage=upload_storage, COMPONENT_UPLOAD_ROOT='curriculum_uploads',
                      Path=Path, clean_str=lambda value: str(value or '').strip(),
                      FileResponse=FileResponse, HttpResponse=HttpResponse, Http404=Http404,
                      HttpResponseRedirect=HttpResponseRedirect, OFFICE_PREVIEW_EXTENSIONS=frozenset(),
-                     mimetypes=mimetypes, re=re)
-    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), namespace)
-    return namespace['curriculum_uploaded_file']
+                     mimetypes=mimetypes, re=re, escape=escape, urllib_parse=urllib_parse,
+                     parse_byte_range=parse_byte_range, MODULE_COVER_FILE_PATH=MODULE_COVER_FILE_PATH,
+                     curriculum_upload_storage_error=Mock(side_effect=AssertionError('unexpected storage error')),
+                     office_preview_link=Mock(side_effect=AssertionError('unexpected Office preview')))
+    return partial(curriculum_uploaded_file, **namespace)
 
 
 class VideoStreamingTests(unittest.TestCase):

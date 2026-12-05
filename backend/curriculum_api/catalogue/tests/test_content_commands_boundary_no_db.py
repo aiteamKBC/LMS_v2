@@ -10,6 +10,7 @@ from curriculum_api import views
 from curriculum_api.catalogue.infrastructure import free_course_catalogue_store as free_course_catalogue_store
 from curriculum_api.catalogue.api import content_commands
 from curriculum_api.catalogue.tests.parity.content_commands_oracle import SNAPSHOT
+from curriculum_api.catalogue.tests.parity.authoring_storage_oracle import runtime_source
 from curriculum_api.catalogue.tests.test_lifecycle_commands_boundary_no_db import lifecycle_scope
 from curriculum_api.catalogue.tests.test_module_commands_boundary_no_db import request, recording, response_value
 
@@ -21,7 +22,7 @@ def original_content():
             if isinstance(getattr(views, name), Mock):
                 continue
             namespace = dict(vars(views))
-            exec(compile(entry['source'], '<pre-content-commands>', 'exec'), namespace)
+            exec(compile(runtime_source(entry['source']), '<pre-content-commands>', 'exec'), namespace)
             fn = namespace[name]
             original = FunctionType(fn.__code__, vars(views), name, fn.__defaults__)
             original.__kwdefaults__ = fn.__kwdefaults__
@@ -111,8 +112,12 @@ class ContentCommandParity(SimpleTestCase):
                       'has_column': Mock(return_value=mirror), 'update_authoring_rows': recording(events, 'mirror'),
                       'authoring_soft_delete': recording(events, 'archive'),
                       'authoring_bulk_upsert': recording(events, 'write'), 'sync_progress_ksbs': recording(events, 'progress')}
-            with content_scope(old, events, values):
+            with content_scope(old, events, values), patch(
+                    'curriculum_api.catalogue.api.ksb_mapping_composition.read_component_items',
+                    return_value={'C': copy.deepcopy(items)}) as persisted:
                 result = views.sync_component_ksb_projection(' C ', component, {'module_catalogue_id': 'M'})
+                if not old:
+                    persisted.assert_called_once_with(['C'])
             return result, events
         for mirror in (False, True):
             result, events = self.compare(lambda old: scenario(old, mirror))

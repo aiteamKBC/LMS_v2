@@ -44,6 +44,10 @@ describe('Whole lecture teaching review', () => {
   it('requires teaching evidence before completion and preserves edits after a save conflict', async () => {
     mount(); await screen.findByText('Tutor observed');
     fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Select at least one evidence source');
+    expect(saveTeachingQualityReview).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Recording$/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Choose a rating');
     expect(saveTeachingQualityReview).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('radio', { name: 'Green' }));

@@ -113,7 +113,7 @@ class RecordedAttendanceHistoryTests(TestCase):
                     self.assertEqual(result[1]['final_outcome'], 'recorded')
 
     def test_bulk_register_uses_same_cutoff_without_replacing_raw_absence(self):
-        from curriculum_api import bulk_attendance_recorded as bulk
+        from curriculum_api.attendance.infrastructure import recorded_outcomes as bulk
 
         rows = [self.row('before', self.switch - timedelta(days=1)),
                 self.row('after', self.switch + timedelta(days=1))]

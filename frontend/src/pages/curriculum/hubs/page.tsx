@@ -109,7 +109,7 @@ function HubShell({ kind, children }: { kind: HubKind; children: ReactNode }) {
   const copy = HUB_COPY[kind];
   const alerts = useQualityAlerts();
   return <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems}
-    notifications={alerts?.notifications} onNotificationClick={alerts?.select}
+    notifications={alerts?.notifications} notificationsLoading={alerts?.loading} notificationsError={alerts?.error} onNotificationClick={alerts?.select}
     workspaceLabel="Curriculum Studio" pageTitle={copy.title} pageSubtitle={copy.description}
     userName="Rachel Myers" userRole="Curriculum Designer">{children}</WorkspaceShell>;
 }

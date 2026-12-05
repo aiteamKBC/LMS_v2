@@ -31,7 +31,7 @@ class HolidaySourcesIdentityTests(TestCase):
         return (
             lambda: cohort_holiday_details(rows, excluded, '2026-01-01', '2026-12-31')['selectedHolidays'],
             lambda: scheduling_holidays_from(rows, '2026-01-01', excluded),
-            lambda: apply_holiday_choices({'excludedHolidayIds': excluded, 'manualHolidays': [],
+            lambda: apply_holiday_choices({'country': 'SA', 'excludedHolidayIds': excluded, 'manualHolidays': [],
                                            'observePublicHolidays': True}, rows),
         )
 
@@ -46,8 +46,9 @@ class HolidaySourcesIdentityTests(TestCase):
         rows = [ch._shape(LOCAL_ROW), ch._shape(COUNTRY_ROW)]
         for read in self.read_calendars(rows, [LOCAL_ROW[2], LOCAL_ROW[2], 'unknown']):
             self.assertEqual([r['id'] for r in read()], [COUNTRY_ROW[2]])
-        for read in self.read_calendars(rows, []):
-            self.assertEqual([r['id'] for r in read()], [LOCAL_ROW[2], COUNTRY_ROW[2]])
+        for index, read in enumerate(self.read_calendars(rows, [])):
+            expected = [LOCAL_ROW[2], COUNTRY_ROW[2]] if index < 2 else [COUNTRY_ROW[2]]
+            self.assertEqual([r['id'] for r in read()], expected)
 
     def test_duplicate_serialized_observations_remain_unambiguous(self):
         row = serialize_holiday_row(ch._shape(COUNTRY_ROW))
@@ -69,13 +70,15 @@ class HolidaySourcesIdentityTests(TestCase):
         self.assertEqual(cohort_holiday_details(rows, [LOCAL_ROW[2]], '2026-01-01', '2026-12-31')['holidayIds'], [])
         self.assertEqual([r['id'] for r in scheduling_holidays_from(rows, '2026-01-01', [LOCAL_ROW[2]])], [None, None])
 
-    def test_public_holiday_switch_and_manual_closures_are_unchanged(self):
+    def test_public_holiday_switch_never_reactivates_manual_closures(self):
         from curriculum_api.calendar_policy import apply_holiday_choices
         official = serialize_holiday_row(ch._shape(COUNTRY_ROW))
         manual = {'id': 'manual:one', 'source': 'authored', 'label': 'Synthetic closure'}
-        choices = {'excludedHolidayIds': [], 'manualHolidays': [manual], 'observePublicHolidays': False}
-        self.assertEqual(apply_holiday_choices(choices, [official]), [manual])
-        self.assertEqual(apply_holiday_choices(None, [official]), [official])
+        choices = {'country': 'SA', 'excludedHolidayIds': [], 'manualHolidays': [manual], 'observePublicHolidays': False}
+        self.assertEqual(apply_holiday_choices(choices, [official]), [])
+        self.assertEqual(apply_holiday_choices(None, [official]), [])
+        self.assertEqual(apply_holiday_choices({**choices, 'observePublicHolidays': True}, [official]), [official])
+        self.assertEqual(choices['manualHolidays'], [manual])
 
     def test_read_conflicts_map_to_409_including_catalogue_projection_wrappers(self):
         from curriculum_api.middleware import SchemaNotProvisionedMiddleware
@@ -136,11 +139,11 @@ class HolidaySourcesIdentityTests(TestCase):
             with self.assertRaises(policy.AmbiguousHolidayIdentity):
                 read()
 
-    def test_england_scope_retains_only_its_official_and_global_or_gb_local_rows(self):
+    def test_england_scope_excludes_global_and_gb_manual_rows(self):
         rows = [ch._shape(OFFICIAL_ROW), ch._shape(LOCAL_ROW), ch._shape(COUNTRY_ROW),
                 {**ch._shape(LOCAL_ROW), 'id': 'gb', 'country_code': 'GB'},
                 {**ch._shape(LOCAL_ROW), 'id': 'sa', 'country_code': 'SA'}]
-        self.assertEqual([r['id'] for r in policy.england_calendar_rows(rows)], [OFFICIAL_ROW[2], LOCAL_ROW[2], 'gb'])
+        self.assertEqual([r['id'] for r in policy.england_calendar_rows(rows)], [OFFICIAL_ROW[2]])
         with mock.patch.object(delivery_calendar_runtime, 'apply_holiday_choices', side_effect=lambda p, r: r):
             self.assertEqual(delivery_calendar_runtime.policy_holidays({'country': 'GB'}, None, None, rows),
                              policy.england_calendar_rows(rows))
@@ -152,7 +155,7 @@ class HolidaySourcesIdentityTests(TestCase):
         with mock.patch.object(calendar_endpoints, 'read_calendar_countries', return_value=REFERENCE), holiday_scope(False, [], values={'get_holiday_rows': mock.Mock(return_value=rows)}):
             result = inspect.unwrap(calendar_endpoints.country_calendars)(request('POST', {
                 'country': 'GB', 'startDate': '2026-01-01', 'endDate': '2026-12-31'}))
-        self.assertEqual([r['source'] for r in response(result)[1]['holidays']], ['gov.uk', 'authored'])
+        self.assertEqual([r['source'] for r in response(result)[1]['holidays']], ['gov.uk'])
 
     def test_existing_serialized_and_separate_table_sources_remain_supported(self):
         for row, expected in [({'source': 'calendarific'}, 'calendarific'), ({'holiday_date': '2026-01-01'}, 'gov.uk'),

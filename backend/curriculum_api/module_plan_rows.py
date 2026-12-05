@@ -123,12 +123,17 @@ def remove_module_rows(profile, module_id):
     if profile is None:
         return False
     from django.db import connections
-    with connections[LearnerTrainingPlanModule.objects.db].cursor() as cursor:
+    using = LearnerTrainingPlanModule.objects.db
+    with connections[using].cursor() as cursor:
         cursor.execute("""
             DELETE FROM "Learner".learner_training_plan_modules
             WHERE learner_id = %s AND curriculum_module_id = %s
         """, [profile.pk, module_id])
-        return cursor.rowcount > 0
+        removed = cursor.rowcount > 0
+    if removed:
+        from learner_api.subject_cache import bump_learners
+        bump_learners([profile.enrolment_id], using=using)
+    return removed
 
 
 def refresh_title_columns(learner):

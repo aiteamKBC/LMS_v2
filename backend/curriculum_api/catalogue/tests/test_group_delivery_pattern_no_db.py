@@ -1,48 +1,33 @@
 """Run directly with Python: the group states when a module's sessions run.
 
-Production functions from views.py, loaded from source. No Django, no database.
+Current production domain functions with real dependencies; no database.
 
 The rule under test: the group is where a cohort is told when it meets, so the
 delivery days and clock it states govern every module delivered to it. A
 module's own stored pattern answers only where its group states none.
 """
-import ast
-import importlib.util
 import unittest
 import sys
-from datetime import date, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
 sys.path.insert(0, str(ROOT.parent))
-NAMES = {'clean_str', 'parse_date', 'schedule_time_parts', 'schedule_day_part', 'parse_clock_minutes',
-         'json_db_value', 'module_delivery_row', 'module_session_clock', 'module_live_session_clock'}
-
-
-def standalone(name):
-    """A dependency-free sibling module, imported without the Django package."""
-    spec = importlib.util.spec_from_file_location(f'_{name}', ROOT / f'{name}.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def load():
-    weekly = standalone('weekly_schedule')
-    overrides = standalone('session_overrides')
-    namespace = {
-        '__package__': 'curriculum_api', '__name__': 'curriculum_api.views',
-        'date': date, 'datetime': datetime, 're': __import__('re'), 'json': __import__('json'),
-        'DEFAULT_SESSION_START_TIME': '09:00', 'DEFAULT_SESSION_END_TIME': '10:00',
-        'module_weekly_schedule': weekly.module_weekly_schedule,
-        'override_clock': overrides.override_clock,
-        'parse_int': lambda value, default=0: int(value) if str(value or '').strip().lstrip('-').isdigit() else default,
-        'clock_time_plus_minutes': lambda start, minutes: start,
+    # Exercise the current pure owners with the same production dependencies.
+    from functools import partial
+    from curriculum_api.catalogue.domain import delivery_pattern
+    from curriculum_api.catalogue.domain.delivery_values import module_session_clock
+    from curriculum_api.session_overrides import override_clock
+    from curriculum_api.weekly_schedule import module_weekly_schedule
+    return {
+        'module_weekly_schedule': module_weekly_schedule,
+        'module_delivery_row': partial(delivery_pattern.module_delivery_row,
+                                      module_weekly_schedule=module_weekly_schedule),
+        'module_session_clock': module_session_clock,
+        'module_live_session_clock': partial(delivery_pattern.module_live_session_clock,
+            module_session_clock=module_session_clock, override_clock=override_clock,
+            module_weekly_schedule=module_weekly_schedule),
     }
-    tree = ast.parse((ROOT / 'views.py').read_text(encoding='utf-8-sig'))
-    nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in NAMES]
-    exec(compile(ast.Module(body=nodes, type_ignores=[]), 'views.py', 'exec'), namespace)
-    return namespace
 
 
 views = load()

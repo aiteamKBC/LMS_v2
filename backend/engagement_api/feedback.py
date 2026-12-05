@@ -955,7 +955,7 @@ def responses_collection(request):
         'event_recipient__event', 'rsvp_recipient__campaign__event',
     ).only(
         'id', 'form_id', 'delivery_id', 'review_delivery_id', 'employer_review_delivery_id',
-        'event_recipient_id', 'rsvp_recipient_id', 'learner_id', 'learner_name', 'programme',
+        'event_recipient_id', 'rsvp_recipient_id', 'enrolment_id', 'learner_name', 'programme',
         'status', 'started_at', 'updated_at', 'submitted_at',
         'form__id', 'form__title', 'form__template_key', 'form__form_type', 'form__anonymous_responses',
         'delivery__id', 'delivery__session_title', 'delivery__starts_at', 'delivery__tutor_name', 'delivery__module_name',

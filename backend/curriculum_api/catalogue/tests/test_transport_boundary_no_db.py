@@ -5,7 +5,7 @@ from contextlib import contextmanager
 import json
 from pathlib import Path
 import sys
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
@@ -35,7 +35,8 @@ class TransportRouting(SimpleTestCase):
 
         with patch.object(routes, 'native_only', return_value=False), \
              patch.object(routes, 'enabled', return_value=False):
-            self.assertEqual(routes.read_table('ksb_mappings'), '"curriculum"."ksb_component_mappings"')
+            self.assertEqual(routes.read_table('ksb_mappings', db=SimpleNamespace(vendor='postgresql')),
+                             '"curriculum"."ksb_component_mappings"')
             self.assertEqual(transport._read_source('ksb_mappings'), ksb_read_store.relation())
             self.assertIn('"ksb_standard_definitions"', transport._read_source('ksb_mappings'))
             self.assertIn('where m.component_id is not null', transport._read_source('ksb_mappings'))

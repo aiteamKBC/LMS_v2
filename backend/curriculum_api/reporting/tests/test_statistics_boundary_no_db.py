@@ -74,6 +74,12 @@ class StatisticsFixtureParity(SimpleTestCase):
     """Original-source result traces, with every existing assertion retained."""
 
 
+CANONICAL_SOURCE_CASES = {
+    source_cases.StoredSourceReaderTests, source_cases.AppliedProfileTests,
+    source_cases.ProgrammeCardLabelTests,
+}
+
+
 def parity_case(case, method):
     def test(self):
         def run():
@@ -88,10 +94,22 @@ def parity_case(case, method):
             self.assertEqual(result.skipped, [])
             return records
         current = run()
+        self.assertTrue(current)
+        if case in CANONICAL_SOURCE_CASES:
+            # These fixtures assert the normalized standard_ref/version pair,
+            # and reject retired manual-profile assignment. The frozen reader
+            # implements the opposite requirement. Keep every current fixture
+            # assertion; explicit old/new contrasts below document the change.
+            return
         with original_statistics():
             original = run()
+        if case is source_cases.AchievementSourceTests:
+            # Source dispatch gained the canonical pair reader. Its internal
+            # call order is not the public achievement/statistics contract.
+            migrated = {'programme_config_ksb_source', 'programme_applied_ksb_profile', 'split_ksb_source'}
+            current = {name: result for name, result in current if name.rsplit('.', 1)[-1] not in migrated}
+            original = {name: result for name, result in original if name.rsplit('.', 1)[-1] not in migrated}
         self.assertEqual(current, original)
-        self.assertTrue(current)
     return test
 
 
@@ -105,11 +123,30 @@ for case in (
     for method in unittest.defaultTestLoader.getTestCaseNames(case):
         if case is stats_cases.StatsScopeTests and method == 'test_projection_keeps_duplicate_delivery_selection_and_deletion_flags':
             continue  # The existing non-PostgreSQL projection test runs separately; it calls no extracted owner.
-        setattr(StatisticsFixtureParity, 'test_' + case.__name__ + '_' + method[5:], parity_case(case, method))
+        prefix = 'test_canonical_' if case in CANONICAL_SOURCE_CASES else 'test_'
+        setattr(StatisticsFixtureParity, prefix + case.__name__ + '_' + method[5:], parity_case(case, method))
 del case, method
 
 
 class SourceAndStatisticsContracts(SimpleTestCase):
+    def test_canonical_pair_replaces_the_frozen_legacy_source_column(self):
+        row = {'standard_ref': 'ST0845', 'standard_version': '1.1',
+               'ksb_profile_source_id': 'standard:st0310-v1-5'}
+        self.assertEqual(views.programme_config_ksb_source(row), ('standard', 'st0845-v1-1'))
+        with original_statistics():
+            self.assertEqual(views.programme_config_ksb_source(row), ('standard', 'st0310-v1-5'))
+        row.pop('standard_version')
+        self.assertEqual(views.programme_config_ksb_source(row), ('', ''))
+        with original_statistics():
+            self.assertEqual(views.programme_config_ksb_source(row), ('standard', 'st0310-v1-5'))
+
+    def test_retired_profile_assignment_is_an_intentional_change(self):
+        row = source_cases.config('PROG-BESPOKE', 'Bespoke Programme', 'KSBP-BESPOKE')
+        self.assertIsNone(views.programme_applied_ksb_profile(row, source_cases.PROFILES, row['name']))
+        with original_statistics():
+            self.assertEqual(views.programme_applied_ksb_profile(row, source_cases.PROFILES, row['name']),
+                             source_cases.ACTIVE_BESPOKE)
+
     def compare(self, call):
         current = value(call())
         with original_statistics():

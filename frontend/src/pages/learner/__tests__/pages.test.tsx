@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { lectureFixture, lectureProgressFixture } from '@/test/lectureProgressFixture';
 import { dashboardHeaderFixture } from '@/test/dashboardHeaderFixture';
 import type { LegacyDashboardHeader } from '@/test/dashboardHeaderFixture';
 import { Component, type ReactNode, type ComponentType } from 'react';
@@ -382,25 +383,27 @@ describe('learner loading and recovery', () => {
 
   it.each([
     { present: 8, sessions: 10, fail: false, caption: '80% attendance', rate: '80' },
-    { present: 1, sessions: 3, fail: false, caption: '67% attendance', rate: '67' },
+    { present: 1, sessions: 3, fail: false, caption: '33.3% lecture progress', rate: '33.3' },
     { present: 0, sessions: 3, fail: false, caption: '0% attendance', rate: '0' },
     { present: 0, sessions: 0, fail: false, caption: 'No attendance records yet', rate: null },
     { present: null, sessions: null, fail: true, caption: 'Attendance unavailable', rate: null },
-  ])('shows attendance counts and rate without a fixed target ($caption)', async ({ present, sessions, fail, rate }) => {
+  ])('shows whole-programme lecture counts and rate without a fixed target ($caption)', async ({ present, sessions, fail, rate }) => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes('/attendance/') || url.endsWith('/overview/')) return new Response(JSON.stringify(fail
+      if (url.includes('/attendance/') && url.includes('/lectures/')) return new Response(JSON.stringify(fail
         ? { error: 'Attendance unavailable' }
-        : tabResponse(url, sessions ? { present, sessions, attendanceRate: Number(rate) } : { sessions: 0, present: 0, attendanceRate: null }, 'attendance')), { status: fail ? 503 : 200 });
+        : { ...lectureProgressFixture(), lectures: Array.from({ length: sessions ?? 0 }, (_, index) =>
+          lectureFixture(String(index), index < (present ?? 0) ? 'completed' : 'upcoming')) }), { status: fail ? 503 : 200 });
       return new Response(JSON.stringify(payload(url)));
     }));
     const Page = (await modules['/src/pages/workspace/learner/page.tsx']()).default;
     render(<MemoryRouter><ToastProvider><Page /></ToastProvider></MemoryRouter>);
     fireEvent.click(await screen.findByRole('tab', { name: 'Overview' }));
-    const card = within(await screen.findByRole('link', { name: 'Open Attendance' }));
-    expect(await card.findByText(present == null || sessions == null ? '--' : `${present} / ${sessions}`, { selector: 'p' })).toBeVisible();
-    expect(card.getByText('Attended').nextElementSibling).toHaveTextContent(present == null ? '--' : String(present));
-    expect(card.getByText('Sessions to date').nextElementSibling).toHaveTextContent(sessions == null ? '--' : String(sessions));
+    if (fail) await screen.findByText(/Lecture progress could not refresh/, {}, { timeout: 10_000 });
+    const card = within(await screen.findByRole('link', { name: 'Open Lecture progress' }));
+    expect(await card.findByText(present == null || sessions == null ? 'Lecture progress unavailable' : `${present} / ${sessions} lectures attended`, { selector: 'p' })).toBeVisible();
+    expect(card.getByText('Attended').nextElementSibling).toHaveTextContent(present == null ? '—' : String(present));
+    expect(card.getByText('Whole programme lectures').nextElementSibling).toHaveTextContent(sessions == null ? '—' : String(sessions));
     expect(card.queryByText('Target')).not.toBeInTheDocument();
     expect(card.queryByText('90%')).not.toBeInTheDocument();
     if (rate == null) expect(card.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
@@ -769,7 +772,8 @@ describe('learner loading and recovery', () => {
     }
     expect(count(/\/dashboard\/.*\/header\//)).toBe(1);
     expect(count(/\/dashboard\/.*\/weekly\//)).toBe(1);
-    expect(requests().filter(url => /learner-detail|overview-week|training-plan-dashboard|student-activity|subject-covers|monthly-logs|\/metrics\/|\/attendance\//.test(url))).toEqual([]);
+    expect(requests().filter(url => /learner-detail|overview-week|training-plan-dashboard|student-activity|subject-covers|monthly-logs|\/metrics\//.test(url))).toEqual([]);
+    expect(requests().filter(url => /\/attendance\//.test(url))).toEqual(['/learner_api/attendance/commercial/125/lectures/']);
     expect(screen.queryByTestId('page-crash')).not.toBeInTheDocument();
   });
 

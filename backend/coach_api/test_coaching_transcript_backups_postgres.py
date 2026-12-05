@@ -17,16 +17,16 @@ class CoachingTranscriptBackupPostgresTests(TestCase):
         self.enterContext(patch.object(backup, 'RELATION', 'pg_temp.transcript_backup_test'))
         with connection.cursor() as cursor:
             cursor.execute('''CREATE TEMP TABLE transcript_backup_test (
-                event_key text,graph_artifact_id text,owner_email text,artifact_type text,
+                event_key text,graph_artifact_id text,coach_id text,artifact_type text,
                 transcript_vtt text,transcript_text text,transcript_blob_container text,
                 transcript_blob_name text,transcript_blob_size_bytes bigint,
                 transcript_blob_uploaded_at timestamptz,transcript_blob_error text,updated_at timestamptz,
                 UNIQUE(event_key,artifact_type,graph_artifact_id)) ON COMMIT DROP''')
             cursor.execute('''INSERT INTO transcript_backup_test
-                (event_key,graph_artifact_id,owner_email,artifact_type,transcript_vtt,transcript_text)
-                VALUES ('synthetic-event','part','coach@example.invalid','transcript',%s,'Synthetic كلام')''',
+                (event_key,graph_artifact_id,coach_id,artifact_type,transcript_vtt,transcript_text)
+                VALUES ('synthetic-event','part','synthetic-coach','transcript',%s,'Synthetic كلام')''',
                 ['WEBVTT\n\n00:00.000 --> 00:01.000\nSynthetic كلام'])
-        self.identity = ('synthetic-event', 'part', 'coach@example.invalid', 50)
+        self.identity = ('synthetic-event', 'part', 'synthetic-coach', 50)
         self.upload = self.enterContext(patch.object(backup, 'upload_blob'))
         self.download = self.enterContext(patch.object(backup, 'download_blob_bytes'))
 
@@ -48,13 +48,13 @@ class CoachingTranscriptBackupPostgresTests(TestCase):
     def test_failed_readback_rolls_back_without_erasing_source(self):
         original = self.saved()
         self.download.return_value = b'not the transcript'
-        with self.assertRaises(ValueError):
+        with self.assertRaises(backup.BackupContentMismatch):
             backup.backup_one('default', self.identity, 'transcripts')
         self.assertEqual(self.saved(), original)
 
     def test_another_owner_cannot_publish_a_pointer(self):
         original = self.saved()
-        identity = (*self.identity[:2], 'another@example.invalid', self.identity[3])
+        identity = (*self.identity[:2], 'another-coach', self.identity[3])
         self.assertEqual(backup.backup_one('default', identity, 'transcripts'), 'busy')
         self.assertEqual(self.saved(), original)
         self.upload.assert_not_called()

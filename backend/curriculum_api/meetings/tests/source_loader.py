@@ -109,6 +109,12 @@ def load_current_functions(names, namespace, tree=None):
                 def call(*args, **kwargs):
                     ports = {key: namespace.get(key, _missing(key))
                              for key in (*entry['globals'], *DEV_PORTS.get(name, ()))}
+                    if name == 'attach_teams_meeting_to_module_weeks':
+                        # Current attachment ownership checks moved to explicit
+                        # ports; use the real functions already loaded by fixtures.
+                        for key in ('TEAMS_OFF_CALENDAR_OCCURRENCE_STATUSES',
+                                    'occurrence_local_start', 'live_session_booked_on_module_calendar'):
+                            ports[key] = namespace.get(key, _missing(key))
                     if name == 'curriculum_teams_meeting' or entry.get('optional_owner'):
                         ports['teams_module_owner_id'] = namespace.get('teams_module_owner_id')
                     if name == 'curriculum_teams_meeting_schedule':

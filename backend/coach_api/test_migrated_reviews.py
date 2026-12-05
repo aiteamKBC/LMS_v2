@@ -189,7 +189,7 @@ class MigratedPreviewTests(SimpleTestCase):
             programme_id="P-42", programme="Programme", username="Synthetic learner",
             email="synthetic@example.invalid",
         )
-        self._patch("coach_api.views.fetch_caseload_dashboard_profiles", return_value=[self.profile])
+        self._patch("coach_api.views.fetch_caseload_timetable_profiles", return_value=[self.profile])
         connections = self._patch("coach_api.views.connections")
         cursor = connections["default"].cursor.return_value.__enter__.return_value
         columns = ["id", "learner_id", "aptem_review_id", "review_name", "review_type",
@@ -875,7 +875,7 @@ class MigratedBookingTests(TestCase):
         with patch("coach_api.views.authenticated_coach_email", return_value="coach@example.invalid"), \
              patch("coach_api.views._imported_review_definition", return_value=self.definition if definition is None else definition), \
              patch("coach_api.views.find_generated_timetable_event", return_value=(self.base_event, "Coach")), \
-             patch("coach_api.views.fetch_caseload_dashboard_profiles", return_value=[SimpleNamespace(id=21, enrolment_id=101, learner_type="commercial")]), \
+             patch("coach_api.views.fetch_caseload_timetable_profiles", return_value=[SimpleNamespace(id=21, enrolment_id=101, learner_type="commercial")]), \
              patch("coach_api.views.coach_learner_personal_calendar_conflicts", return_value=False), \
              patch("coach_api.views.england_non_delivery_reason", return_value=None), \
              patch("coach_api.views.sync_calendar_event_to_graph", side_effect=graph_sync) as graph:

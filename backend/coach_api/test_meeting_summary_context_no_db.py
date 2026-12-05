@@ -76,9 +76,9 @@ class ReviewContextTests(SimpleTestCase):
     def test_calendar_context_cannot_load_another_learners_questions(self):
         from .meeting_summary_context import context_for_calendar_record
         record = SimpleNamespace(review_instance_id='synthetic', learner_id=1, owner_email='coach@example.invalid', pk=7)
-        with patch('curriculum_api.review_instances.get_review_instance', return_value={
+        with patch('curriculum_api.review_management.infrastructure.instance_rows.get_review_instance', return_value={
                 'learner_id': 2, 'coach_email': record.owner_email, 'calendar_event_id': 7}), \
-                patch('curriculum_api.review_instances.review_instance_form_definition') as definition:
+                patch('curriculum_api.review_management.application.instance_definitions.review_instance_form_definition') as definition:
             self.assertEqual(context_for_calendar_record(record)['questions'], [])
             definition.assert_not_called()
 
@@ -91,8 +91,8 @@ class NativeSummaryContextTests(SimpleTestCase):
             field('question', 'Saved'), field('summary', configuration={'semanticKey': 'meeting_summary'}),
         ]}]}
         self.authorize = self.enterContext(patch.object(views, '_authorized_review_instance', return_value=(self.row, None)))
-        self.enterContext(patch.object(views.curriculum_review_instances, 'review_instance_form_definition', return_value=self.definition))
-        self.enterContext(patch.object(views.curriculum_review_instances, 'meeting_summary_field', return_value={'id': 'summary'}))
+        self.enterContext(patch.object(views.review_application_instance_definitions, 'review_instance_form_definition', return_value=self.definition))
+        self.enterContext(patch.object(views.review_domain_instance_definitions, 'meeting_summary_field', return_value={'id': 'summary'}))
         self.calendar = self.enterContext(patch.object(views, '_review_instance_calendar_record', return_value=None))
         self.enterContext(patch.object(views, '_review_instance_meeting_summary_context', return_value=MeetingSummaryContext(event_type='mcr')))
         self.ai = self.enterContext(patch.object(views, 'openai_meeting_summary', return_value=({'overview': 'Synthetic summary'}, 'fake')))

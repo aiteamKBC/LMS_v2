@@ -4,6 +4,7 @@ from curriculum_api.catalogue.tests.parity.read_dependency_test_support import o
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 import importlib
+import hashlib
 import json
 from pathlib import Path
 from types import FunctionType
@@ -11,6 +12,7 @@ from unittest.mock import Mock, patch
 
 from django.test import RequestFactory, SimpleTestCase
 from curriculum_api import views
+from curriculum_api.catalogue.domain.structure_revision import revision_digest
 
 SNAPSHOT = json.loads((Path(__file__).parents[2] / 'catalogue/tests/fixtures/legacy_snapshots/record_revisions_snapshot.json').read_text(encoding='utf-8'))
 
@@ -59,12 +61,37 @@ class RecordReadBoundaryParity(SimpleTestCase):
             self.events.append((table, where, deepcopy(params), deepcopy(kwargs)))
             return deepcopy(self.rows.get(table, []))
         self.read = self.stack.enter_context(composition_fixture(views, 'authoring_fetch_all', side_effect=read))
+        self.template_mappings = []
+        self.stack.enter_context(patch(
+            'curriculum_api.catalogue.infrastructure.template_composition.read_template_mapping_revision',
+            side_effect=lambda identifier: deepcopy(self.template_mappings)))
 
     def compare(self, name, *args, **kwargs):
         self.events.clear()
         with original_record_reads():
             expected = getattr(views, name)(*args, **kwargs)
         before = deepcopy(self.events)
+        # Canonical holiday choices now participate in optimistic concurrency.
+        # The historical token intentionally changes, while HTTP shape/order and
+        # all existing storage reads remain checked below.
+        for index in reversed(range(len(before))):
+            table, where, params, options = before[index]
+            if table == views.COHORT_AUTHORING_DETAILS_TABLE:
+                before.insert(index + 1, ('cohort_calendar_holidays', where, params, options))
+        if name == 'cohort_record_revision' and expected:
+            expected = revision_digest([
+                ['cohort', self.rows[views.COHORT_AUTHORING_DETAILS_TABLE]],
+                ['holiday_choices', sorted(self.rows.get('cohort_calendar_holidays', []),
+                                           key=lambda row: row['calendar_holiday_id'])]])
+        if name == 'week_template_revision' and expected:
+            expected = hashlib.sha256(json.dumps([expected, self.template_mappings], default=str).encode()).hexdigest()[:32]
+        if name == 'curriculum_record_revisions' and expected.status_code == 200:
+            payload = json.loads(expected.content)
+            if 'cohort' in payload.get('revisions', {}):
+                token = revision_digest([
+                    ['cohort', self.rows[views.COHORT_AUTHORING_DETAILS_TABLE]], ['holiday_choices', []]])
+                payload['revisions']['cohort'] = {key: token for key in payload['revisions']['cohort']}
+                expected.content = json.dumps(payload)
         self.events.clear()
         entry = SNAPSHOT[name]
         owner = importlib.import_module(entry['module'])
@@ -124,6 +151,26 @@ class RecordReadBoundaryParity(SimpleTestCase):
             self.assertEqual(self.compare('module_record_revision', ''), '')
             resolve.assert_not_called()
 
+    def test_canonical_choices_and_template_weights_invalidate_only_their_revision(self):
+        group = views.group_record_revision('G')
+        cohort = views.cohort_record_revision('C')
+        self.rows['cohort_calendar_holidays'] = [
+            {'id': 1, 'calendar_holiday_id': 'H', 'decision': 'exclude'}]
+        excluded = views.cohort_record_revision('C')
+        self.assertNotEqual(cohort, excluded)
+        self.rows['cohort_calendar_holidays'][0]['id'] = 2
+        self.assertEqual(views.cohort_record_revision('C'), excluded)
+        self.rows['cohort_calendar_holidays'][0]['decision'] = 'include'
+        self.assertNotEqual(views.cohort_record_revision('C'), excluded)
+        self.assertEqual(views.group_record_revision('G'), group)
+        initial = views.week_template_revision('T')
+        self.template_mappings.append(('MAP', 'COMP', 'KSB', 'main', 10, 'hard', 'active'))
+        mapped = views.week_template_revision('T')
+        self.assertNotEqual(initial, mapped)
+        self.template_mappings[0] = ('MAP', 'COMP', 'KSB', 'main', 20, 'hard', 'active')
+        self.assertNotEqual(views.week_template_revision('T'), mapped)
+        self.assertEqual(views.group_record_revision('G'), group)
+
     def test_dispatch_unknown_empty_and_exception_contract(self):
         read = Mock(return_value='token')
         with composition_fixture(views, 'CURRICULUM_RECORD_REVISIONS', {'cohort': read}):
@@ -150,7 +197,7 @@ class RecordReadBoundaryParity(SimpleTestCase):
         self.assertEqual(list(payload), ['cohort', 'group'])
         self.assertEqual(list(payload['cohort']), ['C'])
         self.assertTrue(payload['cohort']['C'])
-        self.assertEqual(len(self.events), 2)
+        self.assertEqual(len(self.events), 3)
         self.assertEqual(views.curriculum_record_revisions(self.factory.post('/synthetic/')).status_code, 405)
 
     def test_cohort_conflict_json_lists_defaults_and_missing_row(self):

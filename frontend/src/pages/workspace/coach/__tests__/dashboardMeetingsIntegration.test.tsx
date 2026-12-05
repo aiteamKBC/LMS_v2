@@ -112,6 +112,13 @@ vi.mock('../AllCoachesCalendar', () => ({ AllCoachesCalendar: () => null }));
 
 const meeting: CoachCalendarEvent = { id: 'meeting-1', eventKey: 'mcr:1:1', title: 'Monthly Coaching', source: 'mcr', type: 'coaching',
   learnerId: '1', learner: 'Example Learner', status: 'scheduled', scheduledDate: '2026-09-23', scheduledTime: '10:30', durationMinutes: 60 };
+const pendingQueueUrl = '/coach_api/coach/marking-queue?status=pending&kind=assignment&page=1&page_size=100';
+const queueResponse = (items: unknown[]) => new Response(JSON.stringify({
+  items, summary: { pendingItems: items.length }, pagination: { page: 1, pageSize: 100, total: items.length, totalPages: 1 },
+}));
+const syntheticQueue = (count: number) => Array.from({ length: count }, (_, index) => ({
+  id: `submission-${index}`, learnerId: '1', learner: 'Example Learner', submittedAt: '2026-09-01', status: 'pending',
+}));
 function useDashboardDate() {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(new Date('2026-09-18T10:00:00Z'));
@@ -122,7 +129,9 @@ beforeEach(() => {
   Object.assign(mocks.coach, { email: 'coach@example.invalid', name: 'Example Coach', isInitialized: true, isViewingAsCoach: false });
   mocks.calendar.mockResolvedValue({ events: [] });
   mocks.coachFetch.mockImplementation((url: string) => Promise.resolve(new Response(JSON.stringify(
-    url.includes('/attendance')
+    url.includes('/marking-queue')
+      ? { items: [], summary: { pendingItems: 0 }, pagination: { page: 1, pageSize: 100, total: 0, totalPages: 1 } }
+      : url.includes('/attendance')
       ? { learners: [{ id: '1', learner: 'Example Learner', attendance: 90, hasAttendance: true }] }
       : { owner: { name: 'Example Coach' }, learners: [
           { id: '1', name: 'Example Learner', learnerType: 'commercial', rawProgramStatus: 'active', otjhStatus: 'at-risk', otjhCompleted: 20, otjhTarget: 40 },
@@ -188,7 +197,7 @@ it('shows the learner table only after a successful response', async () => {
   expect(mocks.load).toHaveBeenCalledTimes(3);
   expect(mocks.load).toHaveBeenCalledWith('/coach_api/coach/dashboard/summary', expect.objectContaining({ credentials: 'include' }));
   expect(mocks.calendar).not.toHaveBeenCalled();
-  expect(mocks.coachFetch).not.toHaveBeenCalled();
+  expect(mocks.coachFetch).toHaveBeenCalledExactlyOnceWith(pendingQueueUrl, { signal: expect.any(AbortSignal) });
 });
 
 it('keeps the loaded dashboard visible while returning to the page and refreshing in the background', async () => {
@@ -224,7 +233,7 @@ it('loads only summary and all learners initially, leaving other sections on dem
   expect(requestOrder).toContain('/coach_api/coach/dashboard/summary');
   expect(requestOrder).toContain('/coach_api/coach/dashboard/learners');
   expect(mocks.calendar).not.toHaveBeenCalled();
-  expect(mocks.coachFetch).not.toHaveBeenCalled();
+  expect(mocks.coachFetch).toHaveBeenCalledExactlyOnceWith(pendingQueueUrl, { signal: expect.any(AbortSignal) });
 });
 
 it('keeps the existing request count for learner, marking and weekly meeting popups', async () => {
@@ -325,7 +334,7 @@ it.each([{ includeStatus: false, expected: 1 }, { includeStatus: true, expected:
     }
     expect(mocks.load.mock.calls.filter(([url]) => url.includes('/dashboard/meetings?'))).toHaveLength(1);
     expect(mocks.calendar).not.toHaveBeenCalled();
-    expect(mocks.coachFetch).not.toHaveBeenCalled();
+    expect(mocks.coachFetch).toHaveBeenCalledExactlyOnceWith(pendingQueueUrl, { signal: expect.any(AbortSignal) });
   },
 );
 
@@ -389,7 +398,7 @@ it('renders the compact upcoming contract and preserves forms and live calendar 
   expect(screen.getByLabelText('Current route')).toHaveTextContent('live-focus');
   expect(mocks.load.mock.calls.filter(([url]) => url.includes('/dashboard/meetings?'))).toHaveLength(1);
   expect(mocks.calendar).not.toHaveBeenCalled();
-  expect(mocks.coachFetch).not.toHaveBeenCalled();
+  expect(mocks.coachFetch).toHaveBeenCalledExactlyOnceWith(pendingQueueUrl, { signal: expect.any(AbortSignal) });
 });
 
 it('paginates the full cached dataset without reloading learners or summary', async () => {
@@ -408,6 +417,7 @@ it('paginates the full cached dataset without reloading learners or summary', as
 });
 
 it('uses backend global totals and canonical OTJH values independently of the learner page', async () => {
+  mocks.coachFetch.mockImplementation(async () => queueResponse(syntheticQueue(7)));
   vi.useRealTimers();
   const row = { id: '1', name: 'Canonical Learner', rawProgramStatus: 'active', status: 'at-risk', otjhStatus: 'at-risk',
     otjhCompleted: 170, otjhTarget: 999, otjhTargetAsOfToday: 200, otjhShortfallHours: 30,
@@ -455,7 +465,7 @@ it('retries a failed section once while the other request can succeed', async ()
   useDashboardDate();
   let summaryAttempts = 0;
   mocks.load.mockImplementation(async (url: string) => {
-    if (url.endsWith('/summary') && summaryAttempts++ === 0) throw new Error('Temporary failure');
+    if (url.endsWith('/summary') && summaryAttempts++ === 0) throw Object.assign(new Error('Temporary failure'), { status: 502 });
     return { owner: { name: 'Example Coach' }, learners: [], weeklyCounts: { progressReviews: 0, monthlyCoaching: 0, catchUps: 0, reviewsAvailable: true } };
   });
   render(<MemoryRouter><CoachDashboard /></MemoryRouter>);
@@ -514,7 +524,7 @@ it('renders only the table activity and attendance metrics without requesting KS
   expect(within(row!).getByText('137 / 157 plan activities')).toBeVisible();
   expect(within(row!).getByLabelText('Attendance: 80%')).toBeVisible();
   expect(mocks.load).toHaveBeenCalledTimes(2);
-  expect(mocks.coachFetch).not.toHaveBeenCalled();
+  expect(mocks.coachFetch).toHaveBeenCalledExactlyOnceWith(pendingQueueUrl, { signal: expect.any(AbortSignal) });
 });
 
 it('preserves zero values while rendering unavailable dashboard metrics distinctly', async () => {
@@ -730,6 +740,7 @@ it('keeps a Teams warning visible when a rescheduled meeting moves out of the se
 });
 
 it('shows the six requested workload cards using the current week and marking queue', async () => {
+  mocks.coachFetch.mockImplementation(async () => queueResponse(syntheticQueue(6)));
   useDashboardDate();
   const dashboardEvents: CoachCalendarEvent[] = [
     { ...meeting, id: 'mcm-week', eventKey: 'mcm-week', scheduledDate: '2026-09-18' },
@@ -1296,6 +1307,7 @@ it('shows 19 compact marking rows, filters locally, preserves item totals and ma
     submittedAt: '2026-09-01', totalEvidence: 0, isOverdue: index === 0,
   }));
   items.push({ ...items[0], id: 'second-submission', submittedAt: '2026-09-02' });
+  mocks.coachFetch.mockImplementation(async () => queueResponse(items));
   mocks.load.mockResolvedValue({ learners: [], marking: { summary: { pendingItems: 20 }, items }, meetings: { events: [] } });
   render(<MemoryRouter><CoachDashboard /></MemoryRouter>);
   const opener = await screen.findByRole('button', { name: 'Open Pending marking details' });
@@ -1408,7 +1420,13 @@ it('fetches once per coach and reuses the previous coach cache on return', async
 });
 
 
-it('preserves weighted learner aggregates and counts pending items without new requests', async () => {
+it('preserves weighted learner aggregates and counts pending items without popup requests', async () => {
+  const submissions = ['synthetic-a', 'synthetic-b'].flatMap((learnerId, group) =>
+    Array.from({ length: group === 0 ? 5 : 2 }, (_, index) => ({
+      id: `${learnerId}-${index}`, learnerId, learner: 'Same Name', programme: 'Programme',
+      group: group === 0 ? 'A' : 'B', submittedAt: group === 0 ? '2026-09-01' : '2026-09-02', status: 'pending',
+    })));
+  mocks.coachFetch.mockImplementation(async () => queueResponse(submissions));
   mocks.load.mockResolvedValue({
     owner: {},
     summary: { totalLearners: 2, otjh: { atRisk: 0, needAttention: 0 }, pendingMarking: 7,

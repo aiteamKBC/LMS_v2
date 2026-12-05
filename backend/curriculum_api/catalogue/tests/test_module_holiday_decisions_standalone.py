@@ -76,10 +76,11 @@ class ModuleHolidayDecisionTests(unittest.TestCase):
         self.assertEqual(resolve_calendar(POLICY, rows, parent)['effectiveHolidays'], [])
         self.assertNotIn('effective', rows[0])
 
-    def test_public_disabled_gates_include_but_not_authored(self):
+    def test_public_disabled_gates_include_and_historical_authored_closures(self):
         policy = {**POLICY, 'observePublicHolidays': False}
         result = resolve_calendar(policy, [holiday(), holiday('L', source_kind='local')], [], [decision(value='include')])
-        self.assertEqual([x['calendarHolidayId'] for x in result['effectiveHolidays']], ['L'])
+        self.assertEqual(result['effectiveHolidays'], [])
+        self.assertEqual(result['decisions'], [{'calendarHolidayId': 'H', 'decision': 'include'}])
 
     def test_archived_relationship_preserved_not_effective(self):
         result = resolve_calendar(POLICY, [holiday(is_archived=True)], [], [decision(value='include')])

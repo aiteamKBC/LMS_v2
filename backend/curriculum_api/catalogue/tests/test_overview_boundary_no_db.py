@@ -41,6 +41,13 @@ class OverviewParity(SimpleTestCase):
         self.fixture = fixtures.HomeSourceTests()
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
+        for module in self.fixture.modules:
+            module['holidayCalendar'] = {
+                'effectivePolicy': {'country': 'GB', 'observePublicHolidays': True,
+                                    'weekendDays': ['Saturday', 'Sunday'],
+                                    'excludedHolidayIds': [], 'manualHolidays': []},
+                'effectiveHolidays': [],
+            }
         self.stack = self.enterContext(ExitStack())
         for name, value in (
             ('get_holiday_rows', []), ('get_tutor_module_rows', []),

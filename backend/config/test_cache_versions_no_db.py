@@ -3,9 +3,10 @@
 The Redis cases point a real ResilientRedisCache at a closed local port, so
 every server call fails to connect exactly as it does when Valkey is down.
 """
+import ast
 import re
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.core.cache import caches
 from django.test import SimpleTestCase, override_settings
@@ -108,15 +109,76 @@ class Phase2WriteGuardTests(SimpleTestCase):
 
     LOGIN = re.compile(r'(insert\s+into|update|delete\s+from)\s+"?login"?\."?(Login_accounts|Login_sessions)', re.I)
     MIRROR = re.compile(r'(insert\s+into|update|delete\s+from)\s+"?Learner"?\."?learner_training_plan_modules', re.I)
-    PROGRESS = re.compile(r'(insert\s+into|update|delete\s+from)\s+"?Learner"?\."?(learner_progress_entries|learner_progress_ksbs)\b', re.I)
+    PROGRESS = re.compile(r'(insert\s+into|update|delete\s+from)\s+"?Learner"?\."?(learner_progress_entries|learner_progress_ksbs|ksb_learner_progress)\b', re.I)
     PLAN = re.compile(r'update\s+"?enrolment"?\."?Created_users"?\s+set[^;]{0,400}?"(Training_plan|Learning_plan)"', re.I | re.S)
+
+    def verify_journal_cache_owner(self, root):
+        """Exercise the production caller without loading or running its command."""
+        owner = 'audit_api/management/commands/reconcile_monthly_logs.py'
+        callers = []
+        for path in root.rglob('*.py'):
+            relative = path.relative_to(root).as_posix()
+            if relative.startswith(('.venv/', 'venv/', 'scripts/')) or path.name.startswith('test'):
+                continue
+            if 'from learner_api.journal_ksbs import fill_missing_snapshot' in path.read_text(encoding='utf-8', errors='ignore'):
+                callers.append(relative)
+        self.assertEqual(callers, [owner], 'New journal writers need a verified invalidation owner.')
+        tree = ast.parse((root / owner).read_text(encoding='utf-8'))
+        command = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'Command')
+        method = next(node for node in command.body if isinstance(node, ast.FunctionDef) and node.name == '_apply')
+        namespace = {'ACTOR': 'synthetic', 'AUDIT_TABLE': 'synthetic_audit', '_json': lambda value: value}
+        exec(compile(ast.Module(body=[method], type_ignores=[]), str(root / owner), 'exec'), namespace)
+        action = {'op': 'ksb', 'row_id': 19, 'aptem_id': 101, 'new': ['K1']}
+        cursor = Mock()
+        cursor.db.alias = 'synthetic_alias'
+        with patch('learner_api.journal_ksbs.fill_missing_snapshot') as fill, \
+                patch('learner_api.progress_cache.bump_learners') as bump:
+            fill.return_value = {'learner_id': 7, 'snapshot': ['K1'], 'learner_override': False}
+            namespace['_apply'](None, cursor, {'actions': [action], 'pending_review': []}, 'run')
+            fill.assert_called_once_with(cursor, 19, 101, [{'code': 'K1'}], actor='synthetic')
+            bump.assert_called_once_with({7}, using='synthetic_alias')
+            bump.reset_mock()
+            cursor.reset_mock()
+            fill.return_value = None
+            namespace['_apply'](None, cursor, {'actions': [action], 'pending_review': []}, 'run')
+            bump.assert_not_called()
+            cursor.execute.assert_not_called()
+            fill.side_effect = ValueError('locked month')
+            with self.assertRaisesRegex(ValueError, 'locked month'):
+                namespace['_apply'](None, cursor, {'actions': [action], 'pending_review': []}, 'run')
+            bump.assert_not_called()
+            cursor.execute.assert_not_called()
+
+    def progress_requires_bump(self, source):
+        # Attribution/linkage leave watched values and timestamps untouched.
+        # Accept only these SET shapes, never a file-wide writer exception.
+        provenance = re.compile(
+            r'"?(?:\s+[a-z_]\w*)?\s+SET\s+'
+            r'(?:free_course_ref\s*=\s*%s\s*,\s*free_component_ref\s*=\s*%s|'
+            r'monthly_target_id\s*=\s*x\.target_id)\s+(?:WHERE|FROM)\b', re.I)
+        for write in self.PROGRESS.finditer(source):
+            if (write.group(1).lower() != 'update' or write.group(2).lower() != 'learner_progress_entries'
+                    or not provenance.match(source, write.end())):
+                return True
+        return False
+
+    def test_provenance_exception_never_allows_watched_fields_or_another_write(self):
+        safe = 'UPDATE "Learner".learner_progress_entries SET free_course_ref=%s,free_component_ref=%s WHERE id=%s'
+        self.assertFalse(self.progress_requires_bump(safe))
+        self.assertFalse(self.progress_requires_bump(
+            'UPDATE "Learner".learner_progress_entries p SET monthly_target_id=x.target_id FROM assigned x WHERE p.id=x.id'))
+        for unsafe in (safe.replace(' WHERE', ',updated_at=NOW() WHERE'),
+                       safe + '; DELETE FROM "Learner".learner_progress_entries WHERE id=%s',
+                       'UPDATE "Learner".ksb_learner_progress SET weight=%s WHERE progress_id=%s',
+                       'UPDATE "Learner".learner_progress_entries SET passed=%s WHERE id=%s'):
+            self.assertTrue(self.progress_requires_bump(unsafe))
 
     def test_no_raw_sql_writes_bypass_the_bumps(self):
         root = Path(__file__).resolve().parents[1]
         offenders = []
         for path in root.rglob('*.py'):
             relative = path.relative_to(root).as_posix()
-            if (relative.startswith(('venv/', 'scripts/')) or '/migrations/' in relative or path.name.startswith(('test', 'run_'))
+            if (relative.startswith(('venv/', '.venv/', 'scripts/', 'phase1f_tests/')) or '/migrations/' in relative or path.name.startswith(('test', 'run_'))
                     or '/tests' in relative or path.name in ('tests.py',) or 'postgres' in path.name
                     or relative.startswith(('mobile_integration_tests/', 'mobile_comms/check_'))):
                 continue
@@ -125,7 +187,10 @@ class Phase2WriteGuardTests(SimpleTestCase):
                     and 'cache_versions.bump' not in text and 'bump_learners' not in text and 'bump_account' not in text:
                 offenders.append(relative)
             # Schema commands (apply_*) alter or backfill columns no cached statement returns.
-            if self.PROGRESS.search(text) and 'bump_learners' not in text and 'bump_generation' not in text \
+            if self.progress_requires_bump(text) and 'bump_learners' not in text and 'bump_generation' not in text \
                     and not path.name.startswith('apply_'):
+                if relative == 'learner_api/journal_ksbs.py':
+                    self.verify_journal_cache_owner(root)
+                    continue
                 offenders.append(relative)
         self.assertEqual(offenders, [])

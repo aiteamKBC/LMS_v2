@@ -58,6 +58,7 @@ class DashboardReadTests(unittest.TestCase):
             WEEK_INDEX_COLUMNS=['id', 'module_catalogue_id', 'title', 'display_order', 'week_number'],
             connection=SimpleNamespace(vendor='sqlite'), has_column=lambda *args: True,
             curriculum_read_scope=nullcontext, authoring_fetch_all=self.fetch,
+            prefetch_authoring_reads=Mock(),
             clean_str=lambda value: str(value or '').strip(),
             # The mocked link reader has already resolved dates. The projection
             # parity suite exercises real validation, including invalid dates.

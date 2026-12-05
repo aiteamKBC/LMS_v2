@@ -36,7 +36,7 @@ class SessionPlanParity(SimpleTestCase):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
         self.events = []
-        self.holidays = [{'id':'H', 'label':'Synthetic closure', 'startDate':'2028-01-03', 'endDate':'2028-01-03'}]
+        self.holidays = [{'id':'H', 'label':'Synthetic closure', 'startDate':'2028-01-03', 'endDate':'2028-01-03', 'source':'gov.uk', 'country':'GB'}]
         self.module = {'cohort_id':'C', 'start_date':'2028-01-03', 'session_week_day':'Monday, Thursday',
                        'sessions_number':4, 'weeks_number':2, 'session_start_time':'09:00', 'session_end_time':'11:00'}
         def read(row):
@@ -55,10 +55,13 @@ class SessionPlanParity(SimpleTestCase):
         with original_session_plans():
             expected = getattr(views, name)(*old_args, **old_kwargs)
         if name == 'module_session_dates' and '_session_dates' in old_args[0]:
-            # Dev adds boundary mode to the memoization key, at this exact position.
+            # Canonical calendar and boundary mode are independent cache inputs.
             key, dates = old_args[0]['_session_dates']
             self.assertEqual(len(key), 11)
-            old_args[0]['_session_dates'] = ((*key[:4], None, *key[4:]), dates)
+            old_args[0]['_session_dates'] = (
+                (*key[:4], None, *key[4:8],
+                 json.dumps(old_args[0].get('holidays'), sort_keys=True, default=str),
+                 key[9], json.dumps(old_args[0].get('holidayCalendar'), sort_keys=True, default=str), key[10]), dates)
         events = deepcopy(self.events)
         self.events.clear()
         owner = importlib.import_module(SNAPSHOT[name]['module'])
@@ -66,7 +69,14 @@ class SessionPlanParity(SimpleTestCase):
             actual = getattr(views, name)(*new_args, **new_kwargs)
         called.assert_called_once()
         self.assertEqual(type(actual), type(expected))
-        self.assertEqual(actual, expected)
+        if isinstance(actual, dict) and 'closedWeeks' in actual:
+            # Main adds Live-booking closure windows without altering any legacy
+            # plan field. Their exact populated contract is checked below.
+            self.assertEqual(set(actual), set(expected) | {'closedWeeks'})
+            self.assertIsInstance(actual['closedWeeks'], list)
+            self.assertEqual({k: v for k, v in actual.items() if k != 'closedWeeks'}, expected)
+        else:
+            self.assertEqual(actual, expected)
         self.assertEqual((new_args, new_kwargs), (old_args, old_kwargs))
         self.assertEqual(self.events, events)
         return actual
@@ -104,6 +114,11 @@ class SessionPlanParity(SimpleTestCase):
         self.assertEqual(closed['finalEndDate'], open_plan['finalEndDate'])
         self.assertEqual(closed['slots'][0]['cause'],'holiday')
         self.assertEqual(closed['slots'][0]['type'],'live-session')
+        self.assertEqual(open_plan['closedWeeks'], [])
+        self.assertEqual(closed['closedWeeks'], [{
+            'weekNumber': 1, 'startDate': '2028-01-03', 'endDate': '2028-01-09',
+            'holidays': [views.serialize_holiday_row(self.holidays[0])], 'holidayWeek': True,
+        }])
 
     def test_invalid_core_inputs_preserve_warning_order_and_anchor_errors(self):
         result = self.compare('build_module_session_plan', None,0,'bad')
@@ -141,10 +156,13 @@ class SessionPlanParity(SimpleTestCase):
 
     def test_module_specific_closures_do_not_mutate_shared_calendar_or_other_module(self):
         module = dict(self.module,session_holidays=json.dumps([{'id':'OWN','startDate':'2028-01-06'}]))
-        result = self.compare('module_delivery_session_plan',module,4,date(2028,1,3),self.holidays)
-        self.assertEqual(result['skippedHolidays'],['2028-01-03','2028-01-06'])
+        stored = deepcopy(module)
+        # Approved Main rule excludes authored closures but retains stored history.
+        result = views.module_delivery_session_plan(module,4,date(2028,1,3),self.holidays)
         other = self.compare('module_delivery_session_plan',self.module,4,date(2028,1,3),self.holidays)
         self.assertEqual(other['skippedHolidays'],['2028-01-03'])
+        self.assertEqual(result, other)
+        self.assertEqual(module, stored)
 
     def test_custom_week_anchor_per_day_clocks_and_end_clipping(self):
         module = dict(self.module,schedule_mode='custom',week_starts_on='Thursday',start_date='2028-01-06',end_date='2028-01-18',weekly_schedule=[

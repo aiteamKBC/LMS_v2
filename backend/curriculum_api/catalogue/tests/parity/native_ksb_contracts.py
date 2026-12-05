@@ -80,7 +80,7 @@ def restore_canonical_storage(tree):
                     return new[index]
             return super().generic_visit(current)
     tree = Restore().visit(tree)
-    assert hits == [1] * len(changes), f'Unreviewed canonical storage delta: {hits}'
+    assert hits == [1] * len(changes), f'Unreviewed native KSB change: canonical storage delta {hits}'
     return tree
 
 

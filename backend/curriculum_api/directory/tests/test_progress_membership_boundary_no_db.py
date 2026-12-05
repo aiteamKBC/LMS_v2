@@ -23,6 +23,37 @@ MODULES = {'learner_assignments.py': assignments, 'learner_directory_details.py'
            'learner_status_counts.py': counts, 'module_plan_rows.py': plans}
 
 
+class PlanRemovalCacheTests(SimpleTestCase):
+    def test_delete_invalidates_only_the_removed_learners_enrolment_on_its_database(self):
+        profile = SimpleNamespace(pk=17, enrolment_id=81)
+        for count in (0, 2):
+            with self.subTest(deleted=count):
+                cursor = MagicMock(rowcount=count)
+                database = MagicMock()
+                database.cursor.return_value.__enter__.return_value = cursor
+                model = SimpleNamespace(objects=SimpleNamespace(db='enrolment'))
+                with patch.object(plans, 'LearnerTrainingPlanModule', model), \
+                        patch('django.db.connections', {'enrolment': database}), \
+                        patch('learner_api.subject_cache.bump_learners') as bump:
+                    self.assertEqual(plans.remove_module_rows(profile, 'M'), count > 0)
+                self.assertEqual(cursor.execute.call_args.args[1], [17, 'M'])
+                if count:
+                    bump.assert_called_once_with([81], using='enrolment')
+                else:
+                    bump.assert_not_called()
+
+    def test_missing_profile_and_failed_delete_do_not_invalidate(self):
+        with patch('learner_api.subject_cache.bump_learners') as bump:
+            self.assertFalse(plans.remove_module_rows(None, 'M'))
+            database = MagicMock()
+            database.cursor.side_effect = DatabaseError('synthetic delete failure')
+            with patch.object(plans, 'LearnerTrainingPlanModule', SimpleNamespace(objects=SimpleNamespace(db='enrolment'))), \
+                    patch('django.db.connections', {'enrolment': database}), \
+                    self.assertRaises(DatabaseError):
+                plans.remove_module_rows(SimpleNamespace(pk=17, enrolment_id=81), 'M')
+            bump.assert_not_called()
+
+
 @contextmanager
 def original_progress_membership(*, http=False):
     with ExitStack() as stack:

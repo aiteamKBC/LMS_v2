@@ -77,7 +77,9 @@ def guard_outcome(name, read, learner_id, target=None, baseline=False, cache=Non
         boundary.append(learner.pk)
         raise Proceed()
 
-    env = {'module_plan_rows': SimpleNamespace(profile_for=stop)}
+    # Both implementations stop at their first persistence read. The current
+    # owner reads the canonical plan; it no longer enters the legacy mirror.
+    env = {'module_plan_rows': SimpleNamespace(profile_for=stop), '_canonical_plan_ids': stop}
 
     def importer(name, globals=None, locals=None, fromlist=(), level=0):
         assert (name, tuple(fromlist), level) == ('learner_status_counts', ('module_member_enrolment_ids',), 1)
@@ -148,8 +150,18 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual([k.arg for k in call.keywords],
                          ['read_lineages', 'read_facts', 'programme_identifier', 'programme_candidates'])
         self.assertNotIn(IMPORT, parity.SNAPSHOT['module_member_enrolment_ids']['source'])
-        for name in GUARDS:
-            self.assertEqual(ast.dump(node(name)), ast.dump(node(name, False)))
+        self.assertEqual(ast.dump(node('_module_members')), ast.dump(node('_module_members', False)))
+        for name in ('_assign_module', '_unassign_module'):
+            old, current = node(name), node(name, False)
+            # Preserve the complete membership decision before the intentionally
+            # replaced storage boundary, without demanding legacy JSON writes.
+            self.assertEqual([ast.dump(n) for n in old.body[1:3]],
+                             [ast.dump(n) for n in current.body[:2]])
+            calls = {n.func.id for n in ast.walk(current)
+                     if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+            self.assertIn('_canonical_plan_ids', calls)
+            self.assertIn('_write_canonical_selection', calls)
+            self.assertNotIn('_save_legacy_plan', calls)
 
     def test_reader_and_both_guard_decisions(self):
         f, target = parity.fact, parity.TARGET

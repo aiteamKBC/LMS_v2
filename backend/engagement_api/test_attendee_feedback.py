@@ -151,7 +151,7 @@ class AttendeeFeedbackTests(unittest.TestCase):
     def test_link_answers_for_both_learner_types_keep_validation_and_ownership(self):
         self.link_question(); self.prepare()
         self.actor = SimpleNamespace(role='learner', subject_type='learner', subject_id=11, display_name='Example learner', email='learner@example.test')
-        recipient = self.form.attendee_recipients.get(learner_id='11')
+        recipient = self.form.attendee_recipients.get(enrolment_id='11')
         for learner_type in ['commercial', 'apprenticeship']:
             with self.subTest(learner_type=learner_type), patch.object(feedback.EnrolmentUser.all_learners, 'get', return_value=SimpleNamespace(
                     username='Example learner', programme='', learner_type=learner_type)):

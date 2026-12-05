@@ -103,11 +103,13 @@ class ActivitySnapshotTests(SimpleTestCase):
             with patch.object(snapshots.LearnerProfile.objects, 'using') as profiles, \
                  patch.object(snapshots.EnrolmentUser.all_learners, 'using') as sources, \
                  patch.object(activity_plan_reconcile, 'fingerprints', side_effect=[{7: 'first'}, {7: 'changed'}]), \
+                 patch('learner_api.learning_plan.install_canonical_training_plan_modules', return_value=[]) as canonical, \
                  patch.object(dashboard_activity_plan, 'plan_activity_counts', return_value={**self.plan, 'completedRecords': 9}) as counts:
                 profiles.return_value.get.return_value = SimpleNamespace(pk=7, enrolment_id=107)
                 sources.return_value.get.return_value = source
                 with self.assertRaises(ValueError):
                     snapshots.build_payload(7, as_of=self.now)
+                canonical.assert_called_once_with(source, profiles.return_value.get.return_value)
                 self.assertIs(counts.call_args.args[0], source)
                 self.assertTrue(counts.call_args.kwargs['include_record_counts'])
 

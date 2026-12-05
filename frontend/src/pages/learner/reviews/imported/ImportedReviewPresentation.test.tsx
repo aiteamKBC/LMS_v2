@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { cleanup, fireEvent, render as testingRender, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ImportedReviewSection as Section } from '@/api/reviewHistory';
 import type { LearnerReviewDefinition } from '@/api/learnerCalendar';
@@ -10,13 +11,17 @@ import { renderImportedSection } from './renderImportedSection';
 
 vi.mock('@/features/monthly-logs/page', () => ({ LearnerLogs: () => null }));
 vi.mock('@/pages/users/wizard/steps/SignaturePad', () => ({ SignaturePad: () => null }));
+function render(ui: Parameters<typeof testingRender>[0]) {
+  return testingRender(ui, { wrapper: ({ children }) => <MemoryRouter>{children}</MemoryRouter> });
+}
+
 afterEach(cleanup);
 
 const section = (name: string, fields: Section['fields'], rawText = ''): Section => ({ id: 'synthetic-section', name, fields, rawText, order: 0, tables: [] });
 const definition = (source = 'aptem'): LearnerReviewDefinition => ({
   source, readOnly: true, manualOverride: null,
   instance: { id: 'imported-review:example-42', reviewTemplateId: '', learnerId: 900, programmeId: 'example', occurrenceNumber: null, targetDate: '2026-10-04', status: 'completed', startedAt: null, completedAt: '2026-10-04' },
-  template: { id: 'example-template', name: 'Progress Review (+ Skills Radar)', reviewTypeCode: 'aptem_progress_review',
+  template: { id: 'example-template', name: 'Progress Review (+ Skills Radar)', reviewTypeCode: 'aptem_progress_review', reviewFamily: 'PR_SKILLS_RADAR',
     signatures: { advisor: true, participant: true, employer: false, referrer: false }, visibleTo: { advisor: true, participant: true, employer: true, referrer: false }, recurrence: { interval: 0, unit: 'none' }, notifications: {}, allowEditingPriorDays: 0 },
   sections: [{ id: 'info', title: 'Learner information', enabled: true, displayOrder: 0, estimatedMinutes: 0, fields: [
     { id: 'name', title: 'Name', fieldType: 'text_multiline', required: false, displayOrder: 0, configuration: { imported: true }, answer: 'Alex Example' },
@@ -121,7 +126,7 @@ describe('imported learner presentation', () => {
     const data = definition(); const before = JSON.stringify(data);
     render(<LearnerReviewInstanceForm definition={data} />);
     expect(await screen.findByText('18/10/2024')).toBeVisible();
-    expect(screen.getByRole('heading', { name: /Progress Review \(\+ Skills Radar\)/ })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Progress Review + Skills Radar' })).toBeVisible();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save my answers' })).not.toBeInTheDocument();
     const button = screen.getByRole('button', { name: 'Learner information' });

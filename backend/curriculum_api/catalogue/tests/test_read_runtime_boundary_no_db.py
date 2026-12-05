@@ -114,7 +114,10 @@ class ReadRuntimeParity(SimpleTestCase):
             for enabled in (False, True):
                 build.reset_mock()
                 self.compare('build_curriculum_payload', 'all', True, True, learner_profiles=enabled)
-                self.assertEqual(build.call_args_list[0], build.call_args_list[1])
+                previous, current = build.call_args_list
+                self.assertEqual(previous.args, current.args)
+                self.assertEqual(previous.kwargs, {'compact': True, **({'learner_profiles': True} if enabled else {})})
+                self.assertEqual(current.kwargs, {'compact': True, 'learner_profiles': enabled})
 
     def test_structure_key_normalizes_identifiers_but_retains_options(self):
         self.compare('structure_payloads_cache_key', [' MOD-A ', 'MOD-A', 'MOD-B'], include_extra=True, compact=False)

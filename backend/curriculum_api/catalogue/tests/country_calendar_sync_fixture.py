@@ -11,7 +11,9 @@ def query(sql, params=()):
 
 def create_schema():
     assert connection.settings_dict['HOST'] == '127.0.0.1'
-    assert connection.settings_dict['NAME'] == 'phase1f'
+    assert (connection.settings_dict['NAME'] == 'phase1f'
+            or (getattr(connection, '_verified_merge_fixture', False)
+                and connection.settings_dict['NAME'].startswith('test_lms_gate_')))
     query('CREATE SCHEMA curriculum')
     query('CREATE TABLE curriculum.calendar_countries(country_code varchar(2) PRIMARY KEY)')
     query("INSERT INTO curriculum.calendar_countries VALUES ('SA'),('US'),('GB')")

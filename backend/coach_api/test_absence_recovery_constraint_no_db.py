@@ -67,8 +67,9 @@ class AbsenceRecoveryConstraintTests(SimpleTestCase):
                     self.assertEqual(self.accepts(MANUAL_SQL, method, key), expected)
 
     def test_migration_follows_the_current_coach_history_without_a_new_leaf_conflict(self):
-        modules = {key: value for key, value in settings.MIGRATION_MODULES.items() if key != "coach_api"}
-        with override_settings(MIGRATION_MODULES=modules):
+        with override_settings(MIGRATION_MODULES={}):
             loader = MigrationLoader(None)
-        self.assertEqual(loader.graph.leaf_nodes("coach_api"), [("coach_api", MIGRATION_NAME)])
+        leaf = ("coach_api", "0042_activity_plan_database_events")
+        self.assertEqual(loader.graph.leaf_nodes("coach_api"), [leaf])
+        self.assertIn(("coach_api", MIGRATION_NAME), loader.graph.forwards_plan(leaf))
         self.assertNotIn("coach_api", loader.detect_conflicts())

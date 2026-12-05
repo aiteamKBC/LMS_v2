@@ -1,5 +1,6 @@
 """AST-loaded business-calendar checks: no Django setup, database, or network."""
 import ast
+from functools import partial
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import TestCase
@@ -25,9 +26,10 @@ ENGLAND_HOLIDAYS = [
 class EnglandNonDeliveryCalendarTests(TestCase):
     @classmethod
     def setUpClass(cls):
-        source = (Path(__file__).parents[2] / 'views.py').read_text(encoding='utf-8')
+        owner = Path(__file__).parents[2] / 'catalogue/infrastructure/catalogue_sources.py'
+        source = owner.read_text(encoding='utf-8')
         tree = ast.parse(source)
-        names = {'england_non_delivery_reason', 'teams_non_delivery_reason'}
+        names = {'england_non_delivery_reason'}
         selected = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
         namespace = {
             'date': date,
@@ -45,9 +47,17 @@ class EnglandNonDeliveryCalendarTests(TestCase):
             'holiday_date_set': cls.holiday_date_set,
             'get_holiday_rows_safe': lambda: (_ for _ in ()).throw(AssertionError('database access forbidden')),
         }
-        exec(compile(ast.Module(body=selected, type_ignores=[]), str((Path(__file__).parents[2] / 'views.py')), 'exec'), namespace)
+        assert len(selected) == 1
+        exec(compile(ast.Module(body=selected, type_ignores=[]), str(owner), 'exec'), namespace)
         cls.england_non_delivery_reason = staticmethod(namespace['england_non_delivery_reason'])
-        cls.teams_non_delivery_reason = staticmethod(namespace['teams_non_delivery_reason'])
+        from curriculum_api.meetings.application.delivery_validation import teams_non_delivery_reason
+        def no_module(*args, **kwargs):
+            raise AssertionError('These England calendar cases do not read a module')
+        cls.teams_non_delivery_reason = staticmethod(partial(teams_non_delivery_reason,
+            **{key: namespace[key] for key in ('ZoneInfo', 'datetime', 'england_non_delivery_reason',
+                'get_holiday_rows_safe', 'parse_graph_datetime', 'parse_int', 'timezone')},
+            authoring_module_exists=no_module, load_module_policy=no_module,
+            load_non_delivery_reason=no_module, module_cohort_selected_holidays=no_module))
 
     @staticmethod
     def holiday_date_set(rows):

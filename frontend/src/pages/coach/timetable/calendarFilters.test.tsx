@@ -194,7 +194,7 @@ it('expands and collapses hidden month events and opens their existing preview w
   expect(list.queryByTitle('Conversation other-source')).not.toBeInTheDocument();
   expect(list.queryByTitle('Conversation another-day')).not.toBeInTheDocument();
   await user.click(list.getByTitle('Conversation overflow-10-4'));
-  expect(screen.getByRole('dialog', { name: 'Conversation overflow-10-4' })).toBeVisible();
+  expect(screen.getByRole('dialog', { name: 'Monthly Coaching Meeting' })).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Close event details' }));
   await user.click(screen.getByRole('button', { name: 'Show fewer events for 3 November 2026' }));
   expect(more).toHaveAttribute('aria-expanded', 'false');

@@ -110,7 +110,7 @@ describe('personal coursework review', () => {
       <Route path="/coach/marking-queue" element={<CoachMarkingQueue />} />
       <Route path="/coach/marking-queue/:submissionId" element={<CoachMarkingReviewPage />} />
     </Routes></MemoryRouter>);
-    await waitFor(() => expect(coachFetch).toHaveBeenCalledWith(expect.stringContaining('/coach_api/coach/personal-marking?')));
+    await waitFor(() => expect(coachFetch).toHaveBeenCalledWith(expect.stringContaining('/coach_api/coach/personal-marking?'), { signal: undefined }));
     expect(vi.mocked(coachFetch).mock.calls.some(([url]) => String(url).includes('/coach_api/coach/marking-queue?'))).toBe(false);
     fireEvent.click(await screen.findByRole('button', { name: 'View' }));
     await screen.findByText('The complete personal assignment answer.');

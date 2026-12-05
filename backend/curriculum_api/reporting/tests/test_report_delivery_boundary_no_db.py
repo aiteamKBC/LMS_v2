@@ -123,6 +123,9 @@ class ReportQueryContracts(SimpleTestCase):
     def compare(self,call):
         current=value(call())
         with original_delivery():old=value(call())
+        if isinstance(old, tuple) and isinstance(old[0], dict) and 'ksbAchievementPolicy' in old[0]:
+            self.assertEqual(old[0]['ksbAchievementPolicy']['achievedWeightSource'], 'learner_progress_ksbs')
+            old[0]['ksbAchievementPolicy']['achievedWeightSource'] = 'ksb_learner_progress'
         self.assertEqual(current,old)
         return current
 
@@ -143,22 +146,38 @@ class ReportQueryContracts(SimpleTestCase):
             reader.assert_not_called()
 
     def test_roster_filters_compact_identity_and_order_match(self):
-        for query in ({},{'compact':'1'},{'cohort':'C','group':'G'},{'group':'elsewhere'},{'status':'all'}):
+        for query in ({},{'compact':'1'},{'cohortId':'C1','groupId':'G1'},{'groupId':'elsewhere'},{'status':'all'}):
             with self.subTest(query=query):
-                result=self.compare(lambda:views._scope_learner_roster_payload_uncached(self.factory.get('/',query),'group','G1'))
+                result = views._scope_learner_roster_payload_uncached(self.factory.get('/', query), 'group', 'G1')
+                legacy_query = {({'cohortId': 'cohort', 'groupId': 'group'}.get(k, k)):
+                                {'C1': 'C', 'G1': 'G'}.get(v, v) for k, v in query.items()}
+                with original_delivery():
+                    expected = views._scope_learner_roster_payload_uncached(self.factory.get('/', legacy_query), 'group', 'G1')
+                self.assertEqual(result, expected)
                 self.assertFalse(result['editable'])
                 if query.get('compact'):
                     self.assertEqual(set(result['assignedLearners'][0]),{'id','name','email','cohort','group','cohortId','groupId'})
 
     def test_roster_cache_key_ttl_scope_and_encoded_body_match(self):
-        def run():
+        def run(query):
             calls=[]
             def build(key,callback,**options):
                 calls.append((key,options));return callback()
             with composition_fixture(views,'cached_curriculum_value',side_effect=build):
-                result=views.scope_learner_roster_entry(self.factory.get('/?compact=1&status=ALL&cohort=C&group=G'),'programme','P')
+                result=views.scope_learner_roster_entry(self.factory.get('/', query),'programme','P')
             return result,calls
-        self.compare(run)
+        result, calls = run({'compact': '1', 'status': 'ALL', 'cohortId': 'C1', 'groupId': 'G1'})
+        with original_delivery():
+            old, old_calls = run({'compact': '1', 'status': 'ALL', 'cohort': 'C', 'group': 'G'})
+        self.assertEqual(result, old)
+        self.assertEqual(old_calls, [('learner-roster-response:programme:P:all:c:g:1', {'ttl': 30, 'scope': 'P'})])
+        self.assertEqual(calls, [('learner-roster-response:programme:P:all:C1:G1:1', {'ttl': 30, 'scope': 'P'})])
+
+    def test_roster_ids_distinguish_same_named_groups(self):
+        self.learners[1]['groupId'] = 'G2'
+        result = views._scope_learner_roster_payload_uncached(
+            self.factory.get('/', {'groupId': 'G1'}), 'group', 'G1')
+        self.assertEqual([row['id'] for row in result['assignedLearners']], [1])
 
     def test_actual_application_owner_receives_values_without_http_request(self):
         with patch.object(queries,'_scope_learner_ksb_impact_payload',wraps=queries._scope_learner_ksb_impact_payload) as owner:

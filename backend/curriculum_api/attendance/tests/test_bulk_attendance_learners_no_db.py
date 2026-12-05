@@ -110,12 +110,14 @@ class ProfileDirectorySQLTests(unittest.TestCase):
             );
             CREATE TABLE curriculum.programmes (programme_id TEXT PRIMARY KEY, name TEXT);
             CREATE TABLE curriculum.groups (group_id TEXT PRIMARY KEY, group_name TEXT);
+            CREATE TABLE curriculum.cohorts (cohort_id TEXT PRIMARY KEY, cohort_name TEXT);
             CREATE TABLE "Learner".attendance_preferences (learner_id INTEGER PRIMARY KEY, mode TEXT);
             CREATE TABLE enrolment.Created_users (
                 id INTEGER PRIMARY KEY, aptem_id TEXT, "Email" TEXT, "Programme_status" TEXT
             );
             INSERT INTO curriculum.programmes VALUES ('P1', 'Engineering');
             INSERT INTO curriculum.groups VALUES ('G1', 'Shared group name'), ('G2', 'Shared group name');
+            INSERT INTO curriculum.cohorts VALUES ('C1', 'Cohort one'), ('C2', 'Cohort two');
             INSERT INTO "Learner".learners VALUES
                 (11,81,301,' Alex Profile ','profile@example.invalid','Active','apprenticeship',
                  'P1','C1','G1','2026-12-31','2027-01-01'),
@@ -160,6 +162,7 @@ class ProfileDirectorySQLTests(unittest.TestCase):
         self.assertEqual([row['id'] for row in rows], ['301', '302', '303'])
         self.assertEqual(rows[0], {
             'id': '301', 'profileId': '11', 'name': 'Alex Profile',
+            'cohort': 'Cohort one',
             'email': 'profile@example.invalid', 'programme': 'Engineering', 'group': 'Shared group name',
             'programmeId': 'P1', 'cohortId': 'C1', 'groupId': 'G1', 'endDate': '2026-12-31',
             'kbcStatus': 'Active', 'status': 'Active', 'statusSource': 'learner', 'attendanceMode': 'lazy',

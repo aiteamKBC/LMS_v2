@@ -36,7 +36,9 @@ class AttendancePdfTests(unittest.TestCase):
     def test_large_report_repeats_headers_and_keeps_final_participant(self):
         pdf = PdfReader(io.BytesIO(build_attendance_pdf(sample_session(45))))
         self.assertGreater(len(pdf.pages), 1)
-        self.assertTrue(all('Participant' in page.extract_text() for page in pdf.pages))
+        for page in pdf.pages:
+            for heading in ('Learner', 'Joined', 'Left', 'Duration', 'Attendance', 'Recovery'):
+                self.assertIn(heading, page.extract_text())
         self.assertIn('Example Learner 44', ''.join(page.extract_text() for page in pdf.pages))
         self.assertTrue(all(f'Page {index}' in page.extract_text() for index, page in enumerate(pdf.pages, 1)))
 

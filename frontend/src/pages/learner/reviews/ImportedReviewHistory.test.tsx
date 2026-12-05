@@ -44,9 +44,9 @@ describe('ImportedReviewHistory', () => {
   it('opens the imported review sections inside the list page', async () => {
     render(<ImportedReviewHistory kind="commercial" learnerId="125" category="progress-review" />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /Progress Review August/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'View Progress Review' }));
 
-    expect(screen.getByRole('heading', { name: 'Progress Review August' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Progress Review' })).toBeInTheDocument();
     expect(screen.getByText('Learning Progress')).toBeInTheDocument();
     expect(screen.getByText('Overall progress')).toBeInTheDocument();
     expect(screen.getByText('64%')).toBeInTheDocument();
@@ -81,7 +81,7 @@ describe('ImportedReviewHistory', () => {
   it('opens only the requested Aptem form by its stable Aptem review id', async () => {
     render(<ImportedReviewHistory kind="commercial" learnerId="125" category="reviews" reviewId="A72" />);
 
-    expect(await screen.findByRole('heading', { name: 'Progress Review August' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Progress Review' })).toBeInTheDocument();
     expect(screen.getByText('Overall progress')).toBeInTheDocument();
     expect(screen.getByText('64%')).toBeInTheDocument();
     expect(screen.queryByText('Progress Review September')).not.toBeInTheDocument();

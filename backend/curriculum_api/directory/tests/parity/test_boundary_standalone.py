@@ -3,14 +3,14 @@ import ast
 import json
 from pathlib import Path
 import unittest
+from curriculum_api.catalogue.tests.parity.public_source_contracts import public_function
 
 ROOT = Path(__file__).resolve().parents[3]
 SNAPSHOT = json.loads((ROOT / 'directory/tests/fixtures/legacy_snapshots/boundary_snapshot.json').read_text(encoding='utf-8'))
 
 
 def function(path, name):
-    return next(n for n in ast.parse(path.read_text(encoding='utf-8-sig')).body
-                if isinstance(n, ast.FunctionDef) and n.name == name)
+    return public_function(path, name)
 
 
 def dumped(nodes):
@@ -56,15 +56,24 @@ class DirectorySourceContracts(unittest.TestCase):
             ROOT / 'catalogue/api/tutor_workspace.py',
         ]
         for path in paths:
-            if path.name.startswith('test_'):
+            if 'tests' in path.relative_to(ROOT).parts or path.name.startswith('test_'):
                 continue
             for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
                 if isinstance(node, (ast.Import, ast.ImportFrom)):
                     imports = [a.name for a in node.names]
                     if isinstance(node, ast.ImportFrom):
                         imports.append(node.module or '')
-                    self.assertFalse(any('views' in name.split('.') for name in imports), path)
+                    self.assertFalse(any('views' in name.split('.') and name != 'django.views.decorators.http'
+                                         for name in imports), path)
                     if path.parent.name in {'application', 'domain'}:
+                        if (path == ROOT / 'directory/application/progress.py'
+                                and isinstance(node, ast.ImportFrom) and node.level == 0
+                                and node.module == 'config.performance'):
+                            # Existing observation-only stage timing is allowed;
+                            # settings, database capabilities and domain imports
+                            # remain forbidden by the guard below.
+                            self.assertEqual([(alias.name, alias.asname) for alias in node.names], [('stage', None)])
+                            continue
                         self.assertFalse(any(name.startswith(('django', 'config')) or
                                              'infrastructure' in name.split('.') for name in imports), path)
 

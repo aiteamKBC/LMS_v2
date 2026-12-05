@@ -1,12 +1,16 @@
-"""Country/calendar boundaries using a private SQLite cache and mocked HTTP."""
+"""Country recovery against normalized disposable PostgreSQL and mocked HTTP.
+
+The historical filename is retained for merge traceability; run with the calendar
+PostgreSQL integration suites, not the database-free test batch.
+"""
 import json
-import sqlite3
-from contextlib import closing, nullcontext
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from django.test import RequestFactory, SimpleTestCase
+from unittest import TestCase
+from django.db import connection
+from django.test import RequestFactory
 
 from . import calendar_endpoints, country_calendars as calendars, views
 from .calendar_policy import apply_holiday_choices, normalise_policy
@@ -18,30 +22,23 @@ def official(country, day='2026-09-23'):
                 startDate=day, endDate=day, source='calendarific', country=country)
 
 
-class CountryCalendarRecoveryTests(SimpleTestCase):
+class CountryCalendarRecoveryTests(TestCase):
     def setUp(self):
-        class Cursor(sqlite3.Cursor):
-            def execute(self, sql, parameters=()):
-                return super().execute(sql.replace('%s', '?'), parameters)
-
-        self.db = sqlite3.connect(':memory:')
-        self.db.row_factory = sqlite3.Row
-        self.addCleanup(self.db.close)
-        self.db.execute('''CREATE TABLE country_holiday_calendars (
-            id TEXT PRIMARY KEY, country TEXT, year INTEGER, holidays TEXT,
-            fetched_at TEXT, last_error TEXT)''')
-        self.cache_views = SimpleNamespace(
-            table_exists=lambda name: name == calendars.TABLE,
-            table_name=lambda name: name,
-            fetch_all=lambda sql, params=None: [dict(row) for row in self.db.execute(sql.replace('%s', '?'), params or [])],
-            connection=SimpleNamespace(vendor='sqlite', cursor=lambda: closing(self.db.cursor(factory=Cursor))),
-            rows_as_dicts=lambda cursor: [dict(row) for row in cursor.fetchall()],
-            parse_json_value=lambda value, default: json.loads(value) if isinstance(value, str) else value or default,
-            json_db_value=json.dumps, invalidate_curriculum_cache=Mock(),
-            parse_date=lambda value: date.fromisoformat(str(value)) if value else None,
-        )
-        self.enterContext(patch.object(calendars, '_views', return_value=self.cache_views))
-        self.enterContext(patch.object(calendars.transaction, 'atomic', side_effect=lambda: nullcontext()))
+        from .catalogue.tests.country_calendar_sync_fixture import create_schema, query
+        assert connection.vendor == 'postgresql'
+        assert connection.settings_dict['HOST'] == '127.0.0.1'
+        assert connection.settings_dict['NAME'] == 'phase1f'
+        create_schema()
+        self.addCleanup(lambda: query('DROP SCHEMA curriculum CASCADE'))
+        query("""ALTER TABLE curriculum.calendar_countries
+            ADD country_name text NOT NULL DEFAULT 'Synthetic country',
+            ADD is_supported boolean NOT NULL DEFAULT true,
+            ADD default_weekend_days text[] NOT NULL DEFAULT '{Saturday,Sunday}'""")
+        query("INSERT INTO curriculum.calendar_countries(country_code) VALUES ('EG')")
+        query("""ALTER TABLE curriculum.cohorts ADD start_date date, ADD end_date date,
+            ADD calendar_country_code varchar(2), ADD observe_public_holidays boolean,
+            ADD weekend_days_mode text DEFAULT 'inherit', ADD weekend_days text[] DEFAULT '{}'""")
+        views.invalidate_curriculum_cache()
 
     def cache(self, country):
         with patch.object(calendars, 'fetch_holidays', return_value=[official(country)]):
@@ -58,8 +55,9 @@ class CountryCalendarRecoveryTests(SimpleTestCase):
     def test_failed_refresh_preserves_expired_evidence_but_blocks_planning_until_recovery(self):
         self.cache('SA')
         egypt = self.cache('EG')
-        self.db.execute('UPDATE country_holiday_calendars SET fetched_at=? WHERE country=?',
-                        [(datetime.now(timezone.utc) - timedelta(days=31)).isoformat(), 'SA'])
+        with connection.cursor() as cursor:
+            cursor.execute('UPDATE curriculum.country_holiday_calendars SET fetched_at=%s WHERE country=%s',
+                           [datetime.now(timezone.utc) - timedelta(days=31), 'SA'])
         with patch.object(calendars, 'fetch_holidays', side_effect=calendars.CalendarUnavailable('Synthetic outage')):
             result = calendars.sync_saved(due_only=True)
         self.assertEqual(result[0]['status'], 'error')
@@ -79,7 +77,7 @@ class CountryCalendarRecoveryTests(SimpleTestCase):
     def test_inherited_policy_keeps_the_cohort_country_and_applies_exclusions(self):
         selected = normalise_policy({'country': 'SA', 'excludedHolidayIds': ['calendarific:excluded']})
         rows = [official('SA'), official('EG'), {**official('SA'), 'id': 'calendarific:excluded'}]
-        with patch.object(views, 'fetch_cohort_row', return_value={'calendar_policy': selected}):
+        with patch('curriculum_api.catalogue.infrastructure.delivery_calendar_runtime.fetch_cohort_row', return_value={'calendar_policy': selected}):
             self.assertEqual(module_holidays({'cohort_id': 'SYNTHETIC-SA'}, rows), [official('SA')])
         self.assertEqual(apply_holiday_choices(normalise_policy({'country': 'SA', 'observePublicHolidays': False}), rows), [])
 
@@ -97,15 +95,21 @@ class CountryCalendarRecoveryTests(SimpleTestCase):
         self.assertEqual(plan['sessions'][0]['startTime'], '09:00')
 
     def test_learner_weekly_projection_uses_the_saved_cohort_country(self):
-        from learner_api.weekly_calendar import cohort_holidays
+        from learner_api.weekly_calendar import prepare_weekly_calendars
         self.cache('SA')
-        cohort = dict(cohort_id='SYNTHETIC-SA', start_date='2026-09-01', end_date='2026-12-31',
-                      calendar_policy=normalise_policy({'country': 'SA'}))
-        envelopes = [dict(source='cohort', payload=cohort), dict(source='england', payload={
-            'id': 'england-and-wales:2026-09-22', 'holiday_date': '2026-09-22',
-            'division': 'england-and-wales', 'title': 'Synthetic England holiday'})]
-        with patch.object(views, 'fetch_all', return_value=envelopes), patch.object(views, 'table_exists', return_value=True):
-            self.assertEqual([row['country'] for row in cohort_holidays(['SYNTHETIC-SA'])['SYNTHETIC-SA']], ['SA'])
+        with connection.cursor() as cursor:
+            cursor.execute("""INSERT INTO curriculum.cohorts
+                (cohort_id, start_date, end_date, calendar_country_code)
+                VALUES ('SYNTHETIC-SA','2026-09-01','2026-12-31','SA')""")
+        projected = dict(id='SYNTHETIC-MODULE', module_catalogue_id='SYNTHETIC-MODULE',
+            cohort_id='SYNTHETIC-SA', source_type='', start_date='2026-09-01', end_date='2026-12-31',
+            calendar_country_code=None, observe_public_holidays=None, weekend_days_mode='inherit',
+            weekend_days=[], week_boundary_mode=None, week_starts_on=None, weeks_number=1,
+            schedule_mode='group', weekly_schedule=[], session_holidays=[], session_overrides={})
+        resolved = prepare_weekly_calendars([projected])[0]['holidayCalendar']
+        self.assertEqual(resolved['effectivePolicy']['country'], 'SA')
+        self.assertEqual([row['country'] for row in resolved['effectiveHolidays']], ['SA'])
+        self.assertIsNone(projected['calendar_country_code'])
 
     @patch('login.permissions.authenticate_request', return_value=SimpleNamespace(role='staff'))
     def test_staff_import_and_sync_refresh_the_requested_country_year_only(self, _auth):
@@ -137,8 +141,8 @@ class CountryCalendarRecoveryTests(SimpleTestCase):
     def test_provider_response_filters_observances_and_retains_identity_after_date_correction(self):
         def body(day):
             return {'meta': {'code': 200}, 'response': {'holidays': [
-                {'name': 'Synthetic National Day', 'type': ['National holiday'], 'date': {'iso': day}},
-                {'name': 'Synthetic observance', 'type': ['Observance'], 'date': {'iso': day}},
+                {'name': 'Synthetic National Day', 'country': {'id': 'sa'}, 'type': ['National holiday'], 'date': {'iso': day}},
+                {'name': 'Synthetic observance', 'country': {'id': 'sa'}, 'type': ['Observance'], 'date': {'iso': day}},
             ]}}
         with patch.object(calendars.requests, 'get', return_value=Mock(status_code=200, json=lambda: body('2026-09-23'))) as request:
             first = calendars.fetch_holidays('SA', 2026)

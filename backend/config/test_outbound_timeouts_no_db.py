@@ -44,7 +44,7 @@ def _app_sources():
         parts = relative.parts
         if len(parts) == 1:  # loose developer tools in the backend root
             continue
-        if parts[0] in {'scripts', 'node_modules'} or 'migrations' in parts or 'tests' in parts:
+        if parts[0] in {'scripts', 'node_modules', '.venv', 'venv'} or 'migrations' in parts or any(part == 'tests' or part.startswith('tests_') or part.endswith('_tests') for part in parts):
             continue
         name = path.name
         if name.startswith('test') or name.endswith('tests.py') or name.startswith('settings_'):
@@ -81,7 +81,7 @@ def _calls():
             continue  # parsing every large view module would only slow the test down
         for node in ast.walk(ast.parse(source, filename=str(relative))):
             if isinstance(node, ast.Call):
-                found.append((f'{relative}:{node.lineno}', _dotted(node.func), node))
+                found.append((f'{relative.as_posix()}:{node.lineno}', _dotted(node.func), node))
     return tuple(found)
 
 
@@ -125,7 +125,7 @@ class OutboundCallSourceScanTests(SimpleTestCase):
 
 
     def test_scan_finds_the_app_sources(self):
-        names = {str(relative) for relative, _ in _app_sources()}
+        names = {relative.as_posix() for relative, _ in _app_sources()}
         self.assertIn('coach_api/ai_marking.py', names)
         self.assertIn('curriculum_api/bunny_stream.py', names)
         self.assertNotIn('config/test_outbound_timeouts_no_db.py', names)

@@ -1,3 +1,6 @@
+import { emptyModuleCalendar } from './calendarPreviewFixture';
+import * as calendarFixtureApi from '@/lib/curriculumApi';
+import { reloadCalendarCountries } from '../useCalendarCountries';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -52,7 +55,7 @@ describe('module drawer group-owned scheduling', () => {
     vi.mocked(fetchTutorNotificationOptions).mockResolvedValue({ tutors: [{ id: 'TUTOR-1', name: 'Tutor One' }], assignments: [] });
     vi.mocked(createGroupModule).mockResolvedValue({ created: [{ moduleCatalogueId: 'MOD-NEW' }] } as never);
     vi.mocked(updateCurriculumModule).mockResolvedValue({ updated: true } as never);
-    vi.mocked(previewModuleSessionPlan).mockResolvedValue({ sessions: [], finalEndDate: '', warnings: [], skippedHolidays: [] });
+    vi.mocked(previewModuleSessionPlan).mockImplementation(async input => ({ ...{ sessions: [], finalEndDate: '', warnings: [], skippedHolidays: [] }, holidayCalendar: { ...emptyModuleCalendar(input.moduleCatalogueId), effectivePolicy: input.calendarPolicy ?? emptyModuleCalendar(input.moduleCatalogueId).effectivePolicy } }));
     vi.mocked(previewTutorAvailabilityRoster).mockResolvedValue({ sessionDates: [], startTime: '', endTime: '', bookable: false, results: [], availableCount: 0, busyCount: 0 });
   });
 
@@ -70,10 +73,10 @@ describe('module drawer group-owned scheduling', () => {
 
   it('reviews affected dates before saving a module-only calendar change and respects cancellation', async () => {
     vi.mocked(showCurriculumConfirm).mockResolvedValue(false);
-    vi.mocked(previewModuleSessionPlan).mockResolvedValue({
+    vi.mocked(previewModuleSessionPlan).mockImplementation(async input => ({ ...{
       sessions: [{ sessionNumber: 1, date: '2026-09-02', day: 'Wednesday', skippedHolidays: [] }],
       finalEndDate: '2026-09-02', warnings: [], skippedHolidays: [],
-    });
+    }, holidayCalendar: { ...emptyModuleCalendar(input.moduleCatalogueId), effectivePolicy: input.calendarPolicy ?? emptyModuleCalendar(input.moduleCatalogueId).effectivePolicy } }));
     drawer(moduleFormTarget({ id: 'MOD-CALENDAR', name: 'Calendar review', programmeId: 'PROG-1', cohortId: 'COHORT-1',
       groupId: 'GROUP-1', weeks: 4, sessionsNumber: 4, startDate: '2026-09-01', endDate: '2026-09-28', tutor: 'Tutor One' } as CurriculumModule)!);
     await userEvent.click(screen.getByRole('button', { name: 'Customize this module' }));
@@ -227,4 +230,13 @@ describe('module drawer group-owned scheduling', () => {
       weekStartsOn: 'Monday', weekBoundaryMode: 'calendar', startDate: '2026-09-01', endDate: '2026-09-06',
     })));
   });
+});
+
+// Current drawers require the bounded country reference before they can save.
+beforeEach(async () => {
+  vi.spyOn(calendarFixtureApi, 'fetchCountryCalendars').mockResolvedValue({
+    countries: [{ code: 'GB', label: 'United Kingdom', coverageLabel: 'England', isSupported: true, weekendDays: ['Saturday', 'Sunday'] }],
+    calendars: [],
+  });
+  await reloadCalendarCountries();
 });
