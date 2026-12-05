@@ -1,24 +1,24 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchDeepDiveIlrContact, fetchDeepDiveRecord, fetchDeepDiveSummaries, type DeepDiveRecord } from '@/api/deepDive';
-import { fetchEnrolmentUsers } from '@/api/enrolmentUsers';
+import { fetchEnrolmentBoard, fetchEnrolmentUsers } from '@/api/enrolmentUsers';
 import type { UserListRow } from '@/pages/users/types';
 import DeepDivePage from './DeepDivePage';
 
 vi.mock('@/api/deepDive', () => ({ fetchDeepDiveSummaries: vi.fn(), fetchDeepDiveRecord: vi.fn(), fetchDeepDiveIlrContact: vi.fn() }));
-vi.mock('@/api/enrolmentUsers', () => ({ fetchEnrolmentUsers: vi.fn() }));
+vi.mock('@/api/enrolmentUsers', () => ({ fetchEnrolmentUsers: vi.fn(), fetchEnrolmentBoard: vi.fn() }));
 
-function record(id: string, fullName: string, status: string, reviewedBy = '') {
+function record(id: string, fullName: string, status: string, reviewedBy = '', createdAt = '2026-12-01T12:00:00Z') {
   return {
     id,
-    identityKey: id,
-    sourceFileName: 'test.xlsx',
-    sourceFileHash: 'test',
-    sourceSheet: 'Learners',
+    identityKey: `lms:${id}`,
+    sourceFileName: 'LMS Created_users monthly sync',
+    sourceFileHash: '',
+    sourceSheet: 'Created_users',
     sourceRow: 1,
     fullName,
-    lmsLearnerId: id === 'linked' ? '42' : null,
+    lmsLearnerId: id === 'linked' ? '42' : id,
     firstName: fullName.split(' ')[0],
     surname: 'Learner',
     dateOfBirth: '',
@@ -31,54 +31,155 @@ function record(id: string, fullName: string, status: string, reviewedBy = '') {
     plannedGatewayDate: '',
     plannedEpaDate: '',
     observer: '',
-    raw: { programmeStatus: status },
+    raw: { source: 'enrolment.Created_users', programmeStatus: status },
     reviewedBy,
     notes: '',
     operational: {},
     version: 1,
     updatedBy: '',
     reviewedAt: null,
-    createdAt: null,
+    createdAt,
     updatedAt: null,
   } satisfies DeepDiveRecord;
 }
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-03T12:00:00Z'));
+  vi.mocked(fetchEnrolmentBoard).mockResolvedValue(null as never);
+});
+
+afterEach(() => vi.useRealTimers());
+
 describe('Deep Dive learner scope', () => {
   beforeEach(() => {
-    vi.mocked(fetchDeepDiveSummaries).mockResolvedValue({ count: 6, records: [
+    vi.mocked(fetchDeepDiveSummaries).mockResolvedValue({ count: 7, records: [
       record('active', 'Active Learner', ' Active ', 'Reviewer'),
       record('delivery', 'Delivery Learner', 'Delivery'),
       record('withdrawn', 'Withdrawn Learner', 'Withdrawn', 'Reviewer'),
       record('epa', 'EPA Learner', 'Entered EPA'),
       record('break', 'Break Learner', 'On break'),
       record('linked', 'Linked Learner', 'Active'),
+      record('old', 'Previous Learner', 'Completed', '', '2026-11-15T12:00:00Z'),
     ] });
     vi.mocked(fetchEnrolmentUsers).mockResolvedValue([
       { id: '42', name: 'Linked Learner', programmeStatus: 'Withdrawn' } as UserListRow,
     ]);
   });
 
-  it('shows only Active and Delivery learners in the table and review totals', async () => {
+  it('shows this month’s learners and keeps the previous month available', async () => {
     const user = userEvent.setup();
     render(<DeepDivePage />);
 
     const table = await screen.findByRole('table', { name: 'Learner journey' });
     await waitFor(() => expect(within(table).getByText('Delivery Learner')).toBeInTheDocument());
-    await waitFor(() => expect(within(table).queryByText('Linked Learner')).not.toBeInTheDocument());
     expect(within(table).getByText('Active Learner')).toBeInTheDocument();
-    for (const name of ['Withdrawn Learner', 'EPA Learner', 'Break Learner', 'Linked Learner']) {
-      expect(within(table).queryByText(name)).not.toBeInTheDocument();
+    for (const name of ['EPA Learner', 'Break Learner', 'Linked Learner']) {
+      expect(within(table).getByText(name)).toBeInTheDocument();
     }
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(within(table).getByText('Withdrawn Learner')).toBeInTheDocument();
+    expect(within(table).queryByText('Previous Learner')).not.toBeInTheDocument();
 
     const summary = screen.getByRole('region', { name: 'Deep Dive summary' });
-    expect(within(summary).getByText('Learners in scope').parentElement).toHaveTextContent('2');
-    expect(within(summary).getByRole('button', { name: /Learners reviewed/ })).toHaveTextContent('1');
-    expect(within(summary).getByRole('button', { name: /Awaiting review/ })).toHaveTextContent('1');
+    expect(within(summary).getByText('Learners in scope').parentElement).toHaveTextContent('6');
+    expect(within(summary).getByRole('button', { name: /Learners reviewed/ })).toHaveTextContent('2');
+    expect(within(summary).getByRole('button', { name: /Awaiting review/ })).toHaveTextContent('4');
 
     await user.click(within(summary).getByRole('button', { name: /Learners reviewed/ }));
     const dialog = screen.getByRole('dialog', { name: 'Learners reviewed' });
     expect(within(dialog).getByText('Active Learner')).toBeInTheDocument();
-    expect(within(dialog).queryByText('Withdrawn Learner')).not.toBeInTheDocument();
+    expect(within(dialog).getByText('Withdrawn Learner')).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Close review status list' }));
+    await user.click(screen.getByRole('combobox', { name: 'Review month' }));
+    await user.click(screen.getByRole('option', { name: 'November 2026' }));
+    expect(within(summary).getByText('Learners in scope').parentElement).toHaveTextContent('1');
+    expect(within(table).getByText('Previous Learner')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Showing 1–1 of 1 learners');
+  });
+
+  it('counts 30 current sync learners separately from 13 older and workbook records', async () => {
+    const user = userEvent.setup();
+    const current = Array.from({ length: 30 }, (_, index) => record(`current-${index}`, `Current Learner ${index}`, 'Active', index === 0 ? 'Reviewer' : ''));
+    const previous = Array.from({ length: 13 }, (_, index) => record(`previous-${index}`, `Previous Learner ${index}`, 'Delivery', '', '2026-11-15T12:00:00Z'));
+    previous[0] = { ...previous[0], lmsLearnerId: current[1].lmsLearnerId, identityKey: `lms:2026-11:${current[1].lmsLearnerId}` };
+    const workbook = { ...record('imported', 'Workbook Learner', 'Active'), identityKey: 'workbook:imported', sourceFileName: 'test.xlsx', raw: { programmeStatus: 'Active' } };
+    vi.mocked(fetchDeepDiveSummaries).mockResolvedValue({ count: 44, records: [...current, ...previous, workbook] });
+    vi.mocked(fetchEnrolmentUsers).mockResolvedValue([]);
+    render(<DeepDivePage />);
+
+    const summary = await screen.findByRole('region', { name: 'Deep Dive summary' });
+    await waitFor(() => expect(within(summary).getByText('Learners in scope').parentElement).toHaveTextContent('30'));
+    expect(within(summary).getByRole('button', { name: /Learners reviewed/ })).toHaveTextContent('1');
+    expect(within(summary).getByRole('button', { name: /Awaiting review/ })).toHaveTextContent('29');
+    expect(screen.getByRole('button', { name: '30 learners synced this month' })).toBeDisabled();
+    expect(screen.getByText('30/30 synced in December 2026')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('combobox', { name: 'Review month' }));
+    await user.click(screen.getByRole('option', { name: 'November 2026' }));
+    expect(within(summary).getByText('Learners in scope').parentElement).toHaveTextContent('13');
+    expect(screen.getByText('Previous Learner 0')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('combobox', { name: 'Review month' }));
+    await user.click(screen.getByRole('option', { name: 'December 2026' }));
+    await user.click(screen.getByRole('combobox', { name: 'Record source' }));
+    await user.click(screen.getByRole('option', { name: 'Workbook imports' }));
+    expect(within(summary).getByText('Learners in scope').parentElement).toHaveTextContent('1');
+    expect(screen.getByText('Workbook Learner')).toBeInTheDocument();
+  });
+
+  it('archives reviewed learners from completed months with search and opens their original record', async () => {
+    const user = userEvent.setup();
+    const november = record('november-reviewed', 'November Reviewed', 'Completed', 'Reviewer', '2026-11-15T12:00:00Z');
+    const october = record('october-reviewed', 'October Reviewed', 'Completed', 'Reviewer', '2026-10-15T12:00:00Z');
+    const novemberPending = record('november-pending', 'November Pending', 'Delivery', '', '2026-11-15T12:00:00Z');
+    const december = record('december-reviewed', 'December Reviewed', 'Active', 'Reviewer');
+    vi.mocked(fetchDeepDiveSummaries).mockResolvedValue({ count: 4, records: [november, october, novemberPending, december] });
+    vi.mocked(fetchDeepDiveRecord).mockImplementation(async (id) => [november, october, novemberPending, december].find((item) => item.id === id)!);
+    vi.mocked(fetchDeepDiveIlrContact).mockResolvedValue({ uln: null, postcode: null });
+    vi.mocked(fetchEnrolmentUsers).mockResolvedValue([]);
+    render(<DeepDivePage />);
+
+    const summary = await screen.findByRole('region', { name: 'Deep Dive summary' });
+    await waitFor(() => expect(within(summary).getByRole('button', { name: /Draft/ })).toHaveTextContent('2'));
+    expect(within(summary).getByRole('button', { name: /Learners reviewed/ })).toHaveTextContent('1');
+    await user.click(within(summary).getByRole('button', { name: /Draft/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Draft' });
+    expect(within(dialog).getByText('November Reviewed')).toBeInTheDocument();
+    expect(within(dialog).getByText('October Reviewed')).toBeInTheDocument();
+    expect(within(dialog).getByText('November 2026')).toBeInTheDocument();
+    expect(within(dialog).queryByText('November Pending')).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('December Reviewed')).not.toBeInTheDocument();
+
+    await user.type(within(dialog).getByRole('searchbox', { name: 'Search draft learners' }), 'October');
+    expect(within(dialog).getByText('October Reviewed')).toBeInTheDocument();
+    expect(within(dialog).queryByText('November Reviewed')).not.toBeInTheDocument();
+    expect(within(dialog).getByText('1 learner of 2')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: /October Reviewed/ }));
+
+    const detail = await screen.findByRole('dialog', { name: /October Reviewed/ });
+    expect(within(detail).getByRole('button', { name: 'Reviewed' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Review month' })).toHaveTextContent('October 2026');
+    expect(fetchDeepDiveRecord).toHaveBeenCalledWith('october-reviewed');
+  });
+
+  it('moves a reviewed month into Draft when the business month ends', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date('2026-12-31T23:59:00Z'));
+    vi.mocked(fetchDeepDiveSummaries).mockResolvedValue({ count: 1, records: [record('year-end', 'Year End Reviewed', 'Active', 'Reviewer')] });
+    vi.mocked(fetchEnrolmentUsers).mockResolvedValue([]);
+    render(<DeepDivePage />);
+
+    const summary = await screen.findByRole('region', { name: 'Deep Dive summary' });
+    await waitFor(() => expect(within(summary).getByRole('button', { name: /Learners reviewed/ })).toHaveTextContent('1'));
+    expect(within(summary).getByRole('button', { name: /Draft/ })).toHaveTextContent('0');
+
+    act(() => {
+      vi.setSystemTime(new Date('2027-01-01T00:01:00Z'));
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(within(summary).getByRole('button', { name: /Draft/ })).toHaveTextContent('1');
   });
 });
 
@@ -86,7 +187,7 @@ describe('Deep Dive journey navigation', () => {
   beforeEach(() => {
     const records = Array.from({ length: 12 }, (_, index) => ({
       ...record(`learner-${index + 1}`, `Learner ${String(index + 1).padStart(2, '0')}`, 'Active', index === 0 ? 'Reviewer' : ''),
-      raw: { programmeStatus: 'Active', programme: index < 6 ? 'Business' : 'Marketing' },
+      raw: { source: 'enrolment.Created_users', programmeStatus: 'Active', programme: index < 6 ? 'Business' : 'Marketing' },
     }));
     vi.mocked(fetchDeepDiveSummaries).mockResolvedValue({ count: records.length, records });
     vi.mocked(fetchEnrolmentUsers).mockResolvedValue([]);

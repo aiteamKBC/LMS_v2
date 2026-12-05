@@ -25,7 +25,7 @@ function ticketSummary(ticket?: QualityReviewTicket) {
   if (qualityTicketBucket(ticket) === 'unavailable') return 'Ticket unavailable';
   const notes = `${ticket.notesCount} internal note${ticket.notesCount === 1 ? '' : 's'}`;
   return `${ticket.publicId || 'Sync pending'} · ${ticket.status} · ${notes}${ticket.assignedTo ? ` · ${ticket.assignedTo}` : ''}`
-    + (ticket.redCleared ? ' · Audit no longer has a Red rating' : '');
+    + (ticket.concernCleared ? ' · Audit no longer has a Red or Amber rating' : '');
 }
 
 export default function QualityReviewsPage({ embedded = false }: { embedded?: boolean } = {}) {

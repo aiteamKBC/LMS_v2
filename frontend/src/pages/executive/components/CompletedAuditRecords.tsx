@@ -72,7 +72,7 @@ export default function CompletedAuditRecords({ records, tickets, ticketUnavaila
           <td>{!tickets ? ticketUnavailable ? 'Unavailable' : 'Loading…' : !ticket ? 'No ticket'
             : bucket === 'unavailable' ? <span title={ticket.error}>Ticket unavailable</span>
             : <><span className={styles.badge}>{ticket.status}</span><small>{ticket.publicId || 'Sync pending'}</small>
-              {ticket.redCleared && <small>Audit no longer has a Red rating</small>}</>}</td>
+              {ticket.concernCleared && <small>Audit no longer has a Red or Amber rating</small>}</>}</td>
           <td><FeedbackAssignmentCell key={record.id} reviewId={record.id} ticket={ticket} available={Boolean(tickets) && bucket !== 'unavailable'}
             onSaved={saved => onTicketSaved(record.id, saved)} /></td>
           <td>{tickets && bucket !== 'unavailable' ? ticket?.notesCount ?? 0 : '—'}</td>
@@ -87,8 +87,8 @@ export default function CompletedAuditRecords({ records, tickets, ticketUnavaila
     {selectedTicket && <QualityModal title="Quality ticket" onClose={() => {
       if (!ticketBusy && (!ticketDirty || window.confirm('Discard unsaved ticket changes?'))) setSelectedTicket(null);
     }}>
-      {tickets?.[selectedTicket]?.redCleared && <p role="note" className="mb-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
-        Audit no longer has a Red rating. Quality tickets are never closed automatically; close it here once reviewed.</p>}
+      {tickets?.[selectedTicket]?.concernCleared && <p role="note" className="mb-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
+        Audit no longer has a Red or Amber rating. Quality tickets are never closed automatically; close it here once reviewed.</p>}
       <FeedbackTicketPanel key={selectedTicket} reviewId={selectedTicket} onDirtyChange={setTicketDirty} onBusyChange={setTicketBusy}
         onSaved={ticket => onTicketSaved(selectedTicket, ticket)} />
     </QualityModal>}

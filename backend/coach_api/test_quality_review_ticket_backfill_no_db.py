@@ -66,3 +66,4 @@ class BackfillQualityReviewTicketTests(SimpleTestCase):
         self.assertIsNone(error)
         self.assertTrue(all("jsonb_typeof(r.payload->'form'->'criteria')='object'" in statement
                             for statement in connection.statements))
+        self.assertTrue(all("IN ('red','amber')" in statement for statement in connection.statements))

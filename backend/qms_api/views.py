@@ -1,4 +1,5 @@
 from collections import Counter, defaultdict
+from itertools import zip_longest
 import json
 import re
 
@@ -718,21 +719,27 @@ def _sync_in_scope(learner):
     return _text(getattr(learner, "programme_status", "")).casefold() in {"active", "delivery"}
 
 
-def _monthly_sync_selection(learners, existing_ids, monthly_ids, postcodes):
-    eligible = [learner for learner in learners if _sync_in_scope(learner)]
-    eligible_ids = {learner.id for learner in eligible}
-    slots = max(0, 30 - sum(learner_id in eligible_ids for learner_id in monthly_ids))
-    pending = _postcode_ordered_candidates(eligible, existing_ids, postcodes)
+def _monthly_sync_selection(learners, monthly_ids, reviewed_ids, last_selected, existing_ids, postcodes):
+    eligible = [learner for learner in learners if _sync_in_scope(learner) and learner.id not in reviewed_ids]
+    # A learner who changes status still occupies their place in this month's batch.
+    slots = max(0, 30 - len(monthly_ids))
+    available = [learner for learner in eligible if learner.id not in monthly_ids]
+    returning = _postcode_ordered_candidates((learner for learner in available if learner.id in last_selected), set(), postcodes)
+    postcode_rank = {learner.id: index for index, learner in enumerate(returning)}
+    returning.sort(key=lambda learner: (last_selected[learner.id], postcode_rank[learner.id]))
+    new = _postcode_ordered_candidates((learner for learner in available if learner.id not in last_selected), existing_ids, postcodes)
+    # Alternate overdue reviews and new learners; neither group has a fixed quota.
+    pending = [learner for pair in zip_longest(returning, new) for learner in pair if learner is not None]
     return pending[:slots], max(0, len(pending) - slots), slots
 
 
-def _created_user_values(user):
+def _created_user_values(user, month_key):
     full_name = _text(getattr(user, "username", ""), 511)
     parts = full_name.split()
     first_name = parts[0] if parts else ""
     surname = " ".join(parts[1:]) if len(parts) > 1 else ""
     return {
-        "identity_key": f"lms:{user.id}",
+        "identity_key": f"lms:{month_key}:{user.id}",
         "source_file_name": "LMS Created_users monthly sync",
         "source_file_hash": "",
         "source_sheet": "Created_users",
@@ -890,23 +897,38 @@ def _sync_created_users(month_key, actor):
             "programme_status", "learner_start_date", "learner_end_date", "start_date", "end_date",
             "practical_period_end_date", "apprenticeship_end_date", "programme", "cohort",
         ))
-        existing_ids = {str(value) for value in DeepDiveRecord.objects.filter(lms_learner_id__isnull=False).values_list("lms_learner_id", flat=True)}
         month_start = timezone.localtime().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         next_month = month_start.month % 12 + 1
         next_year = month_start.year + (month_start.month == 12)
         month_end = month_start.replace(year=next_year, month=next_month)
-        monthly_ids = set(DeepDiveRecord.objects.filter(
-            source_sheet="Created_users", lms_learner_id__isnull=False,
-            created_at__gte=month_start, created_at__lt=month_end,
-        ).values_list("lms_learner_id", flat=True))
+        synced_rows = DeepDiveRecord.objects.filter(
+            source_sheet="Created_users", source_file_name="LMS Created_users monthly sync",
+            lms_learner_id__isnull=False,
+        ).values_list("lms_learner_id", "created_at")
+        monthly_ids = set()
+        last_selected = {}
+        for learner_id, selected_at in synced_rows:
+            if month_start <= selected_at < month_end:
+                monthly_ids.add(learner_id)
+            elif selected_at < month_start and (learner_id not in last_selected or selected_at > last_selected[learner_id]):
+                last_selected[learner_id] = selected_at
+        existing_rows = DeepDiveRecord.objects.filter(lms_learner_id__isnull=False).values_list(
+            "lms_learner_id", "reviewed_by", "reviewed_at",
+        )
+        existing_ids = set()
+        reviewed_ids = set()
+        for learner_id, reviewed_by, reviewed_at in existing_rows:
+            existing_ids.add(str(learner_id))
+            if reviewed_by or reviewed_at:
+                reviewed_ids.add(learner_id)
         postcodes = _ilr_postcodes_for_learners([learner for learner in learners if _sync_in_scope(learner)])
-        candidates, remaining, slots = _monthly_sync_selection(learners, existing_ids, monthly_ids, postcodes)
+        candidates, remaining, slots = _monthly_sync_selection(learners, monthly_ids, reviewed_ids, last_selected, existing_ids, postcodes)
         if existing_run and not slots:
             return existing_run, [], remaining, True
 
         added = []
         for learner in candidates:
-            values = _created_user_values(learner)
+            values = _created_user_values(learner, month_key)
             identity_key = values.pop("identity_key")
             record, created = DeepDiveRecord.objects.update_or_create(identity_key=identity_key, defaults={**values, "updated_by": actor})
             if created:
@@ -924,10 +946,11 @@ def _sync_created_users(month_key, actor):
 @csrf_exempt
 @staff_only(writes_only=True)
 def deep_dive_sync(request):
-    """Keep the monthly Created_users batch at 30 Active/Delivery learners.
+    """Keep each monthly batch at 30 eligible learners, including unfinished reviews.
 
-    This copies existing learner rows into Deep Dive only. It never creates or
-    changes an enrolment user, and the identity key makes retries idempotent.
+    Each month has its own Deep Dive record, so historical reviews stay intact.
+    This never creates or changes an enrolment user; the month-specific identity
+    key makes retries idempotent.
     """
     if request.method != "POST":
         return JsonResponse({"error": "Method not allowed."}, status=405)
@@ -939,7 +962,7 @@ def deep_dive_sync(request):
     except DatabaseError:
         return JsonResponse({"error": "Learner or ILR data could not be read, or Deep Dive rows could not be saved."}, status=502)
     if complete:
-        return JsonResponse({"error": f"Deep Dive already has 30 Active/Delivery learners for {month_key}.", "month": month_key, "added": run.added_count}, status=409)
+        return JsonResponse({"error": f"Deep Dive already has 30 synced learners for {month_key}.", "month": month_key, "added": run.added_count}, status=409)
     context = _lms_context(record.lms_learner_id for record in added)
     reviewer_names = _reviewer_names(added)
     return JsonResponse({"month": month_key, "added": len(added), "remaining": remaining, "records": [_serialize(record, context, reviewer_names) for record in added], "runId": run.id})
