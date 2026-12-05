@@ -77,11 +77,16 @@ EXPOSE 8000-8009
 
 # Uvicorn serves HTTP and WebSockets on one port with WEB_CONCURRENCY processes,
 # so one container can use more than one CPU thread for ordinary Django views.
+# config/serve.py starts it with the same options as
+#   uvicorn config.asgi:application --host 0.0.0.0 --port $PORT
+#     --workers $WEB_CONCURRENCY --proxy-headers --forwarded-allow-ips '*' --lifespan off
 #   --proxy-headers/--forwarded-allow-ips: client IP from the load balancer's
 #     X-Forwarded-For (tasks are only reachable through the load balancer)
 #   --lifespan off: the Channels router has no lifespan handler
-#   /health/ is answered in config/health.py for the load balancer.
-# `exec` makes Uvicorn PID 1, so it receives ECS's stop signal and shuts down cleanly.
+# and, with 2+ workers, restarts a worker whose memory has grown too large
+# (after its open requests finish), so a task never reaches its memory limit.
+# /health/ is answered in config/health.py for the load balancer.
+# The entrypoint `exec`s it as PID 1, so it receives ECS's stop signal and shuts down cleanly.
 # docker-entrypoint.sh writes secret files (e.g. the YouTube cookies) first
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
-CMD ["sh", "-c", "exec uvicorn config.asgi:application --host 0.0.0.0 --port \"$PORT\" --workers \"$WEB_CONCURRENCY\" --proxy-headers --forwarded-allow-ips '*' --lifespan off"]
+CMD ["python", "-m", "config.serve"]

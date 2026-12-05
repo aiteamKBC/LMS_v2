@@ -41,6 +41,7 @@ from .feedback_question_links import validate_question_link
 
 QUALITY_DASHBOARD_HIDDEN_FORM_TITLE_PATTERN = r'\(\s*t\s*\)'
 from .module_feedback import MODULE_FORM_TYPES, assigned_active_module_ids, module_delivery_accessible, sync_module_feedback
+from .sync_throttle import run_sync
 from .review_feedback import ALL_REVIEW_FORM_TYPES, EMPLOYER_REVIEW_FORM_TYPE, sync_review_feedback
 from .quality_tickets import quality_ticket_id as _quality_ticket_id
 from .quality_tickets import is_test_form as _quality_is_test_form, respondent_is_learner as _quality_respondent_is_learner
@@ -545,7 +546,7 @@ def _apply_metadata(form, payload):
 @require_staff
 def forms_collection(request):
     if request.method == 'GET':
-        sync_module_feedback()
+        run_sync('module', sync_module_feedback)
         forms = list(_forms_queryset(current_only=True, prefetch=False))
         reporting = form_report_counts(forms, versioned_types=VERSIONED_FORM_TYPES, employer_type=EMPLOYER_REVIEW_FORM_TYPE)
         return JsonResponse({
@@ -1157,7 +1158,7 @@ def response_quality_ticket(request, pk):
 def analytics(request):
     if request.method != 'GET':
         return json_error('Method not allowed.', status=405)
-    sync_module_feedback()
+    run_sync('module', sync_module_feedback)
     form_id = request.GET.get('formId')
     form_type = request.GET.get('formType')
     if form_type and form_type not in FORM_TYPES:
@@ -1336,8 +1337,8 @@ def learner_forms(request):
     now = timezone.now()
     items = []
     if not lecture_only:
-        sync_module_feedback(learner_id)
-        _sync_review_feedback_deliveries(learner_id)
+        run_sync('module', sync_module_feedback, learner_id)
+        run_sync('review', _sync_review_feedback_deliveries, learner_id)
         forms = _forms_queryset().filter(status='published', form_type='general').filter(
             Q(assignments__target_type='all_learners') |
             Q(assignments__target_type='learner', assignments__target_id=learner_id),
@@ -1794,7 +1795,7 @@ def form_recipients(request, pk):
             coach_key=_clean(request.GET.get('coach')), page=page, page_size=page_size,
         ))
     if form.form_type in MODULE_FORM_TYPES:
-        sync_module_feedback()
+        run_sync('module', sync_module_feedback)
     rows = _form_recipient_rows(form)
     lectures = _recipient_lecture_summaries(rows)
     sources = _recipient_source_summaries(rows)
