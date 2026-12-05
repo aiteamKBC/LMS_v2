@@ -11,6 +11,53 @@ from .ksb_exclusions import and_not_excluded
 from .ksb_domain import learner_definition_condition
 
 
+def read_catalogue_ksb_mappings(owner, definitions):
+    """Read saved requirements for the employer's unstarted imported activities.
+
+    Typed catalogue references are not audit activity IDs. Resolve their stored
+    source identity inside this owner's exact, visible course membership.
+    Quiz/material identities come from stored provenance, never title matches.
+    Recorded learner progress remains authoritative when the caller merges it.
+    """
+    references = sorted({(str(row['source_course_ref']), row['source_activity_id']) for row in definitions})
+    if not references:
+        return {}
+    rows = canonical.query('''
+        SELECT a.source_activity_id,c.source_course_ref,
+            CASE WHEN jsonb_typeof(mapping.ksbs)='array' THEN
+                (SELECT coalesce(jsonb_agg(CASE WHEN jsonb_typeof(item)='object' THEN
+                    jsonb_strip_nulls(jsonb_build_object('code',item->'code',
+                        'ksbCode',item->'ksbCode','ksb_code',item->'ksb_code'))
+                    ELSE item END),'[]'::jsonb) FROM jsonb_array_elements(mapping.ksbs) item)
+                ELSE mapping.ksbs END AS mappings
+        FROM unnest(%s::text[],%s::text[]) wanted(course,activity)
+        JOIN curriculum.source_courses c ON c.source_course_ref=wanted.course
+            AND c.source_system='old_lms' AND c.deleted_at IS NULL
+        JOIN "Learner".learner_source_course_memberships m ON m.source_course_id=c.id
+            AND m.learner_id=%s AND m.deleted_at IS NULL
+        JOIN "Learner".learners l ON l.id=m.learner_id
+        JOIN curriculum.source_activities a ON a.source_course_id=c.id
+            AND a.source_activity_id=wanted.activity AND a.source_system='old_lms' AND a.deleted_at IS NULL
+        CROSS JOIN LATERAL (SELECT coalesce(CASE
+            WHEN a.source_payload->>'activity_id' ~ '^[1-9][0-9]*$'
+            THEN (a.source_payload->>'activity_id')::bigint END,a.source_material_id) AS activity_id) origin
+        LEFT JOIN curriculum.source_activity_ksbs ak ON ak.activity_id=origin.activity_id
+        LEFT JOIN "Learner".learner_activity_ksbs lk
+            ON lk.activity_id=origin.activity_id AND lk.aptem_id=l.aptem_id
+        LEFT JOIN "Last_audit".activities old ON old.activity_id=origin.activity_id
+        CROSS JOIN LATERAL (SELECT coalesce(
+            CASE WHEN lk.source_preference='learner' THEN lk.ksbs ELSE ak.ksbs END,
+            old.raw #> '{live_lms_component,ksbs}') AS ksbs) mapping
+    ''', [[course for course, _ in references], [activity for _, activity in references], owner['id']])
+    facts = {}
+    for row in rows:
+        if row['mappings'] is not None:
+            codes = point_codes(row['mappings'])
+            if codes is not None:
+                facts[f"catalogue:{row['source_course_ref']}:{row['source_activity_id']}"] = codes
+    return facts
+
+
 def read_card_ksb_mappings(owner, native, record_ids):
     """Read codes in batches within the card's existing assignment/lineage scope.
 

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { AppIcon } from '@/components/feature/AppIcon';
 import type { McmPlanning, McmTarget, McmTargetOutcome } from '@/api/reviewInstances';
 import { BUSINESS_TIME_ZONE, localClockToUtcIso } from '@/lib/timeZones';
-import { dueLabel } from './McmPlanningSection.helpers';
+import { dueLabel, firstTargetGap, type TargetGap } from './McmPlanningSection.helpers';
 
 const MAX_TARGETS = 10;
 
@@ -31,7 +31,7 @@ function newTarget(legacy?: McmTarget): McmTarget {
   };
 }
 
-export function McmPlanningSection({ planning, targets, previousOutcomes, onTargetsChange, onOutcomeChange, readOnly, invalid = false, reviewLabel = 'MCM', periodLabel = 'next month' }: {
+export function McmPlanningSection({ planning, targets, previousOutcomes, onTargetsChange, onOutcomeChange, readOnly, invalid = false, focusRequest, reviewLabel = 'MCM', periodLabel = 'next month' }: {
   planning: McmPlanning;
   targets: McmTarget[];
   previousOutcomes: Record<string, McmTargetOutcome>;
@@ -39,6 +39,7 @@ export function McmPlanningSection({ planning, targets, previousOutcomes, onTarg
   onOutcomeChange: (targetId: string, status: McmTargetOutcome) => void;
   readOnly: boolean;
   invalid?: boolean;
+  focusRequest?: (TargetGap & { sequence: number }) | null;
   reviewLabel?: string;
   periodLabel?: string;
 }) {
@@ -47,13 +48,23 @@ export function McmPlanningSection({ planning, targets, previousOutcomes, onTarg
   const panelId = useId();
   const invalidWasShown = useRef(false);
   const pendingNewTargetId = useRef<string | null>(null);
+  const addTargetRef = useRef<HTMLButtonElement>(null);
+  const missingFieldRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null);
   useEffect(() => {
     if (invalid && !invalidWasShown.current) {
-      const incomplete = targets.find(target => !target.focus.trim() || !target.evidence.trim() || !target.dueAt);
-      if (incomplete) setOpenTargetId(incomplete.id);
+      const gap = firstTargetGap(targets);
+      if (gap?.targetId) setOpenTargetId(gap.targetId);
     }
     invalidWasShown.current = invalid;
   }, [invalid, targets]);
+  useEffect(() => {
+    if (focusRequest?.targetId && !readOnly) setOpenTargetId(focusRequest.targetId);
+  }, [focusRequest, readOnly]);
+  useEffect(() => {
+    if (!focusRequest || readOnly) return;
+    if (focusRequest.field === 'add') addTargetRef.current?.focus();
+    else if (openTargetId === focusRequest.targetId) missingFieldRef.current?.focus();
+  }, [focusRequest, openTargetId, readOnly]);
   const updateTarget = (index: number, change: Partial<McmTarget>) => {
     onTargetsChange(targets.map((target, position) => position === index ? { ...target, ...change } : target));
   };
@@ -95,7 +106,7 @@ export function McmPlanningSection({ planning, targets, previousOutcomes, onTarg
           <h3 className="flex items-center gap-2 text-base font-bold text-foreground-900">Agreed targets for {periodLabel}<span className="rounded-full bg-primary-50 px-2 py-0.5 text-xs font-bold text-primary-700">{targets.length}</span></h3>
           <p className="mt-1 text-xs text-foreground-600">{readOnly ? 'Actions, evidence and deadlines agreed for this review.' : 'Add each action, its expected evidence and a UK deadline.'}</p>
         </div>
-        {!readOnly && targets.length < MAX_TARGETS && <button type="button" onClick={() => addTarget()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-primary-300 bg-white px-3 text-xs font-semibold text-primary-700 hover:bg-primary-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"><AppIcon className="ri-add-line" />Add target</button>}
+        {!readOnly && targets.length < MAX_TARGETS && <button ref={addTargetRef} type="button" onClick={() => addTarget()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-primary-300 bg-white px-3 text-xs font-semibold text-primary-700 hover:bg-primary-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"><AppIcon className="ri-add-line" />Add target</button>}
       </div>
       {invalid && <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800">Add a target and complete its action, expected evidence and deadline before submitting this review.</p>}
       {!targets.length && planning.legacyTargets.length > 0 && <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
@@ -127,15 +138,15 @@ export function McmPlanningSection({ planning, targets, previousOutcomes, onTarg
               </div> : <>
                 <div className="space-y-3">
                   <label className="block text-xs font-semibold text-foreground-800">Target / action *
-                    <textarea ref={element => { if (element && pendingNewTargetId.current === target.id) { pendingNewTargetId.current = null; element.focus(); } }} value={target.focus} maxLength={300} rows={2} onChange={event => updateTarget(index, { focus: event.target.value })} className="mt-1 block min-h-20 w-full rounded-lg border border-background-300 bg-white px-3 py-2 text-sm font-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500" />
+                    <textarea ref={element => { if (focusRequest?.targetId === target.id && focusRequest.field === 'focus') missingFieldRef.current = element; if (element && pendingNewTargetId.current === target.id) { pendingNewTargetId.current = null; element.focus(); } }} value={target.focus} maxLength={300} rows={2} onChange={event => updateTarget(index, { focus: event.target.value })} aria-invalid={invalid && focusRequest?.targetId === target.id && focusRequest.field === 'focus'} className="mt-1 block min-h-20 w-full rounded-lg border border-background-300 bg-white px-3 py-2 text-sm font-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500" />
                   </label>
                   <label className="block text-xs font-semibold text-foreground-800">Expected evidence *
-                    <textarea value={target.evidence} maxLength={300} rows={2} onChange={event => updateTarget(index, { evidence: event.target.value })} className="mt-1 block min-h-20 w-full rounded-lg border border-background-300 bg-white px-3 py-2 text-sm font-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500" />
+                    <textarea ref={element => { if (focusRequest?.targetId === target.id && focusRequest.field === 'evidence') missingFieldRef.current = element; }} value={target.evidence} maxLength={300} rows={2} onChange={event => updateTarget(index, { evidence: event.target.value })} aria-invalid={invalid && focusRequest?.targetId === target.id && focusRequest.field === 'evidence'} className="mt-1 block min-h-20 w-full rounded-lg border border-background-300 bg-white px-3 py-2 text-sm font-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500" />
                   </label>
                 </div>
                 <div className="mt-4 flex flex-wrap items-end justify-between gap-3 border-t border-background-200 pt-3">
                   <label className="block w-full text-xs font-semibold text-foreground-800 sm:w-auto">Deadline date and time (UK time) *
-                    <input type="datetime-local" lang="en-GB" value={dateInputValue(target)} onChange={event => {
+                    <input ref={element => { if (focusRequest?.targetId === target.id && focusRequest.field === 'dueAt') missingFieldRef.current = element; }} type="datetime-local" lang="en-GB" value={dateInputValue(target)} onChange={event => {
                       const dueLocal = event.target.value;
                       let dueAt = '';
                       try { if (dueLocal) dueAt = localClockToUtcIso(dueLocal, BUSINESS_TIME_ZONE); } catch { /* Keep the invalid input visible until corrected. */ }

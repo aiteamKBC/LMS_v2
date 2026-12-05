@@ -549,6 +549,13 @@ else:
 # attendance/progress sources are external and cannot emit local invalidation
 # events. Production may override it without requiring Redis in development.
 COACH_DASHBOARD_CACHE_TTL = int(os.environ.get('COACH_DASHBOARD_CACHE_TTL', '30'))
+# Dashboard reads reuse each learner's OTJH facts this long (seconds; 0 = off).
+# Off in the test run, so tests that change hours between two reads see fresh
+# data (coach_api/test_dashboard_otjh_cache_no_db.py turns it on itself).
+COACH_DASHBOARD_OTJH_CACHE_SECONDS = 0 if "test" in sys.argv else int(os.environ.get('COACH_DASHBOARD_OTJH_CACHE_SECONDS', '60'))
+# Feedback delivery syncs on read pages run at most this often per scope
+# (seconds; 0 = every read). Off in the test run (engagement_api/sync_throttle.py).
+FEEDBACK_SYNC_SECONDS = 0 if "test" in sys.argv else int(os.environ.get('FEEDBACK_SYNC_SECONDS', '60'))
 COACH_DASHBOARD_SNAPSHOT_MAX_AGE = int(os.environ.get('COACH_DASHBOARD_SNAPSHOT_MAX_AGE', '30'))
 COACH_DASHBOARD_REFRESH_DEBOUNCE = float(os.environ.get('COACH_DASHBOARD_REFRESH_DEBOUNCE', '0.25'))
 COACH_DASHBOARD_REFRESH_LOCK_TTL = int(os.environ.get('COACH_DASHBOARD_REFRESH_LOCK_TTL', '300'))

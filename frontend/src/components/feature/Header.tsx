@@ -13,6 +13,7 @@ import { useTheme } from '@/hooks/useTheme';
 import { BrandLockup } from '@/components/BrandLockup';
 import { WorkspaceSwitcher } from '@/components/feature/WorkspaceSwitcher';
 import { PreviousRecordMenuItem } from '@/features/old-otjh/PreviousRecordMenuItem';
+import { guardUnsavedWork } from '@/lib/unsavedWork';
 import { LEARNER_HEADER_PATTERN_URL } from './learnerShellAssets';
 
 interface HeaderProps {
@@ -602,7 +603,10 @@ export function Header({ accountButtonRef, pageTitle, pageIcon, pageSubtitle, he
         displayName={displayName}
         email={email || 'Signed in'}
         onClose={() => setSignOutOpen(false)}
-        onConfirm={() => { setSignOutOpen(false); logout(); }}
+        onConfirm={() => {
+          setSignOutOpen(false);
+          if (!guardUnsavedWork(logout)) logout();
+        }}
       />,
       document.body,
     )}

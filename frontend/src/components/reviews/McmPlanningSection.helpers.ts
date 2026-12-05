@@ -1,6 +1,18 @@
 import type { McmTarget, ReviewFieldDefinition, ReviewSectionDefinition } from '@/api/reviewInstances';
 import { BUSINESS_TIME_ZONE } from '@/lib/timeZones';
 
+export type TargetGap = { targetId: string | null; field: 'add' | 'focus' | 'evidence' | 'dueAt' };
+
+export function firstTargetGap(targets: McmTarget[]): TargetGap | null {
+  if (!targets.length) return { targetId: null, field: 'add' };
+  for (const target of targets) {
+    if (!target.focus.trim()) return { targetId: target.id, field: 'focus' };
+    if (!target.evidence.trim()) return { targetId: target.id, field: 'evidence' };
+    if (!target.dueAt) return { targetId: target.id, field: 'dueAt' };
+  }
+  return null;
+}
+
 export function mcmPlanningFields(section: ReviewSectionDefinition) {
   const focus = section.fields.find(field => field.title.trim().toLowerCase() === 'next month focus');
   const evidence = section.fields.find(field => field.title.trim().toLowerCase() === 'expected evidence next month');

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { UNSAFE_NavigationContext, useLocation, useNavigate } from 'react-router-dom';
 import { registerUnsavedWorkGuard } from '@/lib/unsavedWork';
 
 type LeaveAction = () => void;
@@ -32,13 +32,18 @@ export interface UnsavedReviewGuard {
  */
 export function useUnsavedReviewGuard(active: boolean): UnsavedReviewGuard {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { navigator } = useContext(UNSAFE_NavigationContext);
   const [pendingLeave, setPendingLeave] = useState<{ run: LeaveAction } | null>(null);
   const activeRef = useRef(active);
+  const locationRef = useRef(location);
   // A leave the coach has already confirmed must pass straight through this
   // same guard -- it replays the navigation that was intercepted.
   const leavingRef = useRef(false);
   const historyIndexRef = useRef<number | null>(null);
+  const restoringHistoryRef = useRef<LeaveAction | null>(null);
 
+  locationRef.current = location;
   useEffect(() => { activeRef.current = active; }, [active]);
   useEffect(() => {
     const index = (window.history.state as { idx?: number } | null)?.idx;
@@ -70,6 +75,40 @@ export function useUnsavedReviewGuard(active: boolean): UnsavedReviewGuard {
     return true;
   }), []);
 
+  // BrowserRouter does not expose a navigation blocker. Its navigator is the
+  // common path for links and calls to navigate(), including navigation from
+  // buttons elsewhere in the workspace.
+  useEffect(() => {
+    const push = navigator.push;
+    const replace = navigator.replace;
+    const go = navigator.go;
+    const staysOnReview = (to: Parameters<typeof push>[0]) => {
+      const destination = new URL(navigator.createHref(to), window.location.href);
+      const current = locationRef.current;
+      return destination.pathname === current.pathname && destination.search === current.search;
+    };
+    navigator.push = (to, state, options) => {
+      if (staysOnReview(to)) { push(to, state, options); return; }
+      requestLeave(() => push(to, state, options));
+    };
+    navigator.replace = (to, state, options) => {
+      if (staysOnReview(to)) { replace(to, state, options); return; }
+      requestLeave(() => replace(to, state, options));
+    };
+    navigator.go = delta => {
+      if (delta === 0) { go(delta); return; }
+      requestLeave(() => go(delta));
+    };
+    const guardedPush = navigator.push;
+    const guardedReplace = navigator.replace;
+    const guardedGo = navigator.go;
+    return () => {
+      if (navigator.push === guardedPush) navigator.push = push;
+      if (navigator.replace === guardedReplace) navigator.replace = replace;
+      if (navigator.go === guardedGo) navigator.go = go;
+    };
+  }, [navigator, requestLeave]);
+
   useEffect(() => {
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {
       if (!activeRef.current || leavingRef.current) return;
@@ -78,16 +117,24 @@ export function useUnsavedReviewGuard(active: boolean): UnsavedReviewGuard {
     };
 
     const interceptHistory = (event: PopStateEvent) => {
+      if (restoringHistoryRef.current) {
+        event.stopImmediatePropagation();
+        const leave = restoringHistoryRef.current;
+        restoringHistoryRef.current = null;
+        setPendingLeave({ run: leave });
+        return;
+      }
       if (!activeRef.current || leavingRef.current) return;
       const accepted = historyIndexRef.current;
       const next = (event.state as { idx?: number } | null)?.idx;
-      if (typeof accepted !== 'number' || typeof next !== 'number' || accepted === next) return;
+      if (typeof accepted === 'number' && accepted === next) return;
       // Put the review back on screen before asking, then replay the same
-      // jump once the coach confirms. Nothing else may react to this entry.
+      // jump once the coach confirms. An older entry may not have a router
+      // index (for example, when the review was opened through a full load).
       event.stopImmediatePropagation();
-      const steps = next - accepted;
+      const steps = typeof accepted === 'number' && typeof next === 'number' ? next - accepted : -1;
+      restoringHistoryRef.current = () => window.history.go(steps);
       window.history.go(-steps);
-      setPendingLeave({ run: () => window.history.go(steps) });
     };
 
     const interceptLink = (event: MouseEvent) => {

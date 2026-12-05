@@ -1,0 +1,302 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { PropsWithChildren } from 'react';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { coachEffectivenessReviews, qualityReviewTickets, type CoachEffectivenessReview, type QualityReviewTicket } from '@/api/coachingQualityReviews';
+import { curriculumNavItems } from '@/mocks/navigation';
+import routes from '@/router/config';
+import CoachEffectivenessPage from './page';
+import { downloadCoachEffectivenessReportPdf } from './reportPdf';
+
+vi.mock('@/components/feature/WorkspaceShell', () => ({
+  WorkspaceShell: ({ children }: PropsWithChildren) => <div>{children}</div>,
+}));
+vi.mock('@/api/coachingQualityReviews', async () => {
+  const actual = await vi.importActual<typeof import('@/api/coachingQualityReviews')>('@/api/coachingQualityReviews');
+  return { ...actual, coachEffectivenessReviews: vi.fn(), qualityReviewTickets: vi.fn(), invalidateQualityReviews: vi.fn() };
+});
+vi.mock('@/pages/dashboard/components/FeedbackTicketPanel', () => ({
+  default: ({ reviewId }: { reviewId: string }) => <p>Ticket panel for {reviewId}</p>,
+}));
+vi.mock('./reportPdf', () => ({ downloadCoachEffectivenessReportPdf: vi.fn() }));
+
+beforeEach(() => { vi.mocked(qualityReviewTickets).mockResolvedValue({}); vi.mocked(downloadCoachEffectivenessReportPdf).mockClear(); });
+
+describe('Coach Effectiveness page', () => {
+  it('has a protected Recording Quality destination and renders the page', () => {
+    vi.mocked(coachEffectivenessReviews).mockResolvedValue([]);
+    const recordingQuality = curriculumNavItems.find((item) => item.id === 'curriculum-coaching-recordings');
+    const destination = recordingQuality?.children?.find((item) => item.label === 'Coach Effectiveness');
+    expect(destination?.permissionParentId).toBe('curriculum-quality-assurance');
+    expect(recordingQuality?.children?.findIndex((item) => item.id === destination?.id)).toBeLessThan(
+      recordingQuality?.children?.findIndex((item) => item.id === 'curriculum-quality-deep-dive') ?? -1,
+    );
+    expect(routes.find((route) => route.children)?.children?.some((route) => route.path === destination?.href)).toBe(true);
+
+    render(<MemoryRouter><CoachEffectivenessPage /></MemoryRouter>);
+    expect(screen.getByRole('heading', { name: 'Coach Effectiveness' })).toBeInTheDocument();
+  });
+
+  it('filters coach charts and summary using completed quality reviews', async () => {
+    const user = userEvent.setup();
+    const records: CoachEffectivenessReview[] = [
+      { id:'one-1',coachEmail:'one@example.invalid',coachName:'Coach One',startsAt:'2026-01-01T10:00:00Z',meetingKey:'one-m1',formKey:'MCM',formTitle:'MCM',criteria:[{id:'planning',label:'Planning',rating:'red'}] },
+      { id:'one-2',coachEmail:'one@example.invalid',coachName:'Coach One',startsAt:'2026-02-01T10:00:00Z',meetingKey:'one-m2',formKey:'MCM',formTitle:'MCM',criteria:[{id:'planning',label:'Planning',rating:'amber'}] },
+      { id:'two-1',coachEmail:'two@example.invalid',coachName:'Coach Two',startsAt:'2026-02-02T10:00:00Z',meetingKey:'two-m1',formKey:'MCM',formTitle:'MCM',criteria:[{id:'planning',label:'Planning',rating:'green'}] },
+    ];
+    vi.mocked(coachEffectivenessReviews).mockResolvedValue(records);
+    render(<MemoryRouter><CoachEffectivenessPage /></MemoryRouter>);
+    const summary = await screen.findByRole('region', { name: 'Coach effectiveness summary' });
+    expect(within(summary).getByText('Meetings reviewed').parentElement).toHaveTextContent('3');
+    expect(within(summary).getByText('Recurring issues').parentElement).toHaveTextContent('1');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Coach' }), 'two@example.invalid');
+    await waitFor(() => expect(within(summary).getByText('Meetings reviewed').parentElement).toHaveTextContent('1'));
+    expect(within(summary).getByText('Red ratings').parentElement).toHaveTextContent('0');
+    expect(within(summary).getByText('Recurring issues').parentElement).toHaveTextContent('0');
+  });
+
+  it('toggles Red and Amber summary cards as filters for the charts and recurring criteria', async () => {
+    const user = userEvent.setup();
+    const records: CoachEffectivenessReview[] = [
+      { id: 'first', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-01-01T10:00:00Z', meetingKey: 'm1', formKey: 'MCM', formTitle: 'MCM', criteria: [
+        { id: 'planning', label: 'Planning', rating: 'red' }, { id: 'support', label: 'Support', rating: 'amber' },
+      ] },
+      { id: 'second', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-02-01T10:00:00Z', meetingKey: 'm2', formKey: 'MCM', formTitle: 'MCM', criteria: [
+        { id: 'planning', label: 'Planning', rating: 'red' }, { id: 'support', label: 'Support', rating: 'amber' },
+      ] },
+      { id: 'third', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-03-01T10:00:00Z', meetingKey: 'm3', formKey: 'MCM', formTitle: 'MCM', criteria: [
+        { id: 'planning', label: 'Planning', rating: 'amber' }, { id: 'support', label: 'Support', rating: 'green' },
+      ] },
+    ];
+    vi.mocked(coachEffectivenessReviews).mockResolvedValue(records);
+    render(<MemoryRouter><CoachEffectivenessPage /></MemoryRouter>);
+    const red = await screen.findByRole('button', { name: /Filter by red ratings/ });
+    const amber = screen.getByRole('button', { name: /Filter by amber ratings/ });
+    expect(screen.getByRole('heading', { name: 'Red, Amber and Green by meeting' })).toBeInTheDocument();
+    expect(screen.getByText('Green')).toBeInTheDocument();
+
+    await user.click(red);
+    expect(red).toHaveAttribute('aria-pressed', 'true');
+    expect(amber).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('heading', { name: 'Red by meeting' })).toBeInTheDocument();
+    expect(screen.queryByText('Green')).not.toBeInTheDocument();
+    expect(screen.getByText('Compares a previously Red criterion with its next rating.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Open recurring issues report/ }));
+    let recurringTable = within(screen.getByRole('dialog', { name: 'Recurring issues report' })).getByRole('table', { name: 'Recurring criteria' });
+    expect(within(recurringTable).getAllByRole('row')).toHaveLength(2);
+    expect(within(recurringTable).getByText('Planning')).toBeInTheDocument();
+    expect(within(recurringTable).queryByText('Support')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Close Recurring issues report' }));
+
+    await user.click(amber);
+    expect(red).toHaveAttribute('aria-pressed', 'false');
+    expect(amber).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('heading', { name: 'Amber by meeting' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Export report' }));
+    await waitFor(() => expect(downloadCoachEffectivenessReportPdf).toHaveBeenLastCalledWith(
+      [expect.objectContaining({ rating: 'Amber', report: expect.objectContaining({ flagged: 3 }) })],
+      expect.objectContaining({ rating: 'Amber' }),
+    ));
+    await user.click(screen.getByRole('button', { name: /Open recurring issues report/ }));
+    recurringTable = within(screen.getByRole('dialog', { name: 'Recurring issues report' })).getByRole('table', { name: 'Recurring criteria' });
+    expect(within(recurringTable).getAllByRole('row')).toHaveLength(3);
+    expect(within(recurringTable).getByText('Support')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Close Recurring issues report' }));
+
+    await user.click(amber);
+    expect(amber).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('heading', { name: 'Red, Amber and Green by meeting' })).toBeInTheDocument();
+    expect(screen.getByText('Green')).toBeInTheDocument();
+  });
+
+  it('keeps Amber to Red declines in the monthly trend when the Red card is selected', async () => {
+    const user = userEvent.setup();
+    const records: CoachEffectivenessReview[] = [
+      { id: 'first', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-01-01T10:00:00Z', meetingKey: 'm1', formKey: 'MCM', formTitle: 'MCM', criteria: [
+        { id: 'planning', label: 'Planning', rating: 'red' }, { id: 'support', label: 'Support', rating: 'amber' },
+      ] },
+      { id: 'second', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-02-01T10:00:00Z', meetingKey: 'm2', formKey: 'MCM', formTitle: 'MCM', criteria: [
+        { id: 'planning', label: 'Planning', rating: 'amber' }, { id: 'support', label: 'Support', rating: 'red' },
+      ] },
+    ];
+    vi.mocked(coachEffectivenessReviews).mockResolvedValue(records);
+    render(<MemoryRouter><CoachEffectivenessPage /></MemoryRouter>);
+    const trend = await screen.findByRole('region', { name: 'Coach improvement trend chart' });
+    const monthlySummary = 'Latest month (Feb 2026): 1 of 2 improved (50%), 1 of 2 declined (50%).';
+    expect(within(trend).getByText(monthlySummary)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Filter by red ratings/ }));
+    expect(within(trend).getByText(monthlySummary)).toBeInTheDocument();
+    expect(screen.getByText(/The monthly trend still compares both previous Red and Amber ratings/)).toBeInTheDocument();
+  });
+
+  it('filters cards, charts, recurring issues, tickets and PDF by business month', async () => {
+    const user = userEvent.setup();
+    const records: CoachEffectivenessReview[] = [
+      { id: 'jan', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-01-31T10:00:00Z', meetingKey: 'm1', formKey: 'MCM', formTitle: 'MCM', criteria: [{ id: 'planning', label: 'Planning', rating: 'red' }] },
+      { id: 'feb', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-02-01T10:00:00Z', meetingKey: 'm2', formKey: 'MCM', formTitle: 'MCM', criteria: [{ id: 'planning', label: 'Planning', rating: 'amber' }] },
+      { id: 'mar', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-03-01T10:00:00Z', meetingKey: 'm3', formKey: 'MCM', formTitle: 'MCM', criteria: [{ id: 'planning', label: 'Planning', rating: 'red' }] },
+    ];
+    vi.mocked(coachEffectivenessReviews).mockResolvedValue(records);
+    render(<MemoryRouter><CoachEffectivenessPage /></MemoryRouter>);
+    const summary = await screen.findByRole('region', { name: 'Coach effectiveness summary' });
+    const month = screen.getByRole('combobox', { name: 'Month' });
+    expect(within(month).getAllByRole('option').map((option) => option.textContent))
+      .toEqual(['All months', 'Mar 2026', 'Feb 2026', 'Jan 2026']);
+    await user.selectOptions(month, '2026-02');
+    expect(within(summary).getByText('Meetings reviewed').parentElement).toHaveTextContent('1');
+    expect(within(summary).getByText('Red ratings').parentElement).toHaveTextContent('0');
+    expect(within(summary).getByText('Amber ratings').parentElement).toHaveTextContent('1');
+    expect(within(summary).getByText('Recurring issues').parentElement).toHaveTextContent('1');
+    expect(screen.getByText('Latest month (Feb 2026): 1 of 1 improved (100%), 0 of 1 declined (0%).')).toBeInTheDocument();
+    expect(within(screen.getByRole('table', { name: 'Quality ticket reviews' })).getAllByRole('row')).toHaveLength(2);
+    expect(qualityReviewTickets).toHaveBeenLastCalledWith(['feb']);
+    await user.click(screen.getByRole('button', { name: 'Export report' }));
+    await waitFor(() => expect(downloadCoachEffectivenessReportPdf).toHaveBeenLastCalledWith(
+      [expect.objectContaining({ rating: 'Red', report: expect.objectContaining({ meetings: 1, flagged: 0 }) }),
+        expect.objectContaining({ rating: 'Amber', report: expect.objectContaining({ meetings: 1, flagged: 1 }) })],
+      expect.objectContaining({ month: 'Feb 2026' }),
+    ));
+    await user.selectOptions(month, '2026-03');
+    expect(screen.getByText('Latest month (Mar 2026): 0 of 1 improved (0%), 1 of 1 declined (100%).')).toBeInTheDocument();
+    await user.selectOptions(month, '');
+    expect(within(summary).getByText('Meetings reviewed').parentElement).toHaveTextContent('3');
+  });
+
+  it('filters the page by form and criterion while repeat rate uses all coach meetings', async () => {
+    const user = userEvent.setup();
+    const records: CoachEffectivenessReview[] = [
+      { id: 'mcm-1', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-01-01T10:00:00Z', meetingKey: 'm1', formKey: 'MCM', formTitle: 'Monthly form', criteria: [
+        { id: 'planning', label: 'Planning', rating: 'red' }, { id: 'support', label: 'Support', rating: 'green' },
+      ] },
+      { id: 'mcm-2', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-02-01T10:00:00Z', meetingKey: 'm2', formKey: 'MCM', formTitle: 'Monthly form', criteria: [
+        { id: 'planning', label: 'Planning', rating: 'amber' }, { id: 'support', label: 'Support', rating: 'green' },
+      ] },
+      { id: 'other-1', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-03-01T10:00:00Z', meetingKey: 'm3', formKey: 'OTHER', formTitle: 'Other form', criteria: [
+        { id: 'planning', label: 'Planning', rating: 'red' },
+      ] },
+      { id: 'other-2', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-04-01T10:00:00Z', meetingKey: 'm4', formKey: 'OTHER', formTitle: 'Other form', criteria: [
+        { id: 'planning', label: 'Planning', rating: 'green' },
+      ] },
+    ];
+    vi.mocked(coachEffectivenessReviews).mockResolvedValue(records);
+    render(<MemoryRouter><CoachEffectivenessPage /></MemoryRouter>);
+
+    const summary = await screen.findByRole('region', { name: 'Coach effectiveness summary' });
+    expect(screen.queryByRole('heading', { name: 'Meeting quality review report' })).not.toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'Recurring criteria' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Open recurring issues report/ }));
+    let table = screen.getByRole('table', { name: 'Recurring criteria' });
+    expect(within(table).getByRole('columnheader', { name: 'Times this issue repeated' })).toBeInTheDocument();
+    expect(within(table).getByRole('columnheader', { name: 'Repeat rate' })).toBeInTheDocument();
+    expect(within(table).getAllByRole('row')[1]).toHaveTextContent('25%');
+    await user.click(screen.getByRole('button', { name: 'Close Recurring issues report' }));
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Form' }), 'MCM');
+    expect(within(summary).getByText('Meetings reviewed').parentElement).toHaveTextContent('2');
+    await user.click(screen.getByRole('button', { name: 'Export report' }));
+    await waitFor(() => expect(downloadCoachEffectivenessReportPdf).toHaveBeenCalledWith(
+      [expect.objectContaining({ rating: 'Red', report: expect.objectContaining({ meetings: 2, assessed: 4, flagged: 1 }) }),
+        expect.objectContaining({ rating: 'Amber', report: expect.objectContaining({ meetings: 2, assessed: 4, flagged: 1 }) })],
+      expect.objectContaining({ form: 'Monthly form', criterion: 'All criteria', rating: 'Red and Amber separately' }),
+    ));
+    await user.click(screen.getByRole('button', { name: /Open recurring issues report/ }));
+    table = screen.getByRole('table', { name: 'Recurring criteria' });
+    expect(within(table).getAllByRole('row')[1]).toHaveTextContent('25%');
+    await user.click(screen.getByRole('button', { name: 'Close Recurring issues report' }));
+    expect(within(screen.getByRole('table', { name: 'Quality ticket reviews' })).getAllByRole('row')).toHaveLength(3);
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Criterion' }), 'MCM\u0000support');
+    expect(within(summary).getByText('Red ratings').parentElement).toHaveTextContent('0');
+    await user.click(screen.getByRole('button', { name: 'Export report' }));
+    await waitFor(() => expect(downloadCoachEffectivenessReportPdf).toHaveBeenLastCalledWith(
+      [expect.objectContaining({ rating: 'Red', report: expect.objectContaining({ meetings: 2, assessed: 2, flagged: 0 }) }),
+        expect.objectContaining({ rating: 'Amber', report: expect.objectContaining({ meetings: 2, assessed: 2, flagged: 0 }) })],
+      expect.objectContaining({ form: 'Monthly form', criterion: 'Support', rating: 'Red and Amber separately' }),
+    ));
+    expect(screen.getByRole('button', { name: 'Open recurring issues report, 0 issues' })).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Quality ticket reviews' })).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Form' }), 'OTHER');
+    expect(screen.getByRole('combobox', { name: 'Criterion' })).toHaveValue('');
+    expect(within(summary).getByText('Meetings reviewed').parentElement).toHaveTextContent('2');
+    expect(screen.getByRole('button', { name: 'Open recurring issues report, 0 issues' })).toBeInTheDocument();
+  });
+
+  it('paginates recurring criteria and starts at page one after coach or rating changes', async () => {
+    const user = userEvent.setup();
+    const redCriteria = Array.from({ length: 12 }, (_, index) => ({
+      id: `criterion-${index + 1}`, label: `Criterion ${index + 1}`, rating: 'red' as const,
+    }));
+    const criteria = [...redCriteria, { id: 'amber', label: 'Amber criterion', rating: 'amber' as const }];
+    const records: CoachEffectivenessReview[] = [
+      { id: 'one-1', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-01-01T10:00:00Z', meetingKey: 'one-m1', formKey: 'MCM', formTitle: 'MCM', criteria },
+      { id: 'one-2', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-02-01T10:00:00Z', meetingKey: 'one-m2', formKey: 'MCM', formTitle: 'MCM', criteria },
+      { id: 'two-1', coachEmail: 'two@example.invalid', coachName: 'Coach Two', startsAt: '2026-03-01T10:00:00Z', meetingKey: 'two-m1', formKey: 'MCM', formTitle: 'MCM', criteria: [{ id: 'other', label: 'Other criterion', rating: 'red' }] },
+      { id: 'two-2', coachEmail: 'two@example.invalid', coachName: 'Coach Two', startsAt: '2026-04-01T10:00:00Z', meetingKey: 'two-m2', formKey: 'MCM', formTitle: 'MCM', criteria: [{ id: 'other', label: 'Other criterion', rating: 'red' }] },
+    ];
+    vi.mocked(coachEffectivenessReviews).mockResolvedValue(records);
+    render(<MemoryRouter><CoachEffectivenessPage /></MemoryRouter>);
+
+    await user.click(await screen.findByRole('button', { name: /Open recurring issues report/ }));
+    let pages = screen.getByRole('navigation', { name: 'Recurring criteria pages' });
+    let table = screen.getByRole('table', { name: 'Recurring criteria' });
+    expect(within(table).getAllByRole('row')).toHaveLength(11);
+    expect(within(pages).getByText('Page 1 of 2')).toBeInTheDocument();
+    expect(within(pages).getByRole('button', { name: 'Previous' })).toBeDisabled();
+    expect(within(table).queryByText('Criterion 12')).not.toBeInTheDocument();
+
+    await user.click(within(pages).getByRole('button', { name: 'Next' }));
+    expect(within(table).getAllByRole('row')).toHaveLength(5);
+    expect(within(table).getByText('Criterion 12')).toBeInTheDocument();
+    expect(within(pages).getByText('Showing 11–14 of 14')).toBeInTheDocument();
+    expect(within(pages).getByRole('button', { name: 'Next' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Close Recurring issues report' }));
+    await user.click(screen.getByRole('button', { name: /Filter by amber ratings/ }));
+    await user.click(screen.getByRole('button', { name: /Open recurring issues report/ }));
+    expect(screen.queryByRole('navigation', { name: 'Recurring criteria pages' })).not.toBeInTheDocument();
+    table = screen.getByRole('table', { name: 'Recurring criteria' });
+    expect(within(table).getAllByRole('row')).toHaveLength(2);
+    expect(within(table).getByText('Amber criterion')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Close Recurring issues report' }));
+    await user.click(screen.getByRole('button', { name: /Filter by red ratings/ }));
+    await user.click(screen.getByRole('button', { name: /Open recurring issues report/ }));
+    pages = screen.getByRole('navigation', { name: 'Recurring criteria pages' });
+    expect(within(pages).getByText('Page 1 of 2')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Close Recurring issues report' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Coach' }), 'two@example.invalid');
+    await user.click(screen.getByRole('button', { name: /Open recurring issues report/ }));
+    expect(screen.queryByRole('navigation', { name: 'Recurring criteria pages' })).not.toBeInTheDocument();
+    table = screen.getByRole('table', { name: 'Recurring criteria' });
+    expect(within(table).getAllByRole('row')).toHaveLength(2);
+    expect(within(table).getByText('Other criterion')).toBeInTheDocument();
+  });
+
+  it('shows one linked ticket per flagged review and opens its management panel', async () => {
+    const user = userEvent.setup();
+    const records: CoachEffectivenessReview[] = [
+      { id: 'red-review', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-01-01T10:00:00Z', meetingKey: 'm1', formKey: 'MCM', formTitle: 'MCM', criteria: [{ id: 'planning', label: 'Planning', rating: 'red' }] },
+      { id: 'amber-review', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-02-01T10:00:00Z', meetingKey: 'm2', formKey: 'MCM', formTitle: 'MCM', criteria: [{ id: 'planning', label: 'Planning', rating: 'amber' }] },
+      { id: 'green-review', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-03-01T10:00:00Z', meetingKey: 'm3', formKey: 'MCM', formTitle: 'MCM', criteria: [{ id: 'planning', label: 'Planning', rating: 'green' }] },
+    ];
+    const ticket = (id: string): QualityReviewTicket => ({ id, publicId: id, status: 'Open', assignedTo: '',
+      assignedAccountId: null, notesCount: 0, notes: [], lastUpdate: '', version: 'v', syncPending: false });
+    vi.mocked(coachEffectivenessReviews).mockResolvedValue(records);
+    vi.mocked(qualityReviewTickets).mockResolvedValue({ 'red-review': ticket('RED-1'), 'amber-review': ticket('AMBER-1') });
+    render(<MemoryRouter><CoachEffectivenessPage /></MemoryRouter>);
+
+    const table = await screen.findByRole('table', { name: 'Quality ticket reviews' });
+    await waitFor(() => expect(within(table).getByText('AMBER-1 · Open')).toBeInTheDocument());
+    expect(within(table).getAllByRole('row')).toHaveLength(3);
+    expect(qualityReviewTickets).toHaveBeenCalledWith(['amber-review', 'red-review']);
+    expect(screen.getByRole('region', { name: 'Coach improvement trend chart' })).toBeInTheDocument();
+    await user.click(within(table).getAllByRole('button', { name: 'Manage ticket' })[0]);
+    expect(screen.getByRole('dialog', { name: 'Quality ticket' })).toHaveTextContent('Ticket panel for amber-review');
+    await user.click(screen.getByRole('button', { name: 'Close Quality ticket' }));
+    await user.click(screen.getByRole('button', { name: /Filter by red ratings/ }));
+    expect(within(table).getAllByRole('row')).toHaveLength(2);
+    expect(within(table).queryByText('AMBER-1 · Open')).not.toBeInTheDocument();
+  });
+});

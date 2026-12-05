@@ -37,6 +37,7 @@ from .learning_plan import (
 from .progress_rules import progress_counts_as_achieved
 from .activity_requirements import has_required_hours
 from .legacy_planned_hours import is_imported_module, planned_hours
+from .planned_module_metadata import with_legacy_targets
 from .projection_performance import projection_stage, local_catalogue_trace
 
 # Created_users stores placement ids only. The programme/cohort/group names are
@@ -898,11 +899,18 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
                 if str(c.get('componentId')) in visible_ids] for bucket in ('components', 'retiredQuizComponents')}}
         with projection_stage('card_ksbs'):
             ksb_mappings = read_card_ksb_mappings(owner, mapping_native, metadata['record_ids'])
+            if card_metrics_only:
+                from .my_learning_ksbs import read_catalogue_ksb_mappings
+                # Employer percentages include unstarted imported assignments.
+                # Preserve recorded mappings (including explicitly empty ones)
+                # and the ordinary learner catalogue's existing contract.
+                ksb_mappings = {**read_catalogue_ksb_mappings(owner, definitions), **ksb_mappings}
     with projection_stage('card_aggregation'):
         cards, summary = assemble_cards(native, metadata['current_subjects'], courses, definitions, done, started, hours, metadata, records, modules, credits,
                                        show_current_replacements=True, ksb_mappings=ksb_mappings)
+        planned_modules = with_legacy_targets(cards, modules)
         for card in cards:
-            module = modules.get(card.get('moduleId') or card['id'].removeprefix('current:')) or {}
+            module = planned_modules.get(card.get('moduleId') or card['id'].removeprefix('current:')) or {}
             if is_imported_module(card['id'], module):
                 card['plannedHours'] = planned_hours(card['id'], module, owner)
                 if card.get('planModule') is not None:
@@ -1147,6 +1155,11 @@ def read_module(source, kind, owner, subject_id):
     with connections['enrolment'].cursor() as cur:
         modules=module_rows(cur,scope_ids,rich_id=mid) if scope_ids else {}
         sessions=plan_sessions(cur,str(source.email or '').strip().casefold(),scope_ids) if scope_ids else []
+    if subject_id.startswith('legacy:') and mid and mid not in modules:
+        targets = with_legacy_targets([{'id': subject_id, 'moduleId': mid}], modules)
+        if mid in targets:
+            from .training_plan_dashboard import plan_module
+            modules[mid] = plan_module({**targets[mid], 'title': owned[subject_id]['source_course_title']})
     if mid in modules:
         modules[mid] = {**modules[mid], 'total_otjh': planned_hours(subject_id, modules[mid], owner)}
     visible_refs = {subject_id, *(f'current:{value}' for value in scope_ids), *(f'legacy:{value}' for value in course_refs)}

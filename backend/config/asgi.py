@@ -19,11 +19,14 @@ from channels.routing import ProtocolTypeRouter
 
 from curriculum_api.country_calendar_scheduler import CountryCalendarASGI
 from config.health import with_health_check
+from config.bulkhead import with_bulkhead
+from config.request_time_limit import with_request_time_limit
 from config.load_metric import with_load_metric
 from curriculum_api.session_sync_runtime import SessionSyncASGI
 from learner_api.catchup_reminders import CatchupReminderASGI
 from learner_api.monthly_actual_scheduler import MonthlyActualASGI
 from engagement_api.quality_ticket_runtime import FeedbackQualityASGI
+from coach_api.monthly_effectiveness_scheduler import MonthlyEffectivenessASGI
 from curriculum_api.module_collaboration_consumer import ModuleCollaborationASGI
 
 
@@ -36,10 +39,14 @@ async def websocket_not_found(_scope, _receive, send):
 # (config/load_metric.py; health checks start it but aren't counted).
 # Next: /health/ answers for the load balancer before Django, host
 # validation or the scheduler wrappers run (see config/health.py).
-application = with_load_metric(with_health_check(ProtocolTypeRouter(
+# Inside it: the per-API bulkhead of the shared services (config/bulkhead.py;
+# off unless BULKHEAD_LIMITS is set).
+# Inside that: a 504 for HTTP requests that pass REQUEST_TIME_LIMIT_SECONDS
+# before their response starts (config/request_time_limit.py; off by default).
+application = with_load_metric(with_health_check(with_bulkhead(with_request_time_limit(ProtocolTypeRouter(
     {
-        'http': FeedbackQualityASGI(CountryCalendarASGI(
-            MonthlyActualASGI(CatchupReminderASGI(SessionSyncASGI(django_application))))),
+        'http': MonthlyEffectivenessASGI(FeedbackQualityASGI(CountryCalendarASGI(
+            MonthlyActualASGI(CatchupReminderASGI(SessionSyncASGI(django_application)))))),
         'websocket': ModuleCollaborationASGI(websocket_not_found),
     }
-)))
+)))))

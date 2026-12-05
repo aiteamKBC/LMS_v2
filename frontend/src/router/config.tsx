@@ -98,6 +98,7 @@ const MigratedReviewTemplates = lazyRoute(() => import("../pages/curriculum/revi
 const CurriculumDeliveryHub = lazyRoute(() => import("../pages/curriculum/hubs/page").then(module => ({ default: module.CurriculumDeliveryHub })));
 const CurriculumBulkAttendance = lazyRoute(() => import("../pages/curriculum/bulk-attendance/page"));
 const CurriculumQualityHub = lazyRoute(() => import("../pages/curriculum/hubs/page").then(module => ({ default: module.CurriculumQualityHub })));
+const CurriculumCoachEffectiveness = lazyRoute(() => import("../pages/curriculum/coach-effectiveness/page"));
 const CoachingQualityReviewsPage = lazyRoute(() => import("../pages/coaching-recordings/QualityReviewsPage"));
 const CoachingQualityFormsPage = lazyRoute(() => import("../pages/coaching-recordings/QualityFormsPage"));
 const CoachAuditTrailPage = lazyRoute(() => import("../pages/coach/audit-trail/page"));
@@ -1206,6 +1207,10 @@ const routes: RouteObject[] = [
     // Kept as a compatibility URL for bookmarks, but the old mock dashboard
     // is retired. Quality has one live workspace and one source of truth.
     element: <LegacyQualityRedirect />,
+  },
+  {
+    path: "/curriculum/coach-effectiveness",
+    element: <CurriculumCoachEffectiveness />,
   },
   {
     path: "/curriculum/module-builder",

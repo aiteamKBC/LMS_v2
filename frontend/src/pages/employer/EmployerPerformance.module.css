@@ -8,6 +8,11 @@
 .label { font-size: 12px; font-weight: 600; line-height: 1.5; }
 .card strong { margin-top: auto; font-size: clamp(20px, 2vw, 29px); font-weight: 750; line-height: 1.2; overflow-wrap: anywhere; }
 .card small { font-size: 11px; line-height: 1.5; color: var(--muted); }
+.ksbDetails { max-width: 100%; color: var(--muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.ksbDetails p { margin-top: 6px !important; }
+.ksbDetails summary { margin-top: 6px; color: var(--purple); cursor: pointer; }
+.ksbDetails summary:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
+.ksbDetails small { display: block; }
 .card[data-tone='green'] { --tone: var(--employer-success); }
 .card[data-tone='blue'] { --tone: var(--employer-primary); }
 .card[data-tone='amber'] { --tone: var(--employer-gold-ink); }

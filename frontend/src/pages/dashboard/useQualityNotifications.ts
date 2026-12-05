@@ -11,15 +11,15 @@ interface NotificationState {
   error: string;
 }
 
-export function useQualityNotifications(accountId: number | null) {
+export function useQualityNotifications(accountId: number | null, enabled = true) {
   const [state, setState] = useState<NotificationState | null>(null);
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
 
-  useRefreshOnReturn(refresh, { enabled: accountId !== null });
+  useRefreshOnReturn(refresh, { enabled: enabled && accountId !== null });
 
   useEffect(() => {
-    if (accountId === null) return;
+    if (!enabled || accountId === null) return;
     const controller = new AbortController();
     setState({ accountId, notifications: [], loading: true, error: '' });
     void feedbackApi.scoreClassifications({ classification: 'negative' }, controller.signal)
@@ -42,13 +42,13 @@ export function useQualityNotifications(accountId: number | null) {
           error: reason instanceof Error ? reason.message : 'Could not load quality alerts.' });
       });
     return () => controller.abort();
-  }, [accountId, revision]);
+  }, [accountId, enabled, revision]);
 
   const current = state?.accountId === accountId ? state : null;
   return {
     notifications: current?.notifications ?? [],
-    loading: accountId !== null && (!current || current.loading),
-    error: accountId === null ? 'Sign in to load quality alerts.' : current?.error ?? '',
+    loading: enabled && accountId !== null && (!current || current.loading),
+    error: !enabled ? '' : accountId === null ? 'Sign in to load quality alerts.' : current?.error ?? '',
     refresh,
   };
 }

@@ -10,6 +10,7 @@ from django.utils import timezone
 from . import canonical_learning as canonical, training_plan_dashboard as schedule
 from .dashboard_monthly import day, review_day, display_subjects, display_date, MONTH
 from .dashboard_training import display_modules, module_rows, percentage
+from .planned_module_metadata import with_legacy_targets
 from .monthly_log_attendance import read_rows as saved_attendance_hours
 from .live_attendance_reporting import AttendanceHistoryUnavailable, delivery_timeline, project_live_attendance
 
@@ -220,7 +221,8 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
     native = learning['detail']
     subjects = overview_subjects(learning)
     bounds_by_module = {r['module_id']: r for r in bounds}
-    displayed = display_modules(subjects, modules, links, bounds_by_module, owner=owner)
+    displayed = display_modules(subjects, with_legacy_targets(subjects, modules, links=links),
+                                links, bounds_by_module, owner=owner)
     attendance_now = timezone.now()
     attendance_unavailable = False
     try:
