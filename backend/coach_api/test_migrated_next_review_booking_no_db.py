@@ -3,7 +3,7 @@
 from copy import deepcopy
 from unittest import TestCase
 
-from coach_api.migrated_next_review_booking import FIELD_KEY, QUESTION, SECTION_TITLE, with_next_review_booking
+from coach_api.migrated_next_review_booking import FIELD_KEY, QUESTION, REASON_KEY, SECTION_TITLE, with_next_review_booking
 
 
 def definition(*fields):
@@ -23,13 +23,16 @@ class MigratedNextReviewBookingTests(TestCase):
         self.assertEqual((field["key"], field["title"]), (FIELD_KEY, QUESTION))
         self.assertEqual(field["respondentRoles"], ["participant"])
         self.assertTrue(field["mandatory"])
+        self.assertEqual(field["ifFalse"][0]["key"], REASON_KEY)
+        self.assertTrue(field["ifFalse"][0]["mandatory"])
 
     def test_mcm_grants_learner_access_to_existing_question(self):
         original = definition({"key": "booking", "title": QUESTION, "aptemType": 6, "order": 0, "mandatory": True})
         action, updated = with_next_review_booking(original, "MCM")
-        self.assertEqual(action, "add_learner_access")
+        self.assertEqual(action, "add_learner_access_and_reason")
         self.assertNotIn("respondentRoles", original["sections"][0]["fields"][0])
         self.assertEqual(updated["sections"][0]["fields"][0]["respondentRoles"], ["participant"])
+        self.assertEqual(updated["sections"][0]["fields"][0]["ifFalse"][0]["key"], REASON_KEY)
         self.assertEqual(with_next_review_booking(updated, "MCM")[0], "already_present")
 
     def test_rejects_duplicate_question(self):

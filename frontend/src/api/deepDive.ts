@@ -1,4 +1,5 @@
 import { readLearnerJson } from './learnerRead';
+import type { UserListRow } from '@/pages/users/types';
 
 const QMS_BASE = '/coach_api/qms';
 
@@ -76,6 +77,8 @@ export interface DeepDiveRecord {
   reviewedAt: string | null;
   createdAt: string | null;
   updatedAt: string | null;
+  /** Summary list only: the matched learner-directory row (by LMS id, then exact name). */
+  lmsLearner?: UserListRow | null;
 }
 
 export interface DeepDiveImportRow {

@@ -99,6 +99,7 @@ const CurriculumDeliveryHub = lazyRoute(() => import("../pages/curriculum/hubs/p
 const CurriculumBulkAttendance = lazyRoute(() => import("../pages/curriculum/bulk-attendance/page"));
 const CurriculumQualityHub = lazyRoute(() => import("../pages/curriculum/hubs/page").then(module => ({ default: module.CurriculumQualityHub })));
 const CurriculumQualityDemo = lazyRoute(() => import("../pages/dashboard/page"));
+const CurriculumCoachEffectiveness = lazyRoute(() => import("../pages/curriculum/coach-effectiveness/page"));
 const CoachingQualityReviewsPage = lazyRoute(() => import("../pages/coaching-recordings/QualityReviewsPage"));
 const CoachingQualityFormsPage = lazyRoute(() => import("../pages/coaching-recordings/QualityFormsPage"));
 const CurriculumFreeCourses = lazyRoute(() => import("../pages/curriculum/free-courses/page"));
@@ -1211,6 +1212,10 @@ const routes: RouteObject[] = [
   {
     path: "/curriculum/quality-demo",
     element: <RecordingControlsProvider><CurriculumQualityDemo /></RecordingControlsProvider>,
+  },
+  {
+    path: "/curriculum/coach-effectiveness",
+    element: <CurriculumCoachEffectiveness />,
   },
   {
     path: "/curriculum/free-courses",

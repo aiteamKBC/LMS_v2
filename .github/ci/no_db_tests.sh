@@ -29,10 +29,11 @@ fi
 # One process per module, JOBS at a time; each writes <module>.ok or .fail
 export OUT
 xargs -P "$JOBS" -I{} sh -c '
-  # This module requires the existing isolated SQLite/coach test settings.
-  if [ "$1" = login.test_identity_read_no_db ]; then
-    export DJANGO_USE_SQLITE=true
-  fi
+  # These modules require the existing isolated SQLite/coach test settings.
+  case "$1" in
+    login.test_identity_read_no_db|curriculum_api.test_mcm_review_scoping_no_db)
+      export DJANGO_USE_SQLITE=true ;;
+  esac
   if timeout 300 python manage.py test "$1" --noinput > "$OUT/$1.log" 2>&1; then
     touch "$OUT/$1.ok"
   else

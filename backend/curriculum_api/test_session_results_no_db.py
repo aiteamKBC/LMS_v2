@@ -34,7 +34,8 @@ from curriculum_api.session_media_policy import (hidden_artifact_ids, recordings
 
 def functions(path, names, namespace):
     tree = ast.parse(path.read_text(encoding='utf-8-sig'))
-    nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
+    nodes = [node for node in tree.body
+             if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in names]
     assert len(nodes) == len(names), (path, names)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), namespace)
 
@@ -1927,7 +1928,7 @@ class ArchiveWorkerTests(unittest.TestCase):
         reporter.update.side_effect = lambda phase, *args, **kwargs: setattr(reporter, 'phase', phase)
         if cloud_error:
             self.ns['copy_matched_recording'].side_effect = cloud_error
-        functions(ROOT / 'session_archive.py', {'archive_series'}, self.ns)
+        functions(ROOT / 'session_archive.py', {'ArchiveResult', 'archive_series'}, self.ns)
         return self.ns['archive_series']('S', lease_id='owned-lease', artifact_ids=artifact_ids), blob
 
     def test_targeted_recovery_skips_other_artifacts_and_attendance_exports(self):

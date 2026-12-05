@@ -7,7 +7,13 @@ QUESTION = "Please confirm that the next session has been booked through the coa
 SECTION_TITLE = "Confirm Next Meeting & Close (5 minutes)"
 SECTION_KEY = "lms-next-meeting-close"
 FIELD_KEY = "lms-next-meeting-booked"
+REASON_KEY = "lms-next-meeting-delay-reason"
 FAMILIES = {"MCM", "PR", "PR_SKILLS_RADAR"}
+
+
+def _reason_child(field):
+    return next((child for child in field.get("ifFalse") or []
+                 if child.get("key") == REASON_KEY or child.get("title", "").strip().casefold() == "why?"), None)
 
 
 def _all_fields(definition):
@@ -35,10 +41,26 @@ def with_next_review_booking(definition, family):
         if field.get("aptemType") not in (2, 6):
             raise ValueError("The existing next-meeting question must be Yes/No.")
         roles = field.get("respondentRoles") or []
-        if "participant" in roles:
-            return "already_present", updated
-        field["respondentRoles"] = [*roles, "participant"]
-        return "add_learner_access", updated
+        access_added = "participant" not in roles
+        if access_added:
+            field["respondentRoles"] = [*roles, "participant"]
+        reason = _reason_child(field)
+        if reason and reason.get("mandatory") and "participant" in (reason.get("respondentRoles") or []):
+            return ("add_learner_access" if access_added else "already_present"), updated
+        field["aptemType"] = 6
+        field.setdefault("ifTrue", [])
+        if reason:
+            reason["mandatory"] = True
+            reason["respondentRoles"] = list(dict.fromkeys([*(reason.get("respondentRoles") or []), "participant"]))
+        else:
+            if any(item.get("key") == REASON_KEY for item in _all_fields(updated)):
+                raise ValueError("The next-meeting delay reason key is already used by another question.")
+            field["ifFalse"] = [*(field.get("ifFalse") or []), {
+                "key": REASON_KEY, "title": "Why?", "aptemType": 13,
+                "order": len(field.get("ifFalse") or []), "mandatory": True,
+                "respondentRoles": ["participant"],
+            }]
+        return ("add_learner_access_and_reason" if access_added else "add_reason"), updated
     if family == "MCM":
         raise ValueError("An active MCM template has no next-meeting question to grant learner access to.")
 
@@ -59,7 +81,10 @@ def with_next_review_booking(definition, family):
             "mandatory": True,
             "respondentRoles": ["participant"],
             "ifTrue": [],
-            "ifFalse": [],
+            "ifFalse": [{
+                "key": REASON_KEY, "title": "Why?", "aptemType": 13,
+                "order": 0, "mandatory": True, "respondentRoles": ["participant"],
+            }],
         }],
     })
     return "add_question", updated

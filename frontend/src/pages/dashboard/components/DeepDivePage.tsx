@@ -2,7 +2,7 @@ import { RecordingButton } from '@/components/feature/RecordingControls';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { SelectMenu } from '@/components/feature/SelectField';
 import { useEffect, useMemo, useRef, useState } from "react";
-import { fetchEnrolmentBoard, fetchEnrolmentUsers } from "@/api/enrolmentUsers";
+import { fetchEnrolmentBoard } from "@/api/enrolmentUsers";
 import { fetchDeepDiveIlrContact, fetchDeepDiveRecord, fetchDeepDiveSummaries, importDeepDiveWorkbook, markDeepDiveRecordReviewed, sha256File, syncDeepDiveFromCreatedUsers, updateDeepDiveRecord, workbookToDeepDiveRows, type DeepDiveOperationalDetails, type DeepDiveRecord, type DeepDiveReviewItem } from "@/api/deepDive";
 import { BUSINESS_TIME_ZONE } from "@/lib/timeZones";
 import type { EnrolmentBoard, UserListRow } from "@/pages/users/types";
@@ -24,12 +24,29 @@ function JourneyReviewBadge({ reviewed }: { reviewed: boolean }) {
 }
 type DeepDiveEditValues = Pick<DeepDiveRecord, "firstName" | "surname" | "fullName" | "dateOfBirth" | "uln" | "qualification" | "level" | "startDate" | "practicalEndDate" | "apprenticeshipEndDate" | "plannedGatewayDate" | "plannedEpaDate" | "reviewedBy" | "notes">;
 
+const monthFormatter = new Intl.DateTimeFormat("en-GB", { timeZone: BUSINESS_TIME_ZONE, year: "numeric", month: "2-digit" });
+// Every render asks for the month of every record; Intl formatting is slow, so
+// remember record instants (bounded). "Now" is never cached.
+const monthKeyCache = new Map<string, string>();
 function monthKey(value: string | Date | null): string {
   if (!value) return "";
+  if (typeof value === "string") {
+    const cached = monthKeyCache.get(value);
+    if (cached !== undefined) return cached;
+  }
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: BUSINESS_TIME_ZONE, year: "numeric", month: "2-digit" }).formatToParts(date);
-  return `${parts.find((part) => part.type === "year")?.value}-${parts.find((part) => part.type === "month")?.value}`;
+  const parts = monthFormatter.formatToParts(date);
+  const key = `${parts.find((part) => part.type === "year")?.value}-${parts.find((part) => part.type === "month")?.value}`;
+  if (typeof value === "string") {
+    if (monthKeyCache.size >= 50000) monthKeyCache.clear();
+    monthKeyCache.set(value, key);
+  }
+  return key;
+}
+
+function learnerMatchesFrom(records: DeepDiveRecord[]): Record<string, UserListRow> {
+  return Object.fromEntries(records.flatMap((record) => record.lmsLearner ? [[record.id, record.lmsLearner] as const] : []));
 }
 
 function monthLabel(key: string): string {
@@ -244,7 +261,9 @@ function statusClass(status?: string) {
 }
 
 export default function DeepDivePage() {
-  const [learners, setLearners] = useState<UserListRow[]>([]);
+  // Matched learner-directory rows by record id, from the summary list. Kept apart
+  // from the records so replacing a record with its detail keeps the match.
+  const [learnerMatches, setLearnerMatches] = useState<Record<string, UserListRow>>({});
   const [deepDiveRecords, setDeepDiveRecords] = useState<DeepDiveRecord[]>([]);
   const [selectedMonth, setSelectedMonth] = useState(() => monthKey(new Date()));
   const [query, setQuery] = useState("");
@@ -263,7 +282,6 @@ export default function DeepDivePage() {
   const [recordDetailError, setRecordDetailError] = useState("");
   const [recordRetry, setRecordRetry] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [deepDiveError, setDeepDiveError] = useState("");
   const [importing, setImporting] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -284,34 +302,39 @@ export default function DeepDivePage() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    setError("");
     setDeepDiveError("");
     setImportMessage("");
 
+    // One bounded request: the summary carries each record's matched learner
+    // row, so the page no longer downloads the whole learner directory.
     void fetchDeepDiveSummaries()
-      .then((result) => { if (!cancelled) setDeepDiveRecords(result.records); })
+      .then((result) => {
+        if (cancelled) return;
+        setDeepDiveRecords(result.records);
+        setLearnerMatches(learnerMatchesFrom(result.records));
+      })
       .catch((reason) => { if (!cancelled) setDeepDiveError(reason instanceof Error ? reason.message : "Deep Dive records could not be loaded."); })
       .finally(() => { if (!cancelled) setLoading(false); });
-
-    // Directory details can enrich the rows later without delaying the table.
-    void fetchEnrolmentUsers()
-      .then((result) => { if (!cancelled) setLearners(result); })
-      .catch((reason) => { if (!cancelled) setError(reason instanceof Error ? reason.message : "Learner data could not be loaded."); });
 
     return () => { cancelled = true; };
   }, [retry]);
 
+  // Records added by an import or sync arrive without their learner match;
+  // fetch the matches again in the background (the records themselves stay).
+  const refreshLearnerMatches = () => {
+    void fetchDeepDiveSummaries()
+      .then((result) => setLearnerMatches(learnerMatchesFrom(result.records)))
+      .catch(() => { /* Rows keep the details stored on the record until the next load. */ });
+  };
+
   const currentMonth = monthKey(new Date());
   const months = useMemo(() => Array.from(new Set([currentMonth, ...deepDiveRecords.map((record) => monthKey(record.createdAt))].filter(Boolean))).sort().reverse(), [currentMonth, deepDiveRecords]);
-  const monthlySyncCount = deepDiveRecords.filter((record) => record.sourceSheet === "Created_users" && record.lmsLearnerId && monthKey(record.createdAt) === currentMonth).length;
+  const monthlySyncCount = useMemo(() => deepDiveRecords.filter((record) => record.sourceSheet === "Created_users" && record.lmsLearnerId && monthKey(record.createdAt) === currentMonth).length, [currentMonth, deepDiveRecords]);
   const monthRecords = useMemo(() => deepDiveRecords.filter((record) => monthKey(record.createdAt) === selectedMonth), [deepDiveRecords, selectedMonth]);
 
   const mergedRows = useMemo<JourneyRow[]>(() => {
-    const byLmsId = new Map(learners.map((learner) => [learner.id, learner]));
-    const byName = new Map(learners.map((learner) => [learner.name.trim().toLowerCase(), learner]));
     return monthRecords.map((record) => {
-      const matchedLearner = (record.lmsLearnerId ? byLmsId.get(record.lmsLearnerId) : undefined)
-        ?? byName.get(record.fullName.trim().toLowerCase());
+      const matchedLearner = learnerMatches[record.id];
       const learner = matchedLearner ?? {
         id: `deep-dive:${record.id}`, uuid: null, name: record.fullName, type: "User", email: recordText(record, "email"), group: recordText(record, "group"),
         subscriptionStatus: "", subscriptionVerified: false, learningPlan: false,
@@ -322,7 +345,7 @@ export default function DeepDivePage() {
       } satisfies UserListRow;
       return { key: `deep-dive:${record.id}`, learner, record, lmsId: matchedLearner?.id ?? record.lmsLearnerId };
     });
-  }, [monthRecords, learners]);
+  }, [monthRecords, learnerMatches]);
 
   const programmes = useMemo(
     () => Array.from(new Set(mergedRows.map(({ learner }) => learner.programme).filter(Boolean))).sort(),
@@ -470,6 +493,7 @@ export default function DeepDivePage() {
         return Array.from(byId.values());
       });
       setImportMessage(`${result.count} workbook learners imported · ${result.matched} matched to LMS`);
+      refreshLearnerMatches();
     } catch (reason) {
       setDeepDiveError(reason instanceof Error ? reason.message : "The Deep Dive workbook could not be imported.");
     } finally {
@@ -492,6 +516,7 @@ export default function DeepDivePage() {
       setSelectedMonth(result.month);
       setPage(1);
       setImportMessage(`${result.added} new learners synced for ${result.month} · ${result.remaining} remaining`);
+      refreshLearnerMatches();
     } catch (reason) {
       setDeepDiveError(reason instanceof Error ? reason.message : "Learner sync failed.");
     } finally {
@@ -580,7 +605,6 @@ export default function DeepDivePage() {
       </header>
 
       {deepDiveError ? <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12px] text-amber-950">{deepDiveError}<RecordingButton type="button" className="ml-3 font-semibold underline" onClick={() => setRetry((value) => value + 1)}>Retry</RecordingButton></div> : null}
-      {error ? <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12px] text-amber-950">Learner directory: {error}<RecordingButton type="button" className="ml-3 font-semibold underline" onClick={() => setRetry((value) => value + 1)}>Retry</RecordingButton></div> : null}
       {importMessage ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[12px] text-emerald-900">{importMessage}</div> : null}
 
       <section className={styles.summary} aria-label="Deep Dive summary">

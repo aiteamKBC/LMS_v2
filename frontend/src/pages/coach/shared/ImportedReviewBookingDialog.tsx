@@ -14,12 +14,13 @@ interface Props {
   onSaved: (event: CoachCalendarEvent, notice: string, options?: { keepOpen: boolean }) => void;
 }
 
-const fieldClass = 'mt-1 h-10 w-full rounded-lg border border-foreground-200 bg-white px-3 text-sm text-foreground-800 focus:border-primary-400';
+const fieldClass = 'mt-1.5 block h-10 w-full min-w-0 rounded-lg border border-foreground-200 bg-white px-3 text-sm font-medium text-foreground-800 focus-visible:border-primary-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-200';
 
 /** The list is only an entry point. The review's current server permissions
  * and linked booking decide which operation may be submitted. */
 export default function ImportedReviewBookingDialog({ event, viewingAsCoach, onClose, onSaved }: Props) {
   const titleId = useId();
+  const timezoneHintId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const savingRef = useRef(false);
   const activeRef = useRef(true);
@@ -203,7 +204,7 @@ export default function ImportedReviewBookingDialog({ event, viewingAsCoach, onC
   return createPortal(
     <dialog ref={dialogRef} aria-labelledby={titleId} aria-busy={loading || saving}
       onCancel={e => { e.preventDefault(); if (!savingRef.current) onClose(); }}
-      className="m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-[620px] overflow-y-auto rounded-2xl border border-foreground-200 bg-white p-0 shadow-2xl backdrop:bg-black/55 backdrop:backdrop-blur-sm">
+      className="m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-[680px] overflow-y-auto rounded-2xl border border-foreground-200 bg-white p-0 shadow-2xl backdrop:bg-black/55 backdrop:backdrop-blur-sm">
       <form onSubmit={e => { e.preventDefault(); void save(); }}>
         <div className="flex items-start justify-between border-b border-foreground-100 px-5 py-4">
           <div><p className="text-xs font-semibold text-primary-600">Microsoft Teams booking</p><h2 id={titleId} className="mt-1 text-xl font-bold text-foreground-900">{title}</h2></div>
@@ -218,14 +219,18 @@ export default function ImportedReviewBookingDialog({ event, viewingAsCoach, onC
           {!loading && definition && !eligible ? <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">{unavailable}</p> : null}
           {eligible ? <>
             {attaching ? <p className="text-sm text-foreground-600">This review already has a meeting. Use that booking to keep its current date, time and meeting link.</p> : null}
-            <fieldset disabled={saving || attaching} className="grid gap-4 sm:grid-cols-3">
-              <label className="text-xs font-semibold text-foreground-700">Date<input aria-label="Date" type="date" required value={date} onChange={e => { setDate(e.target.value); setTime(''); }} className={fieldClass} /></label>
-              <label className="text-xs font-semibold text-foreground-700">Time · UK time (Europe/London)<select aria-label="Time" required value={time} disabled={availabilityLoading || Boolean(availabilityError) || !availableTimes.length} onChange={e => setTime(e.target.value)} className={fieldClass}>
-                <option value="">{availabilityLoading ? 'Checking availability…' : 'Select an available time'}</option>
-                {availableTimes.map(value => <option key={value} value={value}>{value}</option>)}
-              </select></label>
-              <label className="text-xs font-semibold text-foreground-700">Duration (minutes)<input aria-label="Duration (minutes)" type="number" required min={15} max={480} step={1} value={duration} onChange={e => { setDuration(Number(e.target.value)); setTime(''); }} className={fieldClass} /></label>
-            </fieldset>
+            <div className="rounded-xl border border-foreground-100 bg-background-50 p-4">
+              <p className="mb-3 text-sm font-semibold text-foreground-900">Booking details</p>
+              <fieldset disabled={saving || attaching} className="grid gap-4 sm:grid-cols-[minmax(0,1.05fr)_minmax(0,1.4fr)_minmax(0,0.8fr)]">
+                <label className="block min-w-0 text-xs font-semibold text-foreground-700">Date<input aria-label="Date" type="date" required value={date} onChange={e => { setDate(e.target.value); setTime(''); }} className={fieldClass} /></label>
+                <label className="block min-w-0 text-xs font-semibold text-foreground-700">Time · UK time<select aria-label="Time" aria-describedby={timezoneHintId} required value={time} disabled={availabilityLoading || Boolean(availabilityError) || !availableTimes.length} onChange={e => setTime(e.target.value)} className={`${fieldClass} truncate`}>
+                  <option value="">{availabilityLoading ? 'Checking availability…' : 'Select a time'}</option>
+                  {availableTimes.map(value => <option key={value} value={value}>{value}</option>)}
+                </select></label>
+                <label className="block min-w-0 text-xs font-semibold text-foreground-700">Duration (minutes)<input aria-label="Duration (minutes)" type="number" required min={15} max={480} step={1} value={duration} onChange={e => { setDuration(Number(e.target.value)); setTime(''); }} className={fieldClass} /></label>
+              </fieldset>
+              <p id={timezoneHintId} className="mt-3 text-xs text-foreground-600">Times use the Europe/London time zone.</p>
+            </div>
             {availabilityLoading ? <p role="status" className="text-sm text-foreground-600">Checking coach working hours and calendar…</p> : null}
             {availabilityError ? <p role="alert" className="text-sm text-red-700">{availabilityError} <button type="button" onClick={() => setAvailabilityRetry(value => value + 1)} className="font-semibold underline">Retry availability</button></p> : null}
             {!availabilityLoading && !availabilityError && !availableTimes.length && !attaching ? <p role="status" className="text-sm text-foreground-600">{date ? 'No available times fit this duration. Choose another date or duration.' : 'No permitted date is available in the supported booking calendar. Choose a supported date or contact your programme team.'}</p> : null}

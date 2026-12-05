@@ -73,6 +73,40 @@ class TutorVideoPolicyTests(unittest.TestCase):
         winner, _, _ = elect(roster, speech('Teacher One', 0, 1200), 0, 1200)
         self.assertIsNone(winner)
 
+    def test_verified_teacher_rejoins_share_speech_without_double_counting(self):
+        roster = people()
+        roster[0].update(email='teacher@example.invalid', intervals=[(0, 600)])
+        roster.append({**roster[0], 'id': 'teacher-rejoined', 'intervals': [(550, 1200)]})
+        winner, scores, reason = elect(roster, speech('Teacher One', 0, 1200), 0, 1200)
+        self.assertEqual((winner, reason), ('teacher-one', ''))
+        matched = [row for row in scores if row['name'] == 'Teacher One']
+        self.assertEqual(len(matched), 1)
+        self.assertEqual(matched[0]['attendance_seconds'], 1200)
+        self.assertEqual(matched[0]['speech_seconds'], 1190)
+
+    def test_rejoin_matching_requires_the_same_verified_mailbox_and_name(self):
+        for change in ({'email': 'other@example.invalid'}, {'trusted_staff': False},
+                       {'email': ''}, {'service_account': True}):
+            roster = people()
+            roster[0]['email'] = 'teacher@example.invalid'
+            roster.append({**roster[0], 'id': 'another-identity', **change})
+            with self.subTest(change=change):
+                self.assertIsNone(elect(roster, speech('Teacher One', 0, 1200), 0, 1200)[0])
+
+    def test_verified_rejoin_does_not_hide_another_person_with_the_same_name(self):
+        roster = people()
+        roster[0]['email'] = 'teacher@example.invalid'
+        roster.append({**roster[0], 'id': 'teacher-rejoined'})
+        roster[2]['name'] = 'Teacher One'
+        self.assertIsNone(elect(roster, speech('Teacher One', 0, 1200), 0, 1200)[0])
+
+    def test_ambiguous_provider_ids_are_not_repaired_by_matching_mailboxes(self):
+        roster = people()
+        roster[0]['email'] = 'teacher@example.invalid'
+        roster.append({**roster[0]})
+        self.assertEqual(elect(roster, speech('Teacher One', 0, 1200), 0, 1200)[2],
+                         'ambiguous_participant_identity')
+
     def test_no_speaker_attribution_means_screen_only(self):
         winner, _, reason = elect(people(), speech('', 0, 1200), 0, 1200)
         self.assertIsNone(winner)

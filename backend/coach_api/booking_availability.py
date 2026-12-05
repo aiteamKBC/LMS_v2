@@ -6,9 +6,9 @@ from zoneinfo import ZoneInfo
 from django.db import connections
 
 from .models import CoachCalendarEvent
-from .booking_reservations import OCCUPANCY_FIELDS, calendar_record_occupies_slot
+from .booking_reservations import OCCUPANCY_FIELDS, coach_calendar_record_occupies_slot
 
-BUSY_MESSAGE = "Your coach is busy at that time. Please choose another time."
+BUSY_MESSAGE = "The coach is busy at that time. Please choose another time."
 UNAVAILABLE_MESSAGE = "Could not check the coach calendar. Please retry before booking."
 
 
@@ -43,7 +43,7 @@ def ensure_coach_calendar_available(owner_email, day, start, duration, *, exclud
     if exclude_record_id is not None:
         records = records.exclude(pk=exclude_record_id)
     for record in records.only(*OCCUPANCY_FIELDS):
-        if not calendar_record_occupies_slot(record):
+        if not coach_calendar_record_occupies_slot(record):
             continue
         other = datetime.combine(record.scheduled_date, record.scheduled_time)
         if begin < other + timedelta(minutes=record.duration_minutes or 60) and end > other:
@@ -80,6 +80,42 @@ def ensure_coach_review_slot_available(owner_email, day, start, duration, *, rec
         raise
     if start.strftime("%H:%M") not in available:
         raise LearnerCalendarConflict("That Review time is no longer available. Choose another time and retry.")
+
+
+def ensure_coach_support_slot_available(owner_email, day, start, duration, *, record=None):
+    """Verify Support hours and report the specific reason a slot is refused."""
+    from .views import LearnerCalendarConflict, england_non_delivery_reason
+    from learner_api.coach_availability import AvailabilityUnavailable, coach_session_slot_is_free
+
+    if start.minute % 15 or start.second or start.microsecond:
+        raise LearnerCalendarConflict("Choose a Support start time on a 15-minute interval, such as 09:00 or 09:15 UK time.")
+    if datetime.combine(day, start, ZoneInfo("Europe/London")) <= datetime.now(ZoneInfo("Europe/London")):
+        raise LearnerCalendarConflict("Choose a future time for this Support session.")
+    non_delivery_reason = england_non_delivery_reason(day)
+    if non_delivery_reason:
+        raise LearnerCalendarConflict(non_delivery_reason)
+
+    try:
+        available = coach_session_slot_is_free(
+            owner_email, day, start, duration, record=record,
+            enforce_learner_date_restriction=False,
+        )
+    except AvailabilityUnavailable as exc:
+        raise CoachAvailabilityUnavailable(
+            "Could not verify the coach's Outlook calendar. No changes were saved. Please retry."
+        ) from exc
+    if not available:
+        ensure_coach_calendar_available(owner_email, day, start, duration,
+                                        exclude_record_id=getattr(record, "pk", None))
+        try:
+            ensure_coach_outlook_available(owner_email, day, start, duration, record=record)
+        except CoachAvailabilityUnavailable as exc:
+            raise CoachAvailabilityUnavailable(
+                "Could not verify the coach's Outlook calendar. No changes were saved. Please retry."
+            ) from exc
+        raise LearnerCalendarConflict(
+            "This time is not within the coach's available working slots. Choose another time."
+        )
 
 
 def _graph_instant(value):

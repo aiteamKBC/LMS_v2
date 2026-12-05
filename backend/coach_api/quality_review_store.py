@@ -115,11 +115,11 @@ def needs_quality_ticket(form):
     criteria = (form or {}).get('criteria') if isinstance(form, dict) else None
     if not isinstance(criteria, dict):
         return False
-    return any(item.get('rating') == 'red' for item in criteria.values() if isinstance(item, dict))
+    return any(item.get('rating') in {'red', 'amber'} for item in criteria.values() if isinstance(item, dict))
 
 
 def queues_quality_ticket(saved):
-    """A saved coaching review that is completed with any Red rating has a ticket."""
+    """A completed coaching review with any Red or Amber rating has one ticket."""
     return (saved.get('status') == 'completed' and (saved.get('scope') or 'coaching') == 'coaching'
             and needs_quality_ticket(saved.get('form')))
 
@@ -185,8 +185,8 @@ def save_review(snapshot, *, expected, request_id, actor):
                 raise ReviewConflict('Another reviewer just created this review. Reload its saved version.')
         connection.execute('''INSERT INTO lms_quality.revision (review_id,version,request_id,request_hash,actor,payload)
           VALUES (%s,%s,%s,%s,%s,%s)''', [review_id,saved['version'],request_id,request_hash,actor,Jsonb(saved)])
-        # Any completed coaching save with a Red rating gets one ticket job if
-        # it has none yet (also when Red is added after completion). Existing
+        # Any completed coaching save with a Red or Amber rating gets one ticket
+        # job if it has none yet (also when a concern is added later). Existing
         # tickets are never closed, reopened or recreated here.
         if queues_quality_ticket(saved) and _ticket_queue_ready(connection):
             ticket_id = uuid.uuid5(uuid.NAMESPACE_URL, f'lms-quality-review:{review_id}')
@@ -197,7 +197,9 @@ def save_review(snapshot, *, expected, request_id, actor):
 
 def list_reviews(start,end,coach='',status='',offset=0,search='',review_type='',pdf='',page_size=30):
     from .quality_review_types import type_sql
-    where = "r.starts_at >= %s AND r.starts_at < %s AND coalesce(r.payload->>'scope','coaching')='coaching'"
+    where = """r.starts_at >= %s AND r.starts_at < %s AND
+      (coalesce(r.payload->>'scope','coaching')='coaching' OR
+       (r.payload->>'scope'='teaching' AND r.payload->>'lecture' IS NULL))"""
     params = [start,end]
     if coach:
         where += ' AND r.coach_email=%s'
@@ -238,6 +240,26 @@ def list_reviews(start,end,coach='',status='',offset=0,search='',review_type='',
           LEFT JOIN LATERAL jsonb_each(COALESCE(paged.payload->'form'->'criteria','{}'::jsonb)) AS criterion(key,value) ON TRUE
           GROUP BY paged.id,paged.coach_email,paged.learner_id,paged.learner_name,paged.starts_at,paged.status,paged.version,paged.updated_at,paged.payload
           ORDER BY paged.starts_at DESC,paged.id''', [*params,page_size+1,offset]).fetchall()
+    return rows[:page_size], offset+page_size if len(rows)>page_size else None
+
+
+def effectiveness_reviews(offset=0, page_size=500):
+    """Completed coaching judgements only, without learner or evidence payloads."""
+    from .quality_review_types import type_sql
+    with connect() as connection:
+        rows = connection.execute('''SELECT r.id,r.coach_email,r.starts_at,
+          r.payload->'coach'->>'name' AS coach_name,
+          r.payload->'meeting'->>'id' AS meeting_id,
+          r.payload->'meeting'->>'eventId' AS event_id,
+          r.payload->'definition'->>'id' AS definition_id,
+          r.payload->'definition'->>'title' AS form_title,
+          r.payload->'definition'->'sections' AS sections,
+          r.payload->'form'->'criteria' AS criteria,
+          ''' + type_sql('r') + ''' AS review_type
+          FROM lms_quality.review r
+          WHERE r.status='completed' AND COALESCE(r.payload->>'scope','coaching')='coaching'
+          ORDER BY r.starts_at,r.id
+          LIMIT %s OFFSET %s''', [page_size+1,offset]).fetchall()
     return rows[:page_size], offset+page_size if len(rows)>page_size else None
 
 
@@ -376,7 +398,8 @@ def reviews_for_meeting(identity, offset=0):
         rows=connection.execute('''SELECT r.id,r.learner_id,r.learner_name,r.status,r.version,r.updated_at,r.payload->'reviewer'->>'name' AS reviewer_name,r.payload->'definition'->>'title' AS form_title,'''+type_sql('r')+''' AS review_type,
           (SELECT max(d.version) FROM lms_quality.document d WHERE d.review_id=r.id) AS pdf_version
           FROM lms_quality.review r WHERE r.payload->'meeting'->>'id'=%s
-          AND coalesce(r.payload->>'scope','coaching')='coaching'
+          AND (coalesce(r.payload->>'scope','coaching')='coaching' OR
+               (r.payload->>'scope'='teaching' AND r.payload->>'lecture' IS NULL))
           ORDER BY r.learner_name,r.id LIMIT 31 OFFSET %s''',[identity,offset]).fetchall()
     return rows[:30],offset+30 if len(rows)>30 else None
 

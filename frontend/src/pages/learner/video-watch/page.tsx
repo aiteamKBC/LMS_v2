@@ -40,6 +40,7 @@ import { fetchEvidence, getEvidenceDownloadUrl, deleteEvidence, type EvidenceRec
 import { ReflectionWindow } from '@/components/feature/ReflectionWindow';
 import { ActivityKsbMappings } from '@/components/feature/ActivityKsbMappings';
 import { SavedReflection } from '@/components/feature/SavedReflection';
+import { FormattedFeedback } from '@/components/feature/FormattedFeedback';
 import { formatClock, formatRecordedClock, parseClockSeconds } from '@/components/feature/ReflectionWindow.helpers';
 import { ReflectionChoicePopup } from '@/components/feature/ReflectionChoicePopup';
 import { VideoPlayer, parseVideoUrl } from '@/components/feature/VideoPlayer';
@@ -1183,9 +1184,7 @@ export default function ComponentViewPage() {
                       <p className="text-[11px] font-semibold uppercase tracking-wide text-foreground-400">
                         Coach feedback
                       </p>
-                      <p className="mt-1.5 whitespace-pre-wrap text-sm leading-6 text-foreground-700">
-                        {marking.feedback}
-                      </p>
+                      <FormattedFeedback value={marking.feedback} className="mt-1.5 break-words text-sm leading-6 text-foreground-700" />
                       {marking.reviewedBy && (
                         <p className="mt-2 text-[11px] text-foreground-400">
                           {marking.reviewedBy}

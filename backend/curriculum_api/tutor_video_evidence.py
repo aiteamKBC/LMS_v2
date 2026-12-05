@@ -99,6 +99,10 @@ def approved_guest_ids(asset, people, addresses):
             approval = journal.scope
             if not isinstance(approval, dict):
                 return set()
+            if approval.get('version') == 2:
+                from .tutor_video_guests import confirmed_guest_group, guest_approver
+                staff, accounts = guest_approver(approval.get('approved_by_staff_id'))
+                return confirmed_guest_group(owner, people, staff, accounts, approval)
             identifier = approval.get('staff_id')
             if type(identifier) is not int or identifier <= 0:
                 return set()
@@ -121,7 +125,11 @@ def has_new_guest_confirmation(asset):
     # evidence() revalidates the immutable journal, source, current staff grant
     # and exact unsigned participant. An inherited grant alone is not new work.
     people = evidence(asset, current_recording(asset))['people']
-    return any(person.get('id') == journal.scope.get('participant_id')
+    confirmed = journal.scope.get('participants')
+    ids = ({row.get('id') for row in confirmed if isinstance(row, dict)}
+           if journal.scope.get('version') == 2 and isinstance(confirmed, list)
+           else {journal.scope.get('participant_id')})
+    return any(person.get('id') in ids
                and not person.get('email') and person.get('trusted_staff') is True for person in people)
 
 
@@ -229,5 +237,7 @@ def evidence(asset, recording):
     approved = approved_guest_ids(asset, roster, addresses) if not staff_reason else set()
     for person in roster:
         person['trusted_staff'] = bool(person.get('email') and person['email'] in addresses) or person['id'] in approved
+        if person['id'] in approved:
+            person['recording_guest_binding'] = binding(asset)
     return {'people': roster, 'cues': cues, 'reason': reason or staff_reason,
             'staff_verified': not staff_reason}

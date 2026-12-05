@@ -58,6 +58,7 @@ def review_pdf_data(overlay, signatures, *, learner_name, learner_email,
             }[family],
             "reviewTypeCode": "aptem_psp" if family == "PSP" else REVIEW_TYPE_MCM if family == "MCM" else REVIEW_TYPE_PROGRESS_REVIEW,
             "reviewFamily": family,
+            **{key: snapshot[key] for key in ("displayName", "displayTopic") if key in snapshot},
         },
         "instance": {
             "status": overlay.status, "targetDate": scheduled_date,

@@ -7,7 +7,7 @@ function bindingRevision(instanceId: string, binding: MigratedSummaryBinding) {
     binding.generatedAt, binding.generationError?.requestId]);
 }
 
-export function MigratedSummaryActions({ instanceId, binding, editable, showActions = editable, teamsAvailable, busy,
+export function MigratedSummaryActions({ instanceId, binding, editable, showActions = editable, teamsAvailable, busy, reviewAnswers,
   onResult, onBusyChange, onGenerationBusyChange, onApplySuggestion }: {
   instanceId: string;
   binding: MigratedSummaryBinding;
@@ -15,6 +15,7 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
   showActions?: boolean;
   teamsAvailable: boolean;
   busy: boolean;
+  reviewAnswers?: Record<string, unknown>;
   onResult: (result: CoachMeetingArtifactsResponse) => void;
   onBusyChange: (busy: boolean) => void;
   onGenerationBusyChange: (busy: boolean) => void;
@@ -50,8 +51,8 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
     onGenerationBusyChange(!file);
     try {
       // The field button and Check Session share the dedicated migrated route.
-      const result = file ? await uploadMigratedSummaryTranscript(instanceId, file)
-        : await fetchMigratedReviewIntelligence(instanceId, undefined, { refresh: true, generateSummary: true });
+      const result = file ? await uploadMigratedSummaryTranscript(instanceId, file, reviewAnswers)
+        : await fetchMigratedReviewIntelligence(instanceId, undefined, { refresh: true, generateSummary: true, reviewAnswers });
       completedRevision.current = result.summaryBinding ? bindingRevision(instanceId, result.summaryBinding) : undefined;
       onResult(result);
       if ((result.summaryBinding?.generationStatus ?? result.intelligence?.summaryStatus) === 'failed') {
@@ -96,7 +97,7 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
                 ? 'Your existing Meeting Summary answer has been kept.' : '';
   return <div className="mb-3 space-y-2 rounded-lg border border-primary-100 bg-primary-50 p-3">
     <span className="text-xs font-bold text-primary-900">AI Meeting Summary</span>
-    <p className="text-xs text-foreground-600">Generate from the linked Teams transcript or upload a .vtt or .txt transcript. You can also type your answer. The saved form answer is used in the completed review and PDF.</p>
+    <p className="text-xs text-foreground-600">Generate from the linked Teams transcript or upload a .vtt or .txt transcript. The transcript is required; available questions and current form answers provide context. Blank answers do not prevent generation. Review the summary before saving.</p>
     {showActions && <>
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={disabled || !teamsAvailable} onClick={() => void generate()}
