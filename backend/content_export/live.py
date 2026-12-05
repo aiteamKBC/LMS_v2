@@ -157,7 +157,9 @@ def catalogue(config):
     result.extend(legacy_rows)
     if len(result) > 10000:
         raise ExportError("catalogue_budget_exceeded", 413)
-    return sorted(result, key=lambda row: row["id"])
+    from .catalogue_summary import enrich
+
+    return sorted(enrich(result), key=lambda row: row["id"])
 
 
 def catalogue_page(config, limit=100, cursor="", known_revision=""):
@@ -641,6 +643,7 @@ def export(request, operation, module_id=None, component_id=None):
             "media",
             "delivery",
             "recording",
+            "cover",
         }:
             raise ExportError("not_found", 404)
         if operation == "capabilities":
@@ -672,6 +675,7 @@ def export(request, operation, module_id=None, component_id=None):
             "media": {"component_id", "asset_id"},
             "delivery": set(),
             "recording": {"occurrence_id", "artifact_id"},
+            "cover": set(),
         }[operation]
         if set(request.GET) - valid or any(
             len(request.GET.getlist(k)) != 1 for k in request.GET
@@ -698,6 +702,10 @@ def export(request, operation, module_id=None, component_id=None):
                 request.GET.get("cursor", ""),
                 request.GET.get("revision", ""),
             )
+        elif operation == "cover":
+            from .covers import cover
+
+            result = cover(config, module_id)
         elif operation == "outline":
             result = outline(config, module_id)
         elif operation == "activity":

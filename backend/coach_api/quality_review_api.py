@@ -33,6 +33,32 @@ def rating_counts(row):
     return value
 
 
+def effectiveness_summary(row):
+    def decoded(value, expected):
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError as error:
+                raise store.ReviewUnavailable() from error
+        if not isinstance(value, expected):
+            raise store.ReviewUnavailable()
+        return value
+
+    sections = decoded(row.get('sections') if row.get('sections') is not None else [], list)
+    labels = {field.get('id'): field.get('text') for section in sections if isinstance(section, dict)
+              for field in section.get('criteria', []) if isinstance(field, dict) and field.get('type', 'rating') == 'rating'}
+    ratings = decoded(row.get('criteria') if row.get('criteria') is not None else {}, dict)
+    criteria = [{'id':key, 'label':labels.get(key) or key, 'rating':value['rating']}
+                for key,value in ratings.items() if isinstance(value,dict)
+                and value.get('rating') in ('gold','green','amber','red')]
+    return {'id':str(row['id']), 'coachEmail':row['coach_email'], 'coachName':row.get('coach_name') or row['coach_email'],
+            'startsAt':row['starts_at'].isoformat(),
+            'meetingKey':row.get('meeting_id') or ':'.join((row.get('event_id') or str(row['id']),row['starts_at'].isoformat())),
+            'formKey':row.get('review_type') or row.get('definition_id') or str(row['id']),
+            'formTitle':row.get('form_title') or row.get('review_type') or 'Quality form',
+            'criteria':criteria}
+
+
 def document_state(saved):
     if saved['status']!='completed':
         return None
@@ -94,7 +120,11 @@ def context(request, learner_id, kind=None):
         return None,_response({'error':'This meeting has no valid time window.','code':'invalid_meeting_window'},409)
     owner = record.owner_email.strip().casefold()
     coaches = {row['email']:row for row in _coaches()}
-    learners = _learners(owner)
+    kind=review_type(request.GET.get('reviewType','') if kind is None else kind)
+    teaching = kind == 'FORM_TEACHING'
+    if teaching and learner_id:
+        raise InvalidReview('A teaching review covers the whole session. Do not select a learner.')
+    learners = [] if teaching else _learners(owner)
     selected = next((row for row in learners if str(row['id'])==str(learner_id)),None)
     if learner_id and not selected:
         return None,_response({'error':'Choose a learner from this coach’s current caseload.','code':'learner_not_found'},404)
@@ -103,11 +133,13 @@ def context(request, learner_id, kind=None):
     meeting = {'eventId':record.graph_event_id,'startsAt':begin.isoformat(),'endsAt':end.isoformat(),
                'onlineMeetingId':online_identity(job),'title':event.get('subject') or getattr(record,'title','') or 'Coach meeting'}
     meeting['id']=occurrence_id({'owner':owner,'event':record.graph_event_id,'start':begin.isoformat(),'end':end.isoformat()})
-    kind=review_type(request.GET.get('reviewType','') if kind is None else kind)
     base = {'templateId':TEMPLATE_ID,'coach':coaches.get(owner,{'email':owner,'name':owner}),
             'meeting':meeting,'reviewType':kind,'learner':{'id':str(selected['id']),'name':selected['full_name'],
               'email':str(selected.get('email') or '').strip().casefold()} if selected else None}
-    if selected:
+    if teaching:
+        base.update(scope='teaching', identity=store.digest([
+            TEMPLATE_ID, 'teaching', owner, meeting['id'], kind]))
+    elif selected:
         identity=[TEMPLATE_ID,owner,meeting['eventId'],meeting['startsAt'],meeting['endsAt'],str(selected['id'])]
         # Previous MCM/PR reviews retain their identity. New library forms are
         # independent per form, learner and verified meeting occurrence.
@@ -139,11 +171,12 @@ def body(request):
     return value
 
 
-def validate_answers(value, definition):
+def validate_answers(value, definition, *, teaching=False):
     requested=value.get('templateVersion')
     if requested is not None and (type(requested) is not int or requested!=definition['version']):
         raise store.ReviewConflict('The published form changed. Reload it to use the new questions. Your edits are still here.')
-    value['form']=clean_answers(value.get('form'),value.get('status'),definition)
+    value['form']=clean_answers(value.get('form'),value.get('status'),definition,
+                                enforce_completion_details=True, teaching=teaching)
 
 
 def selected_definition(saved, kind):
@@ -164,14 +197,26 @@ def review_context(request):
     value,failure = context(request,request.GET.get('learnerId',''))
     if failure is not None:
         return failure
-    selected = value['snapshot']['learner']
-    saved = store.read_review(identity=value['snapshot']['identity']) if selected else None
+    identity = value['snapshot'].get('identity')
+    saved = store.read_review(identity=identity) if identity else None
     kind=request.GET.get('reviewType')
     # New reviews require a deliberate card selection, never a title suggestion.
     kind=review_type(kind) if kind is not None else (saved_type(saved) if saved else '')
     value['snapshot']['reviewType']=kind
     definition=selected_definition(saved,kind)
     return _response({'template':definition,**value,'review':saved,'observer':request.quality_actor})
+
+
+@require_GET
+@require_access(ACCESS_CURRICULUM)
+@guarded
+def effectiveness(request):
+    offset = int(request.GET.get('offset',0))
+    page_size = int(request.GET.get('pageSize',500))
+    if not 0<=offset<=100000 or not 1<=page_size<=500:
+        raise InvalidReview('Choose a valid effectiveness page.')
+    rows,next_offset = store.effectiveness_reviews(offset,page_size)
+    return _response({'reviews':[effectiveness_summary(row) for row in rows],'nextOffset':next_offset})
 
 
 @require_http_methods(['GET','POST'])
@@ -190,7 +235,7 @@ def reviews(request):
                 raise InvalidReview('Choose a valid review page.')
             rows,next_offset=store.reviews_for_meeting(identity,offset)
             return _response({'reviews':[{'id':str(row['id']),'learnerId':row['learner_id'],
-              'learnerName':row['learner_name'],'status':row['status'],'version':row['version'],
+              'learnerName':row['learner_name'] if row['learner_id'] is not None else 'Whole session','status':row['status'],'version':row['version'],
               'reviewerName':row.get('reviewer_name') or '',
               'reviewType':row.get('review_type',''),'formTitle':row.get('form_title'),'pdfVersion':row['pdf_version'],'updatedAt':row['updated_at'].isoformat()} for row in rows],'nextOffset':next_offset})
         from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
@@ -213,10 +258,13 @@ def reviews(request):
         args=(start,end,request.GET.get('coachEmail','').strip().casefold(),status,offset,search)
         options = {'review_type':kind,'pdf':pdf} if kind or pdf else {}
         if overview:
-            options['page_size'] = 200
+            page_size = int(request.GET.get('pageSize', 200))
+            if not 1 <= page_size <= 1000:
+                raise InvalidReview('Choose a review page size between 1 and 1000.')
+            options['page_size'] = page_size
         rows,next_offset = store.list_reviews(*args,**options)
         return _response({'reviews':[{'id':str(row['id']),'coachEmail':row['coach_email'],'coachName':row['coach_name'],
-          'learnerId':row['learner_id'],'learnerName':row['learner_name'],'startsAt':row['starts_at'].isoformat(),
+          'learnerId':row['learner_id'],'learnerName':row['learner_name'] if row['learner_id'] is not None else 'Whole session','startsAt':row['starts_at'].isoformat(),
           'status':row['status'],'version':row['version'],'updatedAt':row['updated_at'].isoformat(),
           'reviewerName':row.get('reviewer_name') or '',
           'title':row['title'],'reviewType':row.get('review_type',''),'formTitle':row.get('form_title'),'actionCount':row['action_count'],
@@ -225,13 +273,13 @@ def reviews(request):
     data,failure = context(request,value.get('learnerId',''),value.get('reviewType'))
     if failure is not None:
         return failure
-    if not data['snapshot']['learner']:
+    if not data['snapshot']['learner'] and data['snapshot'].get('scope') != 'teaching':
         raise InvalidReview('Choose one learner.')
     existing=store.read_review(identity=data['snapshot']['identity'])
     kind=value.get('reviewType',saved_type(existing) if existing else data['snapshot'].get('reviewType',''))
     data['snapshot']['reviewType']=kind
     definition=selected_definition(existing,kind)
-    validate_answers(value,definition)
+    validate_answers(value,definition,teaching=data['snapshot'].get('scope') == 'teaching')
     saved = store.save_review({**data['snapshot'],'definition':definition,'form':value['form'],'status':value['status'],
       'reviewer':request.quality_actor},expected=value['expectedVersion'],request_id=value['requestId'],actor=request.quality_actor['id'])
     return _response({'review':saved,'document':document_state(saved),'ticketSync':ticket_state(saved)},201)
@@ -246,18 +294,21 @@ def review_detail(request,review_id):
     if not saved:
         return _response({'error':'Review not found.','code':'not_found'},404)
     if request.method=='PUT':
-        if saved.get('scope') == 'teaching':
+        if saved.get('scope') == 'teaching' and saved.get('lecture'):
             raise InvalidReview('Open this teaching review from its lecture to save changes.')
         value = body(request)
-        if str(value.get('learnerId',''))!=saved['learner']['id']:
+        learner_id = (saved.get('learner') or {}).get('id', '')
+        if str(value.get('learnerId',''))!=learner_id:
             raise InvalidReview('The learner for a saved review cannot be changed.')
         # Context is taken from the saved record, never replaced by browser data.
         kind=value.get('reviewType',saved_type(saved))
         if saved_type(saved).startswith('FORM_') and kind!=saved_type(saved):
             raise InvalidReview('A saved review keeps its form. Start another review from the meeting to use a different form.')
         definition=selected_definition(saved,kind)
-        validate_answers(value,definition)
+        validate_answers(value,definition,teaching=saved.get('scope') == 'teaching')
         snapshot = {key:saved[key] for key in ('templateId','identity','coach','meeting','learner')}
+        if saved.get('scope') == 'teaching':
+            snapshot['scope'] = 'teaching'
         snapshot.update(definition=definition,reviewType=kind)
         saved = store.save_review({**snapshot,'form':value['form'],'status':value['status'],'reviewer':request.quality_actor},
           expected=value['expectedVersion'],request_id=value['requestId'],actor=request.quality_actor['id'])

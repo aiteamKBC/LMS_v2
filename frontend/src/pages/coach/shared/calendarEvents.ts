@@ -246,6 +246,8 @@ export interface CoachMeetingSummaryAction {
   owner?: string;
   dueDate?: string;
   status?: string;
+  /** Brought forward from a previous target the last review left open. */
+  carriedOver?: boolean;
 }
 
 export interface CoachMeetingSummaryPayload {
@@ -255,6 +257,12 @@ export interface CoachMeetingSummaryPayload {
   actions: CoachMeetingSummaryAction[];
   nextSteps: string[];
   support: string[];
+  strengths?: string[];
+  developmentAreas?: string[];
+  agreedTargets?: string[];
+  notAgreed?: string[];
+  /** Present only on the brief schema; absent on stored earlier summaries. */
+  previousTargets?: string[];
 }
 
 export interface CoachMeetingSummary {
@@ -336,12 +344,19 @@ export interface CoachMeetingArtifactsResponse {
 async function readJsonResponse<T>(response: Response): Promise<T> {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const message = typeof data.detail === 'string'
+    // `coach_error` returns a machine code in `error` and the human-readable
+    // reason in `message`. Reading `message` first keeps a booking conflict
+    // from surfacing as the bare code `learner_schedule_conflict`.
+    const message = typeof data.detail === 'string' && data.detail.trim()
       ? data.detail
-      : typeof data.error === 'string'
-        ? data.error
-        : `Request failed with ${response.status}`;
-    throw new Error(message);
+      : typeof data.message === 'string' && data.message.trim()
+        ? data.message
+        : typeof data.error === 'string' && data.error.trim()
+          ? data.error
+          : `Request failed with ${response.status}`;
+    const error = new Error(message) as Error & { status?: number };
+    error.status = response.status;
+    throw error;
   }
   return data as T;
 }

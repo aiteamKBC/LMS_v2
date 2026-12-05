@@ -1,3 +1,4 @@
+import { RecordingAnchor, RecordingButton } from '@/components/feature/RecordingControls';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import type { Lecture, Recording } from "@/pages/curriculum/recordings/types";
 import {
@@ -56,8 +57,8 @@ export default function LectureDetailsPanel({
       <div className={`${detailsStyles.body} scrollbar-slim`}>
         {lecture.archived && <p className="rounded-md bg-slate-100 px-3 py-2 text-xs text-slate-700">Archived module. Its saved recordings remain available.</p>}
         {lecture.statusReason && <p role="status" className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">{lecture.statusReason}</p>}
-        {lecture.joinUrl && ['upcoming', 'inProgress'].includes(lecture.status) && <a href={lecture.joinUrl} target="_blank" rel="noopener noreferrer"
-          className="mt-3 inline-flex rounded-md bg-primary-600 px-3 py-2 text-sm font-semibold text-white">Open Teams meeting</a>}
+        {lecture.joinUrl && ['upcoming', 'inProgress'].includes(lecture.status) && <RecordingAnchor variant="primary" href={lecture.joinUrl} target="_blank" rel="noopener noreferrer"
+          className="mt-3 inline-flex rounded-md bg-primary-600 px-3 py-2 text-sm font-semibold text-white">Open Teams meeting</RecordingAnchor>}
 
         <dl className={detailsStyles.metadata}>
           {details.map((item) => (
@@ -105,7 +106,7 @@ export default function LectureDetailsPanel({
         <section className={detailsStyles.quality} aria-label="Teaching quality check">
           <h3><ShieldCheck size={16} aria-hidden="true" />Teaching Quality Check</h3>
           <p className="mt-1 text-xs leading-5 text-foreground-600">Teaching Session Feedback Form · One review for the lecture and tutor.</p>
-          {teachingLecture ? <button type="button" onClick={() => setQualityOpen(true)} className={`${detailsStyles.primary} mt-3`}>Open teaching quality check</button>
+          {teachingLecture ? <RecordingButton variant="primary" type="button" onClick={() => setQualityOpen(true)} className={`${detailsStyles.primary} mt-3`}>Open teaching quality check</RecordingButton>
             : <p className="mt-2 text-xs text-foreground-600">A saved lecture is required before its teaching review can be opened.</p>}
         </section>
 

@@ -8,8 +8,10 @@ def policy_holidays(policy, start, end, legacy_rows):
         return england_holiday_rows(legacy_rows)
     if policy['country'] == 'GB':
         rows = legacy_rows
-    else:
+    elif policy['observePublicHolidays']:
         rows = holidays_for_period(policy['country'], start, end)
+    else:
+        rows = []
     return apply_holiday_choices(policy, rows)
 
 
@@ -32,7 +34,7 @@ def module_holidays(module, inherited):
     own = read_policy(module)
     # A cohort policy's selections already apply to the supplied slice.
     if own is None and inherited is not None:
-        return england_holiday_rows(inherited)
+        return apply_holiday_choices(policy, inherited)
     start = module.get('start_date') or module.get('startDate')
     end = module.get('end_date') or module.get('endDate') or start
     return policy_holidays(policy, start, end, v.get_holiday_rows_safe())

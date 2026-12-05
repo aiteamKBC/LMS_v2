@@ -23,6 +23,14 @@ CONTAINER = os.environ.get('AZURE_SESSION_RECORDINGS_CONTAINER', 'session-record
 DOWNLOAD_RANGE_BYTES = 16 * 1024 * 1024
 
 
+class ArchiveResult(list):
+    """List-compatible errors, with unfinished recording work kept separate."""
+
+    def __init__(self, errors=(), *, pending_recordings=()):
+        super().__init__(errors)
+        self.pending_recordings = list(pending_recordings)
+
+
 def storage_client():
     from learner_api.evidence_storage import _service_client
     return _service_client()
@@ -96,7 +104,7 @@ def archive_series(series_id, *, lease_id=None, artifact_ids=None):
     if artifact_ids is not None:
         selected = set(artifact_ids)
         artifacts = [artifact for artifact in artifacts if artifact['id'] in selected]
-    errors = []
+    errors = ArchiveResult()
     client = None
     token = None
     drive_cache = {}
@@ -113,7 +121,15 @@ def archive_series(series_id, *, lease_id=None, artifact_ids=None):
                 asset = process(asset.pk, session_lease_id=lease_id)
                 caption_candidates = caption_candidates or asset.status == 'ready'
                 if asset.status != 'ready':
-                    errors.append(asset.error or f"Bunny is processing recording {artifact['id']}.")
+                    from .tutor_video_evidence import prelecture_exclusion
+                    excluded = (asset.status == 'superseded'
+                        and asset.scope.get('tutor_part_exclusion', {}).get('published') is True
+                        and prelecture_exclusion(asset) is not None)
+                    if not excluded:
+                        if asset.status in ('queued', 'processing', 'uploading') and not asset.error:
+                            errors.pending_recordings.append(artifact['id'])
+                        else:
+                            errors.append(asset.error or f"Bunny is processing recording {artifact['id']}.")
             except VideoImportError as failure:
                 errors.append(str(failure))
             except Exception as failure:

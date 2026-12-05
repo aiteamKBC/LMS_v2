@@ -33,6 +33,7 @@ import { learningToday } from '../my-learning/subjectLearning';
 import { dateKey } from '../training-plan-timeline/model';
 import styles from './attendance.module.css';
 import { lectureCounts } from './lectureCounts';
+import { lectureProgress, lectureProgressBreakdown } from './lectureProgress';
 import { attendanceLecturesForDisplay, attendanceModuleGroups, isLearningOnlyModule } from './moduleGroups';
 
 const learnerNav = roleNavMap.learner;
@@ -109,6 +110,8 @@ export default function AttendancePage() {
     [lectures],
   );
   const counts = useMemo(() => lectureCounts(visibleLectures), [visibleLectures]);
+  const progress = useMemo(() => lectureProgress(visibleLectures), [visibleLectures]);
+  const covered = useMemo(() => lectureCounts(visibleLectures.filter(row => row.countsTowardLectureProgress !== false)).covered, [visibleLectures]);
   const tabs: PageTabItem[] = [
     { value: 'all', label: 'All', count: counts.all },
     { value: 'attended', label: 'Attended', count: counts.attended, tone: 'positive' },
@@ -169,24 +172,25 @@ export default function AttendancePage() {
         <div className={styles.workspace}>
           <div className={styles.mainColumn}>
             <Panel className={styles.overview}>
-              <label className={styles.moduleField}><span>Select Module</span>
-                <select className={styles.moduleSelect} aria-label="Module" value={selectedModule} onChange={event => { setModuleId(event.target.value); setFilter('all'); }}>
-                  <option value="all">All modules</option>
-                  {moduleOptions.map(module => <option key={module.id} value={module.id}>{module.title}</option>)}
-                </select>
-              </label>
-              <div className={styles.moduleOverview}>
-                <h2>Module Overview</h2>
-                <p className={styles.selectedModule} title={moduleOptions.find(module => module.id === selectedModule)?.title || 'All modules'}>
-                  {moduleOptions.find(module => module.id === selectedModule)?.title || 'All modules'}
-                </p>
-                <p className={styles.rateDescription} title="Includes late attendance">{counts.rate == null ? 'No completed attendance records yet' : <>{counts.rate}% attendance<span className="sr-only"> · includes late attendance</span></>}</p>
+              <div className={styles.moduleField}>
+                <label className={styles.modulePicker}><span>Select Module</span>
+                  <select className={styles.moduleSelect} aria-label="Module" value={selectedModule} onChange={event => { setModuleId(event.target.value); setFilter('all'); }}>
+                    <option value="all">All modules</option>
+                    {moduleOptions.map(module => <option key={module.id} value={module.id}>{module.title}</option>)}
+                  </select>
+                </label>
               </div>
-              <div className={styles.metrics}>
-                <Stat label="Total Lectures" value={counts.all} total={counts.all} icon="ri-book-open-line" tone="total" />
-                <Stat label="Attended" value={counts.attended} total={counts.all} icon="ri-checkbox-circle-line" tone="attended" />
-                <Stat label="Absent" value={counts.absent} total={counts.all} icon="ri-close-line" tone="absent" />
-                <Stat label="Covered Missed" value={counts.covered} total={counts.all} icon="ri-star-fill" tone="covered" />
+              <div className={styles.moduleSummary}>
+                <h2>Module Overview</h2>
+                <p className={styles.selectedModule}>{moduleOptions.find(module => module.id === selectedModule)?.title || 'All modules'}</p>
+                <p>{progress.percent == null ? 'No lectures scheduled' : `${progress.percent}% lecture progress`}</p>
+                <p>{lectureProgressBreakdown(progress)}</p>
+              </div>
+              <div className={styles.metrics} role="group" aria-label="Lecture statistics">
+                <Stat label="Total Lectures" value={progress.total} total={progress.total} icon="ri-book-open-line" tone="total" note={`${progress.upcoming} upcoming`} />
+                <Stat label="Attended" value={progress.attended} total={progress.total} icon="ri-checkbox-circle-line" tone="attended" />
+                <Stat label="Absent" value={progress.absent} total={progress.total} icon="ri-close-line" tone="absent" />
+                <Stat label="Covered Missed" value={covered} total={progress.total} icon="ri-star-fill" tone="covered" />
               </div>
             </Panel>
             {schedule.error && <p role="alert" className={styles.scheduleError}>Current module could not be identified. <button type="button" onClick={schedule.refresh}>Retry schedule</button></p>}
@@ -249,10 +253,10 @@ export default function AttendancePage() {
   </WorkspaceShell>;
 }
 
-function Stat({ label, value, total, icon, tone }: { label: string; value: number; total: number; icon: string; tone: 'total' | 'attended' | 'absent' | 'covered' }) {
+function Stat({ label, value, total, icon, tone, note }: { label: string; value: number; total: number; icon: string; tone: 'total' | 'attended' | 'absent' | 'covered'; note?: string }) {
   return <div className={styles.metric} data-tone={tone}>
     <span key={`${value}:${total}`} className={`${styles.metricRing} kbc-animated-conic-ring`} aria-hidden="true" style={{ '--kbc-ring-target': `${total ? value / total * 100 : 0}%` } as CSSProperties}><span><AppIcon className={icon} /></span></span>
-    <div><p className={styles.value}>{value}</p><p className={styles.metricLabel}>{label}</p></div>
+    <div><p className={styles.value}>{value}</p><p className={styles.metricLabel}>{label}</p>{note && <p className={styles.metricNote}>{note}</p>}</div>
   </div>;
 }
 

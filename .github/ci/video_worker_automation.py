@@ -46,6 +46,15 @@ def fresh_snapshot():
     return validate_snapshot(read_snapshot())
 
 
+def delivery_counts(snapshot, identifiers):
+    rows={row['id']:row for row in snapshot['rows']}
+    selected=[rows[key] for key in dict.fromkeys(identifiers) if key in rows]
+    return {'observed':len(selected),'not_in_snapshot':len(set(identifiers))-len(selected),
+        'video_ready':sum(row['status']=='ready' and row['published'] and row['component_linked'] for row in selected),
+        'transcript_missing':sum(not row['transcript_ready'] for row in selected),
+        'captions_missing':sum(not row['captions_ready'] for row in selected)}
+
+
 def active_run(gh,workflow,incident):
     title=('Video worker repair #' if workflow=='video-worker-repair.yml' else 'Video worker candidate #')+str(incident)
     runs=gh.request('GET','/actions/workflows/'+workflow+'/runs?branch=main&per_page=30')['workflow_runs']
@@ -88,6 +97,7 @@ def ensure_merged_deployment(gh,state,pr):
 def collect(gh):
     snapshot=fresh_snapshot()
     groups=group_incidents(snapshot)
+    diagnostic_source=hashlib.sha256(json.dumps(snapshot['source_hashes'],sort_keys=True).encode()).hexdigest()
     gh.ensure_label()
     existing={state['key']:(issue,state) for issue,state in gh.incidents()}
     if MONITOR_KEY in existing:
@@ -113,8 +123,11 @@ def collect(gh):
         identifiers=list(dict.fromkeys([*state['ids'],*(group['ids'] if group else [])]))
         state['overflow']=state.get('overflow',False) or len(identifiers)>300
         state['ids']=identifiers[:300]
+        state['delivery']=delivery_counts(snapshot,state['ids'])
         if not state['overflow'] and confirmed_delivery(snapshot,state['ids']):
             state['phase']='resolved';gh.save(issue['number'],state,close=True)
+        elif key not in groups:
+            gh.save(issue['number'],state)
     dispatched=False
     for key,group in groups.items():
         if key in existing:issue,state=existing[key]
@@ -125,6 +138,10 @@ def collect(gh):
         identifiers=list(dict.fromkeys([*state['ids'],*group['ids']]))
         state['overflow']=state.get('overflow',False) or len(identifiers)>300
         state['ids']=identifiers[:300]
+        state['delivery']=delivery_counts(snapshot,state['ids'])
+        if (group['reason']=='privacy_review' and group['can_propose'] and not state.get('pr')
+                and state['phase']=='needs_human' and state.get('diagnostic_source')!=diagnostic_source):
+            state['phase']='detected'
         if state['overflow']:
             state['phase']='needs_human';gh.save(issue['number'],state);continue
         if state.get('pr'):
@@ -141,6 +158,9 @@ def collect(gh):
             if os.environ.get('VIDEO_WORKER_CODEX_ENABLED')!='true':state['phase']='ai_unavailable'
             else:
                 state['phase']='proposing'
+                if group['reason']=='privacy_review':
+                    state['diagnostic_source']=diagnostic_source
+                    state['diagnosis_only']=True
                 dispatched=dispatch_once(gh,'video-worker-repair.yml',issue,state,
                     {'incident':str(issue['number']),'mode':'repair'})
         elif not group['can_propose'] and state['phase']=='detected':
@@ -202,7 +222,7 @@ def publish(gh,number,mode,repository):
             gh.save(number,state)
             gh.dispatch('video-worker-candidate.yml',{'pr':str(state['pr']),'incident':str(number)})
         else:
-            state['phase']=('awaiting_processor_release' if state['stage']=='processing' else 'awaiting_worker') \
+            state['phase']=('awaiting_processor_release' if state['stage']=='processing' or state.get('diagnosis_only') else 'awaiting_worker') \
                 if result['outcome']=='already_fixed' else 'needs_human'
             gh.save(number,state)
         return

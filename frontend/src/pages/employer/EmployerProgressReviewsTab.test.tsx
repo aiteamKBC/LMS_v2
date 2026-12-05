@@ -303,7 +303,7 @@ describe('employer progress reviews', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'View all reviews (1)' }));
     fireEvent.click(screen.getByRole('button', { name: 'View review' }));
     expect(await screen.findByRole('button', { name: 'Play' })).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Progress review' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Progress Review #1' })).toBeVisible();
     expect(fetchEmployerMeetingArtifacts).toHaveBeenCalledExactlyOnceWith('7', 'commercial', '499', 'imported-review:historical', expect.any(AbortSignal));
     expect(fetchMigratedReviewForParty).not.toHaveBeenCalled();
   });
@@ -322,20 +322,20 @@ describe('employer progress reviews', () => {
     vi.mocked(fetchEmployerProgressReviews).mockResolvedValue({ events: [events[3], events[0], events[2], events[1]], definitions: {} });
     mount();
     const card = within(await screen.findByRole('article', { name: 'Current review' }));
-    expect(await card.findByRole('heading', { name: 'Progress Review 2' })).toBeVisible();
+    expect(await card.findByRole('heading', { name: 'Progress Review #2' })).toBeVisible();
     expect(card.getByText('Your next review')).toBeVisible();
     const timeline = within(screen.getByRole('region', { name: 'Review programme timeline' }));
     expect(timeline.getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual([
-      'Progress Review 1, 26 Oct 2026, Attended', 'Progress Review 2, 30 Mar 2027, Planned',
-      'Progress Review 3, 29 Jun 2027, Planned', 'Progress Review 4, 29 Sept 2027, Planned',
+      'Progress Review #1, 26 Oct 2026, Attended', 'Progress Review #2, 30 Mar 2027, Planned',
+      'Progress Review #3, 29 Jun 2027, Planned', 'Progress Review #4, 29 Sept 2027, Planned',
     ]);
-    fireEvent.click(timeline.getByRole('button', { name: /Progress Review 4,/ }));
+    fireEvent.click(timeline.getByRole('button', { name: /Progress Review #4,/ }));
     const selected = within(screen.getByRole('article', { name: 'Selected review' }));
-    expect(selected.getByRole('heading', { name: 'Progress Review 4' })).toBeVisible();
+    expect(selected.getByRole('heading', { name: 'Progress Review #4' })).toBeVisible();
     expect(selected.queryByText(/Your next (step|review)/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View all reviews (4)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Back to current review' }));
-    expect(within(screen.getByRole('article', { name: 'Current review' })).getByRole('heading', { name: 'Progress Review 2' })).toBeVisible();
+    expect(within(screen.getByRole('article', { name: 'Current review' })).getByRole('heading', { name: 'Progress Review #2' })).toBeVisible();
     expect(fetchEmployerProgressReview).not.toHaveBeenCalled();
     expect(saveEmployerReviewAnswers).not.toHaveBeenCalled();
     expect(signReviewAsEmployer).not.toHaveBeenCalled();
@@ -396,7 +396,7 @@ describe('employer progress reviews', () => {
     mount();
     // No employer signature is required: history remains readable by selection,
     // but must not become "Your next step" through the former last-row fallback.
-    const marker = await screen.findByRole('button', { name: /Progress review,.*Awaiting signatures/ });
+    const marker = await screen.findByRole('button', { name: /Progress Review #1,.*Awaiting signatures/ });
     expect(screen.getByRole('heading', { name: 'No current review' })).toBeVisible();
     fireEvent.click(marker);
     const current = within(screen.getByRole('article', { name: 'Selected review' }));
@@ -409,7 +409,7 @@ describe('employer progress reviews', () => {
     expect(screen.queryByText('Archived review')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Read & sign|Book a time|Reschedule meeting|Record attendance/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View review' }));
-    expect(await screen.findByRole('heading', { name: event.title })).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Progress Review #1' })).toBeVisible();
     expect(saveEmployerReviewAnswers).not.toHaveBeenCalled();
     expect(signReviewAsEmployer).not.toHaveBeenCalled();
     expect(saveMigratedReviewPartyAnswers).not.toHaveBeenCalled();

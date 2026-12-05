@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useMemo, useState } from "react";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { StatusDot } from "@/components/ui/StatusBadge";
@@ -96,7 +97,7 @@ export default function GeneralDashboard({ onSelectRag }: Props) {
           {RAG_PERIODS.map((item) => {
             const isActive = item.key === periodKey;
             return (
-              <button
+              <RecordingButton
                 key={item.key}
                 type="button"
                 onClick={() => setPeriodKey(item.key)}
@@ -106,7 +107,7 @@ export default function GeneralDashboard({ onSelectRag }: Props) {
                 aria-pressed={isActive}
               >
                 {item.label}
-              </button>
+              </RecordingButton>
             );
           })}
         </div>

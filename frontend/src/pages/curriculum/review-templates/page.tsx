@@ -196,7 +196,7 @@ export default function ReviewTemplatesPage() {
       setEditor(null); setNotice(editor.is_active ? 'Template saved. Working reviews synchronise when opened by the coach or checked on save. Reviews awaiting signatures or completed keep their saved version.' : 'Template saved but not in use. Enable this version explicitly when it is ready.'); void load();
     }} />}
     {preview && <Modal title={`Previewing ${templateKind(preview.template)} ${FAMILY_LABELS[preview.template.review_family]} Template`} size="max-w-5xl" onClose={() => setPreview(null)}>
-      {preview.template.scope === 'PROGRAMME' && <p className="mb-4 font-semibold">{programmeName}</p>}<PreviewForm preview={preview.form} />
+      {preview.template.scope === 'PROGRAMME' && <p className="mb-4 font-semibold">{programmeName}</p>}<PreviewForm preview={preview.form} family={preview.template.review_family} />
     </Modal>}
     {details && <Modal title={`${templateKind(details)} ${FAMILY_LABELS[details.review_family]} Template details`} onClose={() => setDetails(null)}><TemplateMetadata template={details} /></Modal>}
     {savedVersions && <Modal title={`Saved ${savedVersions.scope === 'GLOBAL' ? 'Standard' : 'Custom'} ${FAMILY_LABELS[savedVersions.family]} versions`} dismissible={!busy} onClose={() => setSavedVersions(null)}>

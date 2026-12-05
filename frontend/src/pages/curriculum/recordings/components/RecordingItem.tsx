@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useEffect, useState } from 'react';
 import type { Lecture, Recording } from "@/pages/curriculum/recordings/types";
 import { STATUS_META } from "@/pages/curriculum/recordings/utils";
@@ -28,6 +29,7 @@ export default function RecordingItem({
     createdAt: recording.source.recordedAt ?? undefined, playbackProvider: recording.source.playbackProvider };
   const [playbackUrl, setPlaybackUrl] = useState('');
   const [playError, setPlayError] = useState('');
+  const [playRetry, setPlayRetry] = useState(0);
   const [savedMedia, setSavedMedia] = useState<{ file: SessionFile; transcripts: SessionFile[] } | null>(null);
   const [transcriptLoading, setTranscriptLoading] = useState(false);
   const [transcriptError, setTranscriptError] = useState('');
@@ -43,7 +45,7 @@ export default function RecordingItem({
       .then(url => { if (!controller.signal.aborted) setPlaybackUrl(url); })
       .catch(reason => { if (!controller.signal.aborted) setPlayError(reason instanceof Error ? reason.message : 'The recording could not be played.'); });
     return () => controller.abort();
-  }, [isPlaying, isReady, recording.source.seriesId, recording.source.id]);
+  }, [isPlaying, isReady, recording.source.seriesId, recording.source.id, playRetry]);
   useEffect(() => {
     setSavedMedia(null); setTranscriptError(''); setTranscriptLoading(false);
     if (!isPlaying || !isReady || !sessionNumber) return;
@@ -85,14 +87,14 @@ export default function RecordingItem({
 
       {isReady ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button
+          <RecordingButton
             type="button"
             onClick={() => onPlay(lecture, recording)}
             className={`${detailsStyles.secondary} inline-flex items-center gap-2 whitespace-nowrap rounded-md border border-primary-300 bg-primary-50 px-3 py-2 text-sm font-semibold text-primary-800 transition-colors hover:bg-primary-100`}
           >
             {isPlaying ? <X size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
             {isPlaying ? "Close player" : "Play"}
-          </button>
+          </RecordingButton>
           <RecordingDownloadButton seriesId={recording.source.seriesId} artifactId={recording.source.id}
             className={`${detailsStyles.primary} inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-primary-600 px-4 py-2 text-sm font-semibold text-background-50 transition-colors hover:bg-primary-700 disabled:opacity-60`} />
         </div>
@@ -107,7 +109,9 @@ export default function RecordingItem({
 
       {isReady && isPlaying ? (
         <div className="mt-3 overflow-hidden rounded-md">
-          {playError && <p role="alert" className="rounded-md bg-rose-50 p-3 text-sm text-rose-800">{playError}</p>}
+          {playError && <p role="alert" className="rounded-md bg-rose-50 p-3 text-sm text-rose-800">{playError}{' '}
+            <button type="button" className="underline" onClick={() => setPlayRetry(value => value + 1)}>Retry video</button>
+          </p>}
           {!playError && !playbackUrl && <p role="status" className="p-3 text-sm">Preparing video preview…</p>}
           {playbackUrl && <SessionRecordingPlayer seriesId={seriesId} file={savedMedia?.file || file} transcripts={savedMedia?.transcripts || []}
             label={lecture.title} sourceUrl={playbackUrl} transcriptLoading={transcriptLoading} transcriptLoadError={transcriptError}

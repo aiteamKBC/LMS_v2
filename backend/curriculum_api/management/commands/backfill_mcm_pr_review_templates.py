@@ -39,7 +39,7 @@ from django.core.management.base import BaseCommand
 from ... import review_types
 from ... import reviews
 from ... import views as curriculum_views
-from ...next_review_booking_question import PR_SECTIONS, QUESTION, SEMANTIC_KEY
+from ...next_review_booking_question import PR_SECTIONS, QUESTION, SEMANTIC_KEY, _reason_field
 
 
 def _agreement_field(field_id, title):
@@ -181,10 +181,10 @@ MCM_SECTIONS = [
         "title": "Confirm Next Meeting & Close (5 minutes)",
         "estimatedMinutes": 5,
         "fields": [
-            {**_yes_no_field(QUESTION), "configuration": {
+            {**_yes_no_field(QUESTION), "fieldType": "boolean_case_block", "configuration": {
                 "semanticKey": SEMANTIC_KEY, "respondentRoles": ["participant"],
-            }},
-            _date_field("The date for the next coaching session is"),
+            }, "yesFields": [_date_field("The date for the next coaching session is")],
+               "noFields": [_reason_field()]},
         ],
     },
     {

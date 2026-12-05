@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { REVIEWS } from "@/mocks/reviews";
 import { EMPTY_FILTERS, REVIEWER_NAME } from "@/pages/dashboard/constants";
@@ -15,11 +15,7 @@ import ReviewsTable from "@/pages/dashboard/components/ReviewsTable";
 import ReviewDrawer from "@/pages/dashboard/components/ReviewDrawer";
 import PdfPreviewModal from "@/pages/dashboard/components/PdfPreviewModal";
 import AnalyticsPanel from "@/pages/dashboard/components/AnalyticsPanel";
-import ExecutiveOverview from "@/pages/executive/page";
 import NeedsAttentionCard from "@/pages/dashboard/components/NeedsAttentionCard";
-import QualityTeamPage from "@/pages/dashboard/components/QualityTeamPage";
-import FeedbacksPage from "@/pages/dashboard/components/FeedbacksPage";
-import DeepDivePage from "@/pages/dashboard/components/DeepDivePage";
 import FeedbackResponseDialog from "@/pages/dashboard/components/FeedbackResponseDialog";
 import { useQualityNotifications } from "@/pages/dashboard/useQualityNotifications";
 import { useAuth } from "@/hooks/useAuth";
@@ -28,6 +24,11 @@ import styles from "./QualityShell.module.css";
 import { isQualityDashboardHiddenFormName } from "@/lib/qualityDashboardFeedback";
 
 const STATUS_RANK: Record<string, number> = { Pending: 0, "In Review": 1, "Needs Correction": 2, Approved: 3, Rejected: 4 };
+
+const ExecutiveOverview = lazy(() => import("@/pages/executive/page"));
+const QualityTeamPage = lazy(() => import("@/pages/dashboard/components/QualityTeamPage"));
+const FeedbacksPage = lazy(() => import("@/pages/dashboard/components/FeedbacksPage"));
+const DeepDivePage = lazy(() => import("@/pages/dashboard/components/DeepDivePage"));
 
 const VIEW_META: Record<string, { title: string; section: string }> = {
   overview: { title: "Quality Assurance", section: "Curriculum Studio" },
@@ -54,8 +55,6 @@ const QUALITY_VIEW_NAV = [
 export default function QualityAssurancePage() {
   const { auth } = useAuth();
   const accountId = auth.account?.id ?? null;
-  const qualityNotifications = useQualityNotifications(accountId);
-  const headerNotifications = qualityNotifications.notifications;
   const [searchParams, setSearchParams] = useSearchParams();
   const [reviews, setReviews] = useState<Review[]>(() => REVIEWS.filter(review => !isQualityDashboardHiddenFormName(review.formType)));
   const [loading, setLoading] = useState(true);
@@ -69,6 +68,8 @@ export default function QualityAssurancePage() {
     const initialView = searchParams.get("view");
     return QUALITY_VIEW_NAV.some((item) => item.id === initialView) ? initialView || "overview" : "overview";
   });
+  const qualityNotifications = useQualityNotifications(accountId, active === "overview");
+  const headerNotifications = qualityNotifications.notifications;
   const [tab, setTab] = useState<"forms" | "feedback">("forms");
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [page, setPage] = useState(1);
@@ -345,14 +346,16 @@ export default function QualityAssurancePage() {
       />
 
       <div className="workspace-content flex min-w-0 flex-1 flex-col">
-        <Topbar onMenu={() => setSidebarOpen(true)} title={topMeta.title} section={topMeta.section} notifications={headerNotifications} onNotificationClick={selectNotification} />
+        <Topbar onMenu={() => setSidebarOpen(true)} title={topMeta.title} section={topMeta.section} notifications={headerNotifications} notificationsLoading={qualityNotifications.loading} notificationsError={qualityNotifications.error} onNotificationClick={selectNotification} />
 
         <div className={styles.body}>
         <main id="main-content" tabIndex={-1} className="flex w-full flex-col gap-4 py-4 md:py-5">
-          {isOverview ? <ExecutiveOverview attentionPanel={<NeedsAttentionCard notifications={headerNotifications} onNotificationClick={selectNotification} loading={qualityNotifications.loading} error={qualityNotifications.error} onRefresh={qualityNotifications.refresh} />} /> : null}
-          {isTeamView ? <QualityTeamPage onToast={notify} /> : null}
-          {isFeedbacksView ? <FeedbacksPage /> : null}
-          {isDeepDiveView ? <DeepDivePage /> : null}
+          <Suspense fallback={<p role="status" className="rounded-xl bg-background-50 p-6 text-sm text-foreground-600">Loading quality page…</p>}>
+            {isOverview ? <ExecutiveOverview attentionPanel={<NeedsAttentionCard notifications={headerNotifications} onNotificationClick={selectNotification} loading={qualityNotifications.loading} error={qualityNotifications.error} onRefresh={qualityNotifications.refresh} />} /> : null}
+            {isTeamView ? <QualityTeamPage onToast={notify} /> : null}
+            {isFeedbacksView ? <FeedbacksPage /> : null}
+            {isDeepDiveView ? <DeepDivePage /> : null}
+          </Suspense>
           {showWorkspace ? (
             <>
               <KpiCards stats={stats} loading={loading} />

@@ -15,6 +15,7 @@ from django.utils import timezone
 from .bunny_stream import BunnyStream, VideoImportError
 from .caption_tracks import recording_captions
 from .models import CurriculumVideoImport
+from .session_results_policy import instant
 
 log = logging.getLogger(__name__)
 LABEL = 'English (LMS transcript)'
@@ -47,8 +48,12 @@ def _waiting(asset_id, video_id):
         if (asset.status != 'ready' or asset.video_id != video_id
                 or previous.get('state') in ('ready', 'retained') or previous.get('retryAfter', 0) > now):
             return
+        # New text remains prompt; old missing sources do not rotate forever
+        # every five minutes. A newly archived transcript can still claim work.
+        created = instant(asset.created_at)
+        delay = 21600 if created and now - created.timestamp() >= 86400 else 300
         asset.scope = {**asset.scope, JOURNAL: {'state': 'waiting', 'videoId': video_id,
-            'libraryId': asset.library_id, 'retryAfter': now + 300, 'updatedAt': timezone.now().isoformat()}}
+            'libraryId': asset.library_id, 'retryAfter': now + delay, 'updatedAt': timezone.now().isoformat()}}
         asset.save(update_fields=['scope', 'updated_at'])
 
 

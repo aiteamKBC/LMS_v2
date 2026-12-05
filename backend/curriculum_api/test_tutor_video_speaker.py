@@ -5,11 +5,33 @@ from unittest.mock import Mock
 import cv2
 import numpy as np
 from . import test_tutor_video_vision as vision_tests
-from .tutor_video_speaker import SpeakerTracker, speaker_geometry, speaker_layout
+from .tutor_video_speaker import SpeakerTracker, speaker_geometry, speaker_layout, satisfies_visual_receipt
 from .tutor_video_vision import CameraTracker, crop
 
 
 class TutorVideoSpeakerTests(unittest.TestCase):
+    def test_confirmed_bootstrap_revision_requires_acknowledgement_and_never_reuses_an_older_render(self):
+        from .tutor_video_speaker import VISUAL_REVISION
+        old = 'shared-and-verified-speaker-4'
+        self.assertFalse(satisfies_visual_receipt(VISUAL_REVISION, {'visual_revision': old}))
+        self.assertFalse(satisfies_visual_receipt(old, {'visual_revision': VISUAL_REVISION}))
+        self.assertTrue(satisfies_visual_receipt(old, {
+            'visual_revision': VISUAL_REVISION, 'requested_visual_revision': old}))
+
+    def test_forward_receipt_requires_explicit_acknowledgement_and_cannot_satisfy_a_newer_request(self):
+        older, newer = 'shared-and-verified-speaker-3', 'shared-and-verified-speaker-4'
+        self.assertTrue(satisfies_visual_receipt(older, {'visual_revision':older}))
+        self.assertTrue(satisfies_visual_receipt(older, {'visual_revision':newer, 'requested_visual_revision':older}))
+        for requested, receipt in (
+            (older, {'visual_revision':newer}),
+            (older, {'visual_revision':newer, 'requested_visual_revision':'shared-and-verified-speaker-2'}),
+            (newer, {'visual_revision':older, 'requested_visual_revision':newer}),
+            (older, {'visual_revision':'unknown', 'requested_visual_revision':older}),
+            ('unknown', {'visual_revision':'unknown'}),
+        ):
+            with self.subTest(requested=requested, receipt=receipt):
+                self.assertFalse(satisfies_visual_receipt(requested, receipt))
+
     def frame(self):
         frame = np.zeros((540, 960, 3), np.uint8)
         layout = speaker_geometry(960, 540)
@@ -24,6 +46,7 @@ class TutorVideoSpeakerTests(unittest.TestCase):
         tracker = SpeakerTracker.__new__(SpeakerTracker)
         tracker.cv, tracker.np = cv2, np
         tracker.width, tracker.height = 960, 540
+        tracker.background = np.full((540, 960, 3), (39, 24, 16), np.uint8)
         tracker.layout = speaker_geometry(960, 540)
         tracker.locate = Mock(return_value=0)
         return tracker
@@ -32,7 +55,16 @@ class TutorVideoSpeakerTests(unittest.TestCase):
         frame, tracker = self.frame(), self.tracker()
         self.assertTrue(speaker_layout(frame, tracker.layout))
         output = tracker.compose_verified(frame, 'teacher', 'Known Teacher', 10)
-        self.assertTrue(np.all(output == (50, 100, 150)))
+        self.assertEqual(output.shape, frame.shape)
+        camera = np.all(output == (50, 100, 150), axis=2)
+        points = cv2.findNonZero(camera.astype(np.uint8))
+        x, y, w, h = cv2.boundingRect(points)
+        self.assertLessEqual(w, 960 * .6)
+        self.assertLessEqual(h, 540 * .6)
+        self.assertAlmostEqual(x + w / 2, 480, delta=1)
+        self.assertAlmostEqual(y + h / 2, 270, delta=1)
+        self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
+        self.assertTrue(np.all(output[0, 0] == (39, 24, 16)))
         tracker.locate.assert_called_once_with(frame, 'teacher', 'Known Teacher', 10)
 
     def test_large_speaker_is_hidden_without_known_teacher_or_name_face_agreement(self):
@@ -41,6 +73,63 @@ class TutorVideoSpeakerTests(unittest.TestCase):
         tracker.locate.assert_not_called()
         tracker.locate.return_value = None
         self.assertIsNone(tracker.compose_verified(frame, 'teacher', 'Known Teacher', 1))
+
+    def test_vertical_participant_column_keeps_the_same_main_camera_boundary(self):
+        frame, tracker = self.frame(), self.tracker()
+        x, y, w, h = tracker.layout['gap']
+        frame[y:y+h, x:x+w] = (10, 120, 240)
+        self.assertFalse(speaker_layout(frame, tracker.layout))
+        x, y, w, h = tracker.layout['vertical_gap']
+        frame[y:y+h, x:x+w] = 0
+        self.assertTrue(speaker_layout(frame, tracker.layout))
+        output = tracker.compose_verified(frame, 'teacher', 'Known Teacher', 1)
+        self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
+        self.assertTrue(np.any(np.all(output == (50, 100, 150), axis=2)))
+
+    def test_vertical_separator_does_not_authorize_a_gallery_with_other_names(self):
+        frame, tracker = self.frame(), self.tracker()
+        x, y, w, h = tracker.layout['gap']
+        frame[y:y+h, x:x+w] = (10, 120, 240)
+        x, y, w, h = tracker.layout['vertical_gap']
+        frame[y:y+h, x:x+w] = 0
+        x, y, _, _ = tracker.layout['name_remainder']
+        frame[y:y+5, x:x+20] = 230
+        self.assertFalse(speaker_layout(frame, tracker.layout))
+        self.assertIsNone(tracker.compose_verified(frame, 'teacher', 'Known Teacher', 1))
+        tracker.locate.assert_not_called()
+
+    def four_tile_frame(self):
+        frame = self.frame()
+        layout = speaker_geometry(960, 540)
+        left = layout['cameras'][0][2]
+        frame[:, left:] = 0
+        for top in (46, 278, 510, 742):
+            frame[round(top/2):round((top+140)/2), left:] = (10, 120, 240)
+        return frame
+
+    def test_four_tile_column_preserves_the_main_crop_and_removes_every_participant_pixel(self):
+        frame, tracker = self.four_tile_frame(), self.tracker()
+        self.assertTrue(speaker_layout(frame, tracker.layout))
+        for key in ('gap', 'vertical_gap'):
+            self.assertTrue(np.any(crop(frame, tracker.layout[key]) != 0))
+        output = tracker.compose_verified(frame, 'teacher', 'Known Teacher', 1)
+        self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
+        self.assertTrue(np.any(np.all(output == (50, 100, 150), axis=2)))
+
+    def test_four_tile_separator_cannot_authorize_other_names_or_inner_letterboxing(self):
+        tracker = self.tracker()
+        for variant in ('extra_name', 'inner_letterbox'):
+            frame = self.four_tile_frame()
+            if variant == 'extra_name':
+                x, y, _, _ = tracker.layout['name_remainder']
+                frame[y:y+5, x:x+20] = 230
+            else:
+                x, y, w, _ = tracker.layout['cameras'][0]
+                frame[y:y+12, x:x+w] = 0
+            with self.subTest(variant=variant):
+                self.assertFalse(speaker_layout(frame, tracker.layout))
+                self.assertIsNone(tracker.compose_verified(frame, 'teacher', 'Known Teacher', 1))
+        tracker.locate.assert_not_called()
 
     def test_gallery_and_missing_sidebar_do_not_trigger_camera_identification(self):
         tracker = self.tracker()

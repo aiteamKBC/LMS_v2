@@ -111,57 +111,57 @@ class EnglandHolidayIsolationTests(SimpleTestCase):
         with self.assertRaises(england_holidays.FeedUnavailable):
             england_holidays.read_feed()
 
-    def test_foreign_policies_are_rejected_with_public_holidays_on_or_off(self):
-        self.assertEqual([country[0] for country in COUNTRIES], ['GB'])
-        for country in ('EG', 'SA', 'AE', 'QA', 'KW', 'BH', 'OM', 'US', 'CA', 'AU', 'GB-SCT', 'GB-NIR'):
+    def test_supported_country_policies_preserve_their_own_rest_days(self):
+        self.assertEqual([country[0] for country in COUNTRIES], ['GB', 'EG', 'SA', 'AE', 'QA', 'KW', 'BH', 'OM', 'US', 'CA', 'AU'])
+        for country, _, weekend in COUNTRIES:
             for observe in (True, False):
-                with self.subTest(country=country, observe=observe):
-                    with self.assertRaisesRegex(ValueError, 'Only England'):
-                        normalise_policy({'country': country, 'observePublicHolidays': observe})
-                    with self.assertRaisesRegex(country_calendars.CalendarUnavailable, 'Only England'):
-                        policy_holidays({'country': country, 'observePublicHolidays': observe}, '2026-01-01', '2026-12-31', [])
+                selected = normalise_policy({'country': country, 'observePublicHolidays': observe})
+                self.assertEqual(selected['country'], country)
+                self.assertEqual(selected['weekendDays'], list(weekend))
+                self.assertEqual(selected['observePublicHolidays'], observe)
+        for country in ('ZZ', 'GB-SCT', 'GB-NIR'):
+            with self.assertRaisesRegex(ValueError, 'supported'):
+                normalise_policy({'country': country})
 
-    @patch('requests.get', side_effect=AssertionError('No foreign HTTP requests allowed'))
-    def test_retired_imports_and_background_refresh_never_read_or_fetch_foreign_data(self, _get):
-        self.assertFalse(start_scheduler())
-        self.assertEqual(country_calendars.saved_calendars(), [])
-        self.assertEqual(country_calendars.sync_saved(), [])
-        self.assertEqual(country_calendars.sync_saved(due_only=True), [])
-        for loader in (country_calendars.fetch_holidays, country_calendars.ensure_calendar):
-            with self.assertRaisesRegex(country_calendars.CalendarUnavailable, 'Only England'):
-                loader('EG', 2026)
+    @patch('requests.get', side_effect=AssertionError('No provider request on a missing-cache read'))
+    def test_missing_country_data_blocks_planning_without_an_england_fallback(self, _get):
+        with patch.object(country_calendars, 'saved_calendars', return_value=[]):
+            with self.assertRaisesRegex(country_calendars.CalendarUnavailable, 'Sync EG'):
+                policy_holidays(normalise_policy({'country': 'EG'}), '2026-01-01', '2026-12-31', [])
+            self.assertEqual(policy_holidays(normalise_policy({'country': 'EG', 'observePublicHolidays': False}), '2026-01-01', '2026-12-31', []), [])
 
     @patch('login.permissions.authenticate_request', return_value=SimpleNamespace(role='staff'))
-    def test_reference_api_exposes_only_england(self, _auth):
-        response = calendar_endpoints.country_calendars(RequestFactory().get('/country-calendars/'))
+    def test_reference_api_exposes_supported_countries_and_saved_calendars(self, _auth):
+        with patch.object(country_calendars, 'saved_calendars', return_value=[]):
+            response = calendar_endpoints.country_calendars(RequestFactory().get('/country-calendars/'))
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
-        self.assertEqual([row['code'] for row in payload['countries']], ['GB'])
+        self.assertEqual([row['code'] for row in payload['countries']], [row[0] for row in COUNTRIES])
         self.assertEqual(payload['calendars'], [])
 
     @patch.object(england_holidays, 'run_sync', return_value={'status': 'ok'})
     @patch('login.permissions.authenticate_request', return_value=SimpleNamespace(role='staff'))
-    def test_apis_reject_foreign_requests_before_any_sync(self, _auth, sync):
-        factory = RequestFactory()
-        for endpoint in (calendar_endpoints.country_calendars, calendar_endpoints.sync_country_calendars):
-            for country in ('EG', 'US', 'GB-SCT', 'GB-NIR'):
-                with self.subTest(endpoint=endpoint.__name__, country=country):
-                    request = factory.post('/country-calendars/', data=json.dumps({
-                        'country': country, 'startDate': '2026-01-01', 'endDate': '2026-12-31', 'year': 2026,
-                    }), content_type='application/json')
-                    response = endpoint(request)
-                    self.assertEqual(response.status_code, 400)
-                    self.assertIn('Only England', json.loads(response.content)['error'])
+    def test_invalid_country_is_rejected_without_a_provider_request(self, _auth, sync):
+        request = RequestFactory().post('/country-calendars/', data=json.dumps({
+            'country': 'ZZ', 'startDate': '2026-01-01', 'endDate': '2026-12-31',
+        }), content_type='application/json')
+        with patch.object(country_calendars, 'fetch_holidays') as fetch:
+            response = calendar_endpoints.country_calendars(request)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('supported', json.loads(response.content)['error'])
+        fetch.assert_not_called()
         sync.assert_not_called()
 
+    @patch.object(country_calendars, 'sync_saved', return_value=[])
     @patch.object(england_holidays, 'run_sync', return_value={'status': 'ok'})
     @patch('login.permissions.authenticate_request', return_value=SimpleNamespace(role='admin'))
-    def test_sync_all_now_refreshes_only_england(self, _auth, sync):
+    def test_sync_all_refreshes_saved_country_calendars_and_england(self, _auth, sync, saved):
         request = RequestFactory().post('/country-calendars/sync/', data='{}', content_type='application/json')
         response = calendar_endpoints.sync_country_calendars(request)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.content), {'success': True, 'england': {'status': 'ok'}, 'calendars': []})
         sync.assert_called_once_with(source='manual', apply=True)
+        saved.assert_called_once_with()
 
     def test_audit_calendar_excludes_foreign_rows(self):
         from audit_api.actual_hours.holidays import load_calendar
@@ -182,7 +182,7 @@ class EnglandHolidayIsolationTests(SimpleTestCase):
 
 
 class EnglandCalendarMigrationTests(SimpleTestCase):
-    def test_saved_foreign_selections_become_england_without_losing_other_settings(self):
+    def test_pending_country_migration_preserves_all_saved_selections_and_caches(self):
         import importlib
         from contextlib import closing
         migration = importlib.import_module('curriculum_api.migrations.0092_england_only_holiday_calendars')
@@ -202,14 +202,14 @@ class EnglandCalendarMigrationTests(SimpleTestCase):
             db = SimpleNamespace(vendor='sqlite', cursor=lambda: closing(raw.cursor()),
                                  ops=SimpleNamespace(quote_name=lambda name: '"' + name + '"'))
             editor = SimpleNamespace(connection=db)
-            self.assertEqual(migration.use_england_calendars(None, editor), {'cohorts': 1, 'modules': 1, 'country_holiday_calendars': 2})
-            self.assertEqual(raw.execute('SELECT country FROM country_holiday_calendars').fetchall(), [('GB',)])
+            self.assertEqual(migration.use_england_calendars(None, editor), {})
+            self.assertEqual(raw.execute('SELECT country FROM country_holiday_calendars').fetchall(), [('EG',), ('SA',), ('GB',)])
             for table in ('cohorts', 'modules'):
                 rows = dict(raw.execute(f'SELECT id, calendar_policy FROM {table}'))
-                self.assertEqual(json.loads(rows['foreign']), {**original, 'country': 'GB'})
+                self.assertEqual(json.loads(rows['foreign']), original)
                 self.assertEqual(json.loads(rows['england']), {'country': 'GB'})
                 self.assertIsNone(rows['inherited'])
-            self.assertEqual(migration.use_england_calendars(None, editor), {'cohorts': 0, 'modules': 0, 'country_holiday_calendars': 0})
+            self.assertEqual(migration.use_england_calendars(None, editor), {})
 
 
 class OfficialEnglandCalendarTests(SimpleTestCase):
@@ -241,7 +241,7 @@ class OfficialEnglandCalendarTests(SimpleTestCase):
             result=cohort_holidays(['C1'])
         self.assertEqual([row['id'] for row in result['C1']], ['england-and-wales:2026-05-25'])
 
-    def test_manual_retirement_keeps_history_and_unrelated_settings_and_is_idempotent(self):
+    def test_pending_retirement_preserves_history_and_existing_overrides(self):
         import importlib
         from contextlib import closing
         migration=importlib.import_module('curriculum_api.migrations.0093_official_england_holidays_only')
@@ -254,10 +254,10 @@ class OfficialEnglandCalendarTests(SimpleTestCase):
             raw.execute('CREATE VIEW learning_courses AS SELECT * FROM modules')
             db=SimpleNamespace(vendor='sqlite',cursor=lambda:closing(raw.cursor()),ops=SimpleNamespace(quote_name=lambda name:'"'+name+'"'))
             changed=migration.retire_manual_holidays(None,SimpleNamespace(connection=db))
-            self.assertEqual(changed, {'modules.manualHolidays':1,'modules.sessionHolidays':1,'holidays.archived':1})
+            self.assertEqual(changed, {})
             stored,own,overrides=raw.execute('SELECT calendar_policy,session_holidays,session_overrides FROM modules').fetchone()
-            self.assertEqual(json.loads(stored),{**policy,'manualHolidays':[]})
-            self.assertEqual(own,'[]')
+            self.assertEqual(json.loads(stored),policy)
+            self.assertEqual(json.loads(own),[{'id':'1077'}])
             self.assertEqual(overrides,'{"session":"2026-06-09"}')
-            self.assertEqual(raw.execute('SELECT id,label,is_archived FROM holidays').fetchall(), [('1077','Fanar Eid Aladha',1)])
+            self.assertEqual(raw.execute('SELECT id,label,is_archived FROM holidays').fetchall(), [('1077','Fanar Eid Aladha',0)])
             self.assertFalse(any(migration.retire_manual_holidays(None,SimpleNamespace(connection=db)).values()))

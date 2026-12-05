@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useMemo, useState } from "react";
 import { COACH_SESSIONS } from "@/mocks/sessions";
 import { SESSION_STATUSES, SESSION_STATUS_STYLES } from "@/pages/dashboard/constants";
@@ -131,33 +132,33 @@ export default function CoachCalendar({ onToast }: Props) {
             </div>
 
             <div className="flex items-center gap-1 rounded-md border border-background-300 bg-background-50 px-1 py-0.5">
-              <button
+              <RecordingButton variant="icon"
                 type="button"
                 onClick={() => shiftMonth(-1)}
                 className="grid size-7 cursor-pointer place-items-center rounded text-foreground-600 hover:bg-background-100"
                 aria-label="Previous month"
               >
                 <i className="ri-arrow-left-s-line text-[16px]" aria-hidden />
-              </button>
+              </RecordingButton>
               <span className="min-w-[104px] text-center text-[11.5px] font-semibold text-foreground-900">{monthLabel}</span>
-              <button
+              <RecordingButton variant="icon"
                 type="button"
                 onClick={() => shiftMonth(1)}
                 className="grid size-7 cursor-pointer place-items-center rounded text-foreground-600 hover:bg-background-100"
                 aria-label="Next month"
               >
                 <i className="ri-arrow-right-s-line text-[16px]" aria-hidden />
-              </button>
+              </RecordingButton>
             </div>
 
-            <button
+            <RecordingButton
               type="button"
               onClick={() => setCursor(new Date(ANCHOR.getFullYear(), ANCHOR.getMonth(), 1))}
               className="inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-background-300 bg-background-50 px-2.5 text-[11.5px] font-semibold text-foreground-700 hover:bg-background-100"
             >
               <i className="ri-focus-3-line text-[13px]" aria-hidden />
               Today
-            </button>
+            </RecordingButton>
           </div>
         </div>
 
@@ -176,7 +177,7 @@ export default function CoachCalendar({ onToast }: Props) {
         </div>
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-background-200 px-4 py-2">
-          <button
+          <RecordingButton
             type="button"
             onClick={() => setStatusFilter("all")}
             className={cn(
@@ -185,11 +186,11 @@ export default function CoachCalendar({ onToast }: Props) {
             )}
           >
             All sessions
-          </button>
+          </RecordingButton>
           {SESSION_STATUSES.map((status) => {
             const isActive = statusFilter === status;
             return (
-              <button
+              <RecordingButton
                 key={status}
                 type="button"
                 onClick={() => setStatusFilter(isActive ? "all" : status)}
@@ -200,7 +201,7 @@ export default function CoachCalendar({ onToast }: Props) {
               >
                 <span className={cn("size-1.5 rounded-full", SESSION_STATUS_STYLES[status].dot)} aria-hidden />
                 {status}
-              </button>
+              </RecordingButton>
             );
           })}
         </div>
@@ -238,7 +239,7 @@ export default function CoachCalendar({ onToast }: Props) {
 
                   <div className="flex flex-col gap-1">
                     {daySessions.map((session) => (
-                      <button
+                      <RecordingButton variant="surface"
                         key={session.id}
                         type="button"
                         onClick={() => setSelectedId(session.id)}
@@ -250,7 +251,7 @@ export default function CoachCalendar({ onToast }: Props) {
                       >
                         <span className="flex-none font-semibold tabular-nums">{session.start}</span>
                         <span className="truncate">{session.coach.split(" ")[0]}</span>
-                      </button>
+                      </RecordingButton>
                     ))}
                   </div>
                 </div>
@@ -280,7 +281,7 @@ export default function CoachCalendar({ onToast }: Props) {
             <ul className="divide-y divide-background-100">
               {workload.map((row) => (
                 <li key={row.name}>
-                  <button
+                  <RecordingButton variant="surface"
                     type="button"
                     onClick={() => setCoach(coach === row.name ? "all" : row.name)}
                     className={cn(
@@ -307,7 +308,7 @@ export default function CoachCalendar({ onToast }: Props) {
                         <span className="whitespace-nowrap text-[9px] font-medium text-emerald-600">clear</span>
                       )}
                     </div>
-                  </button>
+                  </RecordingButton>
                 </li>
               ))}
             </ul>
@@ -322,7 +323,7 @@ export default function CoachCalendar({ onToast }: Props) {
               <ul className="divide-y divide-background-100">
                 {queue.map((session) => (
                   <li key={session.id}>
-                    <button
+                    <RecordingButton variant="surface"
                       type="button"
                       onClick={() => setSelectedId(session.id)}
                       className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-background-100"
@@ -338,7 +339,7 @@ export default function CoachCalendar({ onToast }: Props) {
                         </span>
                       </span>
                       <i className="ri-arrow-right-s-line flex-none text-[14px] text-foreground-400" aria-hidden />
-                    </button>
+                    </RecordingButton>
                   </li>
                 ))}
               </ul>
