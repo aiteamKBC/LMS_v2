@@ -875,6 +875,53 @@ def deep_dive_records(request):
     return JsonResponse({"count": len(rows), "records": [_serialize(row, context, reviewer_names) for row in rows]})
 
 
+def _deep_dive_name_key(value):
+    return _text(value).strip().lower()
+
+
+def _directory_rows_for_records(rows):
+    """The learner-directory row for each Deep Dive record, read for these learners only.
+
+    The table used to download the whole learner directory to enrich a few
+    dozen rows. This applies the same mapper and the same matching (LMS id,
+    then the exact learner name; the later learner wins a shared name) to the
+    learners the records actually reference.
+    """
+    from django.db.models.functions import Lower, Trim
+    from learner_api.directory import learner_directory_queryset
+    from learner_api.mappers import to_list_row
+
+    ids = set()
+    for row in rows:
+        try:
+            if row.lms_learner_id is not None:
+                ids.add(int(row.lms_learner_id))
+        except (TypeError, ValueError):
+            continue
+    by_id = {}
+    if ids:
+        by_id = {learner.id: to_list_row(learner) for learner in learner_directory_queryset().filter(id__in=ids)}
+
+    def linked(row):
+        try:
+            return by_id.get(int(row.lms_learner_id)) if row.lms_learner_id is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    names = {_deep_dive_name_key(row.full_name) for row in rows if linked(row) is None} - {""}
+    by_name = {}
+    if names:
+        named = learner_directory_queryset().annotate(_deep_dive_name=Lower(Trim("username"))).filter(_deep_dive_name__in=names)
+        for learner in named:  # ordered by id, so a later learner replaces an earlier namesake
+            by_name[_deep_dive_name_key(learner.username)] = to_list_row(learner)
+    matched = {}
+    for row in rows:
+        learner = linked(row) or by_name.get(_deep_dive_name_key(row.full_name))
+        if learner:
+            matched[str(row.id)] = learner
+    return matched
+
+
 @staff_only()
 def deep_dive_record_summaries(request):
     if request.method != "GET":
@@ -883,9 +930,12 @@ def deep_dive_record_summaries(request):
         rows = list(DeepDiveRecord.objects.all()[:10000])
         context = _lms_summary_context(row.lms_learner_id for row in rows)
         reviewer_names = _reviewer_names(rows)
+        learners = _directory_rows_for_records(rows)
     except DatabaseError:
         return JsonResponse({"error": "Deep Dive records could not be loaded."}, status=502)
-    return JsonResponse({"count": len(rows), "records": [_serialize(row, context, reviewer_names) for row in rows]})
+    return JsonResponse({"count": len(rows), "records": [
+        {**_serialize(row, context, reviewer_names), "lmsLearner": learners.get(str(row.id))} for row in rows
+    ]})
 
 
 @staff_only()

@@ -99,6 +99,26 @@ describe('Deep Dive learner statuses', () => {
     expect(within(table).queryByText('Active Learner')).not.toBeInTheDocument();
   });
 
+  it('uses the summary learner match instead of downloading the learner directory, and keeps it after opening the record', async () => {
+    const user = userEvent.setup();
+    const linked = { ...record('linked', 'Linked Learner', 'Active'),
+      lmsLearner: { id: '42', name: 'Linked Learner', programmeStatus: 'Withdrawn', programme: 'Synthetic programme' } as UserListRow };
+    vi.mocked(fetchDeepDiveSummaries).mockResolvedValue({ count: 1, records: [linked] });
+    // The detail endpoint does not carry the match; the row must keep it.
+    vi.mocked(fetchDeepDiveRecord).mockResolvedValue({ ...record('linked', 'Linked Learner', 'Active'), version: 2 });
+    render(<DeepDivePage />);
+
+    const table = await screen.findByRole('table', { name: 'Learner journey' });
+    await waitFor(() => expect(within(table).getByText('Withdrawn')).toBeInTheDocument());
+    expect(fetchEnrolmentUsers).not.toHaveBeenCalled();
+
+    await user.click(within(table).getByText('Linked Learner'));
+    await waitFor(() => expect(fetchDeepDiveRecord).toHaveBeenCalledWith('linked'));
+    await waitFor(() => expect(fetchEnrolmentBoard).toHaveBeenCalledWith('42'));
+    expect(within(table).getByText('Withdrawn')).toBeInTheDocument();
+    expect(within(table).queryByText('Active')).not.toBeInTheDocument();
+  });
+
   it('disables another sync once this month has 30 learners', async () => {
     vi.mocked(fetchDeepDiveSummaries).mockResolvedValue({ count: 30, records: Array.from({ length: 30 }, (_, index) =>
       record(String(index + 1), `Learner ${index + 1}`, 'Active'),
