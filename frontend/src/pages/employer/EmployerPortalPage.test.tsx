@@ -484,7 +484,7 @@ describe('employer home dashboard', () => {
     await userEvent.click(card);
     const dialog = within(screen.getByRole('dialog', { name: 'Average KSBs' }));
     expect(dialog.getByText('53.3%')).toBeVisible();
-    expect(dialog.getByText(/Learners with incomplete KSB mappings are excluded/)).toBeVisible();
+    expect(dialog.getByText(/Average performance includes only complete KSB results/)).toBeVisible();
   });
 
   it('does not turn incomplete module KSB mappings into 100% on the summary card', async () => {
@@ -497,13 +497,18 @@ describe('employer home dashboard', () => {
     showPage('/employers/8?programme=Data%20Analysis');
     const chart = within(await screen.findByRole('group', { name: 'Module performance column chart' }));
     expect(chart.getByRole('heading', { name: 'Missing mappings', level: 3 })).toBeVisible();
-    const card = screen.getByRole('button', { name: 'Average KSBs: Unavailable' });
+    const card = screen.getByRole('button', { name: 'Average KSBs: 53.3% (partial data)' });
     expect(card).not.toHaveAttribute('aria-busy');
-    expect(card).toHaveTextContent('0 of 1 learners');
+    expect(card).toHaveTextContent('Partial data');
     expect(screen.queryByRole('button', { name: 'Average KSBs: 100%' })).not.toBeInTheDocument();
     expect(chart.getByRole('meter', { name: 'KSBs' })).toHaveAttribute('aria-valuenow', String(8 / 15 * 100));
     await userEvent.click(card);
-    expect(within(screen.getByRole('dialog', { name: 'Average KSBs' })).getByText('Unavailable')).toBeVisible();
+    const dialog = within(screen.getByRole('dialog', { name: 'Average KSBs' }));
+    expect(dialog.getByText('53.3% · Partial data')).toBeVisible();
+    expect(dialog.getByText('Known points: 8 achieved of 15 mapped. The full required total is unknown.')).toBeVisible();
+    await userEvent.click(dialog.getByText('1 module needs attention'));
+    expect(dialog.getByText('Missing mappings')).toBeVisible();
+    expect(dialog.getByText('KSB data missing')).toBeVisible();
   });
 
   it('shows saved Needs attention without waiting for independent module performance', async () => {

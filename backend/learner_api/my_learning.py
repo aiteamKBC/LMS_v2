@@ -611,6 +611,12 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
                 if str(c.get('componentId')) in visible_ids] for bucket in ('components', 'retiredQuizComponents')}}
         with projection_stage('card_ksbs'):
             ksb_mappings = read_card_ksb_mappings(owner, mapping_native, metadata['record_ids'])
+            if card_metrics_only:
+                from .my_learning_ksbs import read_catalogue_ksb_mappings
+                # Employer percentages include unstarted imported assignments.
+                # Preserve recorded mappings (including explicitly empty ones)
+                # and the ordinary learner catalogue's existing contract.
+                ksb_mappings = {**read_catalogue_ksb_mappings(owner, definitions), **ksb_mappings}
     with projection_stage('card_aggregation'):
         cards, summary = assemble_cards(native, metadata['current_subjects'], courses, definitions, done, started, hours, metadata, records, modules, credits,
                                        show_current_replacements=True, ksb_mappings=ksb_mappings)
