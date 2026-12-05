@@ -60,7 +60,7 @@
 .heroActions :is(.syncButton, .period) { background: #fff; color: #501580; }
 .heroActions .syncButton:hover { background: #f7edff; }
 
-.summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
+.summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
 :global(#root) .summaryCard {
   --summary-color: #9b4ee5;
   position: relative;
@@ -80,12 +80,10 @@
 }
 :global(#root) .summaryCard:nth-child(2) { --summary-color: #24c765; border-color: #e0f1e6; background: linear-gradient(110deg, #edfcf3, #f5fff9); }
 :global(#root) .summaryCard:nth-child(3) { --summary-color: #ff941c; border-color: #f9e9e0; background: linear-gradient(110deg, #fff2e9, #fff9f6); }
-:global(#root) .summaryCard:nth-child(4) { --summary-color: #4b8fe8; border-color: #e1ecfb; background: linear-gradient(110deg, #eef5ff, #f8fbff); }
 :global(#root) button.summaryCard:hover { border-color: var(--summary-color); }
 .summaryIcon { display: grid; flex: 0 0 50px; height: 50px; place-items: center; border-radius: 50%; background: #ead6fc; color: #7924b4; }
 .summaryCard:nth-child(2) .summaryIcon { background: #d2f7df; color: #00a843; }
 .summaryCard:nth-child(3) .summaryIcon { background: #ffe3c7; color: #ff890a; }
-.summaryCard:nth-child(4) .summaryIcon { background: #dcecff; color: #3878cf; }
 .summaryContent { position: relative; z-index: 1; min-width: 0; color: var(--dive-text); }
 .summaryContent p { font-size: 12px; font-weight: 700; line-height: 1.4; }
 .summaryContent strong { display: block; margin-top: 3px; font-size: 29px; font-weight: 750; letter-spacing: -.04em; line-height: 1.1; }
@@ -93,7 +91,7 @@
 .summaryWave { position: absolute; z-index: 0; right: 0; bottom: 0; width: 40%; height: 64px; color: var(--summary-color); opacity: .85; }
 
 .filters { padding: 13px 17px; border: 1px solid var(--dive-border); border-radius: 17px; background: var(--dive-surface); box-shadow: 0 3px 10px #37194c06; }
-.filterGrid { display: grid; grid-template-columns: repeat(2, minmax(0, .85fr)) 1.2fr repeat(3, minmax(0, 1fr)); align-items: end; gap: 18px; }
+.filterGrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: end; gap: 26px; }
 .filterGrid label { color: var(--dive-text); font-size: 11px; font-weight: 650; }
 .searchField { display: grid; min-width: 0; gap: 6px; }
 .searchField > span { position: relative; display: block; }
@@ -176,17 +174,16 @@
 :global([data-theme='dark']) :global(#root) .summaryCard { border-color: #453456; background: linear-gradient(110deg, #30213f, #2e2941); }
 :global([data-theme='dark']) :global(#root) .summaryCard:nth-child(2) { border-color: #2c4b3d; background: linear-gradient(110deg, #203e32, #24343a); }
 :global([data-theme='dark']) :global(#root) .summaryCard:nth-child(3) { border-color: #584035; background: linear-gradient(110deg, #423127, #37303c); }
-:global([data-theme='dark']) :global(#root) .summaryCard:nth-child(4) { border-color: #304965; background: linear-gradient(110deg, #22374f, #293449); }
 :global([data-theme='dark']) :global(#root) .journeyTable tbody tr:is(:hover, [aria-selected='true']) { background: #39314e !important; }
 :global([data-theme='dark']) .awaiting { background: #503b29; color: #ffe8cc; }
 :global([data-theme='dark']) .reviewed { background: #214c3b; color: #a2e5b8; }
 :global([data-theme='dark']) :is(.searchField input, .filters button[role='combobox'], .detailsButton, .viewToggle) { border-color: #645372; }
 
 @container (max-width: 1100px) {
-  .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .summary { gap: 12px; }
   :global(#root) .summaryCard { gap: 12px; padding: 16px 14px; }
   .summaryIcon { flex-basis: 42px; height: 42px; }
-  .filterGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .filterGrid { gap: 16px; }
   .heroCopy { max-width: 48%; }
   .learnerGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

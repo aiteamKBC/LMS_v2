@@ -27,8 +27,11 @@ import copy
 import json
 import logging
 import math
+import os
 import shutil
+import tempfile
 from pathlib import Path
+from zipfile import ZipFile
 
 from django.conf import settings
 
@@ -42,13 +45,12 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 from pptx.oxml.ns import qn
 from pptx.text.text import _Run
-from pptx.util import Length
 
 logger = logging.getLogger(__name__)
 
 # Bumped when the emitted model changes shape, so cached renders from an older
 # version of this module are discarded instead of being replayed.
-MODEL_VERSION = 8
+MODEL_VERSION = 10
 
 #: Cache directory name, a sibling of the uploads it renders.
 RENDER_DIR_NAME = '_slide_renders'
@@ -69,8 +71,25 @@ PDF_RENDER_ZOOM = 1.5
 #: A long document would otherwise rasterise for minutes on its first open.
 PDF_MAX_PAGES = 60
 
+# Only browser-playable, embedded video is extracted. The upload itself is
+# capped at 300 MB; keep the same cap on a decompressed ZIP member.
+VIDEO_EXTENSIONS = {'.mp4', '.m4v', '.webm', '.ogv', '.ogg'}
+VIDEO_MAX_BYTES = 300 * 1024 * 1024
+
 EMU_PER_PX = 9525          # 914400 EMU/inch / 96 px/inch
 PT_TO_PX = 96 / 72
+
+#: PowerPoint's "single" line spacing is the font's own line height — about
+#: 1.2x its point size for the fonts a deck is likely to use. A percentage line
+#: spacing in the file is a multiple of *that*, not of the font size, so a
+#: template asking for 90% means 0.9 * 1.2 in CSS terms, not 0.9.
+LINE_SPACING_BASE = 1.2
+
+#: Text-frame insets PowerPoint applies unless the bodyPr overrides them, in
+#: EMU: 0.1" left and right, 0.05" top and bottom. Without them every line gets
+#: the full width of its box and wraps later than it does in PowerPoint, which
+#: changes how tall the paragraph ends up and where the ones below it sit.
+DEFAULT_INSETS = {'lIns': 91440, 'rIns': 91440, 'tIns': 45720, 'bIns': 45720}
 
 DEFAULT_SLIDE_WIDTH_PX = 960
 DEFAULT_SLIDE_HEIGHT_PX = 540
@@ -469,6 +488,130 @@ def _preset_radius(shape, box):
 
 # -- text -------------------------------------------------------------------
 
+# -- inherited paragraph formatting -----------------------------------------
+#
+# PowerPoint resolves a paragraph's spacing and indents through a chain: the
+# paragraph's own a:pPr, then its text frame's a:lstStyle, then the master's
+# p:txStyles for the placeholder's kind at the paragraph's outline level.
+# Reading only the first of those drops the gap between bullets, the hanging
+# indent and the line spacing of every deck that leaves them to its template —
+# which is most of them, since the stock Office master already states
+# spcBef="20%" and a hanging marL/indent on every body level. The text then
+# stacks tighter than the author laid it out and runs into whatever sits below.
+
+STYLE_FAMILY_TAGS = {'title': 'p:titleStyle', 'body': 'p:bodyStyle', 'other': 'p:otherStyle'}
+TITLE_PLACEHOLDERS = {
+    PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE, PP_PLACEHOLDER.VERTICAL_TITLE,
+}
+BODY_STYLE_PLACEHOLDERS = BULLETED_PLACEHOLDERS | {PP_PLACEHOLDER.SUBTITLE}
+
+
+def _style_family(placeholder):
+    """Which of the master's list styles governs a shape's paragraphs."""
+    if placeholder in TITLE_PLACEHOLDERS:
+        return 'title'
+    if placeholder in BODY_STYLE_PLACEHOLDERS:
+        return 'body'
+    # A plain text box follows otherStyle, which carries no bullet spacing.
+    # Handing it bodyStyle's would space out text the author set solid.
+    return 'other'
+
+
+def _spacing_of(properties, tag):
+    """An a:spcBef / a:spcAft / a:lnSpc child as ('pt', n) or ('pct', n)."""
+    if properties is None:
+        return None
+    node = properties.find(qn(tag))
+    if node is None:
+        return None
+    exact = node.find(qn('a:spcPts'))
+    if exact is not None and exact.get('val'):
+        return ('pt', int(exact.get('val')) / 100)
+    percent = node.find(qn('a:spcPct'))
+    if percent is not None and percent.get('val'):
+        return ('pct', int(percent.get('val')) / 100000)
+    return None
+
+
+def _level_style(properties):
+    """The spacing and indents one pPr-shaped element states, if any."""
+    if properties is None:
+        return {}
+    found = {}
+    for key, tag in (('before', 'a:spcBef'), ('after', 'a:spcAft'), ('line', 'a:lnSpc')):
+        value = _spacing_of(properties, tag)
+        if value is not None:
+            found[key] = value
+    for key in ('marL', 'indent'):
+        raw = properties.get(key)
+        if raw is not None:
+            try:
+                found[key] = int(raw)
+            except (TypeError, ValueError):
+                pass
+    return found
+
+
+def _list_style_levels(container):
+    """{outline level: style} for an a:lstStyle or a p:txStyles child."""
+    levels = {}
+    if container is None:
+        return levels
+    for level in range(9):
+        found = _level_style(container.find(qn('a:lvl%dpPr' % (level + 1))))
+        if found:
+            levels[level] = found
+    return levels
+
+
+def _master_list_styles(master):
+    """{family: {level: style}} from the master's p:txStyles."""
+    styles = {}
+    try:
+        text_styles = master._element.find(qn('p:txStyles'))
+    except Exception:
+        return styles
+    if text_styles is None:
+        return styles
+    for family, tag in STYLE_FAMILY_TAGS.items():
+        levels = _list_style_levels(text_styles.find(qn(tag)))
+        if levels:
+            styles[family] = levels
+    return styles
+
+
+def _resolved_style(paragraph, frame_levels, master_levels):
+    """A paragraph's spacing and indents, the nearest source winning."""
+    level = int(paragraph.level or 0)
+    resolved = {}
+    for source in (master_levels.get(level), frame_levels.get(level),
+                   _level_style(paragraph._pPr)):
+        if source:
+            resolved.update(source)
+    return resolved
+
+
+def _body_properties(text_frame):
+    try:
+        return text_frame._txBody.find(qn('a:bodyPr'))
+    except Exception:
+        return None
+
+
+def _insets(body, scale):
+    """The padding PowerPoint keeps between a shape's edge and its text."""
+    values = {}
+    for attribute, field in (('lIns', 'padLeftPx'), ('rIns', 'padRightPx'),
+                             ('tIns', 'padTopPx'), ('bIns', 'padBottomPx')):
+        raw = body.get(attribute) if body is not None else None
+        try:
+            emu = int(raw) if raw is not None else DEFAULT_INSETS[attribute]
+        except (TypeError, ValueError):
+            emu = DEFAULT_INSETS[attribute]
+        values[field] = round(emu * scale / EMU_PER_PX, 2)
+    return values
+
+
 def _bullet_for(paragraph, default_bulleted):
     """The bullet glyph for a paragraph, or None when it has no bullet.
 
@@ -538,7 +681,7 @@ def _normalise_run_text(text):
     return str(text).replace('\x0b', '\n').replace('\r\n', '\n').replace('\r', '\n')
 
 
-def _paragraph_model(paragraph, theme, fallback_pt, default_bulleted, scale):
+def _paragraph_model(paragraph, theme, fallback_pt, default_bulleted, scale, style=None):
     runs = []
     for piece in _paragraph_pieces(paragraph):
         if isinstance(piece, str):
@@ -560,38 +703,68 @@ def _paragraph_model(paragraph, theme, fallback_pt, default_bulleted, scale):
         })
     if not runs:
         return None
+    style = style or {}
+    # A percentage spacing is a multiple of the paragraph's own text size, so
+    # it has to be measured against the runs rather than the placeholder default.
+    body_px = max((run['sizePx'] for run in runs), default=fallback_pt * PT_TO_PX * scale)
+
+    def gap(key):
+        value = style.get(key)
+        if not value:
+            return None
+        kind, amount = value
+        pixels = amount * PT_TO_PX * scale if kind == 'pt' else amount * body_px
+        return round(pixels, 2) or None
+
     line_spacing, line_height_px = None, None
-    try:
-        spacing = paragraph.line_spacing
-        if isinstance(spacing, Length):
-            line_height_px = round(spacing.pt * PT_TO_PX * scale, 2)
-        elif isinstance(spacing, (int, float)):
-            line_spacing = round(float(spacing), 3)
-    except Exception:
-        line_spacing, line_height_px = None, None
+    line = style.get('line')
+    if line:
+        kind, amount = line
+        if kind == 'pt':
+            line_height_px = round(amount * PT_TO_PX * scale, 2)
+        else:
+            line_spacing = round(amount * LINE_SPACING_BASE, 3)
+
+    margin_left, indent = style.get('marL'), style.get('indent')
     return {
         'align': ALIGN_NAMES.get(paragraph.alignment),
         'level': int(paragraph.level or 0),
         'bullet': _bullet_for(paragraph, default_bulleted),
         'lineSpacing': line_spacing,
         'lineHeightPx': line_height_px,
+        'spaceBeforePx': gap('before'),
+        'spaceAfterPx': gap('after'),
+        'marginLeftPx': round(margin_left * scale / EMU_PER_PX, 2) if margin_left is not None else None,
+        'indentPx': round(indent * scale / EMU_PER_PX, 2) if indent is not None else None,
         'runs': runs,
     }
 
 
-def _text_model(text_frame, theme, fallback_pt, default_bulleted, scale):
+def _text_model(text_frame, theme, fallback_pt, default_bulleted, scale,
+                master_styles=None, family='other'):
     font_scale = _font_scale(text_frame) * scale
-    paragraphs = [
-        model for model in (
-            _paragraph_model(paragraph, theme, fallback_pt, default_bulleted, font_scale)
-            for paragraph in text_frame.paragraphs
-        ) if model
-    ]
+    try:
+        own_levels = _list_style_levels(text_frame._txBody.find(qn('a:lstStyle')))
+    except Exception:
+        own_levels = {}
+    master_levels = (master_styles or {}).get(family, {})
+    paragraphs = []
+    for paragraph in text_frame.paragraphs:
+        model = _paragraph_model(
+            paragraph, theme, fallback_pt, default_bulleted, font_scale,
+            _resolved_style(paragraph, own_levels, master_levels),
+        )
+        if model:
+            paragraphs.append(model)
     try:
         anchor = ANCHOR_NAMES.get(text_frame.vertical_anchor, 'top')
     except Exception:
         anchor = 'top'
-    return {'valign': anchor, 'paragraphs': paragraphs}
+    return {
+        'valign': anchor,
+        'paragraphs': paragraphs,
+        **_insets(_body_properties(text_frame), scale),
+    }
 
 
 # -- shapes -----------------------------------------------------------------
@@ -714,7 +887,73 @@ def _image_source(image, context):
     return assets[digest]
 
 
-def _table_model(shape, box, theme, scale):
+def _video_source(shape, context):
+    """Extract a movie's embedded bytes; never fetch a linked external video."""
+    video = shape._element.find('.//' + qn('a:videoFile'))
+    candidates = []
+    if video is not None:
+        candidates.extend((video.get(qn('r:link')), video.get(qn('r:embed'))))
+    # Some Office decks put the media relationship only in the 2010 extension.
+    media = shape._element.find('.//{http://schemas.microsoft.com/office/powerpoint/2010/main}media')
+    if media is not None:
+        candidates.append(media.get(qn('r:embed')))
+    for rel_id in filter(None, candidates):
+        try:
+            relation = shape.part.rels[rel_id]
+            if relation.is_external or relation.reltype not in (RT.VIDEO, RT.MEDIA):
+                continue
+            part_name = str(relation.target_part.partname).lstrip('/')
+            extension = Path(part_name).suffix.lower()
+            if extension not in VIDEO_EXTENSIONS:
+                continue
+            asset_key = 'video:' + part_name
+            if asset_key in context['assets']:
+                return context['assets'][asset_key]
+            name = 'video-%s%s' % (hashlib.sha1(part_name.encode()).hexdigest()[:16], extension)
+            target = context['asset_dir'] / name
+            if not target.exists():
+                with ZipFile(context['source']) as archive:
+                    info = archive.getinfo(part_name)
+                    if not 0 < info.file_size <= VIDEO_MAX_BYTES:
+                        continue
+                    staged_name = None
+                    try:
+                        with archive.open(info) as source, tempfile.NamedTemporaryFile(
+                                dir=context['asset_dir'], delete=False) as staged:
+                            staged_name = staged.name
+                            copied = 0
+                            while chunk := source.read(1024 * 1024):
+                                copied += len(chunk)
+                                if copied > VIDEO_MAX_BYTES:
+                                    raise ValueError('Embedded video exceeds the upload limit')
+                                staged.write(chunk)
+                        os.replace(staged_name, target)
+                    finally:
+                        if staged_name:
+                            Path(staged_name).unlink(missing_ok=True)
+            url = '%s/%s' % (context['url_prefix'], name)
+            context['assets'][asset_key] = url
+            return url
+        except (KeyError, OSError, ValueError):
+            continue
+    return None
+
+
+def _video_poster(shape, context):
+    blip = shape._element.find('.//' + qn('a:blip'))
+    rel_id = blip.get(qn('r:embed')) if blip is not None else None
+    if not rel_id:
+        return None
+    try:
+        relation = shape.part.rels[rel_id]
+        if relation.is_external or relation.reltype != RT.IMAGE:
+            return None
+        return _image_source(relation.target_part, context)
+    except (KeyError, AttributeError):
+        return None
+
+
+def _table_model(shape, box, theme, scale, master_styles=None):
     table = shape.table
     total_width = sum(column.width or 0 for column in table.columns) or 1
     total_height = sum(row.height or 0 for row in table.rows) or 1
@@ -728,7 +967,7 @@ def _table_model(shape, box, theme, scale):
                 'colSpan': int(getattr(cell, 'span_width', 1) or 1),
                 'rowSpan': int(getattr(cell, 'span_height', 1) or 1),
                 'fill': _fill_hex(cell.fill, theme),
-                **_text_model(cell.text_frame, theme, 12.0, False, scale),
+                **_text_model(cell.text_frame, theme, 12.0, False, scale, master_styles),
             })
         rows.append(cells)
     return {
@@ -861,6 +1100,16 @@ def _shape_models(shape, frame, context):
     box = frame.px(shape.left, shape.top, shape.width, shape.height)
     shape_type = getattr(shape, 'shape_type', None)
 
+    if shape_type == MSO_SHAPE_TYPE.MEDIA:
+        source = _video_source(shape, context)
+        if source:
+            return [{
+                'kind': 'video', **box, 'src': source,
+                'poster': _video_poster(shape, context),
+                'label': shape.name or 'Slide video', 'rotation': _rotation(shape),
+            }]
+        return [{'kind': 'note', **box, 'label': 'Media clip'}]
+
     if shape_type == MSO_SHAPE_TYPE.GROUP:
         nested = frame.nested(shape)
         models = []
@@ -878,7 +1127,7 @@ def _shape_models(shape, frame, context):
         }]
 
     if getattr(shape, 'has_table', False):
-        return [_table_model(shape, box, theme, frame.text_scale)]
+        return [_table_model(shape, box, theme, frame.text_scale, context.get('list_styles'))]
 
     if _is_smartart(shape):
         drawn = _smartart_models(shape, frame, context)
@@ -948,6 +1197,8 @@ def _shape_models(shape, frame, context):
             PLACEHOLDER_SIZE_PT.get(placeholder, FALLBACK_SIZE_PT),
             placeholder in BULLETED_PLACEHOLDERS,
             frame.text_scale,
+            context.get('list_styles'),
+            _style_family(placeholder),
         ))
         if not model['paragraphs'] and not fill and not line:
             # Empty text frame — but if the shape is picture-filled, the picture
@@ -1017,8 +1268,10 @@ def _deck_model(source, asset_dir, url_prefix):
         master = layout.slide_master
         context = {
             'theme': _theme_colors(master),
+            'list_styles': _master_list_styles(master),
             'assets': assets,
             'asset_dir': asset_dir,
+            'source': source,
             'url_prefix': url_prefix,
             'background_hex': '#ffffff',
             # SmartArt's laid-out drawing is a related part of the slide.

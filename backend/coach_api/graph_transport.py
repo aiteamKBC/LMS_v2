@@ -55,7 +55,8 @@ def retry_allowed(request):
         return False
 
 
-def read_graph_response(request, *, opener=None, sleep=None, clock=None, jitter=None, timeout=25):
+def read_graph_response(request, *, opener=None, sleep=None, clock=None, jitter=None, timeout=25,
+                        max_elapsed=60):
     """Use the identical payload/transaction ID, at most three fresh connections.
 
     Long Retry-After values are returned to the caller rather than tying up a
@@ -71,7 +72,10 @@ def read_graph_response(request, *, opener=None, sleep=None, clock=None, jitter=
         outgoing = http.Request(request.full_url, data=request.data,
                                 headers=dict(request.header_items()), method=request.get_method())
         try:
-            with opener(outgoing, timeout=min(timeout, max(0.1, 60 - (clock() - started)))) as response:
+            remaining = max_elapsed - (clock() - started)
+            if remaining <= 0:
+                raise TimeoutError('Microsoft Graph read budget exhausted.')
+            with opener(outgoing, timeout=min(timeout, max(0.1, remaining))) as response:
                 return response.read()
         except (error.HTTPError, error.URLError, TimeoutError) as exc:
             status = exc.code if isinstance(exc, error.HTTPError) else None
@@ -83,7 +87,7 @@ def read_graph_response(request, *, opener=None, sleep=None, clock=None, jitter=
             delay = retry_after_seconds(getattr(exc, 'headers', None))
             if delay is None:
                 delay = (0.5 * 2 ** attempt) + 0.25 * jitter()
-            if waited + delay > 8 or clock() - started + delay >= 60:
+            if waited + delay > 8 or clock() - started + delay >= max_elapsed:
                 raise
             if isinstance(exc, error.HTTPError):
                 exc.close()

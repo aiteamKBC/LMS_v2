@@ -5,11 +5,12 @@ import { ProgressBar } from '@/components/ui/ProgressMetric';
 import { SkeletonBlock } from '@/components/feature/Skeletons';
 import styles from './Overview.module.css';
 
-export function DashboardProgressStat({ href, label, value, summary, valueLabel = 'Current', targetValue, targetLabel = 'Target', percent, accent, loading = false }: {
+export function DashboardProgressStat({ href, label, value, summary, valueLabel = 'Current', targetValue, targetLabel = 'Target', percent, accent, loading = false, description }: {
   href: string; label: string; value: string; summary: string; valueLabel?: string; targetValue?: string;
   targetLabel?: string; percent: number | null; accent: 'purple' | 'green' | 'yellow';
   /** The figures are still being read; show placeholders, never a provisional zero or dash. */
   loading?: boolean;
+  description?: string;
 }) {
   const ringPercent = percent == null ? 0 : Math.min(100, Math.max(0, percent));
   const ringLabel = percent == null ? '—' : `${Number.isInteger(percent) ? percent : Number(percent.toFixed(1))}%`;
@@ -33,6 +34,7 @@ export function DashboardProgressStat({ href, label, value, summary, valueLabel 
       <div className={styles.metricBody}>
         <div className={styles.metricHeading}><p className={styles.metricLabel}>{label}</p></div>
         <p className={styles.metricDetail}>{summary}</p>
+        {description && <p className="mt-1 text-xs text-foreground-500">{description}</p>}
         <dl className={styles.metricA11yData}>
           <div><dt>{valueLabel}</dt><dd>{value}</dd></div>
           {targetValue != null && <div><dt>{targetLabel}</dt><dd>{targetValue}</dd></div>}

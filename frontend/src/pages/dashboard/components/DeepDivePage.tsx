@@ -6,12 +6,11 @@ import { fetchEnrolmentBoard, fetchEnrolmentUsers } from "@/api/enrolmentUsers";
 import { fetchDeepDiveIlrContact, fetchDeepDiveRecord, fetchDeepDiveSummaries, importDeepDiveWorkbook, markDeepDiveRecordReviewed, sha256File, syncDeepDiveFromCreatedUsers, updateDeepDiveRecord, workbookToDeepDiveRows, type DeepDiveOperationalDetails, type DeepDiveRecord, type DeepDiveReviewItem } from "@/api/deepDive";
 import { BUSINESS_TIME_ZONE } from "@/lib/timeZones";
 import type { EnrolmentBoard, UserListRow } from "@/pages/users/types";
-import { AlertTriangle, ArrowRight, BarChart3, CalendarCheck2, CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock3, ClipboardCheck, FileText, HandHeart, LayoutDashboard, LayoutGrid, List, Pencil, RefreshCw, Search, ShieldCheck, Upload, Users, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, BarChart3, CalendarCheck2, CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock3, ClipboardCheck, HandHeart, LayoutDashboard, LayoutGrid, List, Pencil, RefreshCw, Search, ShieldCheck, Upload, Users, X } from "lucide-react";
 import styles from "./DeepDivePage.module.css";
 
 type ReviewStatusFilter = "all" | "reviewed" | "awaiting";
-type ReviewListKind = "reviewed" | "awaiting" | "draft";
-type RecordSource = "sync" | "workbook";
+type ReviewListKind = "reviewed" | "awaiting";
 type JourneyRow = { key: string; learner: UserListRow; record: DeepDiveRecord | null; lmsId: string | null };
 const JOURNEY_PAGE_SIZE = 5;
 
@@ -26,20 +25,15 @@ function JourneyReviewBadge({ reviewed }: { reviewed: boolean }) {
 type DeepDiveEditValues = Pick<DeepDiveRecord, "firstName" | "surname" | "fullName" | "dateOfBirth" | "uln" | "qualification" | "level" | "startDate" | "practicalEndDate" | "apprenticeshipEndDate" | "plannedGatewayDate" | "plannedEpaDate" | "reviewedBy" | "notes">;
 
 function monthKey(value: string | Date | null): string {
-  if (!value) return "undated";
+  if (!value) return "";
   const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return "undated";
+  if (Number.isNaN(date.getTime())) return "";
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone: BUSINESS_TIME_ZONE, year: "numeric", month: "2-digit" }).formatToParts(date);
   return `${parts.find((part) => part.type === "year")?.value}-${parts.find((part) => part.type === "month")?.value}`;
 }
 
 function monthLabel(key: string): string {
-  if (key === "undated") return "Date not recorded";
   return new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: BUSINESS_TIME_ZONE }).format(new Date(`${key}-15T12:00:00Z`));
-}
-
-function isMonthlySyncRecord(record: DeepDiveRecord): boolean {
-  return record.sourceSheet === "Created_users" && record.sourceFileName === "LMS Created_users monthly sync";
 }
 
 function displayDate(value?: string | null) {
@@ -122,6 +116,7 @@ function OperationalSnapshot({ operational, open, onToggle, onEdit, editing }: {
       <RecordingButton type="button" className={styles.secondaryButton} onClick={onEdit}><Pencil size={13} aria-hidden="true" />{editing ? "Editing operational details" : "Edit operational details"}</RecordingButton>
     </div>
     {open ? <div id="deep-dive-operational-content" className={styles.snapshotGrid}>
+      {operational?.meetingsUnavailable ? <p role="alert" className="lg:col-span-2 text-[12px] text-amber-800">LMS meetings could not be loaded. The meeting dates below may be incomplete.</p> : null}
       <ReviewScheduleCard title="Monthly Coaching Meetings" review={operational?.mcm} />
       <ReviewScheduleCard title="Progress Reviews" review={operational?.pr} />
       <article className={styles.snapshotCard}><div className={styles.cardHeading}><h4><BarChart3 size={17} aria-hidden="true" />OTJH & progression</h4></div><dl className={styles.metricGrid}><SnapshotMetric label="OTJH planned" value={operational?.progress?.otjhPlanned} /><SnapshotMetric label="OTJH expected" value={operational?.progress?.otjhExpected} /><SnapshotMetric label="OTJH actual" value={operational?.progress?.otjhActual} /><SnapshotMetric label="Expected progression" value={operational?.progress?.expectedProgression} /><SnapshotMetric label="Actual progression" value={operational?.progress?.actualProgression} /><SnapshotMetric label="Progress variance" value={operational?.progress?.progressVariance} /><SnapshotMetric label="Risk rating" value={operational?.progress?.riskRating} emphasize /><SnapshotMetric label="KSB progress" value={operational?.progress ? `${operational.progress.ksbCompleted || "Not recorded"} / ${operational.progress.ksbTarget || "Not recorded"}` : null} /></dl></article>
@@ -148,6 +143,58 @@ function operationalDraft(value?: DeepDiveOperationalDetails): DeepDiveOperation
 
 function OperationalInput({ label, value, onChange, type = "text" }: { label: string; value?: string | number | null; onChange: (value: string) => void; type?: "text" | "number" }) {
   return <label className="text-[10px] font-semibold uppercase tracking-[0.08em] text-foreground-500">{label}<input type={type} value={value ?? ""} onChange={(event) => onChange(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-background-300 bg-background-50 px-2.5 text-[12px] font-normal normal-case tracking-normal text-foreground-900 outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100" /></label>;
+}
+
+function bilLabel(value: boolean | null | undefined) {
+  return value === true ? "Yes" : value === false ? "No" : "Not recorded";
+}
+
+export function BilRecordCheck({ record, onSaved }: { record: DeepDiveRecord; onSaved: (updated: DeepDiveRecord) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<"source" | "yes" | "no">("source");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const compliance = record.operational?.compliance;
+  const start = () => {
+    setDraft(compliance?.bilOverridden ? compliance.bilRecord ? "yes" : "no" : "source");
+    setError("");
+    setEditing(true);
+  };
+  const save = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      const updated = await updateDeepDiveRecord(record.id, record.version, { bilRecord: draft === "source" ? null : draft === "yes" });
+      onSaved(updated);
+      setEditing(false);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "The BIL record decision could not be saved.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return <div className="sm:col-span-2">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <dt className="text-foreground-500">Break in learning (BIL) record</dt>
+      <dd className="flex items-center gap-2 text-foreground-800">
+        <span>{bilLabel(compliance?.bilRecord)}</span>
+        <button type="button" className="inline-flex size-7 items-center justify-center rounded-md text-primary-700 hover:bg-primary-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 disabled:opacity-50" onClick={start} disabled={editing || saving} aria-label="Edit BIL record"><Pencil size={14} aria-hidden="true" /></button>
+      </dd>
+    </div>
+    {compliance?.bilOverridden ? <p className="mt-1 text-[11px] text-foreground-500">Quality edit · Aptem: {bilLabel(compliance.bilSource)}</p> : null}
+    {editing ? <div className="mt-3 flex flex-wrap items-end gap-2">
+      <label className="grid gap-1 text-[11px] font-medium text-foreground-600">BIL record decision
+        <select value={draft} onChange={(event) => setDraft(event.target.value as "source" | "yes" | "no")} className="h-9 rounded-md border border-background-300 bg-background-50 px-2.5 text-[12px] text-foreground-900">
+          <option value="source">Use Aptem value ({bilLabel(compliance?.bilSource)})</option>
+          <option value="yes">Yes</option>
+          <option value="no">No</option>
+        </select>
+      </label>
+      <button type="button" onClick={() => { setEditing(false); setError(""); }} disabled={saving} className="h-9 rounded-md border border-background-300 px-3 text-[11px] font-semibold text-foreground-700">Cancel</button>
+      <button type="button" onClick={() => void save()} disabled={saving} className="h-9 rounded-md bg-primary-600 px-3 text-[11px] font-semibold text-background-50 disabled:opacity-60">{saving ? "Saving…" : "Save BIL"}</button>
+    </div> : null}
+    {error ? <p role="alert" className="mt-2 text-[11px] text-red-700">{error}</p> : null}
+  </div>;
 }
 
 function OperationalEditor({ value, onChange, onCancel, onSave, saving }: { value: DeepDiveOperationalDetails; onChange: (value: DeepDiveOperationalDetails) => void; onCancel: () => void; onSave: () => void; saving: boolean }) {
@@ -200,8 +247,6 @@ export default function DeepDivePage() {
   const [learners, setLearners] = useState<UserListRow[]>([]);
   const [deepDiveRecords, setDeepDiveRecords] = useState<DeepDiveRecord[]>([]);
   const [selectedMonth, setSelectedMonth] = useState(() => monthKey(new Date()));
-  const [currentMonth, setCurrentMonth] = useState(() => monthKey(new Date()));
-  const [recordSource, setRecordSource] = useState<RecordSource>("sync");
   const [query, setQuery] = useState("");
   const [programme, setProgramme] = useState("All programmes");
   const [status, setStatus] = useState("All statuses");
@@ -209,7 +254,6 @@ export default function DeepDivePage() {
   const [journeyView, setJourneyView] = useState<"list" | "grid">("list");
   const [page, setPage] = useState(1);
   const [reviewListKind, setReviewListKind] = useState<ReviewListKind | null>(null);
-  const [draftQuery, setDraftQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedBoard, setSelectedBoard] = useState<EnrolmentBoard | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -238,11 +282,6 @@ export default function DeepDivePage() {
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
-    const interval = window.setInterval(() => setCurrentMonth(monthKey(new Date())), 60_000);
-    return () => window.clearInterval(interval);
-  }, []);
-
-  useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError("");
@@ -262,13 +301,15 @@ export default function DeepDivePage() {
     return () => { cancelled = true; };
   }, [retry]);
 
-  const months = useMemo(() => Array.from(new Set([currentMonth, ...deepDiveRecords.map((record) => monthKey(record.createdAt))])).sort((left, right) => left === "undated" ? 1 : right === "undated" ? -1 : right.localeCompare(left)), [currentMonth, deepDiveRecords]);
-  const monthlySyncCount = deepDiveRecords.filter((record) => isMonthlySyncRecord(record) && monthKey(record.createdAt) === currentMonth).length;
+  const currentMonth = monthKey(new Date());
+  const months = useMemo(() => Array.from(new Set([currentMonth, ...deepDiveRecords.map((record) => monthKey(record.createdAt))].filter(Boolean))).sort().reverse(), [currentMonth, deepDiveRecords]);
+  const monthlySyncCount = deepDiveRecords.filter((record) => record.sourceSheet === "Created_users" && record.lmsLearnerId && monthKey(record.createdAt) === currentMonth).length;
+  const monthRecords = useMemo(() => deepDiveRecords.filter((record) => monthKey(record.createdAt) === selectedMonth), [deepDiveRecords, selectedMonth]);
 
-  const allRows = useMemo<JourneyRow[]>(() => {
+  const mergedRows = useMemo<JourneyRow[]>(() => {
     const byLmsId = new Map(learners.map((learner) => [learner.id, learner]));
     const byName = new Map(learners.map((learner) => [learner.name.trim().toLowerCase(), learner]));
-    return deepDiveRecords.map((record) => {
+    return monthRecords.map((record) => {
       const matchedLearner = (record.lmsLearnerId ? byLmsId.get(record.lmsLearnerId) : undefined)
         ?? byName.get(record.fullName.trim().toLowerCase());
       const learner = matchedLearner ?? {
@@ -281,9 +322,7 @@ export default function DeepDivePage() {
       } satisfies UserListRow;
       return { key: `deep-dive:${record.id}`, learner, record, lmsId: matchedLearner?.id ?? record.lmsLearnerId };
     });
-  }, [deepDiveRecords, learners]);
-  const mergedRows = useMemo(() => allRows.filter(({ record }) => record && monthKey(record.createdAt) === selectedMonth && isMonthlySyncRecord(record) === (recordSource === "sync")), [allRows, recordSource, selectedMonth]);
-  const draftRows = useMemo(() => allRows.filter(({ record }) => record?.reviewedBy && monthKey(record.createdAt) !== "undated" && monthKey(record.createdAt) < currentMonth), [allRows, currentMonth]);
+  }, [monthRecords, learners]);
 
   const programmes = useMemo(
     () => Array.from(new Set(mergedRows.map(({ learner }) => learner.programme).filter(Boolean))).sort(),
@@ -333,15 +372,11 @@ export default function DeepDivePage() {
   const operational = selectedRecord?.operational;
   const deepDiveReviewedCount = mergedRows.filter(({ record }) => Boolean(record?.reviewedBy)).length;
   const deepDiveAwaitingReviewCount = Math.max(0, mergedRows.length - deepDiveReviewedCount);
-  const draftNeedle = draftQuery.trim().toLowerCase();
-  const reviewListRows = reviewListKind === "draft"
-    ? draftRows.filter(({ learner, record }) => !draftNeedle || [learner.name, learner.email, learner.referenceNumber, learner.coachName, record?.reviewedBy].some((value) => value?.toLowerCase().includes(draftNeedle)))
-    : mergedRows.filter(({ record }) => reviewListKind === "reviewed" ? Boolean(record?.reviewedBy) : reviewListKind === "awaiting" ? !record?.reviewedBy : false);
+  const reviewListRows = mergedRows.filter(({ record }) => reviewListKind === "reviewed" ? Boolean(record?.reviewedBy) : reviewListKind === "awaiting" ? !record?.reviewedBy : false);
   const summaryCards = [
-    { label: "Learners in scope", value: mergedRows.length, caption: recordSource === "sync" ? `${monthLabel(selectedMonth)} · ${mergedRows.length}/30 synced` : `${monthLabel(selectedMonth)} · workbook records`, kind: null },
+    { label: "Learners in scope", value: mergedRows.length, caption: `${monthLabel(selectedMonth)} · ${monthRecords.filter((record) => record.sourceSheet === "Created_users").length} synced + ${monthRecords.filter((record) => record.sourceSheet !== "Created_users").length} workbook`, kind: null },
     { label: "Learners reviewed", value: deepDiveReviewedCount, caption: "Deep Dive records marked reviewed", kind: "reviewed" as const },
     { label: "Awaiting review", value: deepDiveAwaitingReviewCount, caption: "Deep Dive records not yet reviewed", kind: "awaiting" as const },
-    { label: "Draft", value: draftRows.length, caption: "Reviewed in completed months", kind: "draft" as const },
   ];
 
   useEffect(() => {
@@ -388,13 +423,16 @@ export default function DeepDivePage() {
   useEffect(() => {
     if (!selectedRecord) return;
     const { firstName, surname, fullName, dateOfBirth, uln, qualification, level, startDate, practicalEndDate, apprenticeshipEndDate, plannedGatewayDate, plannedEpaDate, reviewedBy, notes } = selectedRecord;
-    setEditValues({ firstName, surname, fullName, dateOfBirth, uln, qualification, level, startDate, practicalEndDate, apprenticeshipEndDate, plannedGatewayDate, plannedEpaDate, reviewedBy, notes });
-    setNotesDraft(notes);
+    if (!editing) setEditValues({ firstName, surname, fullName, dateOfBirth, uln, qualification, level, startDate, practicalEndDate, apprenticeshipEndDate, plannedGatewayDate, plannedEpaDate, reviewedBy, notes });
+    if (!notesEditing) setNotesDraft(notes);
+  }, [selectedRecord, editing, notesEditing]);
+
+  useEffect(() => {
     setNotesEditing(false);
     setOperationalOpen(true);
     setEditing(false);
     setEditError("");
-  }, [selectedRecord]);
+  }, [selectedRecord?.id]);
 
   useEffect(() => {
     if (!selectedId) return;
@@ -431,10 +469,6 @@ export default function DeepDivePage() {
         result.records.forEach((record) => byId.set(record.id, record));
         return Array.from(byId.values());
       });
-      setRecordSource("workbook");
-      setSelectedMonth(monthKey(result.records[0]?.createdAt ?? null));
-      setSelectedId(null);
-      setPage(1);
       setImportMessage(`${result.count} workbook learners imported · ${result.matched} matched to LMS`);
     } catch (reason) {
       setDeepDiveError(reason instanceof Error ? reason.message : "The Deep Dive workbook could not be imported.");
@@ -455,9 +489,7 @@ export default function DeepDivePage() {
         result.records.forEach((record) => byId.set(record.id, record));
         return Array.from(byId.values());
       });
-      setRecordSource("sync");
       setSelectedMonth(result.month);
-      setSelectedId(null);
       setPage(1);
       setImportMessage(`${result.added} new learners synced for ${result.month} · ${result.remaining} remaining`);
     } catch (reason) {
@@ -553,29 +585,24 @@ export default function DeepDivePage() {
 
       <section className={styles.summary} aria-label="Deep Dive summary">
         {summaryCards.map((card, index) => {
-          const Icon = [Users, ClipboardCheck, AlertTriangle, FileText][index];
+          const Icon = [Users, ClipboardCheck, AlertTriangle][index];
           const content = <><span className={styles.summaryIcon}><Icon size={26} aria-hidden="true" /></span><div className={styles.summaryContent}><p>{card.label}</p><strong>{card.value}</strong><small>{card.caption}</small></div><svg className={styles.summaryWave} viewBox="0 0 220 75" fill="none" aria-hidden="true"><path d="M0 55 C32 55 38 23 72 29 S116 49 147 28 S183 7 220 10 L220 75 L0 75Z" fill="currentColor" opacity=".07" /><path d="M0 55 C32 55 38 23 72 29 S116 49 147 28 S183 7 220 10" stroke="currentColor" strokeWidth="1.8" /></svg></>;
-          return card.kind ? <RecordingButton variant="surface" key={card.label} type="button" className={styles.summaryCard} onClick={() => { if (card.kind === "draft") setDraftQuery(""); setReviewListKind(card.kind); }}>{content}</RecordingButton> : <article key={card.label} className={styles.summaryCard}>{content}</article>;
+          return card.kind ? <RecordingButton variant="surface" key={card.label} type="button" className={styles.summaryCard} onClick={() => setReviewListKind(card.kind)}>{content}</RecordingButton> : <article key={card.label} className={styles.summaryCard}>{content}</article>;
         })}
       </section>
 
       {reviewListKind ? <div className="fixed inset-0 z-[70] flex items-center justify-center bg-foreground-950/35 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setReviewListKind(null); }}>
         <section className="max-h-[calc(100vh-2rem)] w-full max-w-2xl overflow-y-auto rounded-2xl border border-background-200 bg-background-50 shadow-xl" role="dialog" aria-modal="true" aria-labelledby="deep-dive-review-list-title">
-          <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-background-200 bg-background-50 px-5 py-4"><div><p className="font-label text-[10.5px] font-semibold uppercase tracking-[0.1em] text-primary-700">Deep Dive review status</p><h2 id="deep-dive-review-list-title" className="mt-1 font-heading text-[20px] font-semibold text-foreground-950">{reviewListKind === "draft" ? "Draft" : reviewListKind === "reviewed" ? "Learners reviewed" : "Awaiting review"}</h2><p className="mt-1 text-[12px] text-foreground-600">{reviewListRows.length} learner{reviewListRows.length === 1 ? "" : "s"}{reviewListKind === "draft" && draftNeedle ? ` of ${draftRows.length}` : ""}</p></div><RecordingButton variant="icon" type="button" aria-label="Close review status list" className="flex size-8 items-center justify-center rounded-md border border-background-300 text-foreground-600 hover:bg-background-100" onClick={() => setReviewListKind(null)}><i className="ri-close-line text-[17px]" aria-hidden="true" /></RecordingButton></div>
-          {reviewListKind === "draft" ? <div className="border-b border-background-200 px-5 py-3"><label htmlFor="deep-dive-draft-search" className="mb-1 block text-[11px] font-semibold text-foreground-700">Search draft learners</label><input id="deep-dive-draft-search" type="search" value={draftQuery} onChange={(event) => setDraftQuery(event.target.value)} placeholder="Name, email, reference or coach" className="h-9 w-full rounded-md border border-background-300 bg-background-50 px-3 text-[12px] text-foreground-900" /></div> : null}
-          <div className="space-y-2 p-5">{reviewListRows.length ? reviewListRows.map(({ key, learner, record }) => <RecordingButton variant="surface" key={key} type="button" className="flex w-full flex-col gap-2 rounded-lg border border-background-200 px-3 py-3 text-left transition hover:border-primary-300 hover:bg-primary-50/30 sm:flex-row sm:items-center sm:justify-between" onClick={() => { if (reviewListKind === "draft" && record) { setSelectedMonth(monthKey(record.createdAt)); setRecordSource(isMonthlySyncRecord(record) ? "sync" : "workbook"); setPage(1); } setReviewListKind(null); setSelectedId(key); }}><div><p className="text-[13px] font-semibold text-primary-700">{learner.name || record?.fullName || "Unnamed learner"}</p><p className="mt-0.5 text-[11px] text-foreground-500">{programmeLabel(learner)}</p>{reviewListKind === "draft" && record ? <p className="mt-0.5 text-[11px] font-medium text-foreground-600">{monthLabel(monthKey(record.createdAt))}</p> : null}</div><div className="text-[11px] text-foreground-600 sm:text-right">{record?.reviewedBy ? <><p><span className="font-semibold text-foreground-800">Reviewed by:</span> {record.reviewedBy}</p><p className="mt-0.5">{displayDate(record.reviewedAt?.slice(0, 10))}</p></> : <p className="font-semibold text-amber-700">Not reviewed yet</p>}</div></RecordingButton>) : <p className="rounded-lg bg-background-100 px-4 py-6 text-center text-[12px] text-foreground-500">No learners in this list.</p>}</div>
+          <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-background-200 bg-background-50 px-5 py-4"><div><p className="font-label text-[10.5px] font-semibold uppercase tracking-[0.1em] text-primary-700">Deep Dive review status</p><h2 id="deep-dive-review-list-title" className="mt-1 font-heading text-[20px] font-semibold text-foreground-950">{reviewListKind === "reviewed" ? "Learners reviewed" : "Awaiting review"}</h2><p className="mt-1 text-[12px] text-foreground-600">{reviewListRows.length} learner{reviewListRows.length === 1 ? "" : "s"}</p></div><RecordingButton variant="icon" type="button" aria-label="Close review status list" className="flex size-8 items-center justify-center rounded-md border border-background-300 text-foreground-600 hover:bg-background-100" onClick={() => setReviewListKind(null)}><i className="ri-close-line text-[17px]" aria-hidden="true" /></RecordingButton></div>
+          <div className="space-y-2 p-5">{reviewListRows.length ? reviewListRows.map(({ key, learner, record }) => <RecordingButton variant="surface" key={key} type="button" className="flex w-full flex-col gap-2 rounded-lg border border-background-200 px-3 py-3 text-left transition hover:border-primary-300 hover:bg-primary-50/30 sm:flex-row sm:items-center sm:justify-between" onClick={() => { setReviewListKind(null); setSelectedId(key); }}><div><p className="text-[13px] font-semibold text-primary-700">{learner.name || record?.fullName || "Unnamed learner"}</p><p className="mt-0.5 text-[11px] text-foreground-500">{programmeLabel(learner)}</p></div><div className="text-[11px] text-foreground-600 sm:text-right">{record?.reviewedBy ? <><p><span className="font-semibold text-foreground-800">Reviewed by:</span> {record.reviewedBy}</p><p className="mt-0.5">{displayDate(record.reviewedAt?.slice(0, 10))}</p></> : <p className="font-semibold text-amber-700">Not reviewed yet</p>}</div></RecordingButton>) : <p className="rounded-lg bg-background-100 px-4 py-6 text-center text-[12px] text-foreground-500">No learners in this list.</p>}</div>
         </section>
       </div> : null}
 
       <section className={styles.filters} aria-label="Deep Dive filters">
         <div className={styles.filterGrid}>
           <div className="min-w-0">
-            <label htmlFor="deep-dive-month" className="mb-1.5 block text-[11px] font-medium text-foreground-600">Review month</label>
-            <SelectMenu id="deep-dive-month" value={selectedMonth} onChange={(value) => { setSelectedMonth(value); setSelectedId(null); setPage(1); }} size="sm" options={months.map((month) => ({ value: month, label: monthLabel(month) }))} />
-          </div>
-          <div className="min-w-0">
-            <label htmlFor="deep-dive-source" className="mb-1.5 block text-[11px] font-medium text-foreground-600">Record source</label>
-            <SelectMenu id="deep-dive-source" value={recordSource} onChange={(value) => { setRecordSource(value as RecordSource); setSelectedId(null); setPage(1); }} size="sm" options={[{ value: "sync", label: "Monthly sync" }, { value: "workbook", label: "Workbook imports" }]} />
+            <label htmlFor="deep-dive-month" className="mb-1.5 block text-[11px] font-medium text-foreground-600">Sync month</label>
+            <SelectMenu id="deep-dive-month" value={selectedMonth} onChange={(value) => { setSelectedMonth(value); setPage(1); }} size="sm" options={months.map((month) => ({ value: month, label: monthLabel(month) }))} />
           </div>
           <label className={styles.searchField}>Search learner, email, reference or coach<span><Search size={17} aria-hidden="true" /><input value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} placeholder="Search…" /></span></label>
           <div className="min-w-0">
@@ -643,7 +670,7 @@ export default function DeepDivePage() {
         </div>
       </section>
 
-      <footer className={styles.pageFooter}><details className={styles.sourceDetails}><summary>Source and sync details</summary><p>Each month selects up to 30 Active/Delivery learners, mixing new learners with unfinished reviews from earlier months. Completed reviews are not selected again; earlier records remain in their original months. ILR postcode order is used within each group, and learners without an ILR postcode remain eligible. Workbook imports remain available under Record source. Syncing does not create accounts or overwrite authoritative LMS fields.</p></details><p><span aria-hidden="true" />Form submission and quality approval are tracked separately.</p></footer>
+      <footer className={styles.pageFooter}><details className={styles.sourceDetails}><summary>Source and sync details</summary><p>Imported Deep Dive workbook rows and matched LMS learner records. The monthly sync adds up to 30 learners of any programme status grouped by ILR postcode area; learners without an ILR postcode remain eligible. It does not create accounts or overwrite authoritative LMS fields.</p></details><p><span aria-hidden="true" />Form submission and quality approval are tracked separately.</p></footer>
 
       {selected ? <div className={styles.learnerOverlay} role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedId(null); }}>
         <section ref={learnerDialog} className={styles.learnerDialog} role="dialog" aria-modal="true" aria-labelledby="deep-dive-learner-title">
@@ -653,7 +680,14 @@ export default function DeepDivePage() {
           </header>
           <div className={styles.dialogBody}>
             <div className={styles.learnerOverview}><div className="rounded-lg bg-background-100 p-3"><p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-foreground-500">Status</p><p className="mt-1 text-[12px] font-semibold text-foreground-900">{selected.programmeStatus || "Not recorded"}</p></div><div className="rounded-lg bg-background-100 p-3"><p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-foreground-500">Coach</p><p className="mt-1 text-[12px] text-foreground-800">{selectedBoard?.user.owner || selected.coachName || "Not recorded"}</p></div><div className="rounded-lg bg-background-100 p-3"><p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-foreground-500">Start</p><p className="mt-1 text-[12px] text-foreground-800">{displayDate(selectedRecord?.startDate || selectedBoard?.programme.learnerStartDate || selected.learnerStartDate || selected.startDate)}</p></div><div className="rounded-lg bg-background-100 p-3"><p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-foreground-500">Practical end</p><p className="mt-1 text-[12px] text-foreground-800">{displayDate(selectedRecord?.practicalEndDate || selectedBoard?.programme.learnerEndDate || selected.learnerEndDate || selected.endDate)}</p></div></div>
-            {selectedRecord && (operational?.plr || operational?.declarations) ? <section className={styles.complianceCard}><h3 className="font-heading text-[14px] font-semibold text-foreground-900">Compliance checks</h3><dl className="mt-2 grid gap-2 text-[12px] sm:grid-cols-2"><div className="flex justify-between gap-3"><dt className="text-foreground-500">PLR records</dt><dd className="text-right text-foreground-800">{operational?.plr?.records ?? "Not recorded"}</dd></div><div className="flex justify-between gap-3"><dt className="text-foreground-500">Declaration / exemptions</dt><dd className="text-right text-foreground-800">{operational?.declarations ? "Recorded" : "Not recorded"}</dd></div></dl></section> : null}
+            {selectedRecord ? <section className={styles.complianceCard}>
+              <h3 className="font-heading text-[14px] font-semibold text-foreground-900">Compliance checks</h3>
+              <dl className="mt-2 grid gap-2 text-[12px] sm:grid-cols-2">
+                <div className="flex justify-between gap-3"><dt className="text-foreground-500">PLR records</dt><dd className="text-right text-foreground-800">{operational?.plr?.records ?? "Not recorded"}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-foreground-500">Declaration / exemptions</dt><dd className="text-right text-foreground-800">{operational?.declarations ? "Recorded" : "Not recorded"}</dd></div>
+                <BilRecordCheck key={selectedRecord.id} record={selectedRecord} onSaved={(updated) => setDeepDiveRecords((current) => current.map((record) => record.id === updated.id ? updated : record))} />
+              </dl>
+            </section> : null}
             {selectedRecord ? <EditableOperationalSnapshot operational={operational} open={operationalOpen} onToggle={() => setOperationalOpen((value) => !value)} onSave={saveOperational} /> : null}
             {selectedRecord && !editing ? <section className={styles.notesCard}><div className="flex items-center justify-between gap-3"><h3 className="font-heading text-[14px] font-semibold text-foreground-900">Notes</h3>{!notesEditing ? <RecordingButton type="button" className="rounded-md border border-primary-200 bg-background-50 px-2.5 py-1.5 text-[11px] font-semibold text-primary-700 hover:bg-primary-50" onClick={() => setNotesEditing(true)}>Edit notes</RecordingButton> : null}</div>{notesEditing ? <div className="mt-3"><textarea value={notesDraft} onChange={(event) => setNotesDraft(event.target.value)} rows={6} placeholder="Write notes for this learner…" className="w-full resize-y rounded-lg border border-background-300 bg-background-50 px-3 py-2.5 text-[12px] leading-relaxed text-foreground-900 outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100" />{editError ? <p role="alert" className="mt-2 text-[11px] text-red-700">{editError}</p> : null}<div className="mt-3 flex justify-end gap-2"><RecordingButton type="button" className="rounded-md border border-background-300 px-3 py-1.5 text-[11px] font-semibold text-foreground-700 hover:bg-background-100" onClick={() => { setNotesDraft(selectedRecord.notes); setNotesEditing(false); setEditError(""); }}>Cancel</RecordingButton><RecordingButton variant="primary" type="button" disabled={savingNotes} className="rounded-md bg-primary-600 px-3 py-1.5 text-[11px] font-semibold text-background-50 hover:bg-primary-700 disabled:opacity-60" onClick={() => void saveNotes()}>{savingNotes ? "Saving…" : "Save notes"}</RecordingButton></div></div> : <p className="mt-2 whitespace-pre-wrap text-[12px] leading-relaxed text-foreground-700">{selectedRecord.notes || "No notes recorded."}</p>}</section> : null}
             {editing && selectedRecord ? <section className="rounded-xl border border-primary-100 bg-primary-50/40 p-4"><label className="text-[11px] font-medium text-foreground-700">Notes<textarea value={editValues.notes} onChange={(event) => setEditValues((current) => ({ ...current, notes: event.target.value }))} rows={5} placeholder="Add operational notes for this learner…" className="mt-1.5 w-full resize-y rounded-md border border-background-300 bg-background-50 px-3 py-2 text-[12px] text-foreground-900 outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100" /></label></section> : null}

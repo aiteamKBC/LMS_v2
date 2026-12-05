@@ -9,8 +9,11 @@ import styles from '../Overview.module.css';
 import { OverviewCharts } from '../OverviewCharts';
 import layout from '@/pages/learner/training-plan-timeline/TrainingPlanDetails.module.css';
 import { useSearchParams } from 'react-router-dom';
+import { useLectureProgress } from '@/hooks/useLectureProgress';
+import { DashboardLectureProgress } from '../DashboardLectureProgress';
+import { withLearner } from '@/pages/learner/home/homeData';
 
-function LegacyOverviewTab({ kind, learnerId, plan, programmeStartDate, programmeEndDate, metrics, real, canSeeNavItem, overviewExtra, pageError, learningSubjects, learningSubjectsLoading, learningSubjectsError, onRetryLearningSubjects, programmeProgress }: DashboardTabsProps) {
+function LegacyOverviewTab({ kind, learnerId, plan, programmeStartDate, programmeEndDate, metrics, real, canSeeNavItem, overviewExtra, pageError, learningSubjects, learningSubjectsLoading, learningSubjectsError, onRetryLearningSubjects, programmeProgress, lectureRead }: DashboardTabsProps & { lectureRead: ReturnType<typeof useLectureProgress> }) {
   const progressRead = useLiveLearnerRead(kind, learnerId,
     programmeProgress === undefined && !!real && !learningSubjectsLoading && learningSubjects !== undefined,
     fetchModuleProgress, peekModuleProgress);
@@ -21,7 +24,7 @@ function LegacyOverviewTab({ kind, learnerId, plan, programmeStartDate, programm
   const reviews = plan.data ? programmeReviewProgress(plan.data.reviews) : null;
   return <div className={styles.dashboardTabContent}>
     <div className={`${styles.metrics} ${styles.metricsInline}`}>
-      <DashboardProgressStat href="/learner/attendance" label="Attendance" value={metrics.attendanceValue} summary={metrics.attendanceSummary} valueLabel="Attended" targetValue={metrics.attendanceTotalValue} targetLabel="Sessions to date" percent={metrics.attendancePercent} accent="green" loading={metrics.attendanceLoading} />
+      <DashboardLectureProgress read={lectureRead} href={withLearner('/learner/attendance', kind, learnerId)} />
       <DashboardProgressStat href={`/learner/otjh/${kind}/${learnerId}`} label="OTJ Hours" value={metrics.otjActualValue} summary={metrics.otjSummary} valueLabel="Actual" targetValue={metrics.otjTargetValue} targetLabel="Target to date" percent={metrics.otjPercent} accent="yellow" loading={metrics.metricsLoading} />
       <DashboardProgressStat href={`/learner/ksbs/${kind}/${learnerId}`} label="KSB Progress" value={metrics.ksbValue} summary={metrics.ksbSummary} percent={metrics.ksbPercent} accent="purple" loading={metrics.metricsLoading} />
       <DashboardProgressStat href={`/learner/calendar/${kind}/${learnerId}`} label="Reviews" value={reviews ? String(reviews.completed) : '—'}
@@ -37,12 +40,13 @@ function LegacyOverviewTab({ kind, learnerId, plan, programmeStartDate, programm
 export default function DashboardOverviewTab(props: DashboardTabsProps) {
   const [params] = useSearchParams();
   const read = props.tabData?.overview;
-  if (!read) return <LegacyOverviewTab {...props} />;
+  const lectureRead = useLectureProgress(props.kind, props.learnerId, !!props.real, props.active !== false);
+  if (!read) return <LegacyOverviewTab {...props} lectureRead={lectureRead} />;
   const { kind, learnerId, metrics, real, canSeeNavItem, overviewExtra, programmeStartDate, programmeEndDate } = props;
   const reviews = read.payload?.reviews;
   return <div className={styles.dashboardTabContent}>
     <div className={`${styles.metrics} ${styles.metricsInline}`}>
-      <DashboardProgressStat href="/learner/attendance" label="Attendance" value={metrics.attendanceValue} summary={metrics.attendanceSummary} valueLabel="Attended" targetValue={metrics.attendanceTotalValue} targetLabel="Sessions to date" percent={metrics.attendancePercent} accent="green" loading={metrics.attendanceLoading} />
+      <DashboardLectureProgress read={lectureRead} href={withLearner('/learner/attendance', kind, learnerId)} />
       <DashboardProgressStat href={`/learner/otjh/${kind}/${learnerId}`} label="OTJ Hours" value={metrics.otjActualValue} summary={metrics.otjSummary} valueLabel="Actual" targetValue={metrics.otjTargetValue} targetLabel="Target to date" percent={metrics.otjPercent} accent="yellow" loading={metrics.metricsLoading} />
       <DashboardProgressStat href={`/learner/ksbs/${kind}/${learnerId}`} label="KSB Progress" value={metrics.ksbValue} summary={metrics.ksbSummary} percent={metrics.ksbPercent} accent="purple" loading={metrics.metricsLoading} />
       <DashboardProgressStat href={`/learner/calendar/${kind}/${learnerId}`} label="Reviews" value={reviews ? String(reviews.completed) : '—'} summary={reviews ? `${reviews.completed} / ${reviews.total}` : '— / —'} valueLabel="Completed" targetValue={reviews ? String(reviews.total) : '—'} targetLabel="Due to date" percent={reviews?.percent ?? null} accent="yellow" loading={read.loading && !read.payload} />
@@ -51,7 +55,8 @@ export default function DashboardOverviewTab(props: DashboardTabsProps) {
     {real && <DashboardActivities kind={kind} programmeStatus={real.programmeStatus} canSeeNavItem={canSeeNavItem} />}
     {read.error && <div role="alert" className={layout.error}>Your learning modules could not refresh. {read.error} <button onClick={read.refresh}>Retry learning modules</button></div>}
     {read.payload ? <OverviewCharts key={`${kind}:${learnerId}:${params.get('subject') || ''}:${params.get('month') || ''}`} payload={read.payload}
-      programmeStartDate={programmeStartDate} programmeEndDate={programmeEndDate} targetAsOfToday={metrics.otjTargetHours} />
+      programmeStartDate={programmeStartDate} programmeEndDate={programmeEndDate} targetAsOfToday={metrics.otjTargetHours}
+      lectureWorkspace={lectureRead.error ? null : lectureRead.data} />
       : read.loading && <div role="status" aria-label="Loading monthly learning and coaching" className={layout.loading}><div aria-hidden="true"><span /><span /><span /></div></div>}
   </div>;
 }

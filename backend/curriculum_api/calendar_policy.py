@@ -4,6 +4,16 @@ import json
 DAYS = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
 COUNTRIES = (
     ('GB', 'England (existing default)', ('Saturday', 'Sunday')),
+    ('EG', 'Egypt', ('Friday', 'Saturday')),
+    ('SA', 'Saudi Arabia', ('Friday', 'Saturday')),
+    ('AE', 'United Arab Emirates', ('Saturday', 'Sunday')),
+    ('QA', 'Qatar', ('Friday', 'Saturday')),
+    ('KW', 'Kuwait', ('Friday', 'Saturday')),
+    ('BH', 'Bahrain', ('Friday', 'Saturday')),
+    ('OM', 'Oman', ('Friday', 'Saturday')),
+    ('US', 'United States (federal holidays)', ('Saturday', 'Sunday')),
+    ('CA', 'Canada (national holidays)', ('Saturday', 'Sunday')),
+    ('AU', 'Australia (national holidays)', ('Saturday', 'Sunday')),
 )
 
 
@@ -24,7 +34,7 @@ def normalise_policy(value):
     country = str(value.get('country', 'GB')).upper()
     preset = next((item for item in COUNTRIES if item[0] == country), None)
     if not preset:
-        raise ValueError('Only England is supported. Choose the England delivery calendar.')
+        raise ValueError('Choose a supported delivery calendar country.')
     weekend = value.get('weekendDays', list(preset[2]))
     if not isinstance(weekend, list) or any(day not in DAYS for day in weekend):
         raise ValueError('Choose valid weekly rest days.')
@@ -52,8 +62,11 @@ def merge_policy(payload, stored=None):
 
 
 def apply_holiday_choices(policy, holidays):
-    """Only the official England calendar can supply holiday dates."""
-    holidays = england_holiday_rows(holidays)
+    """Select official dates from this policy's country only."""
+    country = policy['country'] if policy else 'GB'
+    holidays = (england_holiday_rows(holidays) if country == 'GB' else
+                [item for item in (holidays or []) if isinstance(item, dict)
+                 and item.get('source') == 'calendarific' and item.get('country') == country])
     if policy is None:
         return holidays
     excluded = set(policy['excludedHolidayIds'])

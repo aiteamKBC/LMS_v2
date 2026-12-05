@@ -132,7 +132,7 @@ def detail(request, template_id):
                 template.is_active = payload["is_active"]
             validate_slot(template.scope, template.review_family, template.programme_key)
             if template.is_active:
-                validate_managed_definition(template.definition_json, family=template.review_family)
+                validate_managed_definition(template.definition_json, family=template.review_family, require_meeting_summary=True)
             if "definition" in payload or payload.get("is_active") is True:
                 conflict = answer_conflicts(template)
                 if conflict:

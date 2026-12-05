@@ -4,6 +4,16 @@ import { isEnglandBankHoliday } from '@/lib/englandHolidays';
 export const CALENDAR_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 export const CALENDAR_COUNTRIES = [
   ['GB', 'England (existing default)', ['Saturday', 'Sunday']],
+  ['EG', 'Egypt', ['Friday', 'Saturday']],
+  ['SA', 'Saudi Arabia', ['Friday', 'Saturday']],
+  ['AE', 'United Arab Emirates', ['Saturday', 'Sunday']],
+  ['QA', 'Qatar', ['Friday', 'Saturday']],
+  ['KW', 'Kuwait', ['Friday', 'Saturday']],
+  ['BH', 'Bahrain', ['Friday', 'Saturday']],
+  ['OM', 'Oman', ['Friday', 'Saturday']],
+  ['US', 'United States (federal holidays)', ['Saturday', 'Sunday']],
+  ['CA', 'Canada (national holidays)', ['Saturday', 'Sunday']],
+  ['AU', 'Australia (national holidays)', ['Saturday', 'Sunday']],
 ] as const;
 
 export function calendarPreset(country = 'GB'): DeliveryCalendarPolicy {
@@ -12,7 +22,8 @@ export function calendarPreset(country = 'GB'): DeliveryCalendarPolicy {
 }
 
 export function effectiveCalendarHolidays(policy: DeliveryCalendarPolicy | null, rows: CurriculumHoliday[]): CurriculumHoliday[] {
-  rows = rows.filter(isEnglandBankHoliday);
+  rows = rows.filter(row => !policy || policy.country === 'GB' ? isEnglandBankHoliday(row)
+    : row.source === 'calendarific' && row.country === policy.country);
   if (!policy) return rows;
   const excluded = new Set(policy.excludedHolidayIds);
   const unique = new Map<string, CurriculumHoliday>();

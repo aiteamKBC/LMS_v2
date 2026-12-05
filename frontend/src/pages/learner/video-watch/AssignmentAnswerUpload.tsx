@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { LearnerKind } from '@/api/learnerDetail';
 import { fetchEvidence, getEvidenceDownloadUrl, uploadEvidence, type EvidenceRecord, type EvidenceTrainingPlanDetails } from '@/api/evidence';
 import type { MonthlyAssignment } from '@/api/monthlyAssignment';
@@ -17,6 +17,7 @@ export function AssignmentAnswerUpload({ kind, learnerId, componentId, details, 
   disabled: boolean;
 }) {
   const inputId = useId();
+  const fileInput = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState('');
@@ -73,10 +74,11 @@ export function AssignmentAnswerUpload({ kind, learnerId, componentId, details, 
     <label htmlFor={inputId} className="block text-sm font-semibold text-slate-900">Or upload your assignment answer</label>
     <p className="mt-1 text-xs leading-5 text-slate-600">PDF or Word, up to 50 MB. After upload, readable text fills your answer and drafts learning statements. You can continue to Evidence while they generate.</p>
     <div className="mt-3 flex w-full items-center gap-3 rounded-lg border border-slate-200 bg-white p-2 text-sm">
-      <input id={inputId} type="file" accept={ACCEPT} disabled={disabled || uploading}
-        className="peer sr-only"
+      <input ref={fileInput} id={inputId} type="file" accept={ACCEPT} disabled={disabled || uploading}
+        className="hidden"
         onChange={event => { const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = ''; }} />
-      <label htmlFor={inputId} className="cursor-pointer rounded-md bg-primary-50 px-3 py-2 font-semibold text-primary-700 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary-700">Choose file</label>
+      <button type="button" disabled={disabled || uploading} onClick={() => fileInput.current?.click()}
+        className="shrink-0 rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none">Choose file</button>
       <span className="min-w-0 truncate text-slate-700" aria-live="polite">{uploading ? pendingName : selected?.name || 'No file selected'}</span>
     </div>
     {uploading && <p role="status" className="mt-2 text-sm text-slate-600">Uploading and scanning your answer file…</p>}

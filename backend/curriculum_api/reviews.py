@@ -913,8 +913,29 @@ def existing_review_ids():
     return [row.get('id') for row in get_review_template_rows(include_deleted=True)]
 
 
+def _meeting_summary_activation_errors(cleaned, current=None):
+    current = current or {}
+    if not cleaned.get('enabled', current.get('enabled', True)):
+        return {}
+    type_id = cleaned.get('review_type_id', current.get('review_type_id'))
+    type_row = review_types.get_review_type(type_id) if type_id else None
+    if (type_row or {}).get('code') not in {'mcm', 'progress_review'}:
+        return {}
+    sections = cleaned.get('_sections')
+    if sections is None:
+        sections = assemble_review_sections(current['id']) if current.get('id') else []
+    from .meeting_summary_fields import require_summary
+    try:
+        require_summary({'sections': sections})
+    except ValueError as exc:
+        return {'sections': str(exc)}
+    return {}
+
+
 def create_review(programme_id, payload, *, actor='system'):
     cleaned, errors = validate_review_payload(payload, partial=False, programme_id=programme_id)
+    if not errors:
+        errors.update(_meeting_summary_activation_errors(cleaned))
     if errors:
         return None, errors
 
@@ -955,6 +976,8 @@ def update_review(review_id, payload, *, actor='system'):
         current_review_type_id=row.get('review_type_id'),
         current_signature_referrer=bool(row.get('signature_referrer')),
     )
+    if not errors:
+        errors.update(_meeting_summary_activation_errors(cleaned, row))
     if errors:
         return None, errors
 

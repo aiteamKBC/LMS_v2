@@ -45,7 +45,10 @@ def snapshot_fingerprint(snapshot):
     # Exclude bookkeeping and retained field history from the definition version.
     from .migrated_skills_radar import definition_fingerprint_input
     normalized = definition_fingerprint_input(snapshot)
-    return fingerprint({key: normalized.get(key) for key in ("sections", "name", "templateSource", "otjh", "signatures")})
+    values = {key: normalized.get(key) for key in ("sections", "name", "templateSource", "otjh", "signatures")}
+    # Keep legacy versions stable until a working snapshot adopts display metadata.
+    values.update({key: normalized[key] for key in ("displayName", "displayTopic") if key in normalized})
+    return fingerprint(values)
 
 
 def snapshot_state(overlay):

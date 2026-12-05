@@ -1,5 +1,7 @@
 """Pure association/visibility rules for archived session media."""
 import json
+import re
+import uuid
 
 from .session_results_policy import instant
 
@@ -38,8 +40,9 @@ def recordings_for_transcript(transcript, recordings):
 def hidden_artifact_ids(artifacts):
     recordings = [row for row in artifacts if row['artifact_type'] == 'recording']
     hidden = {row['id'] for row in recordings if artifact_metadata(row).get('lmsHiddenFromLearners') is True}
+    excluded = {row['id'] for row in recordings if prelecture_artifact(row)}
     if not hidden:
-        return hidden
+        return excluded
     for row in artifacts:
         if row['artifact_type'] != 'transcript':
             continue
@@ -47,7 +50,25 @@ def hidden_artifact_ids(artifacts):
         # An unassociated transcript might disclose the hidden recording's speech.
         if not matches or any(recording['id'] in hidden for recording in matches):
             hidden.add(row['id'])
-    return hidden
+    return hidden | excluded
+
+
+def prelecture_artifact(row):
+    """Only the worker's explicit reviewed projection excludes an opening.
+
+    This does not hide a shared transcript, alter its association or mistake
+    every short/failed recording for an excluded lecture part.
+    """
+    value = artifact_metadata(row).get('lmsBunnyRecording')
+    if (not isinstance(value, dict) or value.get('state') != 'excluded' or value.get('videoId')
+            or value.get('teachingExclusion') != 'before_verified_teaching'
+            or not re.fullmatch('[a-f0-9]{64}', str(value.get('sourceSha256', '')))):
+        return False
+    try:
+        uuid.UUID(str(value.get('importId', '')))
+    except (ValueError, TypeError, AttributeError):
+        return False
+    return True
 
 
 def transcript_timing_ready(artifact):

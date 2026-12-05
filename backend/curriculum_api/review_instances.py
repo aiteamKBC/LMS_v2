@@ -52,6 +52,7 @@ from django.db import transaction
 from coach_api.reconciliation_links import native_write
 
 from . import reviews
+from . import mcm_planning
 from . import review_schedule
 from . import review_types
 from . import schema_gate
@@ -1004,7 +1005,10 @@ def json_safe(value):
 
 
 def build_definition_snapshot(template_row):
-    return json_safe(reviews.review_template_detail_payload(template_row))
+    from .review_display import display_metadata
+    snapshot = json_safe(reviews.review_template_detail_payload(template_row))
+    snapshot.update(display_metadata(snapshot.get('name'), snapshot.get('reviewTypeCode')))
+    return snapshot
 
 
 def ensure_review_instance(
@@ -1433,6 +1437,75 @@ def get_review_instance_answers(instance_id):
     return {row.get('field_id'): row for row in rows}
 
 
+def _mcm_previous_targets(instance_row):
+    """Read only the immediately preceding occurrence for this learner/coach."""
+    try:
+        occurrence = int(instance_row.get('occurrence_number'))
+    except (TypeError, ValueError):
+        return None, []
+    if occurrence <= 1:
+        return None, []
+    previous = find_review_instance(
+        instance_row.get('review_template_id'), instance_row.get('learner_id'), occurrence - 1,
+    )
+    if not previous or (previous.get('coach_email') or '').strip().casefold() != (instance_row.get('coach_email') or '').strip().casefold():
+        return None, []
+    if previous.get('status') in (STATUS_NOT_SCHEDULED, STATUS_SCHEDULED):
+        return None, []
+    answers = get_review_instance_answers(previous.get('id'))
+    stored = answers.get(mcm_planning.TARGETS_KEY)
+    if stored:
+        return previous.get('id'), mcm_planning.validate_targets(
+            curriculum_views.as_json_value(stored.get('answer'), []),
+        )
+    snapshot = curriculum_views.as_json_value(previous.get('definition_snapshot'), {})
+    return previous.get('id'), mcm_planning.legacy_target(
+        snapshot.get('sections', []), answers,
+        decode=lambda value: curriculum_views.as_json_value(value, None),
+    )
+
+
+def _is_native_mcm_instance(instance_row, snapshot):
+    code = snapshot.get('reviewTypeCode')
+    if code:
+        return code == review_types.REVIEW_TYPE_CODE_MCM
+    mcm_type = review_types.get_review_type_by_code(review_types.REVIEW_TYPE_CODE_MCM)
+    if not mcm_type:
+        return False
+    template_type_id = snapshot.get('reviewTypeId')
+    if not template_type_id:
+        template = reviews.get_review_template_row(instance_row.get('review_template_id'), include_deleted=True)
+        template_type_id = (template or {}).get('review_type_id')
+    return template_type_id == mcm_type.get('id')
+
+
+def _mcm_planning_payload(instance_row, answers_by_field, sections):
+    saved = answers_by_field.get(mcm_planning.TARGETS_KEY)
+    targets = mcm_planning.validate_targets(
+        curriculum_views.as_json_value(saved.get('answer'), []) if saved else [],
+    )
+    previous_id, previous_targets = _mcm_previous_targets(instance_row)
+    saved_outcomes = answers_by_field.get(mcm_planning.OUTCOMES_KEY)
+    raw_outcomes = curriculum_views.as_json_value(saved_outcomes.get('answer'), {}) if saved_outcomes else {}
+    statuses = {}
+    if previous_id and isinstance(raw_outcomes, dict) and raw_outcomes.get('previousInstanceId') == previous_id:
+        allowed = {target['id'] for target in previous_targets}
+        statuses = {
+            key: value for key, value in (raw_outcomes.get('statuses') or {}).items()
+            if key in allowed and value in mcm_planning.OUTCOME_VALUES
+        }
+    return {
+        'targets': targets,
+        'legacyTargets': [] if targets else mcm_planning.legacy_target(
+            sections, answers_by_field,
+            decode=lambda value: curriculum_views.as_json_value(value, None),
+        ),
+        'previousInstanceId': previous_id,
+        'previousTargets': previous_targets,
+        'previousOutcomes': statuses,
+    }
+
+
 def get_review_instance_signatures(instance_id):
     rows = curriculum_views.fetch_all(
         f'select * from {curriculum_views.table_name(REVIEW_INSTANCE_SIGNATURES_TABLE)} where review_instance_id = %s',
@@ -1809,6 +1882,9 @@ def effective_review_definition_snapshot(
         answers_by_field.keys(),
     )
     snapshot['fieldCount'] = len(_flatten_snapshot_fields(snapshot['sections']))
+    from .review_display import display_metadata
+    snapshot.update(display_metadata(live_snapshot.get('name'),
+                                    snapshot.get('reviewTypeCode') or live_snapshot.get('reviewTypeCode')))
     return snapshot
 
 
@@ -1867,6 +1943,7 @@ def review_instance_form_definition(instance_row):
         'template': {
             'id': instance_row.get('review_template_id'),
             'name': live_name,
+            **{key: snapshot[key] for key in ('displayName', 'displayTopic') if key in snapshot},
             # Classification is part of the frozen definition. Only legacy
             # snapshots that predate Review Types fall back to the live row;
             # the display title above deliberately remains live.
@@ -1890,6 +1967,8 @@ def review_instance_form_definition(instance_row):
         # never calculated reads as None and a signed one keeps its figures.
         'progressSnapshot': review_instance_progress_snapshot(instance_row),
     }
+    if result['template']['reviewTypeCode'] == review_types.REVIEW_TYPE_CODE_MCM:
+        result['mcmPlanning'] = _mcm_planning_payload(instance_row, answers_by_field, snapshot.get('sections', []))
     if result['template']['reviewTypeCode'] == review_types.REVIEW_TYPE_CODE_PROGRESS_REVIEW:
         # Only this Review Type presents a RAG history, and only from the
         # learner's own completed Progress Reviews -- each row showing the RAG
@@ -2037,7 +2116,23 @@ def _save_review_instance_answers_locked(instance_row, answers, *, actor):
         field.get('id')
         for field in _flatten_snapshot_fields(snapshot.get('sections', []))
     }
-    for field_id, value in (answers or {}).items():
+    is_mcm = _is_native_mcm_instance(instance_row, snapshot)
+    if is_mcm:
+        valid_field_ids.update((mcm_planning.TARGETS_KEY, mcm_planning.OUTCOMES_KEY))
+    # Validate all structured values before writing any answer row, so a bad
+    # target cannot leave half of a draft changed inside a completion attempt.
+    normalized_answers = dict(answers or {})
+    if is_mcm and mcm_planning.TARGETS_KEY in normalized_answers:
+        normalized_answers[mcm_planning.TARGETS_KEY] = mcm_planning.validate_targets(
+            normalized_answers[mcm_planning.TARGETS_KEY],
+        )
+    if is_mcm and mcm_planning.OUTCOMES_KEY in normalized_answers:
+        previous_id, previous_targets = _mcm_previous_targets(instance_row)
+        normalized_answers[mcm_planning.OUTCOMES_KEY] = mcm_planning.validate_outcomes(
+            normalized_answers[mcm_planning.OUTCOMES_KEY], previous_id=previous_id,
+            target_ids=[target['id'] for target in previous_targets],
+        )
+    for field_id, value in normalized_answers.items():
         if field_id not in valid_field_ids:
             continue
         existing_rows = curriculum_views.fetch_all(
@@ -2450,7 +2545,10 @@ def complete_review_instance(instance_row, *, actor='system', answers=None):
         if calendar is not None and calendar.status not in editable_statuses:
             return False, {'status': ['The linked Calendar status changed. Reload this review.']}
         if answers is not None:
-            locked = _save_review_instance_answers_locked(locked, answers, actor=actor)
+            try:
+                locked = _save_review_instance_answers_locked(locked, answers, actor=actor)
+            except ValueError as exc:
+                return False, {'status': [str(exc)]}
         else:
             locked = _refresh_locked_editable_definition_snapshot(locked, actor=actor)
 
@@ -2460,6 +2558,16 @@ def complete_review_instance(instance_row, *, actor='system', answers=None):
         missing_fields = _visible_required_unanswered_fields(snapshot.get('sections', []), answers_by_field)
         if missing_fields:
             return False, {'fields': missing_fields}
+        if _is_native_mcm_instance(locked, snapshot):
+            saved_targets = answers_by_field.get(mcm_planning.TARGETS_KEY)
+            if saved_targets:
+                try:
+                    mcm_planning.validate_targets(
+                        curriculum_views.as_json_value(saved_targets.get('answer'), []),
+                        require_complete=True,
+                    )
+                except ValueError as exc:
+                    return False, {'status': [str(exc)]}
 
         if requires_signature:
             updated = curriculum_views.update_rows(

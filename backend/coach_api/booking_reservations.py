@@ -41,3 +41,9 @@ def calendar_record_occupies_slot(record, *, availability_read=False):
     if availability_read:
         return record.status not in {"cancelled", "not-scheduled", "failed"}
     return record.status in {"not-scheduled", "scheduled", "in-progress", "awaiting-signature"}
+
+
+def coach_calendar_record_occupies_slot(record, *, availability_read=False):
+    """A recording recovery occupies the learner's time, but not the coach's."""
+    return (getattr(record, "event_type", "") != "recorded-recovery"
+            and calendar_record_occupies_slot(record, availability_read=availability_read))

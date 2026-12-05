@@ -1,9 +1,11 @@
 """Synthetic video journal and timed transcripts; all provider calls mocked."""
 from unittest.mock import Mock, patch
+from datetime import timedelta
 import base64
 import os
 
 from django.test import TestCase
+from django.utils import timezone
 
 from . import session_captions as captions
 from .caption_tracks import recording_captions, webvtt
@@ -69,6 +71,20 @@ class SessionCaptionTests(TestCase):
         self.transcript['metadata'] = {'lmsTranscriptTimeline': {'version': 1, 'cues': [
             {'start': 0, 'end': 1, 'text': 'Late words'}]}}
         self.assertEqual(self.sync()['state'], 'ready')
+
+    def test_old_missing_source_waits_without_delaying_new_saved_text(self):
+        now=timezone.now()
+        CurriculumVideoImport.objects.filter(pk=self.asset.pk).update(created_at=now-timedelta(days=2))
+        self.asset.refresh_from_db()
+        self.transcript['metadata']={}
+        with patch.object(captions.timezone,'now',return_value=now):
+            waiting=self.sync()
+            self.assertEqual(waiting['retryAfter'],now.timestamp()+21600)
+            self.client.caption.assert_not_called()
+            self.transcript['metadata']={'lmsTranscriptTimeline':{'version':1,'cues':[
+                {'start':0,'end':1,'text':'Arrived from Microsoft'}]}}
+            self.assertEqual(self.sync()['state'],'ready')
+        self.client.caption.assert_called_once()
 
     def test_pending_matching_part_does_not_publish_partial_caption(self):
         pending = {**self.transcript, 'id': 'PENDING', 'metadata': {}}

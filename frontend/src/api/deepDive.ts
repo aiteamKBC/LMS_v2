@@ -9,6 +9,7 @@ export interface DeepDiveReviewItem {
 }
 
 export interface DeepDiveOperationalDetails {
+  meetingsUnavailable?: boolean;
   mcm?: { last: string; next: string; lastCompleted: string; dates: DeepDiveReviewItem[] };
   pr?: { last: string; next: string; lastCompleted: string; dates: DeepDiveReviewItem[] };
   progress?: {
@@ -39,6 +40,7 @@ export interface DeepDiveOperationalDetails {
     latestReview: string;
   };
   plr?: { records: number };
+  compliance?: { bilRecord: boolean | null; bilSource: boolean | null; bilOverridden: boolean };
   declarations?: unknown;
   functionalSkillsExemptions?: { english: unknown; maths: unknown; ict: unknown };
 }
@@ -136,7 +138,7 @@ export function syncDeepDiveFromCreatedUsers() {
   return write<{ month: string; added: number; remaining: number; records: DeepDiveRecord[]; runId: number }>(`${QMS_BASE}/deep-dive/sync/`, {});
 }
 
-export function updateDeepDiveRecord(id: string, expectedVersion: number, patch: Partial<Pick<DeepDiveRecord, 'firstName' | 'surname' | 'fullName' | 'dateOfBirth' | 'uln' | 'qualification' | 'level' | 'startDate' | 'practicalEndDate' | 'apprenticeshipEndDate' | 'plannedGatewayDate' | 'plannedEpaDate' | 'observer' | 'reviewedBy' | 'notes' | 'operational'>>) {
+export function updateDeepDiveRecord(id: string, expectedVersion: number, patch: Partial<Pick<DeepDiveRecord, 'firstName' | 'surname' | 'fullName' | 'dateOfBirth' | 'uln' | 'qualification' | 'level' | 'startDate' | 'practicalEndDate' | 'apprenticeshipEndDate' | 'plannedGatewayDate' | 'plannedEpaDate' | 'observer' | 'reviewedBy' | 'notes' | 'operational'>> & { bilRecord?: boolean | null }) {
   return write<{ record: DeepDiveRecord }>(`${QMS_BASE}/deep-dive/records/${encodeURIComponent(id)}/`, { expectedVersion, ...patch }, 'PATCH').then((result) => result.record);
 }
 

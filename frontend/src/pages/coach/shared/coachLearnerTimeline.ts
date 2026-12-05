@@ -1,4 +1,5 @@
 import { reviewCategory } from '@/lib/reviewCategory';
+import { reviewDisplayLabel, reviewDisplayTitle, reviewDisplayTopic } from '@/lib/reviewDisplay';
 import { completedReviewTimelineStatus, reviewTimelineStatus } from '@/pages/learner/reviews/reviewTimelineStatus';
 import type { TimelineReview } from '@/pages/learner/reviews/ProgrammeReviewTimeline';
 import { type CoachCalendarEvent, eventIdentity } from './calendarEvents';
@@ -7,6 +8,7 @@ import { normalizeResolvedReviews } from './resolvedReviewRows';
 export type CoachTimelineCategory = 'mcr' | 'progress-review' | 'review';
 
 export type CoachTimelineItem = TimelineReview & {
+  topic: string | null;
   plannedDate: string | null;
   scheduledDate: string | null;
   scheduledTime: string | null;
@@ -26,7 +28,8 @@ export function coachLearnerTimeline(events: CoachCalendarEvent[], learnerId: st
         || event.calendarEventKey || event.calendarEventId));
     groups[category].push({
       id: eventIdentity(event),
-      title: event.reviewTypeName || event.title,
+      title: reviewDisplayLabel(event) ? reviewDisplayTitle(event, 'Review', category !== 'mcr') : event.reviewTypeName || event.title,
+      topic: reviewDisplayTopic(event),
       date: (booked ? event.scheduledDate : event.targetDate) || event.scheduledDate || event.date || null,
       status: category === 'mcr' || event.source === 'progress-review'
         ? completedReviewTimelineStatus(event) : reviewTimelineStatus(event),

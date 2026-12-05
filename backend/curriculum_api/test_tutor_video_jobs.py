@@ -796,6 +796,32 @@ class TutorVideoJobsTests(TestCase):
         with patch('curriculum_api.live_recording_migration.verify_live_playback'):
             self.assertTrue(self.transfer())
 
+    def test_new_renderer_can_publish_an_acknowledged_legacy_request_without_another_cpu_job(self):
+        job = self.uploaded()
+        required = 'shared-and-verified-speaker-3'
+        self.asset.scope['tutor_render_revision'] = required
+        job.scope['receipt'].update(visual_revision='shared-and-verified-speaker-4', requested_visual_revision=required)
+        job.save(update_fields=['scope'])
+        with patch('curriculum_api.live_recording_migration.verify_live_playback') as verify:
+            self.assertTrue(self.transfer())
+        self.assertEqual((self.asset.status, self.asset.video_id), ('ready', VIDEO))
+        self.assertEqual(self.asset.scope['tutor_render_revision'], required)
+        self.assertEqual(self.asset.scope['tutor_video_receipt']['visual_revision'], 'shared-and-verified-speaker-4')
+        verify.assert_called_once()
+        self.aws.run_task.assert_not_called()
+
+    def test_unacknowledged_or_mismatched_forward_receipt_never_reaches_bunny_publication(self):
+        job = self.uploaded()
+        required = 'shared-and-verified-speaker-3'
+        self.asset.scope['tutor_render_revision'] = required
+        for ack in (None, 'shared-and-verified-speaker-2'):
+            job.scope['receipt'].update(visual_revision='shared-and-verified-speaker-4', requested_visual_revision=ack)
+            job.save(update_fields=['scope'])
+            with self.subTest(ack=ack), self.assertRaisesRegex(VideoImportError, 'visual revision has not been verified'):
+                self.transfer()
+        self.client.video.assert_not_called()
+        self.aws.run_task.assert_not_called()
+
     def test_review_state_does_not_request_another_task_or_raw_upload(self):
         self.transfer()
         job = CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)

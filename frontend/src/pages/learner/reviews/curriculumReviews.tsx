@@ -1,3 +1,4 @@
+import { ReviewTopic } from '@/components/feature/ReviewTopic';
 import { curriculumReviewTitle } from './curriculumReviews.helpers';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -130,7 +131,7 @@ export function CurriculumReviewPage() {
       {loading ? <div className="rounded-xl border border-background-200 bg-white p-5"><RowsSkeleton rows={5} /></div> : !selected ? <section className="rounded-xl border border-background-200 bg-white p-6"><h1 className="text-xl font-bold text-foreground-900">Review not found</h1><p className="mt-2 text-sm text-foreground-500">This review is no longer available for this learner.</p></section> : <>
         <section className="rounded-2xl border border-primary-100 bg-white p-5 shadow-sm">
           <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-primary-600">{selected.importedReview && !migratedEvent ? 'Saved review' : 'Review'}</p>
-          <h1 className="mt-2 text-2xl font-bold text-primary-800">{curriculumReviewTitle(selected)}</h1>
+          <h1 className="mt-2 text-2xl font-bold text-primary-800">{curriculumReviewTitle(selected)}</h1><ReviewTopic review={selected} />
           <p className="mt-1 text-sm text-foreground-500">{formatDate(selected.scheduledDate || selected.targetDate || selected.date)} · {formatTime(selected.scheduledTime)}</p>
           <div className="mt-4 grid gap-3 sm:grid-cols-3"><div><small className="text-xs text-foreground-500">Reviewer / Coach</small><p className="font-bold">{selected.coachName || 'Not assigned yet'}</p></div><div><small className="text-xs text-foreground-500">Review type</small><p className="font-bold">{selected.reviewTypeName || 'Curriculum Review'}</p></div><div><small className="text-xs text-foreground-500">Status</small><p className="font-bold capitalize">{selected.status.replaceAll('-', ' ')}</p></div></div>
           {selected.meetingLink && <a className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary-700 px-4 py-2 text-xs font-bold text-white" href={selected.meetingLink} target="_blank" rel="noopener noreferrer"><AppIcon className="ri-video-chat-line" />Join meeting</a>}

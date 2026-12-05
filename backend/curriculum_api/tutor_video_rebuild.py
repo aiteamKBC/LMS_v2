@@ -50,14 +50,15 @@ def queue_visual_upgrade(asset, *, expected_video_id, source_sha256, task_defini
     from .models import CurriculumVideoImport
     from .live_recording_migration import PREVIOUS, REPLACEMENT, checked_previous, replacement_import
     from .tutor_video_jobs import configuration, POLICY_ID, POLICY_KIND
-    from .tutor_video_evidence import current_recording
+    from .tutor_video_evidence import current_recording, has_new_guest_confirmation
     config = configuration() or {}
     if not config.get('enabled') or config.get('task_definition') != task_definition:
         raise VideoImportError('The reviewed visual processor must be active before queuing this upgrade.')
     if (not processed_source(asset) or asset.video_id != expected_video_id
-            or asset.scope['tutor_video_receipt'].get('visual_revision') == VISUAL_REVISION
             or asset.scope['tutor_video_receipt'].get('source_sha256') != source_sha256
-            or not re.fullmatch(r'[0-9a-f]{64}', str(source_sha256))):
+            or not re.fullmatch(r'[0-9a-f]{64}', str(source_sha256))
+            or (asset.scope['tutor_video_receipt'].get('visual_revision') == VISUAL_REVISION
+                and not has_new_guest_confirmation(asset))):
         raise VideoImportError('The completed tutor render changed or does not need this visual upgrade.')
     if asset.scope.get(PREVIOUS):
         previous = checked_previous(asset)

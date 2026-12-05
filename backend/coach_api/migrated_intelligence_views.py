@@ -1,7 +1,8 @@
 """Opt-in Teams intelligence for an owned Aptem review overlay.
 
 GET reads local state only. POST can start an eligible scheduled local review
-from verified meeting evidence; it never changes the Aptem source.
+from verified meeting evidence. After submission it may refresh evidence only;
+it never changes answers, signatures, or the Aptem source.
 """
 import hashlib
 import json
@@ -28,6 +29,7 @@ from .migrated_session_scope import (booking_window, current_reports, has_verifi
                                      stored_transcript_selection, summary_matches_session)
 from .migrated_summary_attempts import claim, owns, release, SummaryInProgress
 from .bound_actual_session import BoundSessionConflict, bound_session
+from .meeting_summary_context import build_review_context, context_fingerprint, request_answers
 
 
 def _association(request, review_id, *, lock=False):
@@ -261,17 +263,24 @@ def _check_basis(overlay, record):
     )
 
 
-def _check_writable(overlay, record, definition):
+def _check_writable(overlay, record, definition, *, allow_submitted_evidence=False):
     if not overlay or not record:
         return JsonResponse({'detail': 'Review ownership or meeting association changed. Reload the review.', 'code': 'MEETING_NOT_FOUND'}, status=409)
-    if record.status not in SCHEDULED_WORK_STATUSES:
+    submitted = allow_submitted_evidence and overlay.status in {'awaiting-signature', 'completed'}
+    if submitted and (record.status not in SCHEDULED_WORK_STATUSES | {'awaiting-signature', 'completed'}
+                      or not definition.get('migratedForm')
+                      or definition.get('instance', {}).get('status') != overlay.status):
+        return JsonResponse({'detail': 'The submitted review and its booking do not match. Reload the review.',
+                             'code': 'BOOKING_CONFLICT'}, status=409)
+    if record.status not in SCHEDULED_WORK_STATUSES and not submitted:
         return JsonResponse({'detail': 'This booking is not eligible for a session check. Reload the review.',
                              'code': 'MEETING_NOT_FOUND'}, status=409)
-    if (overlay.status not in SCHEDULED_WORK_STATUSES or definition.get('readOnly') or definition.get('previewOnly')
+    if ((overlay.status not in SCHEDULED_WORK_STATUSES and not submitted)
+            or (definition.get('readOnly') and not submitted) or definition.get('previewOnly')
             or (definition.get('templateSync') or {}).get('status') == 'conflict'):
         return JsonResponse({'detail': 'Meeting intelligence is read-only at this review stage.'}, status=409)
     binding = binding_state(overlay)
-    if binding.get('status') == 'invalid-binding':
+    if binding.get('status') == 'invalid-binding' and not submitted:
         return JsonResponse({'detail': binding['message'], 'code': 'INVALID_SUMMARY_BINDING'}, status=409)
     return None
 
@@ -329,9 +338,10 @@ def _saved_generation_context(record, snapshot, transcript_reader):
             'transcript_ids': transcript_ids, 'transcript': transcript}
 
 
-def _checked_lock(request, review_id, basis):
+def _checked_lock(request, review_id, basis, *, allow_submitted_evidence=False):
     overlay, record, definition = _association(request, review_id, lock=True)
-    error = _check_writable(overlay, record, definition or {})
+    error = _check_writable(overlay, record, definition or {},
+                            allow_submitted_evidence=allow_submitted_evidence)
     if error is None:
         current = _check_basis(overlay, record)
         if current[2] != basis[2]:
@@ -445,9 +455,6 @@ def migrated_review_check_session(request, review_id):
     overlay, record, definition = _association(request, review_id)
     if not overlay:
         return JsonResponse({'detail': 'Migrated review not found for this coach.'}, status=404)
-    error = _check_writable(overlay, record, definition or {})
-    if error is not None:
-        return error
     if request.content_type == 'application/json':
         try:
             options = json.loads(request.body or b'{}')
@@ -462,6 +469,16 @@ def migrated_review_check_session(request, review_id):
     if not isinstance(options, dict) or not isinstance(options.get('generateSummary', False), bool):
         return JsonResponse({'detail': 'generateSummary must be a boolean.'}, status=400)
     generate_summary = options.get('generateSummary', False)
+    try:
+        review_context = build_review_context(definition, request_answers(request, options))
+    except ValueError as exc:
+        return JsonResponse({'detail': str(exc)}, status=400)
+    review_context_hash = context_fingerprint(review_context)
+    allow_submitted_evidence = not generate_summary
+    error = _check_writable(overlay, record, definition or {},
+                            allow_submitted_evidence=allow_submitted_evidence)
+    if error is not None:
+        return error
     if (overlay.meeting_intelligence or {}).get('actualSession'):
         from .review_rescheduling import archived_claim
         try:
@@ -508,10 +525,16 @@ def migrated_review_check_session(request, review_id):
         snapshot['partial'] = False
         error, status_code = None, 200
     else:
-        snapshot, error, status_code = fetch_coach_meeting_graph_snapshot(
-            record, target_error_handler=_graph_target_failure, transcript_collection_fetcher=_transcript_collection,
-            attendance_response_validator=validate_attendance_response, independent_resources=True,
-            target_resolver=resolve_imported_target, transcript_content_selector=meeting_transcript_ids)
+        from .graph_read_budget import graph_read_budget
+
+        # Target verification and several independent Graph resources run in
+        # series. Keep their combined wait below the request gateway deadline;
+        # unavailable resources remain explicit partial results for retry.
+        with graph_read_budget(40):
+            snapshot, error, status_code = fetch_coach_meeting_graph_snapshot(
+                record, target_error_handler=_graph_target_failure, transcript_collection_fetcher=_transcript_collection,
+                attendance_response_validator=validate_attendance_response, independent_resources=True,
+                target_resolver=resolve_imported_target, transcript_content_selector=meeting_transcript_ids)
     if error:
         code = error.get('code')
         if code == 'coach_online_meeting_unresolved':
@@ -616,7 +639,8 @@ def migrated_review_check_session(request, review_id):
     try:
         # All writers use learner -> calendar -> overlay. No provider I/O here.
         with transaction.atomic():
-            locked, current_record, error = _checked_lock(request, review_id, basis)
+            locked, current_record, error = _checked_lock(
+                request, review_id, basis, allow_submitted_evidence=allow_submitted_evidence)
             if error is not None:
                 return error
             if saved_generation:
@@ -650,7 +674,7 @@ def migrated_review_check_session(request, review_id):
                     return JsonResponse({'detail': 'Meeting evidence changed during Check Session. Retry the check.',
                                          'code': 'BOOKING_CONFLICT'}, status=409)
                 return JsonResponse({'detail': 'Teams snapshot storage is unavailable.', 'code': 'SNAPSHOT_STORAGE_UNAVAILABLE'}, status=503)
-            if not saved_generation and has_start_evidence(current_record, snapshot, meeting_id=meeting_id) and start_locked(
+            if not saved_generation and locked.status in SCHEDULED_WORK_STATUSES and has_start_evidence(current_record, snapshot, meeting_id=meeting_id) and start_locked(
                     locked, current_record, 'MCM' if current_record.event_type == 'mcr' else 'PR'):
                 # Our own status-only transition is now the basis. All other
                 # booking/template changes still invalidate the provider wait.
@@ -731,6 +755,7 @@ def migrated_review_check_session(request, review_id):
             prior_state = locked.meeting_intelligence or {}
             prior_summary_matches = bool(prior_state.get('summary')
                 and prior_state.get('source') != 'upload'
+                and prior_state.get('reviewContextHash') == review_context_hash
                 and summary_matches_session(prior_state, current_record, transcript))
             outdated_summary = bool(prior_state.get('summary')
                 and prior_state.get('source') != 'upload' and not prior_summary_matches)
@@ -746,12 +771,13 @@ def migrated_review_check_session(request, review_id):
         generated, generation_error = None, None
         if token:
             try:
-                generated = openai_meeting_summary(record, transcript['text'])
+                generated = openai_meeting_summary(record, transcript['text'], review_context=review_context)
             except Exception as exc:
                 generation_error = summary_generation_error(request, exc)
 
         with transaction.atomic():
-            locked, current_record, error = _checked_lock(request, review_id, basis)
+            locked, current_record, error = _checked_lock(
+                request, review_id, basis, allow_submitted_evidence=allow_submitted_evidence)
             if error is not None:
                 return error
             if token and not owns(locked, token):
@@ -803,6 +829,7 @@ def migrated_review_check_session(request, review_id):
             if generated:
                 summary, model = generated
                 state.update(summary=summary, summaryStatus='ready', generatedAt=timezone.now().isoformat(),
+                    reviewContextHash=review_context_hash,
                     summaryProvisional=provisional,
                     generatedFromTranscript=True, transcriptArtifactId=transcript['artifactId'],
                     transcriptHash=hashlib.sha256(transcript['text'].encode('utf-8')).hexdigest(), model=model,

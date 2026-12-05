@@ -1,5 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { openReviewInstanceForEvent } from '@/api/reviewInstances';
 import { reviewCategory } from '@/lib/reviewCategory';
 import ProgrammeReviewTimeline from '@/pages/learner/reviews/ProgrammeReviewTimeline';
 import type { TimelineStatus } from '@/pages/learner/reviews/reviewTimelineStatus';
@@ -9,6 +11,8 @@ import type { CoachCalendarEvent } from './calendarEvents';
 import { CoachNextReviewBookingDialog } from './CoachNextReviewBookingDialog';
 import ImportedReviewBookingDialog from './ImportedReviewBookingDialog';
 import { normalizeResolvedReview, reviewActionMatrix } from './resolvedReviewRows';
+import { reviewInstancePath, reviewInstanceRouteState } from './reviewInstanceNavigation';
+import { useImportedMeetingJoin } from './useImportedMeetingJoin';
 import styles from './learnerReviewTimelineDialog.module.css';
 
 const categories: { id: CoachTimelineCategory; label: string; timelineLabel: string }[] = [
@@ -46,6 +50,8 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
   onEventUpdated: (event: CoachCalendarEvent, notice?: string) => void;
   onClose: () => void;
 }) {
+  const navigate = useNavigate();
+  const location = useLocation();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const detailsRef = useRef<HTMLElement>(null);
@@ -60,6 +66,8 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
   const [bookingEvent, setBookingEvent] = useState<CoachCalendarEvent | null>(null);
   const [bookingNotice, setBookingNotice] = useState<string | null>(null);
   const [revealSelection, setRevealSelection] = useState(0);
+  const [openingForm, setOpeningForm] = useState(false);
+  const [navigationError, setNavigationError] = useState<string | null>(null);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -99,9 +107,48 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
   const selected = items.find(item => item.id === selectedId) || items[0];
   const selectedEvent = selected ? events.find(event => String(event.learnerId || '') === learnerId
     && eventIdentity(event) === selected.id) : null;
-  const bookingAction = selectedEvent ? reviewActionMatrix(selectedEvent).schedule : null;
+  const selectedActions = selectedEvent ? reviewActionMatrix(selectedEvent) : null;
+  const bookingAction = selectedActions?.schedule;
   const canOpenBooking = Boolean(bookingAction && !viewingAsCoach && selectedEvent
     && (selectedEvent.eventKey || selectedEvent.reviewSource === 'aptem' || selectedEvent.aptemReviewId));
+  const importedFormId = selectedEvent && (selectedEvent.reviewSource === 'aptem' || selectedEvent.aptemReviewId)
+    ? selectedEvent.formEventKey || eventIdentity(selectedEvent) : null;
+  const directFormId = selectedEvent?.reviewInstanceId || importedFormId;
+  const canOpenForm = Boolean(selectedActions?.viewForm && (!viewingAsCoach || directFormId));
+  const joinEvent = selectedEvent ? normalizeResolvedReview(selectedEvent) : null;
+  const canJoin = Boolean(joinEvent && selected?.scheduledDate && selected.scheduledTime
+    && ['scheduled', 'in-progress'].includes(joinEvent.status) && (joinEvent.meetingLink || joinEvent.graphWebLink));
+  const returnTo = `${location.pathname}${location.search}`;
+  const joinMeeting = useImportedMeetingJoin({
+    contextKey: `${learnerId}:${viewingAsCoach}`, readOnly: viewingAsCoach,
+    onError: setNavigationError,
+    onStarted: joined => {
+      const currentEvent = events.find(event => eventIdentity(event) === (joined.eventKey || joined.id));
+      if (!currentEvent) return;
+      const updated: CoachCalendarEvent = { ...currentEvent, status: 'in-progress' };
+      setEvents(current => current.map(event => eventIdentity(event) === eventIdentity(updated)
+        ? { ...event, status: 'in-progress' } : event));
+      onEventUpdated(updated);
+    },
+  });
+
+  const openDetails = () => {
+    if (!selectedEvent) return;
+    navigate(`/coach/meetings/${encodeURIComponent(eventIdentity(selectedEvent))}`, { state: { returnTo } });
+  };
+  const openForm = async () => {
+    if (!selectedEvent || !canOpenForm || openingForm) return;
+    setOpeningForm(true);
+    setNavigationError(null);
+    try {
+      const instanceId = directFormId || (await openReviewInstanceForEvent(eventIdentity(selectedEvent))).instanceId;
+      navigate(reviewInstancePath(instanceId), { state: reviewInstanceRouteState(selectedEvent, returnTo) });
+    } catch (cause) {
+      setNavigationError(cause instanceof Error ? cause.message : 'Unable to open this review form.');
+    } finally {
+      setOpeningForm(false);
+    }
+  };
   const currentCategory = categories.find(item => item.id === category)!;
   const plannedMonth = monthLabel(selected?.plannedDate || null);
   const bookedMonth = monthLabel(selected?.scheduledDate || null);
@@ -149,7 +196,7 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
         <div className={styles.toolbar}>
           <div className={styles.categories} role="group" aria-label="Review type">
             {categories.map(item =>
-              <button key={item.id} type="button" aria-pressed={category === item.id} onClick={() => { setCategory(item.id); setSelectedId(''); setBookingNotice(null); setRevealSelection(value => value + 1); }}>
+              <button key={item.id} type="button" aria-pressed={category === item.id} onClick={() => { setCategory(item.id); setSelectedId(''); setBookingNotice(null); setNavigationError(null); setRevealSelection(value => value + 1); }}>
                 {item.label} <span>{loading ? '…' : timelines[item.id].length}</span>
               </button>)}
           </div>
@@ -160,12 +207,13 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
             : items.length ? <>
               {issues.length > 0 && <p role="status" className={styles.message}>Some planned reviews could not be loaded for this learner. Available meetings are shown.</p>}
               <ProgrammeReviewTimeline label={currentCategory.timelineLabel} items={items} activeId={selected?.id || null}
-                showStatus onSelect={id => { setSelectedId(id); setBookingNotice(null); setRevealSelection(value => value + 1); }} scrollToActive eyebrow="LEARNER PROGRAMME JOURNEY" />
+                showStatus onSelect={id => { setSelectedId(id); setBookingNotice(null); setNavigationError(null); setRevealSelection(value => value + 1); }} scrollToActive eyebrow="LEARNER PROGRAMME JOURNEY" />
               {selected && <section ref={detailsRef} className={styles.details} aria-label="Selected review details" aria-live="polite">
                 <div className={styles.detailsHeading}>
                   <strong>{selected.title}{selected.sequence != null ? ` · ${currentCategory.id === 'mcr' ? 'MCM' : 'Review'} ${selected.sequence}` : ''}</strong>
                   <span className={styles.status} data-status={selected.status}>{statusLabels[selected.status]}</span>
                 </div>
+                {selected.topic && <p className={styles.extraDetail}>{selected.topic}</p>}
                 <div className={styles.dateGrid}>
                   <div className={styles.dateField}><span>Planned month</span><strong>{plannedMonth}</strong></div>
                   <div className={styles.dateField}><span>Target date</span><strong>{selected.plannedDate ? dateLabel(selected.plannedDate) : 'Date to confirm'}</strong></div>
@@ -181,9 +229,19 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
                 {bookingAction && viewingAsCoach && <p role="note" className={styles.bookingReadOnly}>
                   Admin View as is read-only. The assigned coach can book this review from their own account.
                 </p>}
-                {canOpenBooking && <button type="button" className={styles.book} onClick={() => { setBookingNotice(null); setBookingEvent(selectedEvent); }}>
-                  {bookingAction === 'Reschedule' ? 'Reschedule review' : 'Book review'}
-                </button>}
+                {navigationError && <p role="alert" className={styles.navigationError}>{navigationError}</p>}
+                {selectedEvent && <div className={styles.actions}>
+                  <button type="button" className={styles.detailsButton} onClick={openDetails}>View details</button>
+                  {canOpenForm && <button type="button" className={styles.formButton} onClick={() => { void openForm(); }} disabled={openingForm}>
+                    {openingForm ? 'Opening form…' : 'View form'}
+                  </button>}
+                  {canOpenBooking && <button type="button" className={styles.book} onClick={() => { setBookingNotice(null); setBookingEvent(selectedEvent); }}>
+                    {bookingAction === 'Reschedule' ? 'Reschedule review' : 'Book review'}
+                  </button>}
+                  {canJoin && joinEvent && <button type="button" className={styles.formButton} onClick={() => joinMeeting(joinEvent)}>
+                    Join Teams
+                  </button>}
+                </div>}
               </section>}
               {bookingNotice && <p role="status" className={styles.message}>{bookingNotice}</p>}
             </> : <>
