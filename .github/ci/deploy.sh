@@ -27,6 +27,28 @@ tag_manifest() { # tag manifest-json; no error if the tag already points there
   fi
 }
 
+# The repository's tags are immutable except the moving ones ($IMAGE_TAG and
+# last-good). A re-run, or a manual deploy of an older commit, builds a new
+# image whose commit tag already names the earlier build; that tag is only a
+# label, so keep it and carry on. The candidate tag and the recorded digest
+# say exactly which build went live. Until the next commit is deployed,
+# recording-runtime.py and tutor_video_release.py (which look images up by
+# the commit tag) see the earlier build and report a digest mismatch.
+tag_commit() { # manifest-json
+  local out
+  if ! out=$(aws ecr put-image --repository-name "$ECR_REPOSITORY" --image-tag "$COMMIT" \
+               --image-manifest "$1" 2>&1); then
+    if grep -q ImageAlreadyExistsException <<<"$out"; then
+      return 0
+    elif grep -q ImageTagAlreadyExistsException <<<"$out"; then
+      echo "::warning::ECR tag $COMMIT already names an earlier build of this commit and can't be moved (immutable tags); the candidate tag records this build; recording and tutor-video checks will report a digest mismatch until the next commit is deployed"
+      return 0
+    fi
+    echo "$out" >&2
+    return 1
+  fi
+}
+
 services() {
   if [ ! -s "$STATE/services" ]; then
     aws ecs list-services --cluster "$ECS_CLUSTER" --query 'serviceArns[]' --output text \
@@ -91,7 +113,7 @@ case "${1:?sub-command}" in
       [ -n "$current" ] || { echo 'No previous image available for rollback' >&2; exit 1; }
       tag_manifest last-good "$current"
     fi
-    tag_manifest "$COMMIT" "$manifest"
+    tag_commit "$manifest"
     # Record intent before the network write: an ambiguous put-image failure
     # must still trigger rollback. Additive database fields are retained.
     echo "pushed" > "$STATE/pushed"
