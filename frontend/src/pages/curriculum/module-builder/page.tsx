@@ -196,6 +196,7 @@ import { appendWeekTemplateCopies } from './weekTemplateImport';
 import { buildKsbMappingPrompt, ksbImportNotice, exportModuleKsbWorkbook, importModuleKsbWorkbook, type KsbImportSource, type KsbProfileEntry
 } from './ksbExcel';
 import { reviewKsbImport } from './ksbImportReview';
+import { coverSrcSet } from '../../../lib/coverImage';
 // Shared labelled form atoms and the Teams meeting modal live in their own files
 // so the modal (rendered by the shared week editor, which the Week Builder also
 // uses) can reuse them without importing this page.
@@ -7025,7 +7026,7 @@ function CatalogueCover({ url, title }: { url: string; title: string }) {
     <span>Image unavailable</span>
   </div>;
 
-  return <img src={url} alt={`Cover for ${title}`} className={catalogueStyles.cover} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+  return <img src={url} srcSet={coverSrcSet(url)} sizes="(max-width: 640px) 100vw, 400px" alt={`Cover for ${title}`} className={catalogueStyles.cover} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
 }
 
 function CatalogueDescription({ text }: { text: string }) {

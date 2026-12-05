@@ -18,6 +18,7 @@ import { formatHoursMinutes } from '@/lib/format';
 import catalogueStyles from '../module-builder/ModuleCatalogue.module.css';
 import { FreeCourseCreateDrawer } from './FreeCourseCreateDrawer';
 import { FreeCourseLearnersDialog } from './FreeCourseLearnersDialog';
+import { COVER_IMAGE_ACCEPT, coverSrcSet } from '../../../lib/coverImage';
 import { CurriculumApiError, archiveFreeCourse, fetchFreeCourseCatalogueSummary, restoreFreeCourse, type FreeCourseCatalogueSummary, cloneModuleToFreeCourseAuthoring, createFreeCourseAuthoring, createFreeCourseQuiz, deleteFreeCourseAuthoring, fetchCurriculumProgrammeDetail, fetchCurriculumProgrammes, fetchFreeCourseAuthoringCatalogue, fetchFreeCourseAuthoringCatalogueWithDocuments, fetchFreeCourseAuthoringCourse, injectFreeCourseIntoGroup, unlinkFreeCourseQuiz, updateFreeCourseAuthoring, type ConvertFreeCourseResult, type CurriculumModule, type CurriculumProgramme, type CurriculumProgrammeDetail, type FreeCourseAuthoringDocument, type FreeProgrammeModule } from '@/lib/curriculumApi';
 import {
   fetchWeekTemplateDetail,
@@ -1331,7 +1332,7 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
                 <div className="grid gap-3 rounded-lg border border-background-200 bg-background-50 p-3 md:grid-cols-[220px_minmax(0,1fr)]">
                   <div className="overflow-hidden rounded-lg border border-background-200 bg-white">
                     {course.coverImageUrl ? (
-                      <img src={course.coverImageUrl} alt="" className="h-28 w-full object-cover" />
+                      <img src={course.coverImageUrl} srcSet={coverSrcSet(course.coverImageUrl)} sizes="320px" alt="" className="h-28 w-full object-cover" />
                     ) : (
                       <div className="flex h-28 items-center justify-center bg-[linear-gradient(135deg,#f7f4ff_0%,#ffffff_48%,#ecfdf5_100%)] text-primary-700">
                         <AppIcon name="ri-image-add-line" size={24} />
@@ -1345,7 +1346,7 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
                         Upload image
                         <input
                           type="file"
-                          accept="image/*"
+                          accept={COVER_IMAGE_ACCEPT}
                           className="sr-only"
                           onChange={event => { void handleCoverImageUpload(event.target.files?.[0]); event.target.value = ''; }}
                         />
@@ -1952,7 +1953,7 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
                               }`}
                             >
                               <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-background-100 text-foreground-400">
-                                {module.coverImage ? <img src={module.coverImage} alt="" className="h-full w-full object-cover" /> : <AppIcon name="ri-book-2-line" size={18} />}
+                                {module.coverImage ? <img src={module.coverImage} srcSet={coverSrcSet(module.coverImage)} sizes="64px" alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" /> : <AppIcon name="ri-book-2-line" size={18} />}
                               </span>
                               <span className="min-w-0 flex-1">
                                 <span className="block truncate text-sm font-bold text-foreground-900">{module.name || 'Untitled module'}</span>
@@ -2272,7 +2273,7 @@ function FreeCourseCover({ url, title }: { url: string; title: string }) {
     <AppIcon name="ri-image-line" size={28} aria-hidden="true" />
     <span>Image unavailable</span>
   </div>;
-  return <img src={url} alt={`Cover for ${title}`} className={catalogueStyles.cover} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+  return <img src={url} srcSet={coverSrcSet(url)} sizes="(max-width: 640px) 100vw, 400px" alt={`Cover for ${title}`} className={catalogueStyles.cover} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
 }
 
 function SortableCourseComponentRow({

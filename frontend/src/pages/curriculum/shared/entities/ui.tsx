@@ -21,6 +21,7 @@ import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { statusTone } from './model';
 import { recordCurriculumAction, recordCurriculumSearch } from '@/lib/curriculumActivity';
 import { AppIcon } from '@/components/feature/AppIcon';
+import { COVER_IMAGE_ACCEPT } from '../../../../lib/coverImage';
 
 export interface EntityStat {
   icon: string;
@@ -1098,7 +1099,7 @@ export function CoverImageControl({ value, onChange, onError, alt = '' }: {
   const readFile = (file?: File) => {
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      onError?.('That file is not an image. Choose a PNG, JPG, SVG or WebP.');
+      onError?.('That file is not an image. Choose a PNG, JPG, WebP or AVIF.');
       return;
     }
     if (file.size > COVER_IMAGE_MAX_BYTES) {
@@ -1129,7 +1130,7 @@ export function CoverImageControl({ value, onChange, onError, alt = '' }: {
             {value ? 'Replace image' : 'Upload image'}
             <input
               type="file"
-              accept="image/*"
+              accept={COVER_IMAGE_ACCEPT}
               className="sr-only"
               onChange={event => { readFile(event.target.files?.[0]); event.target.value = ''; }}
             />
