@@ -393,6 +393,11 @@ def save_module_authoring_structure(
         'start_date': payload.get('startDate', payload.get('start_date', existing_module_row.get('start_date'))),
         'end_date': payload.get('endDate', payload.get('end_date', existing_module_row.get('end_date'))),
         **calendar_update}
+    if not existing_module_row and not calendar_update:
+        # A module not stored yet has no row to read its calendar from; with no
+        # calendar of its own it follows its cohort, as the stored row will.
+        from curriculum_api.catalogue.domain.calendar_policy import FIELDS as CALENDAR_FIELDS
+        closure_module.update(dict(zip(CALENDAR_FIELDS, (None, None, 'inherit', []))))
     stored_live_rows = (list(stored_rows.get(AUTHORING_COMPONENTS_TABLE) or []) if light else
         authoring_fetch_all(AUTHORING_COMPONENTS_TABLE, 'module_catalogue_id = %s', [module_catalogue_id]))
     weeks = without_new_closed_live(closure_module, weeks, stored_live_rows)

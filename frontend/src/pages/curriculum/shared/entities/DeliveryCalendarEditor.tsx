@@ -112,10 +112,9 @@ export function DeliveryCalendarEditor(props: Props) {
     </>}
   </section>;
 
-  const customizedPolicy = { ...policy, excludedHolidayIds: [...new Set([
-    ...policy.excludedHolidayIds, ...(inherited && !canonical ? (inheritedExcludedIds || []).map(String) : []),
-  ])] };
-  const update = (patch: Partial<DeliveryCalendarPolicy>) => onChange({ ...customizedPolicy, ...patch });
+  // The cohort's own exclusions stay the cohort's: a module cannot store
+  // exclusions (the save refuses them), and it already inherits the cohort's.
+  const update = (patch: Partial<DeliveryCalendarPolicy>) => onChange({ ...policy, ...patch });
   const toggleHoliday = (id: string) => update({ excludedHolidayIds: policy.excludedHolidayIds.includes(id)
     ? policy.excludedHolidayIds.filter(item => item !== id) : [...policy.excludedHolidayIds, id] });
   const selectedCountry = reference.countries.find(item => item.code === policy.country);
@@ -125,7 +124,7 @@ export function DeliveryCalendarEditor(props: Props) {
     <div className="flex items-center justify-between gap-3">
       <h3 className="text-sm font-semibold">Calendar &amp; holidays</h3>
       {module && <button type="button" disabled={Boolean(value?.manualHolidays.length)} className="text-xs font-semibold text-primary-700" onClick={() => onChange(inherited
-        ? { ...policy, excludedHolidayIds: canonical ? [] : [...new Set([...policy.excludedHolidayIds, ...(inheritedExcludedIds || []).map(String)])] }
+        ? { ...policy, excludedHolidayIds: [] }
         : null)}>{inherited ? 'Customize this module' : 'Use cohort calendar'}</button>}
     </div>
     <p className="text-xs text-foreground-600">{module
@@ -141,7 +140,7 @@ export function DeliveryCalendarEditor(props: Props) {
       : <>
         <label className="block text-xs font-semibold">Country
           <select className="mt-1 w-full rounded-lg border border-background-300 bg-white p-2 text-sm" value={policy.country}
-            onChange={event => onChange({ ...calendarPreset(reference.countries, event.target.value), manualHolidays: policy.manualHolidays, excludedHolidayIds: policy.excludedHolidayIds })}>
+            onChange={event => onChange({ ...calendarPreset(reference.countries, event.target.value), manualHolidays: policy.manualHolidays, excludedHolidayIds: module ? [] : policy.excludedHolidayIds })}>
             {reference.countries.filter(item => item.isSupported).map(({ code, label }) => <option key={code} value={code}>{label}</option>)}
           </select>
         </label>

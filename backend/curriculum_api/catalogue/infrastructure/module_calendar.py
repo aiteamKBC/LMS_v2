@@ -219,10 +219,18 @@ def effective_module_calendar(module, *, read_reference=None):
         stored = fetch_all('SELECT module_catalogue_id, cohort_id, start_date, end_date, calendar_country_code, '
                            'observe_public_holidays, weekend_days_mode, weekend_days '
                            'FROM curriculum.modules WHERE module_catalogue_id = %s', [identity])
-        if not stored:
+        drafted = 'calendarPolicy' in module or 'calendar_policy' in module or module.get('cohort_id') or module.get('cohortId')
+        if not stored and not drafted:
             raise CalendarUnavailable('The module delivery calendar is unavailable.')
-        # Retain caller dates and draft policy, but not empty projection defaults.
-        row = {**stored[0], **{key: value for key, value in row.items() if value is not None and value != ''}}
+        if stored:
+            # Retain caller dates and draft policy, but not empty projection defaults.
+            row = {**stored[0], **{key: value for key, value in row.items() if value is not None and value != ''}}
+        else:
+            # A module being saved for the first time (the pre-save tutor and
+            # holiday checks) has no row yet: it starts from its cohort's calendar,
+            # as the stored row will, and its draft policy is applied below.
+            row.update(zip(FIELDS, (None, None, 'inherit', [])))
+            row.setdefault('cohort_id', module.get('cohortId'))
     if 'calendarPolicy' in module or 'calendar_policy' in module:
         from ..domain.calendar_policy import policy_column_update
         value = module.get('calendarPolicy', module.get('calendar_policy'))
