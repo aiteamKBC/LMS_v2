@@ -115,7 +115,10 @@ function WeeklyLearningPlanView({ kind, learnerId, canOpenActivities = true, act
   const selectedWeek = canonicalWeek ? canonicalWeekRow(canonicalWeek, canonicalDetail?.liveSession) : sidebarWeek;
   const selectedIndex = selectedWeek ? weeks.findIndex(week => weekKey(week) === weekKey(selectedWeek)) : -1;
   const isTeachingWeek = selectedWeek?.kind === 'session';
-  const components = useMemo(() => isTeachingWeek && canonicalDetail ? canonicalActivityRows(canonicalDetail) : [], [isTeachingWeek, canonicalDetail]);
+  const isStudyWeek = canonicalWeek?.weekBoundaryMode === 'calendar';
+  const hasLearningContent = isTeachingWeek || isStudyWeek;
+  const sessionHeadingId = useId();
+  const components = useMemo(() => hasLearningContent && canonicalDetail ? canonicalActivityRows(canonicalDetail) : [], [hasLearningContent, canonicalDetail]);
   const completedIds = useMemo(() => new Set(canonicalDetail?.activities.filter(activity => activity.status === 'completed').map(activity => activity.id)), [canonicalDetail]);
   const canonical = canonicalDetail?.summary;
   const progress = { completed: canonicalWeek?.completedActivities ?? 0, total: canonicalWeek?.totalActivities ?? 0, percent: canonicalWeek?.progress ?? 0 };
@@ -174,16 +177,21 @@ function WeeklyLearningPlanView({ kind, learnerId, canOpenActivities = true, act
           const isReadingWeek = week.kind === 'reading-week';
           const isCompleted = state === 'past';
           const isCurrent = state === 'current';
+          const isStudyRow = navigation?.weekBoundaryMode === 'calendar';
           const weekActivityProgress = navigation ? { completed: navigation.completedActivities, total: navigation.totalActivities, percent: navigation.progress } : null;
           const attendance = week.kind === 'session' ? navigation?.sessionState === 'cancelled' ? 'cancelled' : sessionState(week, now) : null;
-          const markerState = isReadingWeek ? 'reading' : isCurrent && attendance !== 'attended' ? 'current' : attendance;
-          const label = week.kind === 'reading-week' ? 'Reading week' : week.weekTitle || `Week ${week.sessionNumber}`;
-          const subLabel = week.kind === 'reading-week' ? 'Independent study' : '';
+          const markerState = isReadingWeek ? 'reading' : isStudyRow ? (isCurrent ? 'current' : 'unmarked')
+            : isCurrent && attendance !== 'attended' ? 'current' : attendance;
+          const label = week.kind === 'reading-week' ? (isStudyRow ? `Week ${navigation.weekNumber} · Reading week` : 'Reading week')
+            : week.weekTitle || `Week ${week.sessionNumber}`;
+          const subLabel = isStudyRow && navigation.sessionCount ? `${navigation.sessionCount} session${navigation.sessionCount === 1 ? '' : 's'}`
+            : week.kind === 'reading-week' ? 'Independent study' : '';
           const range = `${dateLabel(start)}${end ? ` – ${dateLabel(end)}` : ''}`;
           const stateLabel = state === 'past' ? 'Completed' : state === 'current' ? 'Current week' : 'Upcoming';
           return <li key={weekKey(week)} className="relative pl-9">
             {index < weeks.length - 1 && <span aria-hidden="true" className="absolute left-[11px] top-8 bottom-[-0.25rem] w-px bg-foreground-200" />}
-            <span role="img" aria-label={isReadingWeek ? `${label}: independent study` : `${label} session: ${attendance === 'attended' ? 'attended' : attendance === 'missed' ? 'not attended' : attendance === 'unmarked' ? 'unmarked' : attendance === 'live' ? 'in progress' : attendance === 'upcoming' ? 'upcoming' : 'not scheduled'}`}
+            <span role="img" aria-label={isReadingWeek ? `${label}: independent study` : isStudyRow ? `${label}: learning week`
+              : `${label} session: ${attendance === 'attended' ? 'attended' : attendance === 'missed' ? 'not attended' : attendance === 'unmarked' ? 'unmarked' : attendance === 'live' ? 'in progress' : attendance === 'upcoming' ? 'upcoming' : 'not scheduled'}`}
               data-state={markerState}
               className={cn(planLayout.weekSessionStatus, 'absolute left-0 top-2 z-10')}>
               {isReadingWeek ? <BookOpen size={13} aria-hidden="true" />
@@ -235,10 +243,10 @@ function WeeklyLearningPlanView({ kind, learnerId, canOpenActivities = true, act
           <div className="flex min-w-0 flex-col gap-4 border-b border-foreground-100 pb-5">
             <div className="min-w-0 border-l-4 border-primary-600 pl-3">
           <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-primary-700">
-            {selectedWeek.kind === 'reading-week' ? 'Reading week' : `Week ${selectedWeek.sessionNumber}`}
+            {isStudyWeek ? `Week ${canonicalWeek.weekNumber}` : selectedWeek.kind === 'reading-week' ? 'Reading week' : `Week ${selectedWeek.sessionNumber}`}
           </p>
           <h2 className="mt-1 break-words text-2xl font-extrabold leading-tight text-foreground-950">
-            {selectedWeek.kind === 'reading-week' ? 'Reading week' : selectedWeek.weekTitle || 'This week'}
+            {isStudyWeek ? canonicalWeek.title : selectedWeek.kind === 'reading-week' ? 'Reading week' : selectedWeek.weekTitle || 'This week'}
           </h2>
           {selectedIndex >= 0 ? <p className="mt-1 text-sm font-medium text-foreground-500">
             {(() => { const { start, end } = windowForWeek(selectedIndex); return `${dateLabel(start)}${end ? ` – ${dateLabel(end)}` : ''}`; })()}
@@ -247,7 +255,7 @@ function WeeklyLearningPlanView({ kind, learnerId, canOpenActivities = true, act
 
             </div>
 
-            {isTeachingWeek && weekRead.data && <div className={planLayout.weekStats}>
+            {hasLearningContent && weekRead.data && <div className={planLayout.weekStats}>
               <WeekStatCard label="Week progress" value={`${progress.percent}%`} percent={progress.total ? progress.percent : null} tone="bg-primary-600"
                 caption={`${progress.completed} of ${progress.total} activities`} />
               <WeekStatCard label="KSBs this week" value={ksbProgress.total ? `${ksbProgress.percent}%` : '—'}
@@ -258,21 +266,32 @@ function WeeklyLearningPlanView({ kind, learnerId, canOpenActivities = true, act
             </div>}
           </div>
 
-          {isTeachingWeek && weekRead.data && <section aria-labelledby="weekly-session-heading" className="mt-5">
-            {selectedWeek.start ? <LiveSessionSummary week={selectedWeek} now={now} headingId="weekly-session-heading" canJoinSession={canOpenActivities}
+          {hasLearningContent && weekRead.data && <section aria-labelledby="weekly-session-heading" className="mt-5">
+            {canonicalDetail?.liveSessions !== undefined && canonicalWeek ? <>
+              <h3 id="weekly-session-heading" className="sr-only">Live sessions this week</h3>
+              {canonicalDetail.liveSessions.length ? <div className="space-y-3">
+                {canonicalDetail.liveSessions.map((session, index) => {
+                  const row = canonicalWeekRow({ ...canonicalWeek, kind: 'live-session' }, session);
+                  return row.kind === 'session' ? <LiveSessionSummary key={session.id} week={row} now={now}
+                    headingId={`${sessionHeadingId}-${index}`} canJoinSession={canOpenActivities}
+                    derivedState={session.sessionState === 'cancelled' ? 'cancelled' : undefined} /> : null;
+                })}
+              </div> : selectedWeek.kind === 'reading-week' ? <ReadingWeekPanel week={selectedWeek} />
+                : <p className="flex min-h-[136px] items-center rounded-xl border border-foreground-100 bg-background-50 p-5 text-sm text-foreground-500">No live session is scheduled for this week.</p>}
+            </> : selectedWeek.kind === 'session' && selectedWeek.start ? <LiveSessionSummary week={selectedWeek} now={now} headingId="weekly-session-heading" canJoinSession={canOpenActivities}
               derivedState={canonicalDetail?.liveSession?.sessionState === 'cancelled' ? 'cancelled' : undefined} />
               : <p id="weekly-session-heading" className="flex min-h-[136px] items-center rounded-xl border border-foreground-100 bg-background-50 p-5 text-sm text-foreground-500">No live session is scheduled for this week.</p>}
           </section>
           }
 
-          {!isTeachingWeek && <section aria-labelledby="weekly-session-heading" className="mt-5">
+          {!hasLearningContent && <section aria-labelledby="weekly-session-heading" className="mt-5">
             <ReadingWeekPanel week={selectedWeek as ReadingWeekRow} />
             {weekRead.error && <div role="alert">Could not load this week. {weekRead.error}
               <button type="button" onClick={weekRead.refresh}>Try again</button></div>}
           </section>}
         </div>
 
-        {isTeachingWeek && <section aria-labelledby="weekly-activities-heading" className="mt-5 overflow-hidden rounded-xl border border-foreground-100 bg-background-50 shadow-sm">
+        {hasLearningContent && <section aria-labelledby="weekly-activities-heading" className="mt-5 overflow-hidden rounded-xl border border-foreground-100 bg-background-50 shadow-sm">
           <div>
             {(weekRead.error) ? <Panel><EmptyState variant="error" title="Could not load this week's activities" description={(weekRead.error) || undefined}
               action={<button type="button" onClick={weekRead.refresh} className="rounded-lg bg-primary-600 px-3.5 py-2 text-xs font-semibold text-white">Try again</button>} /></Panel>
@@ -282,7 +301,7 @@ function WeeklyLearningPlanView({ kind, learnerId, canOpenActivities = true, act
               <ActivitiesTableModern components={components} completedIds={completedIds} kind={kind} learnerId={learnerId}
                 reflectionKsbs={Object.fromEntries(canonicalDetail?.activities.map(activity => [activity.id, activity.reflectionKsbs ?? []]) ?? [])}
                 recordedKsbs={Object.fromEntries(canonicalDetail?.activities.map(activity => [activity.id, activity.recordedKsbCodes ?? []]) ?? [])}
-                week={selectedWeek.weekTitle} canOpenActivities={canOpenActivities} actualHours={actualHours} />
+                week={selectedWeek.kind === 'session' ? selectedWeek.weekTitle : canonicalWeek?.title} canOpenActivities={canOpenActivities} actualHours={actualHours} />
             </div>}
           </div>
         </section>}

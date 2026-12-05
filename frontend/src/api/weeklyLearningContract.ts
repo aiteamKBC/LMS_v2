@@ -11,13 +11,16 @@ export type CanonicalWeek = {
   status: string; progress: number; completedActivities: number; totalActivities: number;
   attendance: WeeklyAttendance; sessionState: WeeklySessionState; holidayNote: string;
   sessionStart?: string; sessionDurationMinutes?: number | null; holidays: PlanSlotHoliday[];
+  weekBoundaryMode?: 'calendar'; sessionCount?: number;
 };
+export type CanonicalLiveSession = { id: string; title: string; date: string; startTime: string; start: string; durationMinutes: number | null;
+  endTime: string | null; status: string; sessionState: WeeklySessionState; attendance: WeeklyAttendance; joinUrl: string | null };
 export type CanonicalSelectedWeek = {
   weekId: string;
   summary: { ksbCount: number; achievedKsbCount: number; otjhHours: number | null;
     plannedOtjhHours: number; untimedActivities: number };
-  liveSession: { id: string; title: string; date: string; startTime: string; start: string; durationMinutes: number | null;
-    endTime: string | null; status: string; sessionState: WeeklySessionState; attendance: WeeklyAttendance; joinUrl: string | null } | null;
+  liveSession: CanonicalLiveSession | null;
+  liveSessions?: CanonicalLiveSession[];
   activities: { id: string; title: string; type: string; isQuiz: boolean;
     liveSessionLearning?: LiveSessionLearning;
     liveSessionAccess?: LiveSessionAccess;
@@ -47,10 +50,24 @@ export function validateWeeklyLearning(response: WeeklyLearningResponse, actions
     if (typeof week.id !== 'string' || !moduleIds.has(week.moduleId) || !Number.isInteger(week.slotNumber)
       || !Array.isArray(week.holidays) || !['present', 'absent', 'upcoming', 'unmarked'].includes(week.attendance)
       || !Number.isFinite(week.progress) || !Number.isInteger(week.totalActivities) || !Number.isInteger(week.completedActivities)) invalid();
+    if (week.weekBoundaryMode !== undefined && week.weekBoundaryMode !== 'calendar'
+      || week.sessionCount !== undefined && (!Number.isInteger(week.sessionCount) || week.sessionCount < 0)) invalid();
   }
   const selected = response.selectedWeek;
   if (selected && (!selectedNavigation(response) || !selected.summary || selected.liveSession === undefined || !Array.isArray(selected.activities)
     || selected.activities.some(activity => typeof activity.id !== 'string' || !['completed', 'in-progress', 'not-started'].includes(activity.status)
       || (actions && (typeof activity.contentAvailable !== 'boolean' || (activity.isQuiz && typeof activity.quizId !== 'number')))))) invalid();
+  if (selected?.liveSessions !== undefined) {
+    if (!Array.isArray(selected.liveSessions)) invalid();
+    const ids = new Set<string>();
+    for (const session of selected.liveSessions) {
+      if (!session || typeof session.id !== 'string' || ids.has(session.id)
+        || !Number.isFinite(Date.parse(session.start)) || typeof session.title !== 'string'
+        || !['present', 'absent', 'upcoming', 'unmarked'].includes(session.attendance)
+        || session.joinUrl !== null && typeof session.joinUrl !== 'string') invalid();
+      ids.add(session.id);
+    }
+    if ((selected.liveSession?.id ?? null) !== (selected.liveSessions[0]?.id ?? null)) invalid();
+  }
   return response;
 }

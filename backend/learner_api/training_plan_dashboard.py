@@ -144,7 +144,8 @@ def plan_module(row):
             'learning_outcomes': []}
 
 
-def attach_curriculum_slots(module_rows, by_id, week_counts, weeks_by_number=None, *, strict=False, holiday_loader=None):
+def attach_curriculum_slots(module_rows, by_id, week_counts, weeks_by_number=None, *, strict=False, holiday_loader=None,
+                            include_study_weeks=False):
     """Give every learner module the curriculum slot spine the Builder shows.
 
     This is a READ of the curriculum scheduler, not a second one. The holidays
@@ -209,6 +210,22 @@ def attach_curriculum_slots(module_rows, by_id, week_counts, weeks_by_number=Non
             log.warning('Could not plan curriculum slots for module %s.', row['id'], exc_info=True)
             plan = {}
         module['curriculumSlots'] = plan.get('slots') or []
+        if include_study_weeks and row.get('week_boundary_mode') == 'calendar':
+            windows = []
+            for window in plan.get('weeks') or []:
+                number = window['weekNumber']
+                slots = [slot for slot in module['curriculumSlots'] if slot.get('weekNumber') == number]
+                authored = weeks_by_number.get((row['id'], number)) or {}
+                reading = (all(slot['type'] == 'reading-week' for slot in slots) if slots
+                           else bool(window.get('holidayWeek')))
+                windows.append({**window, 'type': 'reading-week' if reading else 'live-session',
+                    'weekId': authored.get('id'), 'weekTitle': authored.get('title'),
+                    'holidayNote': authored.get('holidayNote', '') if window.get('holidays') else '',
+                    'deliveryDates': [slot['date'][:10] for slot in slots],
+                    'excludedDeliveryDates': [slot['date'][:10] for slot in module['curriculumSlots']
+                        if slot.get('weekNumber') != number
+                        and window['startDate'] <= slot['date'][:10] <= window['endDate']]})
+            module['studyWeeks'] = windows
         for slot in module['curriculumSlots']:
             study_weeks = row.get('week_boundary_mode') == 'calendar'
             if not study_weeks and (slot.get('type') != 'live-session' or not slot.get('sessionNumber')):

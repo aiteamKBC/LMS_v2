@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WeeklyLearningDetail } from '@/api/weeklyLearning';
@@ -14,7 +14,7 @@ vi.mock('@/hooks/useWebPointPlan', () => ({ useWebPointPlan: () => ({ data: null
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Weekly presentation tests must not call an API'); }));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 function fixture(actual: number | null, planned: number): WeeklyLearningDetail {
   return {
@@ -63,5 +63,89 @@ describe.each(['learner', 'coach'] as const)('%s weekly OTJ hours', role => {
       expect(within(screen.getByRole('row', { name: /Example recording/ })).getByTitle('Actual recorded time')).toHaveTextContent('8h');
       expect(within(screen.getByRole('row', { name: /Example reading/ })).getByTitle('Actual recorded time')).toHaveTextContent('6m');
     }
+  });
+});
+
+function calendarFixture(): WeeklyLearningDetail {
+  const real = fixture(2.5, 6);
+  real.weeks = Array.from({ length: 10 }, (_, index) => {
+    const start = new Date(Date.UTC(2026, 10, 23 + index * 7));
+    const end = new Date(start.getTime() + 6 * 86_400_000);
+    return { ...real.weeks[0], id: `M1:${index + 1}`, weekId: `W${index + 1}`,
+      weekNumber: index + 1, slotNumber: index + 1, title: `Week ${index + 1}`,
+      weekBoundaryMode: 'calendar', sessionCount: 2, status: index === 0 ? 'current' : 'upcoming',
+      startDate: start.toISOString().slice(0, 10), endDate: end.toISOString().slice(0, 10) };
+  });
+  real.selectedWeek = { ...real.selectedWeek!, weekId: 'M1:1', liveSessions: [
+    { id: 'MONDAY', title: 'Monday lecture', date: '2026-11-23', startTime: '10:00', endTime: '12:00',
+      start: '2026-11-23T10:00:00Z', durationMinutes: 120, status: 'completed', sessionState: 'attended',
+      attendance: 'present', joinUrl: 'https://example.test/monday' },
+    { id: 'WEDNESDAY', title: 'Wednesday lecture', date: '2026-11-25', startTime: '10:00', endTime: '12:00',
+      start: '2026-11-25T10:00:00Z', durationMinutes: 120, status: 'completed', sessionState: 'missed',
+      attendance: 'absent', joinUrl: 'https://example.test/wednesday' },
+  ] };
+  real.selectedWeek.liveSession = real.selectedWeek.liveSessions![0];
+  return real;
+}
+
+function calendarReads(real = calendarFixture()) {
+  vi.mocked(useWeeklyLearning).mockReturnValue({ real, loading: false, loadError: null, refresh: vi.fn() });
+  vi.mocked(useWeeklyLearningWeek).mockImplementation((_kind, _learner, _module, weekId) => {
+    const number = Number(weekId?.split(':').at(-1) || 1);
+    return { data: { ...real, moduleId: 'M1', weekId: weekId || 'slot:M1:1',
+      selectedWeek: { ...real.selectedWeek!, weekId: `M1:${number}` } },
+      loading: false, error: null, refresh: vi.fn() };
+  });
+}
+
+describe('learner calendar weeks', () => {
+  it('shows ten full weeks and keeps both meeting cards under the selected week', () => {
+    calendarReads();
+    render(<MemoryRouter><WeeklyLearningPlan kind="commercial" learnerId="101" /></MemoryRouter>);
+    expect(screen.getAllByRole('button', { name: /^Week \d+\b/ })).toHaveLength(10);
+    expect(screen.getAllByRole('heading', { name: 'Scheduled live session' })).toHaveLength(2);
+    expect(screen.getByText('Monday lecture')).toBeVisible();
+    expect(screen.getByText('Wednesday lecture')).toBeVisible();
+    const fourth = screen.getByText('Week 4', { selector: 'span' }).closest('button')!;
+    expect(within(fourth).getByText(/14 Dec 2026.*20 Dec 2026/)).toBeVisible();
+    fireEvent.click(fourth);
+    expect(screen.getByRole('heading', { name: 'Week 4', level: 2 })).toBeVisible();
+    expect(vi.mocked(useWeeklyLearningWeek).mock.calls.at(-1)?.slice(0, 4))
+      .toEqual(['commercial', '101', 'M1', 'slot:M1:4']);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['2026-11-23T09:30:00Z', 'monday'],
+    ['2026-11-25T09:30:00Z', 'wednesday'],
+  ])('keeps the individual join window at %s', (now, target) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(now));
+    calendarReads();
+    render(<MemoryRouter><WeeklyLearningPlan kind="commercial" learnerId="101" /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: 'Join session' })).toHaveAttribute('href', `https://example.test/${target}`);
+    expect(screen.getByRole('button', { name: 'Join session' })).toBeDisabled();
+  });
+
+  it('keeps attended and missed session evidence separate', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-26T12:00:00Z'));
+    calendarReads();
+    render(<MemoryRouter><WeeklyLearningPlan kind="apprenticeship" learnerId="101" /></MemoryRouter>);
+    expect(screen.getByTitle('You attended this session.')).toBeDisabled();
+    expect(screen.getByTitle('This session has ended.')).toBeDisabled();
+    expect(screen.getByRole('img', { name: 'Week 1: learning week' })).toHaveAttribute('data-state', 'current');
+  });
+
+  it('keeps reading-week learning available when there are no meetings', () => {
+    const real = calendarFixture();
+    real.weeks[0] = { ...real.weeks[0], kind: 'reading-week', sessionCount: 0 };
+    real.selectedWeek = { ...real.selectedWeek!, liveSession: null, liveSessions: [],
+      activities: real.selectedWeek!.activities.filter(activity => activity.type === 'reading') };
+    calendarReads(real);
+    render(<MemoryRouter><WeeklyLearningPlan kind="commercial" learnerId="101" /></MemoryRouter>);
+    expect(screen.getByText('No session this week')).toBeVisible();
+    expect(screen.getByRole('row', { name: /Example reading/ })).toBeVisible();
+    expect(screen.queryByText('Monday lecture')).not.toBeInTheDocument();
   });
 });

@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 from learner_api.attendance_rules import attendance_outcome, INVALID
 from learner_api.subject_content import safe_url
+from learner_api.calendar_weekly import session_day_in_week
 
 LONDON = ZoneInfo('Europe/London')
 
@@ -33,8 +34,14 @@ def credit_in_week(credit, week):
 
 def week_live_session(register, week, now):
     """Earliest valid occurrence in this delivery week, including shared meetings."""
-    if week['kind'] == 'reading-week':
-        return None
+    sessions = week_live_sessions(register, week, now)
+    return sessions[0] if sessions else None
+
+
+def week_live_sessions(register, week, now):
+    """Keep individual occurrence identities and verified attendance in order."""
+    if week['kind'] == 'reading-week' and week.get('weekBoundaryMode') != 'calendar':
+        return []
     candidates = []
     for row in register:
         if row.get('module_catalogue_id') != week['moduleId'] or not row.get('scheduled_start'):
@@ -45,23 +52,26 @@ def week_live_session(register, week, now):
         start = row['scheduled_start']
         start = start.replace(tzinfo=timezone.utc) if start.tzinfo is None else start
         day = start.astimezone(LONDON).date().isoformat()
-        if week['startDate'] <= day <= week['endDate']:
+        if session_day_in_week(week, day):
             candidates.append((start, str(row.get('session_id') or ''), row))
-    if not candidates:
-        return None
-    start, identity, row = min(candidates, key=lambda item: item[:2])
-    end = row.get('scheduled_end')
-    end = end.replace(tzinfo=timezone.utc) if end and end.tzinfo is None else end
-    outcome, _ = attendance_outcome(row, now)
-    state = {'present': 'attended', 'absent': 'missed', 'in_progress': 'live'}.get(outcome, outcome)
-    local = start.astimezone(LONDON)
-    return {'id': identity, 'title': row.get('session_title') or row.get('module_title') or 'Live session',
-            'date': local.date().isoformat(), 'startTime': local.strftime('%H:%M'),
-            'endTime': end.astimezone(LONDON).strftime('%H:%M') if end else None,
-            'start': start.isoformat(), 'durationMinutes': (end-start).total_seconds()/60 if end else None,
-            'status': 'scheduled' if start > now else 'completed' if end and end <= now else 'in_progress',
-            'sessionState': state, 'attended': True if outcome == 'present' else False if outcome == 'absent' else None,
-            'joinUrl': safe_url(row.get('join_url')) or None}
+    sessions, seen = [], set()
+    for start, identity, row in sorted(candidates, key=lambda item: item[:2]):
+        if (identity, start) in seen:
+            continue
+        seen.add((identity, start))
+        end = row.get('scheduled_end')
+        end = end.replace(tzinfo=timezone.utc) if end and end.tzinfo is None else end
+        outcome, _ = attendance_outcome(row, now)
+        state = {'present': 'attended', 'absent': 'missed', 'in_progress': 'live'}.get(outcome, outcome)
+        local = start.astimezone(LONDON)
+        sessions.append({'id': identity, 'title': row.get('session_title') or row.get('module_title') or 'Live session',
+                'date': local.date().isoformat(), 'startTime': local.strftime('%H:%M'),
+                'endTime': end.astimezone(LONDON).strftime('%H:%M') if end else None,
+                'start': start.isoformat(), 'durationMinutes': (end-start).total_seconds()/60 if end else None,
+                'status': 'scheduled' if start > now else 'completed' if end and end <= now else 'in_progress',
+                'sessionState': state, 'attended': True if outcome == 'present' else False if outcome == 'absent' else None,
+                'joinUrl': safe_url(row.get('join_url')) or None})
+    return sessions
 
 
 def add_live_activity_hours(activity_hours, records, credits):

@@ -102,6 +102,7 @@ def read_dashboard_weekly(source, pk, *, week_id=None, module_id=None, module_na
     try:
         payload = read_weekly_learning(SimpleNamespace(source=source, profile=profile), selection,
                                       module_id=module_id, include_weeks=week_id is None, include_actions=True,
+                                      calendar_weeks=True,
                                       **({'module_navigation': True, 'prefer_current': prefer_current}
                                          if module_navigation and week_id is None else {}))
     except LookupError:
