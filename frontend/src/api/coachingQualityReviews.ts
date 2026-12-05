@@ -50,6 +50,11 @@ export interface QualitySummary {
 }
 export interface ReviewList { reviews: QualitySummary[]; coaches: { email: string; name: string }[]; nextOffset: number | null }
 export interface MeetingQualityCheck { id: string; learnerId: string | null; learnerName: string; reviewerName?: string; reviewType?: QualityReviewType | ''; formTitle?: string | null; status: string; version: number; pdfVersion: number | null; updatedAt: string }
+export interface CoachEffectivenessReview {
+  id: string; coachEmail: string; coachName: string; startsAt: string; meetingKey: string;
+  formKey: string; formTitle: string;
+  criteria: { id: string; label: string; rating: 'gold' | 'green' | 'amber' | 'red' }[];
+}
 const base = '/coach_api/coaching-recordings/quality';
 export class QualityReviewError extends Error {
   status: number;
@@ -122,6 +127,17 @@ export function qualityReviews(filters: { start: string; end: string; coachEmail
 export function overviewQualityReviews(filters: { start: string; end: string; coachEmail: string; status: string; timeZone: string; search: string }, offset = 0, signal?: AbortSignal) {
   return withCallerSignal(overviewReads.read(`${base}/reviews?${new URLSearchParams({ ...filters, offset: String(offset), overview: '1', pageSize: '1000' })}`) as Promise<ReviewList>, signal);
 }
+export async function coachEffectivenessReviews(signal?: AbortSignal): Promise<CoachEffectivenessReview[]> {
+  const reviews: CoachEffectivenessReview[] = [];
+  let offset = 0;
+  while (true) {
+    const page = await read<{ reviews: CoachEffectivenessReview[]; nextOffset: number | null }>(`${base}/effectiveness?offset=${offset}&pageSize=500`, signal);
+    reviews.push(...page.reviews);
+    if (page.nextOffset === null) return reviews;
+    if (page.nextOffset <= offset || page.nextOffset > 100000) throw new QualityReviewError('The quality review history is too large to load.', 503);
+    offset = page.nextOffset;
+  }
+}
 /** A saved Quality review's ticket plus review facts that never change the ticket. */
 export type QualityReviewTicket = FeedbackQualityTicket & {
   /** The Ticketing copy could not be read; other tickets still load. */
@@ -130,6 +146,8 @@ export type QualityReviewTicket = FeedbackQualityTicket & {
   reviewStatus?: 'draft' | 'completed' | null;
   /** The audit was edited and no longer has a Red rating (the ticket is not closed automatically). */
   redCleared?: boolean;
+  /** The audit no longer has either a Red or Amber rating; ticket closure is still manual. */
+  concernCleared?: boolean;
 };
 export type QualityTicketBucket = 'open' | 'closed' | 'pending' | 'unavailable' | 'none';
 /** One shared classification so dialog rows and table chips always agree. */

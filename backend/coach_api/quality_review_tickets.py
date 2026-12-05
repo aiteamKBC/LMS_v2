@@ -1,6 +1,6 @@
 """Quality Team tickets owned by saved Quality reviews, never Feedback responses.
 
-A saved coaching review that is completed with at least one Red rating gets
+A saved coaching review that is completed with at least one Red or Amber rating gets
 one durable ticket job (teaching/lecture reviews never do). Historical
 completed reviews can also be backfilled by the explicit management command.
 The job lives with the review so failed Ticketing synchronization is visible
@@ -38,6 +38,8 @@ COACHING_SQL = "coalesce(r.payload->>'scope','coaching')='coaching'"
 # JSON null or a non-object criteria value never qualifies (and never errors).
 RED_SQL = """EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(r.payload->'form'->'criteria')='object'
     THEN r.payload->'form'->'criteria' ELSE '{}'::jsonb END) AS c(key,value) WHERE c.value->>'rating'='red')"""
+CONCERN_SQL = """EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(r.payload->'form'->'criteria')='object'
+    THEN r.payload->'form'->'criteria' ELSE '{}'::jsonb END) AS c(key,value) WHERE c.value->>'rating' IN ('red','amber'))"""
 UNAVAILABLE_MESSAGE = 'The Ticketing system copy of this ticket is unavailable. Please retry.'
 
 
@@ -66,7 +68,7 @@ def _ticket(row):
         'id': str(row['ticket_id']), 'qualityStorage': 'quality_review',
         'qualityReviewId': str(row['review_id']),
         'title': (f'Quality review: {title} · {learner_name}' if learner.get('name') else f'Quality review: {title}')[:200],
-        'description': (f'Completed Quality audit with at least one Red rating requires Quality Team review.\n\n'
+        'description': (f'Completed Quality audit with at least one Red or Amber rating requires Quality Team review.\n\n'
                         f'Quality form: {title}\nLearner: {learner_name}\n'
                         f'Coach: {coach.get("name") or coach.get("email") or "Not recorded"}\n'
                         f'Meeting: {meeting.get("title") or "Not recorded"}\n'
@@ -106,7 +108,9 @@ def _unavailable(row, message=UNAVAILABLE_MESSAGE):
 
 def _flags(row, summary):
     """Review facts shown beside the ticket; they never change the ticket."""
-    return {**summary, 'reviewStatus': row.get('review_status'), 'redCleared': row.get('has_red') is False}
+    return {**summary, 'reviewStatus': row.get('review_status'),
+            'redCleared': row.get('has_red') is False,
+            'concernCleared': row.get('has_concern') is False}
 
 
 def _decoded_ticket(row):
@@ -129,7 +133,8 @@ def _decoded_ticket(row):
 def _job(connection, review_id, *, lock=False, skip_locked=False, decode=True):
     row = connection.execute('''SELECT t.review_id,t.ticket_id,t.state,t.attempts,t.error,t.ticket_data,
         t.requested_at,t.updated_at,r.payload,r.status AS review_status,
-        coalesce(r.payload->>'scope','coaching') AS review_scope,''' + RED_SQL + ''' AS has_red
+        coalesce(r.payload->>'scope','coaching') AS review_scope,''' + RED_SQL + ''' AS has_red,
+        ''' + CONCERN_SQL + ''' AS has_concern
         FROM lms_quality.review_ticket t JOIN lms_quality.review r ON r.id=t.review_id
         WHERE t.review_id=%s''' + (' FOR UPDATE OF t' + (' SKIP LOCKED' if skip_locked else '') if lock else ''),
         [review_id]).fetchone()
@@ -347,7 +352,8 @@ def collection(request):
         # Existing tickets stay visible whatever the review's current status.
         with connect() as connection:
             rows = connection.execute('''SELECT t.review_id,t.ticket_id,t.state,t.attempts,t.error,
-                t.ticket_data,t.requested_at,t.updated_at,r.status AS review_status,''' + RED_SQL + ''' AS has_red
+                t.ticket_data,t.requested_at,t.updated_at,r.status AS review_status,''' + RED_SQL + ''' AS has_red,
+                ''' + CONCERN_SQL + ''' AS has_concern
                 FROM lms_quality.review_ticket t
                 JOIN lms_quality.review r ON r.id=t.review_id
                 WHERE t.review_id=ANY(%s::uuid[]) AND ''' + COACHING_SQL, [ids]).fetchall()

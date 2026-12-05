@@ -38,3 +38,18 @@ it('does not request alerts without an account', () => {
   expect(result.current.loading).toBe(false);
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it('waits until the Quality Assurance overview is opened before requesting alerts', async () => {
+  const fetch = vi.fn().mockResolvedValue(response([row]));
+  vi.stubGlobal('fetch', fetch);
+  const { result, rerender } = renderHook(({ enabled }) => useQualityNotifications(7, enabled), {
+    initialProps: { enabled: false },
+  });
+  expect(result.current.loading).toBe(false);
+  expect(result.current.error).toBe('');
+  expect(fetch).not.toHaveBeenCalled();
+
+  rerender({ enabled: true });
+  await waitFor(() => expect(result.current.notifications).toHaveLength(1));
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
