@@ -23,6 +23,7 @@ from curriculum_api.country_calendar_scheduler import CountryCalendarASGI
 from coach_api.dashboard_snapshot_scheduler import CoachDashboardSnapshotASGI
 from config.health import with_health_check
 from config.bulkhead import with_bulkhead
+from config.request_time_limit import with_request_time_limit
 from config.load_metric import with_load_metric
 from curriculum_api.session_sync_runtime import SessionSyncASGI
 from learner_api.catchup_reminders import CatchupReminderASGI
@@ -37,9 +38,11 @@ from curriculum_api.module_collaboration_consumer import ModuleCollaborationASGI
 # validation or the scheduler wrappers run (see config/health.py).
 # Inside it: the per-API bulkhead of the shared services (config/bulkhead.py;
 # off unless BULKHEAD_LIMITS is set).
-application = with_load_metric(with_health_check(with_bulkhead(ProtocolTypeRouter(
+# Inside that: a 504 for HTTP requests that pass REQUEST_TIME_LIMIT_SECONDS
+# before their response starts (config/request_time_limit.py; off by default).
+application = with_load_metric(with_health_check(with_bulkhead(with_request_time_limit(ProtocolTypeRouter(
     {
         'http': MonthlyEffectivenessASGI(FeedbackQualityASGI(CountryCalendarASGI(CoachDashboardSnapshotASGI(CatchupReminderASGI(SessionSyncASGI(django_application)))))),
         'websocket': ModuleCollaborationASGI(AuthMiddlewareStack(URLRouter(websocket_urlpatterns))),
     }
-))))
+)))))
