@@ -137,7 +137,32 @@ def read_scope_children(
         ))
         mapping_rows = active_mapping_rows(authoring_child_rows_for_modules(
             AUTHORING_KSB_MAPPINGS_TABLE, module_ids,
-            **({'columns': ('module_catalogue_id', 'component_id', 'ksb_code', 'source_type', 'source_id', 'weight', *deletion_fields)} if stats_only else {}),
+            **({'columns': ('module_catalogue_id', 'component_id', 'ksb_code', 'source_type', 'source_id',
+                            'standard_source_id', 'weight', *deletion_fields)} if stats_only else {}),
         ))
 
+    if not stats_only:
+        # Stats filter this in SQL (live_placement); their non-PostgreSQL test
+        # fallback reads too few columns to tell. Here the
+        # rows are whole, so keep only mappings whose component is live and sits
+        # in a live week: a mapping left active on an archived component is not
+        # part of the curriculum and must not count towards coverage.
+        mapping_rows = live_placement_mapping_rows(mapping_rows, component_rows, week_rows, clean_str=clean_str)
+
     return week_rows, component_rows, mapping_rows, counts
+
+
+def live_placement_mapping_rows(mapping_rows, component_rows, week_rows, *, clean_str=_default_clean_str):
+    """Mappings whose component is among the live ``component_rows`` and in a live week.
+
+    ``component_rows`` and ``week_rows`` are already filtered to active rows. A
+    component with no week counts as placed. Under ``mapped_components_only``
+    ``component_rows`` holds exactly the live components that carry a mapping,
+    so the same test applies.
+    """
+    live_weeks = {clean_str(row.get('id')) for row in week_rows}
+    live_components = {
+        clean_str(row.get('id')) for row in component_rows
+        if not clean_str(row.get('week_id')) or clean_str(row.get('week_id')) in live_weeks
+    }
+    return [row for row in mapping_rows if clean_str(row.get('component_id')) in live_components]

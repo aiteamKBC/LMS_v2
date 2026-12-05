@@ -330,6 +330,14 @@ export interface CurriculumProgramme {
   learnerKsbAchievedCount?: number;
   learnerKsbTargetCount?: number;
   learnerKsbAchievementPercentage?: number;
+  /**
+   * Whether the KSB numbers above are real. They arrive after the card does
+   * (useProgrammeKsbStats); until then, or when a read failed, they are only
+   * placeholders and a card must not present them as zeros.
+   */
+  ksbStatsState?: 'loading' | 'ready' | 'unavailable';
+  /** Why the KSB numbers are unavailable, in English. */
+  ksbStatsError?: string;
   learners: number;
   cohorts: number;
   groups?: number;
@@ -461,6 +469,8 @@ export interface CurriculumModule extends CoursePricing {
    */
   author?: string;
   tutor?: string;
+  /** modules.tutor_id (curriculum.tutors), refreshed on every list read; `tutor` is its name. */
+  tutorId?: string;
   coach?: string;
   lastUpdated: string;
   /** When the record was first written. Blank on rows predating the column. */
@@ -612,15 +622,6 @@ export interface CurriculumKsbSet {
   status?: string;
   ksbs: CurriculumKsbEntry[];
 }
-
-/** List metadata; definitions are deliberately absent until a source is opened. */
-export type CurriculumKsbSetSummary = Omit<CurriculumKsbSet, 'ksbs'> & {
-  ksbs?: never;
-  ksbCount: number;
-  knowledgeCount: number;
-  skillCount: number;
-  behaviourCount: number;
-};
 
 export type CurriculumKsbDefinition = Pick<CurriculumKsbEntry,
   'id' | 'code' | 'rawCode' | 'fullCode' | 'parentCode' | 'parentId' | 'displayOrder' | 'title' | 'description' | 'type'>;
@@ -901,7 +902,8 @@ export interface CurriculumScopeOtjhLearner {
   cohort: string;
   group: string;
   /** What the modules of *this learner's group* add up to in this scope. */
-  plannedOtjh: number;
+  planState?: 'ready' | 'unavailable';
+  plannedOtjh: number | null;
   /**
    * Where `plannedOtjh` came from. 'group' is the normal case. 'none' means no
    * module in this scope is delivered to this learner's group. 'scope' means no
@@ -914,7 +916,7 @@ export interface CurriculumScopeOtjhLearner {
   declaredOtjh: number;
   completedActivityCount: number;
   reflectionCount: number;
-  progressPercentage: number;
+  progressPercentage: number | null;
   /** Whole-programme figures from `Learner.learners`, never a scope subtotal. */
   programmeCompletedHours?: number | null;
   programmeTargetHours?: number | null;
@@ -930,15 +932,17 @@ export interface CurriculumScopeOtjhAchievement {
    */
   authoredTotal: number;
   /** The average of what its learners are each assigned. */
-  plannedPerLearner: number;
+  plannedPerLearner: number | null;
   /** The sum of what its learners are each assigned — the real denominator. */
-  plannedTotal: number;
+  planState?: 'ready' | 'unavailable';
+  unassignedLearnerCount?: number;
+  plannedTotal: number | null;
   /** The headline: hours actually achieved in this scope, across its learners. */
   achievedTotal: number;
   declaredTotal: number;
   creditedFromExpectedTotal: number;
   achievedPerLearnerAverage: number;
-  progressPercentage: number;
+  progressPercentage: number | null;
   completedActivityCount: number;
   reflectionCount: number;
   learners: CurriculumScopeOtjhLearner[];
@@ -947,6 +951,7 @@ export interface CurriculumScopeOtjhAchievement {
 
 /** One KSB's achieved weight inside one scope — a row of the achieved heatmap. */
 export interface CurriculumScopeKsbAchievementRow {
+  planState?: 'ready' | 'unavailable';
   code: string;
   title: string;
   /** The standard's wording, shown under the code in the achievement table. */
@@ -968,7 +973,7 @@ export interface CurriculumScopeKsbAchievementRow {
    * each learner's own group, summed. The honest denominator, and not the same
    * as `plannedWeight × learnerCount` once a scope spans several groups.
    */
-  expectedWeightTotal: number;
+  expectedWeightTotal: number | null;
   achievedWeightTotal: number;
   /** Each learner capped at the planned weight. What a percentage is taken of. */
   cappedAchievedWeightTotal: number;
@@ -977,7 +982,7 @@ export interface CurriculumScopeKsbAchievementRow {
   learnerCount: number;
   learnersAchievedCount: number;
   learnersCompleteCount: number;
-  achievementPercentage: number;
+  achievementPercentage: number | null;
   /**
    * 'unmapped' — required by the KSB source but taught nowhere in this scope (a
    * coverage gap). 'unplanned' — a learner consumed it but the scope never
@@ -992,6 +997,7 @@ export interface CurriculumScopeKsbAchievementRow {
  * family is going, and which of them nothing has touched.
  */
 export interface CurriculumScopeKsbTypeSummary {
+  planState?: 'ready' | 'unavailable';
   type: 'knowledge' | 'skill' | 'behaviour' | string;
   letter: 'K' | 'S' | 'B' | string;
   label: string;
@@ -1010,13 +1016,14 @@ export interface CurriculumScopeKsbTypeSummary {
   missingCount: number;
   learnersAchievedTotal: number;
   plannedWeightTotal: number;
-  expectedWeightTotal: number;
+  expectedWeightTotal: number | null;
   achievedWeightTotal: number;
-  cappedAchievedWeightTotal: number;
-  progressPercentage: number;
+  cappedAchievedWeightTotal: number | null;
+  progressPercentage: number | null;
 }
 
 export interface CurriculumScopeKsbAchievement {
+  planState?: 'ready' | 'unavailable';
   historicalAchievedWeightTotal?: number;
   unallocatedPlannedWeightTotal?: number;
   learnerCount: number;
@@ -1033,11 +1040,11 @@ export interface CurriculumScopeKsbAchievement {
   /** Knowledge / Skills / Behaviours, always all three and always in that order. */
   byType: CurriculumScopeKsbTypeSummary[];
   plannedWeightTotal: number;
-  expectedWeightTotal: number;
+  expectedWeightTotal: number | null;
   achievedWeightTotal: number;
   cappedAchievedWeightTotal: number;
   declaredReflectionWeightTotal: number;
-  progressPercentage: number;
+  progressPercentage: number | null;
   learnersWithAchievement: number;
   rows: CurriculumScopeKsbAchievementRow[];
   sources: Record<string, string>;
@@ -1076,10 +1083,10 @@ export interface CurriculumProgrammeAssignedLearner {
   lifecycleStatus: string;
   coachName?: string;
   coachEmail?: string;
-  completedHours?: number;
-  plannedHours?: number;
-  targetHours?: number;
-  progressHours?: number;
+  completedHours?: number | null;
+  plannedHours?: number | null;
+  targetHours?: number | null;
+  progressHours?: number | null;
   progressVariance?: string | number | null;
   otjhStatus?: string;
   // Reflection-declared OTJH, reported as its own fields. They do not replace
@@ -1159,19 +1166,21 @@ export function curriculumLearnerAssignmentId(
 }
 
 export interface CurriculumLearnerKsbConsumptionItem {
+  planState?: 'ready' | 'unavailable';
   code: string;
-  expectedWeight: number;
+  expectedWeight: number | null;
   consumedWeight: number;
-  cappedConsumedWeight: number;
+  cappedConsumedWeight: number | null;
   // What the learner's reflection declared for the same activity. Supplementary
   // evidence, reported next to `consumedWeight` and never inside it.
   declaredReflectionWeight?: number;
-  progressPercentage: number;
-  rawProgressPercentage: number;
+  progressPercentage: number | null;
+  rawProgressPercentage: number | null;
   status: 'complete' | 'in_progress' | 'not_started' | string;
 }
 
 export interface CurriculumLearnerKsbConsumption {
+  planState?: 'ready' | 'unavailable';
   historicalConsumedWeightTotal?: number;
   unallocatedPlannedWeight?: number;
   learnerId: number | string;
@@ -1182,9 +1191,9 @@ export interface CurriculumLearnerKsbConsumption {
   consumedWeightTotal: number;
   consumedWeightSource?: string;
   declaredReflectionWeightTotal?: number;
-  expectedWeightTotal: number;
-  cappedConsumedWeightTotal: number;
-  progressPercentage: number;
+  expectedWeightTotal: number | null;
+  cappedConsumedWeightTotal: number | null;
+  progressPercentage: number | null;
   ksbs: CurriculumLearnerKsbConsumptionItem[];
 }
 
@@ -3360,7 +3369,7 @@ export function fetchCurriculumModules(signal?: AbortSignal, options: {
 
 // `omitContent` leaves each component's authored long text out of `settings`
 // and names what was left out in `settingsOmitted`; see CurriculumComponent.
-export function fetchCurriculumComponents(signal?: AbortSignal, options: { moduleCatalogueIds?: string[]; page?: number; pageSize?: number; omitContent?: boolean; programmeView?: boolean; skipCache?: boolean; revalidate?: boolean } = {}): Promise<CurriculumComponent[]> {
+export function fetchCurriculumComponents(signal?: AbortSignal, options: { moduleCatalogueIds?: string[]; page?: number; pageSize?: number; omitContent?: boolean; programmeView?: boolean; types?: string[]; skipCache?: boolean; revalidate?: boolean } = {}): Promise<CurriculumComponent[]> {
   const query = new URLSearchParams();
   const moduleCatalogueIds = (options.moduleCatalogueIds || []).filter(Boolean);
   if (moduleCatalogueIds.length) query.set('module_catalogue_ids', moduleCatalogueIds.join(','));
@@ -3368,6 +3377,9 @@ export function fetchCurriculumComponents(signal?: AbortSignal, options: { modul
   // Only the settings and fields the programme page reads; a trimmed row names
   // what it lacks in `settingsOmitted` (see useCompleteComponent).
   if (options.programmeView) query.set('fields', 'programme');
+  // Only components of these stored types (e.g. `live_session`, `video`),
+  // with only their own KSB mappings.
+  if (options.types?.length) query.set('types', options.types.join(','));
   if (options.page) query.set('page', String(options.page));
   if (options.pageSize) query.set('page_size', String(options.pageSize));
   const suffix = query.toString() ? `?${query.toString()}` : '';
@@ -3696,6 +3708,32 @@ export function fetchCurriculumScopeLearnerKsbImpact(
   );
 }
 
+export interface CurriculumProgrammeReadiness {
+  scope: 'programme';
+  identifier: string;
+  assignedLearnerCount: number;
+  otjhReadiness: {
+    state: 'ready' | 'unavailable'; reason: string;
+    completedTotal: number | null; plannedTotal: number | null; progressPercentage: number | null;
+    learnerCount: number; unassignedLearnerCount: number; missingHoursLearnerCount: number;
+    missingPlanHoursLearnerCount: number;
+  };
+  ksbReadiness: {
+    state: 'ready' | 'unavailable'; reason: string;
+    consumedWeight: number | null; expectedWeight: number | null; progressPercentage: number | null;
+    learnerCount: number; unassignedLearnerCount: number; ksbCount: number;
+    startedKsbCount: number; fullyAchievedKsbCount: number;
+    expectedLearnerKsbCount: number; achievedLearnerKsbCount: number;
+  };
+}
+
+export function fetchCurriculumProgrammeReadiness(programmeId: string, signal?: AbortSignal): Promise<CurriculumProgrammeReadiness> {
+  return fetchJson<CurriculumProgrammeReadiness>(
+    `/curriculum/programmes/${encodeURIComponent(programmeId)}/learner-ksb-impact/?view=readiness&learnerStatus=all`,
+    { signal, revalidate: true, timeoutMs: 60000 },
+  );
+}
+
 export interface CurriculumKsbCoverageSummaryResponse {
   scope: string;
   identifier: string;
@@ -3717,10 +3755,6 @@ export function fetchCurriculumProgrammeKsbCoverageSummary(programmeId: string, 
 
 export function fetchCurriculumDeliveryScope(signal?: AbortSignal): Promise<Pick<CurriculumOverview, 'cohorts' | 'groups'>> {
   return fetchJson<Pick<CurriculumOverview, 'cohorts' | 'groups'>>('/curriculum/delivery-scope/', { signal, timeoutMs: 30000 });
-}
-
-export function fetchCurriculumKsbSetSummaries(signal?: AbortSignal): Promise<CurriculumKsbSetSummary[]> {
-  return fetchCollection<CurriculumKsbSetSummary>('/curriculum/ksb-sets/?view=summary&visibility=all', { signal });
 }
 
 
@@ -5380,7 +5414,7 @@ export function fetchTutorAssignmentEmailStatus(moduleIds: string[], tutorId: st
 }
 
 export interface TutorNotificationOptions {
-  tutors: { id: string; name: string }[];
+  tutors: { id: string; name: string; email?: string | null }[];
   assignments: { moduleId: string; tutorId: string }[];
 }
 

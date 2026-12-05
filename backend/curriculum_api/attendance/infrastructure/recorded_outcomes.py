@@ -79,12 +79,14 @@ def apply_live_corrections(records, contexts):
     if not contexts:
         return records, set()
     corrections = {
-        (row['learner_id'], row['source_id']): row
+        # learner_id on the model is a Python alias only; the ORM field is
+        # learner_profile_id (same physical column).
+        (row['learner_profile_id'], row['source_id']): row
         for row in CoachAttendanceSourceAdjustment.objects.filter(
-            learner_id__in={context['learner_profile_id'] for context in contexts.values()},
+            learner_profile_id__in={context['learner_profile_id'] for context in contexts.values()},
             source='microsoft-teams',
             source_id__in={context['source_id'] for context in contexts.values()},
-        ).values('learner_id', 'source_id', 'status', 'is_deleted')
+        ).values('learner_profile_id', 'source_id', 'status', 'is_deleted')
     }
     result = []
     corrected_keys = set()

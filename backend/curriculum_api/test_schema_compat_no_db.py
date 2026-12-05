@@ -34,13 +34,11 @@ class PostgresVendor:
         self._patch.start()
         self._columns = mock.patch.object(sc, 'columns_of', side_effect=lambda schema, table: NORMALISED.get(table, set()))
         self._columns.start()
-        sc._ADAPTED.clear()
         return self
 
     def __exit__(self, *exc):
         self._columns.stop()
         self._patch.stop()
-        sc._ADAPTED.clear()
 
 
 class LifecycleShapeTests(SimpleTestCase):
@@ -109,10 +107,8 @@ class ReadRelationTests(SimpleTestCase):
         columns = {'id', 'course_id', 'week_number', 'title', 'summary', 'status', 'display_order', 'updated_at'}
         with PostgresVendor():
             relation = sc.read_relation('free_course_weeks', columns)
-            extras = sc.legacy_read_columns('free_course_weeks', columns)
         # Canonical reads use stored fields, never synthetic regular-week ownership.
         self.assertIsNone(relation)
-        self.assertEqual(extras, [])
 
     def test_linked_free_week_still_reads_through_curriculum_weeks(self):
         columns = {'id', 'course_id', 'week_id', 'display_order', 'updated_at'}
@@ -127,66 +123,6 @@ class ReadRelationTests(SimpleTestCase):
             relation = sc.read_relation('weeks', columns)
         self.assertNotIn('free_course_id', relation)
         self.assertIn('\'\'::varchar as "library_state"', relation)
-
-
-class AdaptSqlTests(SimpleTestCase):
-    def test_read_naming_a_legacy_column_uses_the_relation(self):
-        with PostgresVendor():
-            sql = sc.adapt_sql('select m.title from curriculum.modules m where m.deleted_at is null')
-        self.assertIn('from (select t.*', sql)
-        self.assertTrue(sql.endswith(') m where m.deleted_at is null'))
-
-    def test_adapting_is_idempotent(self):
-        # The read relation names its tables with ONLY, so an already adapted
-        # statement (authoring_select_sql's) is never rewritten a second time --
-        # a second pass duplicated the derived columns and made them ambiguous.
-        with PostgresVendor():
-            once = sc.adapt_sql('select m.title from curriculum.modules m where m.deleted_at is null')
-            sc._ADAPTED.clear()
-            self.assertEqual(sc.adapt_sql(once), once)
-            self.assertIn('only "curriculum"."modules" t', once)
-
-    def test_read_without_legacy_columns_is_untouched(self):
-        statement = 'select m.title from curriculum.modules m where m.status = %s'
-        with PostgresVendor():
-            self.assertEqual(sc.adapt_sql(statement), statement)
-
-    def test_delete_and_locking_statements_are_untouched(self):
-        with PostgresVendor():
-            for statement in ('delete from curriculum.modules where deleted_at is not null',
-                              'select id from curriculum.modules where deleted_at is null for update'):
-                self.assertEqual(sc.adapt_sql(statement), statement)
-
-    def test_update_target_is_untouched_but_its_from_source_is_adapted(self):
-        statement = 'update curriculum.components set title = %s from curriculum.weeks w where w.deleted_at is null'
-        with PostgresVendor():
-            sql = sc.adapt_sql(statement)
-        self.assertTrue(sql.startswith('update curriculum.components set title = %s from (select'))
-
-    def test_unaliased_reference_keeps_the_table_name(self):
-        with PostgresVendor():
-            sql = sc.adapt_sql('select * from "curriculum"."modules" where deleted_at is null')
-        self.assertIn(') as "modules" where deleted_at is null', sql)
-
-    def test_orm_qualified_columns_follow_the_relation_alias(self):
-        # The ORM writes "curriculum"."modules"."col"; inside the relation aliased
-        # "modules" that reference is invalid unless it is re-pointed at the alias.
-        statement = ('SELECT "curriculum"."modules"."module_catalogue_id", "curriculum"."modules"."programme_name" '
-                     'FROM "curriculum"."modules" WHERE ("curriculum"."modules"."deleted_at" IS NULL '
-                     'AND "curriculum"."modules"."module_catalogue_id" = %s) LIMIT 1')
-        with PostgresVendor():
-            sql = sc.adapt_sql(statement)
-            sc._ADAPTED.clear()
-            again = sc.adapt_sql(sql)
-        self.assertNotIn('"curriculum"."modules".', sql)
-        self.assertIn('SELECT "modules"."module_catalogue_id", "modules"."programme_name" FROM (select', sql)
-        self.assertIn(') as "modules" WHERE ("modules"."deleted_at" IS NULL', sql)
-        self.assertIn('only "curriculum"."modules" t', sql)
-        self.assertEqual(again, sql)
-
-    def test_legacy_schema_and_other_vendors_pass_through(self):
-        statement = 'select * from curriculum.modules m where m.deleted_at is null'
-        self.assertEqual(sc.adapt_sql(statement), statement)  # SQLite test connection
 
 
 class ProjectionTests(SimpleTestCase):

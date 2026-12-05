@@ -178,6 +178,12 @@ def curriculum_module_collection(
             'qualificationOutcomes': payload.get('qualificationOutcomes') or [],
             'ksbProfileSourceId': normalise_ksb_profile_source_value(payload.get('ksbProfileSourceId') or payload.get('ksb_profile_source_id') or ''),
         }
+        # The create form sends the module's calendar (null = follow the
+        # cohort). Dropping it lost a customised calendar and left the new row
+        # with no calendar for the save's holiday-week check to read.
+        for key in ('calendarPolicy', 'calendar_policy'):
+            if key in payload:
+                module_payload[key] = payload[key]
         if 'weekStructure' in payload:
             module_payload['weekStructure'] = payload.get('weekStructure') or []
         elif isinstance(payload.get('weeks'), list):

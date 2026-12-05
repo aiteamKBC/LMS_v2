@@ -5,8 +5,10 @@ import loginStyles from '../login/page.module.css';
 import styles from './page.module.css';
 
 // The sign-in page's artwork, so reset and sign-in read as one screen.
-const BOOK_IMAGE_URL = '/login-open-book.png';
-const SIDEBAR_LOGO_URL = 'https://jokdxsdbxorzciulkdyl.supabase.co/storage/v1/object/public/images/16480272afc94729b2911a62d1bbf85d.webp';
+// Bundled (not public/): Vite hashes the file name, so a changed picture is a
+// new URL and the year-long immutable cache the deploy sets never serves a stale one.
+import BOOK_IMAGE_URL from '../../assets/login/login-open-book.webp';
+import SIDEBAR_LOGO_URL from '../../assets/login/kbc-logo.webp';
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');

@@ -6,6 +6,39 @@ from collections import Counter
 from ..domain.programme_statistics import mapped_ksb_count, expected_ksb_weights, apply_programme_progress, sum_ordered_progress_weights
 
 
+class ProgrammeKsbStatsUnavailable(RuntimeError):
+    """A read behind a programme's KSB numbers failed.
+
+    Raised instead of answering 0: a zero from a failed read looks exactly like
+    "nothing mapped" or "no learners", and the stats response is cached, so one
+    bad moment used to be shown as real zeros for the whole TTL.
+    """
+
+    def __init__(self, part, exc=None):
+        super().__init__(f'{part}: {exc}')
+        self.part = part
+        self.exc = exc
+
+
+#: What a programme card shows before (or without) its KSB numbers.
+PLACEHOLDER_KSB_STATS = {
+    'ksbMapped': 0,
+    'learnerKsbProgressPercentage': 0,
+    'learnerKsbConsumedWeight': 0.0,
+    'learnerKsbExpectedWeight': 0.0,
+    'learnerKsbLearnerCount': 0,
+    'learnerKsbCodesStarted': 0,
+    'learnerKsbCodesComplete': 0,
+    'learnerKsbCodesTotal': 0,
+    'learnerKsbAchievedCount': 0,
+    'learnerKsbTargetCount': 0,
+    'learnerKsbAchievementPercentage': 0,
+}
+
+#: Said on the card when a read failed, in place of numbers.
+KSB_STATS_UNAVAILABLE_MESSAGE = 'The KSB figures could not be read just now. Retry to load them.'
+
+
 def _programme_ksb_stats(
     source_id,
     required_ksb_codes,
@@ -28,23 +61,21 @@ def _programme_ksb_stats(
     anything was ever mapped.
     """
     if only_stats_for_ids is not None and clean_str(source_id) not in only_stats_for_ids:
+        return dict(PLACEHOLDER_KSB_STATS)
+    try:
         return {
-            'ksbMapped': 0,
-            'learnerKsbProgressPercentage': 0,
-            'learnerKsbConsumedWeight': 0.0,
-            'learnerKsbExpectedWeight': 0.0,
-            'learnerKsbLearnerCount': 0,
-            'learnerKsbCodesStarted': 0,
-            'learnerKsbCodesComplete': 0,
-            'learnerKsbCodesTotal': 0,
-            'learnerKsbAchievedCount': 0,
-            'learnerKsbTargetCount': 0,
-            'learnerKsbAchievementPercentage': 0,
+            'ksbMapped': programme_component_ksb_mapping_count(source_id, required_ksb_codes),
+            **programme_learner_ksb_progress(source_id, required_ksb_codes),
         }
-    return {
-        'ksbMapped': programme_component_ksb_mapping_count(source_id, required_ksb_codes),
-        **programme_learner_ksb_progress(source_id, required_ksb_codes),
-    }
+    except ProgrammeKsbStatsUnavailable:
+        # The numbers stay at the placeholder so every reader keeps its shape,
+        # but they are flagged: a reader shows the message, never the zeros.
+        # The stats endpoints refuse to cache a flagged answer.
+        return {
+            **PLACEHOLDER_KSB_STATS,
+            'ksbStatsUnavailable': True,
+            'ksbStatsError': KSB_STATS_UNAVAILABLE_MESSAGE,
+        }
 
 
 def programme_component_ksb_mapping_count(
@@ -67,7 +98,7 @@ def programme_component_ksb_mapping_count(
         )
     except _ProgrammeKsbDesignUnavailable as failure:
         logger.warning('Could not count programme component KSB mappings for %s: %s', programme_id, failure.exc)
-        return 0
+        raise ProgrammeKsbStatsUnavailable('mapped', failure.exc) from failure
 
 
 def _programme_component_ksb_mapping_count(
@@ -182,26 +213,37 @@ def programme_learner_ksb_progress(
             logger.warning('Could not load authoring scope for programme KSB progress %s: %s', programme_id, failure.exc)
         else:
             logger.warning('Could not build coverage for programme KSB progress %s: %s', programme_id, failure.exc)
-        return empty
-    if not expected:
-        return empty
+        raise ProgrammeKsbStatsUnavailable('expected', failure.exc) from failure
 
     # Keep the learner roster identical to the programme card's Learners
     # metric. This makes the KSB denominator and the visible learner count use
-    # the same assignment source.
-    learners = assigned_learners_for_programme(programme_id, '')
+    # the same assignment source. It is read even when nothing is mapped yet:
+    # returning before it reported "0 learners / No learners" on a programme
+    # whose Learners pills showed 3, when the truth is "needs mapping".
+    try:
+        # strict: a failed read raises rather than reading as "No learners".
+        learners = assigned_learners_for_programme(programme_id, '', strict=True)
+    except Exception as exc:
+        logger.warning('Could not load the learners for programme KSB progress %s: %s', programme_id, exc)
+        raise ProgrammeKsbStatsUnavailable('learners', exc) from exc
     learner_ids = [
         int(row.get('id')) for row in learners
         if str(row.get('id') or '').isdigit()
     ]
     result = dict(empty)
     result['learnerKsbLearnerCount'] = len(learner_ids)
+    if not expected:
+        return result
     result['learnerKsbCodesTotal'] = len(expected)
     result['learnerKsbExpectedWeight'] = float_weight(sum(expected.values()) * max(len(learner_ids), 1))
     if not learner_ids:
         return result
 
-    declared = learner_declared_ksb_codes(learner_ids, list(expected))
+    try:
+        declared = learner_declared_ksb_codes(learner_ids, list(expected), strict=True)
+    except Exception as exc:
+        logger.warning('Could not load learner-declared KSB codes for programme %s: %s', programme_id, exc)
+        raise ProgrammeKsbStatsUnavailable('declared', exc) from exc
     try:
         # Totals only: this returns a percentage and four counts, never a row.
         # See learner_progress_ksb_totals() for why the drill-down read is the
@@ -209,7 +251,7 @@ def programme_learner_ksb_progress(
         progress_totals = learner_progress_ksb_totals(learner_ids, list(expected), compact=True)
     except Exception as exc:
         logger.warning('Could not load learner KSB consumption for programme %s: %s', programme_id, exc)
-        progress_totals = {}
+        raise ProgrammeKsbStatsUnavailable('progress', exc) from exc
 
     return apply_programme_progress(result, expected, learner_ids, progress_totals, declared, float_weight=float_weight, merge_ksb_totals=merge_ksb_totals)
 

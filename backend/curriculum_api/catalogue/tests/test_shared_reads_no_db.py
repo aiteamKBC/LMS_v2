@@ -86,22 +86,24 @@ class LearnerSchemaCacheTests(SimpleTestCase):
 
 
 class LearnerProgrammeCountTests(SimpleTestCase):
-    def test_counts_are_grouped_by_the_database_into_the_same_buckets(self):
-        connection, cursor = fake_connection([[('Data Analyst', 'PROG-1', 3), ('Data  analyst ', '', 2), ('Leadership', '', 4), ('', '', 9)]])
+    def test_counts_are_grouped_by_programme_id_only(self):
+        connection, cursor = fake_connection([[('PROG-1', 3), (' PROG-1 ', 2), ('PROG-2', 4)]])
         with database_read_fixture('connection', connection), \
-                composition_fixture(views, 'learner_relation_exists', return_value=True), \
-                composition_fixture(views, 'learners_link_programme_by_id', return_value=True):
+                composition_fixture(views, 'learner_relation_exists', return_value=True):
             by_id, by_name = views.active_learner_programme_counts()
-        self.assertEqual(by_id, {'PROG-1': 3})
-        self.assertEqual(by_name, {views.normalise('Data  analyst '): 2, views.normalise('Leadership'): 4})
+        self.assertEqual(by_id, {'PROG-1': 5, 'PROG-2': 4})
+        # No name matching: the normalised table links learners by foreign key.
+        self.assertEqual(by_name, {})
         sql = cursor.execute.call_args.args[0]
         self.assertIn('count(*)', sql)
-        self.assertIn('group by programme', sql)
+        self.assertIn('programme_id', sql)
+        self.assertNotIn('programme,', sql)
 
-    def test_no_learner_table_counts_nothing(self):
+    def test_a_missing_learner_table_is_an_error_not_zero(self):
         connection, cursor = fake_connection([])
         with database_read_fixture('connection', connection), composition_fixture(views, 'learner_relation_exists', return_value=False):
-            self.assertEqual(views.active_learner_programme_counts(), ({}, {}))
+            with self.assertRaisesMessage(RuntimeError, 'is missing'):
+                views.active_learner_programme_counts()
         cursor.execute.assert_not_called()
 
 

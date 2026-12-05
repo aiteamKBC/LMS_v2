@@ -549,7 +549,7 @@ def notification_options(module_ids):
     """Canonical choices and saved IDs for the notification preview selector."""
     views = _views()
     return {
-        'tutors': views.fetch_all(f'SELECT id,name FROM {views.table_name("tutors")} ORDER BY name,id'),
+        'tutors': views.fetch_all(f'SELECT id,name,email FROM {views.table_name("tutors")} ORDER BY name,id'),
         'assignments': [{'moduleId': mid, 'tutorId': _assigned_tutor_id(mid)} for mid in module_ids],
     }
 

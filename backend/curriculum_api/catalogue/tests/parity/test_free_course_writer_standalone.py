@@ -198,7 +198,8 @@ class FreeCourseWriterParity(unittest.TestCase):
         methods = {node.name: node for node in store['FreeCourseWriteSession'].body
                    if isinstance(node, ast.FunctionDef) and node.name not in {'__init__', 'update_row'}}
         self.assertEqual(len(methods), 18)
-        for name in ('create_course', 'update_course', 'delete_course'):
+        # delete_course intentionally changed: linked components come from typed quiz placements.
+        for name in ('create_course', 'update_course'):
             with self.subTest(name=name):
                 expected = reviewed_course_hours(Normalise(methods).visit(deepcopy(before[name])))
                 actual = Normalise(methods).visit(deepcopy(after[name]))
@@ -208,7 +209,8 @@ class FreeCourseWriterParity(unittest.TestCase):
     def test_storage_helpers_keep_queries_and_parameters(self):
         before = definitions(originals()['free_course_authoring_mutations.py'])
         after = definitions((ROOT / 'infrastructure/free_course_commands.py').read_text())
-        for name in ('_rows', '_course_rows', '_tree', '_ledger_row', '_purge_expired_idempotency', '_dependency_counts', '_update_row'):
+        # _dependency_counts intentionally changed: it also counts typed quiz placements.
+        for name in ('_rows', '_course_rows', '_tree', '_ledger_row', '_purge_expired_idempotency', '_update_row'):
             self.assertEqual(dump(before[name]), dump(after[name]), name)
 
     def test_alignment_decisions_and_identity_matching_are_unchanged(self):

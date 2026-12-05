@@ -112,6 +112,9 @@ def native_engine():
         },
     }
     parts = []
+    # The grading functions live in the shared quiz_api.grading module; the
+    # fingerprint must cover them or the exported engine version would not
+    # change when grading does.
     for name, expected in nodes.items():
         tree = ast.parse(
             (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")

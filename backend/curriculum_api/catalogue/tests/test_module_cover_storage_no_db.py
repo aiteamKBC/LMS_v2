@@ -1,125 +1,139 @@
-"""Module artwork is stored as a file and referenced by URL, never inlined.
+"""Module and Free Course artwork is stored as small immutable WebP files.
 
-No database, no Django, no transport: `stored_module_cover_image` is lifted out
-of its current concrete owner and asked what it puts in
-``curriculum.modules.cover_image_url``, against a stubbed upload_storage.
+No database and no storage account: ``upload_storage`` is replaced by an
+in-memory stub, and real images are made with Pillow.
 
-The regression it guards: the builder's picker sends the chosen image as a
-``data:image/...;base64,...`` URL, and that string used to go straight into the
-column. Five modules doing it was 1.52 MB of a 1.79 MB
-``/curriculum/modules/?compact=true`` response -- 83% of it -- because every
-module list selects that column. The picture has to survive; what must not is
-its presence in a list of 281 modules.
+What it guards:
+
+* an inline ``data:`` image never reaches the column (it was once 83% of the
+  module list response); the column holds a short URL instead;
+* every width is written once, as WebP, named by the source bytes, with the
+  immutable cache header, and never upscaled;
+* SVG and anything Pillow cannot read are refused, so no script-carrying file
+  is served from our origin;
+* a pasted URL and '' (remove the cover) pass through untouched.
+
+    python -m unittest curriculum_api.catalogue.tests.test_module_cover_storage_no_db
 """
-import ast
 import base64
-import re
-import types
+import io
+import os
 import unittest
-from datetime import datetime
-from pathlib import Path
+from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[2]
+import django
 
-PNG = 'data:image/png;base64,' + base64.b64encode(b'not-really-a-png-but-bytes').decode()
-JPEG = 'data:image/jpeg;base64,' + base64.b64encode(b'jpeg-bytes').decode()
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
+django.setup()
+
+from django.test import override_settings  # noqa: E402
+from PIL import Image  # noqa: E402
+
+from curriculum_api import upload_storage  # noqa: E402
+from curriculum_api.catalogue.domain.authoring_errors import CoverImageError  # noqa: E402
+from curriculum_api.catalogue.infrastructure import image_assets  # noqa: E402
+from curriculum_api.catalogue.infrastructure.cover_image_storage import stored_module_cover_image  # noqa: E402
+
+
+def image_bytes(size=(2000, 1000), fmt='PNG', mode='RGB'):
+    buffer = io.BytesIO()
+    Image.new(mode, size, (91, 33, 182, 255)[:len(mode)] if mode != 'RGB' else (91, 33, 182)).save(buffer, fmt)
+    return buffer.getvalue()
+
+
+def data_uri(raw, content_type='image/png'):
+    return f'data:{content_type};base64,' + base64.b64encode(raw).decode()
 
 
 class StubStorage:
     def __init__(self, fail=False):
-        self.saved = []
+        self.saved = {}
         self.fail = fail
 
-    def store(self, file_obj, relative_path, content_type=''):
+    def store(self, file_obj, relative_path, content_type='', cache_control=''):
         if self.fail:
-            raise OSError('container unavailable')
-        self.saved.append((relative_path, content_type, file_obj.read()))
+            raise OSError('bucket unavailable')
+        self.saved[relative_path] = (content_type, cache_control, file_obj.read())
         return relative_path
 
+    def exists(self, relative_path):
+        return relative_path in self.saved
 
-class ModuleCoverStorageTests(unittest.TestCase):
+
+class CoverStorageTests(unittest.TestCase):
     def setUp(self):
         self.storage = StubStorage()
-        self.v = types.ModuleType('curriculum_api.views')
-        self.v.base64 = base64
-        self.v.re = re
-        self.v.datetime = datetime
-        self.v.logger = types.SimpleNamespace(warning=lambda *a, **k: None, exception=lambda *a, **k: None)
-        self.v.upload_storage = self.storage
-        self.v.clean_str = lambda value: str(value if value is not None else '').strip()
-        self.v.ContentFile = lambda raw: types.SimpleNamespace(read=lambda: raw)
-        self.v.safe_upload_segment = lambda value, fallback: (str(value or '').strip() or fallback)
-        self.v.CoverImageError = type('CoverImageError', (ValueError,), {})
-        # Load today's concrete owner and its real constants; only storage is fake.
-        from curriculum_api.catalogue.domain import read_contracts
-        from curriculum_api.catalogue.infrastructure.upload_paths import COMPONENT_UPLOAD_ROOT
-        self.v.COMPONENT_UPLOAD_ROOT = COMPONENT_UPLOAD_ROOT
-        for name in ('MODULE_COVER_UPLOAD_SLOT', 'MODULE_COVER_EXTENSIONS', 'MODULE_COVER_DATA_URI'):
-            setattr(self.v, name, getattr(read_contracts, name))
-        owner = ROOT / 'catalogue/infrastructure/cover_image_storage.py'
-        tree = ast.parse(owner.read_text(encoding='utf-8-sig'))
-        nodes = [node for node in tree.body
-                 if isinstance(node, ast.FunctionDef) and node.name == 'stored_module_cover_image']
-        self.assertEqual(len(nodes), 1)
-        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(owner), 'exec'), self.v.__dict__)
-        self.store = self.v.stored_module_cover_image
+        no_cdn = override_settings(PUBLIC_MEDIA_BASE_URL='')
+        no_cdn.enable()
+        self.addCleanup(no_cdn.disable)
+        patches = [
+            mock.patch.object(upload_storage, 'store', self.storage.store),
+            mock.patch.object(upload_storage, 'exists', self.storage.exists),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
 
-    def test_an_inline_image_is_stored_and_replaced_by_a_served_url(self):
-        result = self.store('MOD-1', PNG)
-        self.assertFalse(result.startswith('data:'))
-        self.assertTrue(result.startswith('/curriculum_api/curriculum/uploads/MOD-1/cover/'))
-        self.assertTrue(result.endswith('.png'))
-        # The column now holds a reference, not a picture.
+    def test_an_inline_image_becomes_a_short_url_to_the_800px_webp(self):
+        result = stored_module_cover_image('MOD-1', data_uri(image_bytes()))
+        self.assertTrue(result.startswith('/curriculum_api/curriculum/uploads/media/images/covers/'), result)
+        self.assertTrue(result.endswith('-800.webp'))
         self.assertLess(len(result), 200)
-        self.assertEqual(len(self.storage.saved), 1)
-        relative_path, content_type, raw = self.storage.saved[0]
-        self.assertTrue(relative_path.startswith('curriculum_component_uploads/MOD-1/cover/'))
-        self.assertEqual(content_type, 'image/png')
-        # The same bytes the picker sent, decoded once.
-        self.assertEqual(raw, b'not-really-a-png-but-bytes')
+        self.assertTrue(image_assets.is_stored_cover(result))
 
-    def test_the_stored_extension_follows_the_declared_image_type(self):
-        self.assertTrue(self.store('MOD-2', JPEG).endswith('.jpg'))
+    def test_every_width_is_stored_once_as_immutable_webp(self):
+        stored_module_cover_image('MOD-2', data_uri(image_bytes()))
+        self.assertEqual(len(self.storage.saved), len(image_assets.COVER_WIDTHS))
+        widths = set()
+        for path, (content_type, cache_control, raw) in self.storage.saved.items():
+            self.assertEqual(content_type, 'image/webp')
+            self.assertEqual(cache_control, 'public, max-age=31536000, immutable')
+            with Image.open(io.BytesIO(raw)) as picture:
+                self.assertEqual(picture.format, 'WEBP')
+                widths.add(picture.width)
+        self.assertEqual(widths, set(image_assets.COVER_WIDTHS))
 
-    def test_a_pasted_url_is_left_exactly_as_it_arrived(self):
-        pasted = 'https://example.invalid/artwork.png'
-        self.assertEqual(self.store('MOD-3', pasted), pasted)
-        self.assertEqual(self.storage.saved, [])
+    def test_the_same_picture_twice_is_one_set_of_objects(self):
+        raw = image_bytes()
+        first = stored_module_cover_image('MOD-3', data_uri(raw))
+        second = stored_module_cover_image('FREECOURSE-3', data_uri(raw))
+        self.assertEqual(first, second)
+        self.assertEqual(len(self.storage.saved), len(image_assets.COVER_WIDTHS))
 
-    def test_an_empty_value_still_means_remove_the_cover(self):
-        self.assertEqual(self.store('MOD-4', ''), '')
-        self.assertEqual(self.store('MOD-4', None), '')
-        self.assertEqual(self.storage.saved, [])
+    def test_a_small_picture_is_never_upscaled(self):
+        stored_module_cover_image('MOD-4', data_uri(image_bytes((300, 200), mode='RGBA'), 'image/png'))
+        for _type, _cache, raw in self.storage.saved.values():
+            with Image.open(io.BytesIO(raw)) as picture:
+                self.assertEqual(picture.size, (300, 200))
 
-    def test_two_saves_do_not_overwrite_each_other(self):
-        first = self.store('MOD-5', PNG)
-        second = self.store('MOD-5', JPEG)
-        self.assertNotEqual(first, second)
-
-    def test_a_module_id_with_path_characters_cannot_escape_its_folder(self):
-        self.v.safe_upload_segment = lambda value, fallback: 'MOD-6'
-        self.assertNotIn('..', self.store('../../etc/MOD-6', PNG))
+    def test_svg_and_unreadable_images_are_refused(self):
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+        for value in (
+            data_uri(svg, 'image/svg+xml'),
+            data_uri(b'not an image', 'image/png'),
+            'data:image/png;base64,!!!!',
+            'data:image/svg+xml;utf8,<svg></svg>',
+        ):
+            with self.subTest(value=value[:40]), self.assertRaises(CoverImageError):
+                stored_module_cover_image('MOD-5', value)
+        self.assertEqual(self.storage.saved, {})
 
     def test_storage_failing_refuses_the_save_instead_of_keeping_base64(self):
-        """No image is ever kept as base64 in a column; the save is refused."""
         self.storage.fail = True
-        with self.assertRaises(self.v.CoverImageError):
-            self.store('MOD-7', PNG)
+        with self.assertRaises(CoverImageError):
+            stored_module_cover_image('MOD-6', data_uri(image_bytes()))
 
-    def test_a_value_that_is_not_decodable_base64_is_refused(self):
-        with self.assertRaises(self.v.CoverImageError):
-            self.store('MOD-8', 'data:image/png;base64,!!!!')
-        self.assertEqual(self.storage.saved, [])
+    def test_a_pasted_url_and_an_empty_value_pass_through(self):
+        self.assertEqual(stored_module_cover_image('MOD-7', 'https://example.invalid/a.png'), 'https://example.invalid/a.png')
+        self.assertEqual(stored_module_cover_image('MOD-7', ''), '')
+        self.assertEqual(stored_module_cover_image('MOD-7', None), '')
+        self.assertEqual(self.storage.saved, {})
 
-    def test_an_inline_value_that_is_not_a_known_base64_image_is_refused(self):
-        for value in (
-            'data:image/x-icon;base64,AAAA',
-            'data:image/svg+xml;utf8,<svg></svg>',
-            'DATA:text/plain;base64,aGk=',
-        ):
-            with self.subTest(value=value), self.assertRaises(self.v.CoverImageError):
-                self.store('MOD-9', value)
-        self.assertEqual(self.storage.saved, [])
+    def test_a_cdn_origin_is_used_when_configured(self):
+        with override_settings(PUBLIC_MEDIA_BASE_URL='https://cdn.example.invalid'):
+            result = stored_module_cover_image('MOD-8', data_uri(image_bytes()))
+        self.assertTrue(result.startswith('https://cdn.example.invalid/media/images/covers/'), result)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

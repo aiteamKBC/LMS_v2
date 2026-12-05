@@ -5,6 +5,7 @@ component's whole settings JSON in Python. Results match the old parsing
 import json
 from unittest import mock
 
+from django.db import DatabaseError
 from django.test import SimpleTestCase
 
 from quiz_api import views
@@ -57,8 +58,30 @@ class QuizComponentLinkTests(SimpleTestCase):
                 mock.patch.object(views, "_curriculum_table_exists", return_value=False), \
                 mock.patch.object(views, "_quiz_component_links",
                                   return_value=iter([("c1", "12", ["G1", "g1 ", "G2"]), ("c2", "99", ["X"])])), \
-                mock.patch.object(views, "_ensure_quiz_component_links_table", side_effect=RuntimeError), \
-                mock.patch.object(views, "_ensure_quiz_course_links_table", side_effect=RuntimeError):
+                mock.patch.object(views, "_ensure_quiz_component_links_table"), \
+                mock.patch.object(views, "_ensure_quiz_course_links_table"), \
+                mock.patch.object(views, "connection", mock.Mock(cursor=mock.Mock(return_value=FakeCursor([])))):
             (result,) = views._sync_quiz_assignment_counts([quiz])
         self.assertEqual(result._linked_group_count, 2)
         quiz.save.assert_not_called()  # one linked component, as before
+
+    def test_component_read_failure_is_not_hidden(self):
+        quiz = mock.Mock(id=12)
+        with mock.patch.object(views, "_curriculum_column_exists", return_value=True), \
+                mock.patch.object(views, "_curriculum_table_exists", return_value=False), \
+                mock.patch.object(views, "_quiz_component_links", side_effect=DatabaseError("unavailable")):
+            with self.assertRaises(DatabaseError):
+                views._sync_quiz_assignment_counts([quiz], persist=False)
+        quiz.save.assert_not_called()
+
+    def test_changed_count_is_read_only_when_persistence_is_disabled(self):
+        quiz = mock.Mock(id=12, linked_courses=9)
+        with mock.patch.object(views, "_curriculum_column_exists", return_value=True), \
+                mock.patch.object(views, "_curriculum_table_exists", return_value=False), \
+                mock.patch.object(views, "_quiz_component_links", return_value=iter([("c1", "12", ["G1"])])), \
+                mock.patch.object(views, "_ensure_quiz_component_links_table"), \
+                mock.patch.object(views, "_ensure_quiz_course_links_table"), \
+                mock.patch.object(views, "connection", mock.Mock(cursor=mock.Mock(return_value=FakeCursor([])))):
+            (result,) = views._sync_quiz_assignment_counts([quiz], persist=False)
+        self.assertEqual(result.linked_courses, 1)
+        quiz.save.assert_not_called()

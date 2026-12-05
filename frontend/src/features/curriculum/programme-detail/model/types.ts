@@ -26,7 +26,7 @@ export interface Module {
   startDate?: string;
   endDate?: string;
   otjh: number;
-  status: 'published' | 'approved' | 'in-review' | 'draft' | 'archived';
+  status: 'active' | 'published' | 'approved' | 'in-review' | 'draft' | 'archived' | 'unavailable';
   archived: boolean;
   ksbTags: string[];
   ksbMapping: ModuleKsbMappingSummary[];
@@ -166,6 +166,9 @@ export type ModuleKsbMappingSummary = { ksb: string; weight: number; count?: num
 
 export type KsbEvidenceItem = {
   module: string;
+  moduleId?: string;
+  weekId?: string;
+  componentId?: string;
   scope: 'module' | 'week' | 'component' | 'live';
   week?: string;
   component?: string;

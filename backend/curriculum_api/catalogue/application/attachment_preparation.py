@@ -339,6 +339,9 @@ def attachment_week_structure(
             or (first_weekly_session_day(item.get('startDate'), weekly) if not current_structure else None),
             'calendar_policy': item.get('calendarPolicy'),
             'cohort_id': item.get('cohortId'),
+            # The holiday read needs both ends of the delivery: without the start it
+            # refuses a foreign calendar ("Set delivery dates…") even with dates.
+            'start_date': item.get('startDate'),
             'end_date': item.get('endDate'),
             'weekly_schedule': weekly,
             'session_week_day': ', '.join(slot['day'] for slot in weekly) or schedule,

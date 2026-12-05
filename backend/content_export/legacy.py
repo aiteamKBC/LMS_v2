@@ -67,7 +67,7 @@ def catalogue(conn):
         max(c.last_seen_at) AS updated_at FROM curriculum.source_courses c
         LEFT JOIN curriculum.source_activities a ON a.source_course_id=c.id AND a.deleted_at IS NULL
         WHERE c.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM curriculum.modules m
-          WHERE m.module_catalogue_id=c.curriculum_module_ref OR m.module_catalogue_id=c.free_course_ref)
+          WHERE m.module_catalogue_id=c.curriculum_module_ref)
         GROUP BY c.id ORDER BY c.id LIMIT 1001""")
     )
     if len(rows) > 1000:

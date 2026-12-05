@@ -47,6 +47,16 @@ vi.mock('../recordSnapshot', () => ({
   fetchCurriculumRecordSnapshot: vi.fn(async () => ({ revision: '', record: null })),
 }));
 
+// These cases exercise the module form and notification ledger. Calendar
+// readiness is supplied by its independently tested editor.
+vi.mock('../DeliveryCalendarEditor', async () => {
+  const { useEffect } = await import('react');
+  return { DeliveryCalendarEditor: ({ onReadyChange }: { onReadyChange: (ready: boolean) => void }) => {
+    useEffect(() => { onReadyChange(true); }, [onReadyChange]);
+    return null;
+  } };
+});
+
 vi.mock('@/components/feature/CurriculumSweetAlert', () => ({
   showCurriculumAlert: vi.fn(async () => undefined),
   showCurriculumConfirm: vi.fn(async () => undefined),
@@ -226,7 +236,7 @@ describe('ModuleFormDrawer', () => {
       await userEvent.type(weeks, '2');
       await choose('Study week starts on', 'Monday');
       expect(await screen.findByText(new RegExp(`${count} live session${count === 1 ? '' : 's'} planned across 2 study weeks`))).toBeInTheDocument();
-      expect(screen.queryByText(/weeks ×/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/weeks Ã—/)).not.toBeInTheDocument();
     } finally {
       previewModuleSessionPlanMock.mockImplementation(previous!);
     }
@@ -614,6 +624,30 @@ describe('ModuleFormDrawer', () => {
     expect(screen.getByText(/Last emailed 1 Oct 2026/)).toBeInTheDocument();
   });
 
+  it('keeps unknown tutor email history distinct from unsent and retries the ledger read', async () => {
+    tutorEmailStatusMock.mockRejectedValueOnce(new Error('Email ledger unavailable'));
+    renderDrawer({ module: assignedModule() as never });
+    const unknown = await screen.findByRole('checkbox', { name: /Tutor email history unavailable/ });
+    expect(unknown).toBeDisabled();
+    expect(unknown).not.toBeChecked();
+    expect(screen.queryByText(/0 of .* deliveries emailed/)).not.toBeInTheDocument();
+    tutorEmailStatusMock.mockResolvedValueOnce(emailedStatus as never);
+    await userEvent.click(screen.getByRole('button', { name: 'Retry email history' }));
+    expect(await screen.findByRole('checkbox', { name: /Tutor One has been emailed/ })).toBeChecked();
+    expect(sendTutorAssignmentEmailMock).not.toHaveBeenCalled();
+  });
+
+  it('reports tutor directory failure before offering a notification and allows retry', async () => {
+    vi.mocked(fetchTutorNotificationOptions).mockRejectedValueOnce(new Error('Tutor directory unavailable'));
+    tutorEmailStatusMock.mockResolvedValueOnce({ ...emailedStatus, emailed: 0, lastSentAt: null, deliveries: [{ moduleId: 'MOD-1', emailed: false, lastSent: null }] } as never);
+    renderDrawer({ module: assignedModule() as never });
+    expect(await screen.findByText('Tutor directory unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /Tutor email history unavailable/ })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry tutor directory' }));
+    expect(await screen.findByRole('checkbox', { name: /Email Tutor One about this module/ })).toBeEnabled();
+    expect(sendTutorAssignmentEmailMock).not.toHaveBeenCalled();
+  });
+
   it('reads the state again for a tutor swapped in, never carrying the old one over', async () => {
     tutorEmailStatusMock.mockResolvedValue(emailedStatus as never);
     renderDrawer({ module: assignedModule() as never, tutorNames: ['Tutor One', 'Tutor Two'] });
@@ -888,7 +922,7 @@ describe('ModuleFormDrawer', () => {
       title: 'Bare Draft',
       programmeId: '',
       cohortId: '',
-      status: 'draft',
+      status: 'active',
     });
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ catalogueId: 'MOD-DRAFT', name: 'Bare Draft', created: true }));
   });
@@ -1284,7 +1318,7 @@ describe('ModuleFormDrawer tutor availability', () => {
 
     expect(await screen.findByText(/Tutor One is already teaching in this slot/)).toBeInTheDocument();
     expect(screen.getByText('MBA-TESt')).toBeInTheDocument();
-    expect(screen.getByText('MBA › Feb 2025 › Group B')).toBeInTheDocument();
+    expect(screen.getByText('MBA â€º Feb 2025 â€º Group B')).toBeInTheDocument();
     // The sessions themselves, weekday and all -- not "2 dates".
     // Sep/Sept is the platform's own en-GB abbreviation, so only the parts the
     // component decides are asserted.

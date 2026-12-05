@@ -31,6 +31,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 
 from . import views
+from .catalogue.application.read_errors import CatalogueReadUnavailable
 from .placed_learner_counts import placed_learner_counts
 
 
@@ -60,11 +61,8 @@ def archived_programme_payloads(module_rows, group_rows, cohort_rows):
     counts = views.authoring_programme_structure_counts(source={
         'modules': module_rows, 'groups': group_rows, 'cohorts': cohort_rows, 'weeks': weeks,
     })
-    training = views.authoring_modules_as_training_rows(
-        module_rows=module_rows, group_rows=group_rows, cohort_rows=cohort_rows,
-    )
     programmes = views.build_programmes(
-        training, configs, views.get_ksb_profile_rows(), include_config_only=True,
+        configs, include_config_only=True,
         only_stats_for_ids=frozenset(), structure_counts=counts,
         learner_counts=views.active_learner_programme_counts(),
     )
@@ -85,7 +83,15 @@ def archive_records():
         views.ensure_program_config_archive_columns()
         cohort_rows = views.authoring_fetch_all(views.COHORT_AUTHORING_DETAILS_TABLE)
         group_rows = views.authoring_fetch_all(views.GROUPS_TABLE)
-        module_rows = views.safe_authoring_module_rows()
+        # Every column but ksb_remap_report: nothing the archive returns reads
+        # it, and it is most of the table's size (~450 KB of ~565 KB on the new
+        # database). Same failure contract as safe_authoring_module_rows().
+        try:
+            module_rows = views.authoring_fetch_all(
+                views.AUTHORING_MODULES_TABLE, exclude_columns=['ksb_remap_report'],
+            )
+        except Exception as exc:
+            raise CatalogueReadUnavailable('Module catalogue is unavailable. Please retry.') from exc
 
         is_archived = views.curriculum_row_is_archived
         # When, why and with which parent each was archived: history's record

@@ -91,6 +91,14 @@ function parsePageSizeParam(value: string | null) {
   return pageSizeOptions.some(option => option.value === value) ? String(value) : '10';
 }
 
+interface QuizListSummary {
+  total: number;
+  published: number;
+  draft: number;
+  validationIssues: number;
+  questions: number;
+}
+
 interface QuizPackage {
   id: number;
   title: string;
@@ -549,6 +557,11 @@ export default function QuizXmlWorkspacePage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [quizzes, setQuizzes] = useState<QuizPackage[]>([]);
+  // The list is paged on the server: `quizzes` holds the current page only, and
+  // these are the figures for every quiz matching the filters.
+  const [quizSummary, setQuizSummary] = useState<QuizListSummary | null>(null);
+  const [quizTotal, setQuizTotal] = useState(0);
+  const quizListRequest = useRef(0);
   const [selectedQuiz, setSelectedQuiz] = useState<QuizPackage | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkAction, setBulkAction] = useState('');
@@ -607,12 +620,24 @@ export default function QuizXmlWorkspacePage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const generatorFileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const customRangeStart = customDateRange.start?.getTime() ?? null;
+  const customRangeEnd = customDateRange.end?.getTime() ?? null;
   const loadQuizzes = useCallback(async () => {
+    const request = ++quizListRequest.current;
     setLoading(true);
     setError('');
     const params = new URLSearchParams();
     if (filterStatus !== 'all') params.set('status', filterStatus);
     if (search.trim()) params.set('search', search.trim());
+    params.set('page', String(currentPage));
+    params.set('pageSize', pageSize);
+    const range = dateFilterPreset === 'custom'
+      ? { start: customRangeStart === null ? null : new Date(customRangeStart), end: customRangeEnd === null ? null : new Date(customRangeEnd) }
+      : dateRangeForPreset(dateFilterPreset);
+    if (range.start && range.end) {
+      params.set('from', range.start.toISOString());
+      params.set('to', range.end.toISOString());
+    }
 
     try {
       const response = await fetch(`/quiz_api/quizzes/?${params.toString()}`);
@@ -625,13 +650,17 @@ export default function QuizXmlWorkspacePage() {
         throw new Error('Could not load quizzes: quiz API returned a non-JSON response.');
       }
       const data = await response.json();
+      if (request !== quizListRequest.current) return;
       setQuizzes(data.results);
+      setQuizSummary(data.summary ?? null);
+      setQuizTotal(Number(data.pagination?.total ?? data.results.length));
     } catch (err) {
+      if (request !== quizListRequest.current) return;
       setError(err instanceof Error ? err.message : 'Could not load quizzes');
     } finally {
-      setLoading(false);
+      if (request === quizListRequest.current) setLoading(false);
     }
-  }, [filterStatus, search]);
+  }, [filterStatus, search, currentPage, pageSize, dateFilterPreset, customRangeStart, customRangeEnd]);
 
   useEffect(() => {
     void loadQuizzes();
@@ -678,8 +707,8 @@ export default function QuizXmlWorkspacePage() {
   // otherwise send a restored page back to page 1.
   useEffect(() => {
     if (loading) return;
-    setCurrentPage(current => Math.min(current, Math.max(1, Math.ceil(quizzes.length / Number(pageSize)))));
-  }, [loading, quizzes.length, pageSize]);
+    setCurrentPage(current => Math.min(current, Math.max(1, Math.ceil(quizTotal / Number(pageSize)))));
+  }, [loading, quizTotal, pageSize]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -780,36 +809,30 @@ export default function QuizXmlWorkspacePage() {
       : `${compactDate(activeDateRange.start)} - ${compactDate(activeDateRange.end)}`
     : 'Jan 1, 1970 - ∞';
   const calendarDays = useMemo(() => monthCalendarDays(calendarViewDate), [calendarViewDate]);
-  const visibleQuizzes = useMemo(() => {
-    if (!activeDateRange.start || !activeDateRange.end) return quizzes;
-    return quizzes.filter(quiz => {
-      const updatedAt = new Date(quiz.updatedAt);
-      if (Number.isNaN(updatedAt.getTime())) return false;
-      return updatedAt >= activeDateRange.start! && updatedAt <= activeDateRange.end!;
-    });
-  }, [quizzes, activeDateRange.start, activeDateRange.end]);
+  // The server applies the status, search and date filters and returns one page.
+  const visibleQuizzes = quizzes;
 
-  const published = visibleQuizzes.filter(q => q.status === 'published').length;
-  const draft = visibleQuizzes.filter(q => q.status === 'draft').length;
-  const validationIssues = visibleQuizzes.filter(q => !q.schemaValid).length;
-  const totalQuestions = visibleQuizzes.reduce((sum, quiz) => sum + quiz.questions, 0);
+  const published = quizSummary?.published ?? 0;
+  const draft = quizSummary?.draft ?? 0;
+  const validationIssues = quizSummary?.validationIssues ?? 0;
+  const totalQuestions = quizSummary?.questions ?? 0;
   const isArchiveView = filterStatus === 'trash';
   const pageHeading = isArchiveView ? 'Quiz Archive' : 'Quiz Workspace';
   const pageSubtitle = isArchiveView
     ? 'Review archived quiz packages and restore anything needed back to the workspace'
     : 'Upload XML, SCORM or spreadsheet quiz files, then store questions and answers';
   const heroSummary = isArchiveView
-    ? `${visibleQuizzes.length} archived quiz packages ready to restore or permanently delete.`
+    ? `${quizTotal} archived quiz packages ready to restore or permanently delete.`
     : `${published} published, ${draft} in draft. ${validationIssues} with validation issues.`;
   const tertiaryStat = isArchiveView
-    ? { value: visibleQuizzes.length, label: 'Archived' }
+    ? { value: quizTotal, label: 'Archived' }
     : { value: published, label: 'Published' };
   const numericPageSize = Number(pageSize);
-  const pageCount = Math.max(1, Math.ceil(visibleQuizzes.length / numericPageSize));
+  const pageCount = Math.max(1, Math.ceil(quizTotal / numericPageSize));
   const safeCurrentPage = Math.min(currentPage, pageCount);
   const pageStartIndex = (safeCurrentPage - 1) * numericPageSize;
   const pageEndIndex = pageStartIndex + numericPageSize;
-  const paginatedQuizzes = visibleQuizzes.slice(pageStartIndex, pageEndIndex);
+  const paginatedQuizzes = visibleQuizzes;
   const allVisibleSelected = paginatedQuizzes.length > 0 && paginatedQuizzes.every(q => selectedIds.includes(q.id));
   const bulkActionOptions = useMemo(() => {
     const statusActions = editableStatusOptions
@@ -1424,11 +1447,11 @@ export default function QuizXmlWorkspacePage() {
           decorative
           eyebrow="Learning resources"
           title={pageHeading}
-          description={`${visibleQuizzes.length} quiz packages - ${heroSummary}`}
+          description={`${quizTotal} quiz packages - ${heroSummary}`}
           icon="ri-code-box-line"
           statIconPosition="leading"
           stats={[
-            { label: 'Quizzes', value: String(visibleQuizzes.length), icon: 'ri-questionnaire-line' },
+            { label: 'Quizzes', value: String(quizTotal), icon: 'ri-questionnaire-line' },
             { label: 'Questions', value: String(totalQuestions), icon: 'ri-file-list-3-line' },
             { label: tertiaryStat.label, value: String(tertiaryStat.value), icon: 'ri-checkbox-circle-line' },
           ]}
@@ -1792,8 +1815,8 @@ export default function QuizXmlWorkspacePage() {
             <div className="border-t border-foreground-200/50 bg-white px-4 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
               <div className="text-xs text-foreground-400">
                 Showing <span className="font-semibold text-foreground-700">{pageStartIndex + 1}</span>-
-                <span className="font-semibold text-foreground-700">{Math.min(pageEndIndex, visibleQuizzes.length)}</span> of{' '}
-                <span className="font-semibold text-foreground-700">{visibleQuizzes.length}</span> quizzes
+                <span className="font-semibold text-foreground-700">{Math.min(pageEndIndex, quizTotal)}</span> of{' '}
+                <span className="font-semibold text-foreground-700">{quizTotal}</span> quizzes
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
@@ -1936,7 +1959,6 @@ export default function QuizXmlWorkspacePage() {
                   ['Package', selectedQuiz.packageType.toUpperCase()],
                   ['Size', selectedQuiz.displaySize],
                   ['Schema', selectedQuiz.schemaValid ? 'Valid' : 'Issue'],
-                  ['Mapped', selectedQuiz.mappedComponents],
                 ].map(([label, value]) => (
                   <div key={label} className="bg-background-100 rounded-lg p-3">
                     <p className="text-[10px] uppercase tracking-wider text-foreground-400">{label}</p>

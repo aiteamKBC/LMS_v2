@@ -73,10 +73,11 @@ export function buildSessionTree(sessions: DeliverySession[]): ModuleGroup[] {
   const modules = new Map<string, ModuleGroup>();
   for (const session of sessions) {
     const moduleName = session.module || 'Unassigned module';
-    let moduleGroup = modules.get(moduleName);
+    const moduleKey = session.moduleCatalogueId || `unlinked:${session.id}`;
+    let moduleGroup = modules.get(moduleKey);
     if (!moduleGroup) {
-      moduleGroup = { key: moduleName, module: moduleName, count: 0, scheduled: 0, completed: 0, cancelled: 0, missing: 0, months: [] };
-      modules.set(moduleName, moduleGroup);
+      moduleGroup = { key: moduleKey, module: moduleName, count: 0, scheduled: 0, completed: 0, cancelled: 0, missing: 0, months: [] };
+      modules.set(moduleKey, moduleGroup);
     }
     moduleGroup.count += 1;
     const bucketClass = statusClass(session.status);
@@ -100,7 +101,7 @@ export function buildSessionTree(sessions: DeliverySession[]): ModuleGroup[] {
       moduleGroup.months.push(monthGroup);
     }
     monthGroup.count += 1;
-    const weekKey = String(session.week);
+    const weekKey = session.weekId || `unlinked:${session.id}`;
     let weekGroup = monthGroup.weeks.find(item => item.key === weekKey);
     if (!weekGroup) {
       weekGroup = { key: weekKey, week: session.week, weekTitle: session.weekTitle, weekStartDate: session.weekStartDate, sessions: [] };

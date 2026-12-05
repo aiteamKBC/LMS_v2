@@ -1637,7 +1637,7 @@ export function createLocalModuleDraft(input: CoursePricing & { isFreeCourse?: b
     title: input.title,
     description: input.description,
     coverImage: input.coverImage || '',
-    status: input.status || 'draft',
+    status: input.status || 'active',
     ksbProfileSourceId: input.ksbProfileSourceId || '',
     sessionsNumber: Math.max(0, Math.round(Number(input.sessionsNumber ?? input.weeks) || 0)),
     startDate: input.startDate || '',
@@ -1696,7 +1696,7 @@ export async function createNewModule(input: CoursePricing & { weekBoundaryMode?
         teamsSharedSourceModuleId: input.teamsSharedSourceModuleId || '',
         ksbRemapReport: input.ksbRemapReport || null,
         duplicateDestination: Boolean(input.duplicateDestination),
-        status: draft.status || 'draft',
+        status: draft.status || 'active',
         sessionsNumber: draft.sessionsNumber ?? draft.weeks,
         // The authored week count, sent apart from the calendar session count.
         weeksNumber: draft.weeks,
@@ -1852,7 +1852,7 @@ export async function duplicateModuleStructure(
     id: copyId,
     catalogueId: makeAuthoringId('MOD'),
     title: renameCopy ? `${source.title} copy` : source.title,
-    status: 'draft',
+    status: 'active',
     assignedLearnerCount: 0,
     sourceModule: undefined,
     // The copy is an authored module in its own right, never a second claim on
@@ -1971,7 +1971,7 @@ export async function duplicateModuleStructure(
       title: preparedDuplicate.title,
       description: preparedDuplicate.description,
       weeks: Math.max(1, preparedDuplicate.weekStructure.length),
-      status: 'draft',
+      status: 'active',
       programmeId: preparedDuplicate.programmeId,
       ksbProfileSourceId: preparedDuplicate.ksbProfileSourceId,
       cohortId: preparedDuplicate.cohortId,
@@ -2598,8 +2598,10 @@ export function curriculumModuleToCatalogue(module: CurriculumModule): ModuleCat
     coverImage: String(module.coverImage || '').trim(),
     createdAt: module.createdAt || '',
     lastUpdated: module.lastUpdated || '',
-    status: module.status || 'draft',
-    authoringStatus: module.authoringStatus || module.status || 'draft',
+    // modules.status is the lifecycle only (active/inactive); there is no
+    // draft state to fall back to.
+    status: module.status || 'active',
+    authoringStatus: module.authoringStatus || module.status || 'active',
     sourceType: module.isFreeCourse ? 'free_course' : undefined,
     sourceId: undefined,
     deliveryStatus: module.deliveryStatus,

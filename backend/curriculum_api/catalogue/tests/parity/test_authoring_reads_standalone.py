@@ -24,10 +24,19 @@ def function(path, name):
     return next(n for n in tree(path).body if isinstance(n, ast.FunctionDef) and n.name == name)
 
 
+# Deliberate corrections: an unreadable table raises CatalogueReadUnavailable
+# instead of returning [], and the rows carry the module's own status/updated_at.
+# Executable old/new parity on the projection and both corrections:
+# test_authoring_read_boundary_no_db.
+CHANGED = {'views.py:authoring_modules_as_training_rows', 'views.py:authoring_modules_as_catalogue_rows'}
+
+
 class AuthoringReadContracts(unittest.TestCase):
     def test_all_five_bodies_preserve_original_queries_and_projection(self):
         self.assertEqual(len(SNAPSHOT), 5)
         for key, entry in SNAPSHOT.items():
+            if key in CHANGED:
+                continue
             with self.subTest(function=key):
                 name = key.split(':')[1]
                 old = ast.parse(entry['source']).body[0]

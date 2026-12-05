@@ -23,9 +23,17 @@ def curriculum_read_scope(targeted_child_reads=False, *, read_scope_state):
         return
     read_scope_state().memo = {}
     read_scope_state().targeted_child_reads = bool(targeted_child_reads)
+    # Hold the programme/cohort/group/module/staff names for the whole build,
+    # not just their 2 s TTL: a build slower than that re-read every name table
+    # (seen twice in one compact overview). A write to a name table on this
+    # thread still invalidates them (placement_reads.invalidate_for).
+    from curriculum_api.catalogue.infrastructure import placement_reads
+    previous_token = getattr(placement_reads._LOCAL, 'request_token', None)
+    placement_reads.begin_request()
     try:
         yield
     finally:
+        placement_reads._LOCAL.request_token = previous_token
         read_scope_state().memo = None
         read_scope_state().targeted_child_reads = False
 

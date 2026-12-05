@@ -46,7 +46,7 @@ def learner_plan_group_key(plan, learner):
     )
 
 
-def learner_authored_plan(plan, learner, unmatched='scope'):
+def learner_authored_plan(plan, learner, unmatched='unavailable'):
     """Compatibility entry point for the curriculum reporting read boundary."""
     from curriculum_api.reporting.domain.otjh import learner_authored_plan as read
     return read(

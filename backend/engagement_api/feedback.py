@@ -301,6 +301,8 @@ CURRICULUM_SCOPE_SQL = '''
       and lower(btrim(coalesce(c.status,'')))<>'inactive'
       and lower(btrim(coalesce(g.status,'')))<>'inactive'
       and lower(btrim(coalesce(m.status,'')))<>'inactive'
+      and lower(coalesce(p.status,'active'))<>'archived'
+      and lower(coalesce(c.status,'active'))<>'archived'
     order by p.name,c.cohort_name,g.group_name,m.title
 '''
 

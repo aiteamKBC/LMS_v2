@@ -195,7 +195,9 @@ class ModuleCatalogueReadTests(SimpleTestCase):
         self.assertTrue(cached.call_args.kwargs['force'])
         rows.assert_called_once_with(compact=True, force=True)
         source.assert_called_once_with({}, 'all', compact=True, module_list=True)
-        enrich.assert_called_once_with([], include_programme_deleted=True, list_only=True)
+        # The list's cards are this enrichment, so a failed one is a 503 rather
+        # than the bare delivery rows: it is asked for as required.
+        enrich.assert_called_once_with([], required=True, include_programme_deleted=True, list_only=True)
 
     def test_compact_list_rebuilds_cache_from_before_free_course_fields(self):
         stale = [{'id': 'MOD-FREE', 'catalogueId': 'MOD-FREE', 'name': 'Independent course'}]

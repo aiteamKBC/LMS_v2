@@ -50,7 +50,7 @@ it('keeps unknown plan dates distinct from zero progress and can retry failed pr
   await open();
   await userEvent.click(await screen.findByRole('button', { name: 'Retry progress' }));
   await screen.findAllByText('75%');
-  expect(fetchAssignedLearnerProgress).toHaveBeenCalledTimes(2);
+  expect(fetchAssignedLearnerProgress).toHaveBeenCalledTimes(3);
 });
 
 it.each(['module', 'programme', 'cohort', 'group'] as const)('changes programme membership from the %s directory and refreshes after success', async scope => {
@@ -97,14 +97,13 @@ it('aborts progress on close and ignores late results after reopening', async ()
   expect(screen.queryByText('12.5%')).not.toBeInTheDocument();
 });
 
-it('loads visible progress in batches of two without fetching other pages', async () => {
+it('loads progress independently for the current page without fetching other pages', async () => {
   const learners = Array.from({ length: 12 }, (_, index) => ({ ...page.learners[0], id: String(index + 1), name: `Learner ${index + 1}` }));
   vi.mocked(fetchAssignedLearners).mockResolvedValue({ ...page, total: 40, filteredTotal: 40, learners });
   render(<LearnerDirectoryProvider><AssignedLearners target={target} /></LearnerDirectoryProvider>);
   await open(); await screen.findAllByText('75%');
-  await waitFor(() => expect(fetchAssignedLearnerProgress).toHaveBeenCalledTimes(6));
-  expect(vi.mocked(fetchAssignedLearnerProgress).mock.calls.map(call => call[1].length)).toEqual([2, 2, 2, 2, 2, 2]);
-  expect(vi.mocked(fetchAssignedLearnerProgress).mock.calls.flatMap(call => call[1])).toEqual(learners.map(learner => learner.id));
+  await waitFor(() => expect(fetchAssignedLearnerProgress).toHaveBeenCalledTimes(12));
+  expect(vi.mocked(fetchAssignedLearnerProgress).mock.calls.map(call => call[1])).toEqual(learners.map(learner => [learner.id]));
   expect(fetchAssignedLearners).toHaveBeenCalledTimes(1);
 });
 

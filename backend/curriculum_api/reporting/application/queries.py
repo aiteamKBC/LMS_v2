@@ -40,18 +40,25 @@ def _scope_learner_ksb_impact_payload(
         lineage = scope_placement_lineage(scope, identifier)
     with stage('impact-authoring'):
         module_rows, week_rows, component_rows, mapping_rows = authoring_scope_data(scope, identifier)
+        if scope in {'programme', 'cohort', 'group'}:
+            from curriculum_api.reporting.domain.planned_content import active_planned_content
+            module_rows, week_rows, component_rows, mapping_rows = active_planned_content(
+                module_rows, week_rows, component_rows, mapping_rows,
+            )
     if not lineage.get('found') and not module_rows:
         return None, (f'{scope.title()} not found.', 404)
     with stage('impact-coverage'):
         mapping_rows = mappings_with_inferred_sources(mapping_rows, module_rows)
         required_ksbs = read_required_ksbs(module_rows, scope, identifier)
+        if not required_ksbs:
+            return None, ('KSB progress is unavailable until this record has a standard with defined outcomes.', 409)
         coverage = annotate_coverage_sources(build_coverage(
             required_ksbs,
             mapping_rows,
             module_rows,
             week_rows,
             component_rows,
-            include_mapping_only=not bool(required_ksbs),
+            include_mapping_only=False,
         ))
     learner_status = clean_str(query.get('learnerStatus') or query.get('status'))
     with stage('impact-learners'):
@@ -59,7 +66,7 @@ def _scope_learner_ksb_impact_payload(
             scope,
             identifier,
             '' if learner_status.lower() in {'', 'all'} else learner_status,
-            lineage=lineage,
+            lineage=lineage, strict=True,
         )
     # One learner's page (Learner Module Progress) names that learner, so every
     # read below -- progress, reflections, evidence and the learner-by-component
@@ -156,7 +163,7 @@ def _scope_learner_ksb_impact_payload(
             progress_totals,
             reflection_declared_totals,
             expected_by_learner={
-                learner_id: entry.get('ksbWeights') or {}
+                learner_id: (entry.get('ksbWeights') or {}) if entry.get('state', 'ready') == 'ready' else None
                 for learner_id, entry in learner_plans.items()
             },
         )
@@ -261,7 +268,7 @@ def _scope_learner_roster_payload_uncached(
         scope,
         identifier,
         '' if learner_status.lower() in {'', 'all'} else learner_status,
-        lineage=lineage,
+        lineage=lineage, strict=True,
     )
     # Narrow by placement id (the learners' cohort_id / group_id foreign keys),
     # never by a cohort or group name: names repeat across cohorts.
@@ -348,12 +355,14 @@ def programme_achievement_inputs_uncached(
             return None, ('Programme not found.', 404)
         mappings = mappings_with_inferred_sources(mappings, modules)
         required = read_required_ksbs(modules, 'programme', programme_id)
+        if not required:
+            return None, ('KSB achievement is unavailable until this programme has a standard with defined outcomes.', 409)
         definitions = achievement_definitions(required, mappings)
         learner_status = clean_str(query.get('learnerStatus') or query.get('status'))
         learners = assigned_learners_for_scope(
             'programme', programme_id,
             '' if learner_status.lower() in {'', 'all'} else learner_status,
-            lineage=lineage,
+            lineage=lineage, strict=True,
         )
         learner_ids = [
             int(row.get('sourceId') if row.get('sourceKind') == 'learner' else row.get('id'))

@@ -204,12 +204,13 @@ def library_component_where(*, search='', types=None, origins=None, ids=None):
     )
 
 
-def live_component_rows_without_content(module_ids, keep_keys=None, exclude_columns=()):
+def live_component_rows_without_content(module_ids, keep_keys=None, exclude_columns=(), types=()):
     from curriculum_api.catalogue.infrastructure.component_reads import live_component_rows_without_content as read
     return read(
         module_ids,
         keep_keys,
         exclude_columns,
+        types,
         AUTHORING_COMPONENTS_TABLE=AUTHORING_COMPONENTS_TABLE,
         COMPONENT_CONTENT_SETTING_KEYS=COMPONENT_CONTENT_SETTING_KEYS,
         COMPONENT_DB_OMITTED_KEYS_COLUMN=COMPONENT_DB_OMITTED_KEYS_COLUMN,

@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from learner_api import assistant_conversations, support_tickets
 from .models import FeedbackQualityTicket, FeedbackResponse
-from .quality_ticket_schema import automation_schema_ready
+from .quality_ticket_schema import automation_schema_ready, support_ticket_owner_sql
 from .quality_tickets import CLASSIFICATION_KEY, is_test_form, quality_ticket_id
 
 logger = logging.getLogger(__name__)
@@ -207,7 +207,8 @@ def _lock_local(previous, learner_id):
             raise support_tickets.TicketError('The general Quality ticket identity changed.', 409)
         return ticket
     with connections['enrolment'].cursor() as cursor:
-        cursor.execute(f'SELECT data,enrolment_id FROM {support_tickets.TABLE} WHERE id=%s FOR UPDATE', [previous['id']])
+        owner, join = support_ticket_owner_sql()
+        cursor.execute(f'SELECT t.data,{owner} FROM {support_tickets.TABLE} t{join} WHERE t.id=%s FOR UPDATE OF t', [previous['id']])
         row = cursor.fetchone()
     if row is None or str(row[1]) != str(learner_id):
         raise support_tickets.TicketError('The linked Quality ticket owner changed.', 409)
@@ -271,12 +272,13 @@ def reconcile_legacy_closures(*, limit=100, after_id=''):
     owner's own completed feedback responses; anything else is not touched.
     """
     params = [limit]
-    where = "data->>'assignedTeam'='Quality Team'"
+    where = "t.data->>'assignedTeam'='Quality Team'"
     if after_id:
-        where += ' AND id > %s::uuid'
+        where += ' AND t.id > %s::uuid'
         params.insert(0, after_id)
     with connections['enrolment'].cursor() as cursor:
-        cursor.execute(f'SELECT id::text, data, enrolment_id FROM {support_tickets.TABLE} WHERE {where} ORDER BY id LIMIT %s', params)
+        owner, join = support_ticket_owner_sql()
+        cursor.execute(f'SELECT t.id::text, t.data, {owner} FROM {support_tickets.TABLE} t{join} WHERE {where} ORDER BY t.id LIMIT %s', params)
         rows = cursor.fetchall()
     learners = {str(row[2]) for row in rows if row[2] is not None}
     linked = {str(quality_ticket_id(pk)): learner for pk, learner in FeedbackResponse.objects.filter(

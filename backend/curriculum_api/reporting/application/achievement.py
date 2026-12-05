@@ -62,6 +62,16 @@ def _achievement_projection(
     valid_types = {'knowledge', 'skill', 'behaviour', 'behavior'}
     if requested_type and requested_type not in valid_types:
         requested_type = ''
+    if not source_type or not source_id or not definitions:
+        return None, ('KSB achievement is unavailable until this programme has a standard with defined outcomes.', 409)
+    applied_definition_count = len(definitions)
+    definitions = [definition for definition in definitions if (
+        (not requested_ksb or requested_ksb in {definition['ksbDefinitionId'], definition['code']})
+        and (not requested_type or requested_type == definition['type']
+             or requested_type == 'behavior' and definition['type'] == 'behaviour')
+        and (not search or search in f"{definition['code']} {definition['description']}".lower())
+    )]
+    definition_by_identity = {definition['ksbDefinitionId']: definition for definition in definitions}
 
     # The largest programme has ~130k achieved consumption rows, and every one
     # repeats a handful of learners, modules, weeks, titles, codes and weights.
@@ -104,8 +114,8 @@ def _achievement_projection(
                 {'id': raw.get('learnerId'), 'name': clean(learner.get('name')) or f"Learner {raw.get('learnerId')}"},
                 {'id': learner_cohort_id, 'name': clean(learner.get('cohort'))},
                 {'id': learner_group_id, 'name': clean(learner.get('group'))},
-                {learner_cohort_id, clean(learner.get('cohort'))},
-                {learner_group_id, clean(learner.get('group'))},
+                {learner_cohort_id},
+                {learner_group_id},
             )
         learner_part, cohort_part, group_part, cohort_keys, group_keys = parts
         component_id = clean(raw.get('componentId'))
@@ -128,9 +138,9 @@ def _achievement_projection(
             continue
         if search and search not in f"{code} {definition['description']}".lower():
             continue
-        if date_from and consumed_at and consumed_at[:10] < date_from:
+        if date_from and (not consumed_at or consumed_at[:10] < date_from):
             continue
-        if date_to and consumed_at and consumed_at[:10] > date_to:
+        if date_to and (not consumed_at or consumed_at[:10] > date_to):
             continue
         raw_weight = raw.get('weight') or 0
         weight_key = (type(raw_weight), raw_weight)
@@ -185,10 +195,10 @@ def _achievement_projection(
             'type': source_type,
             'id': source_id,
             'label': (source_display_metadata(source_type, source_id).get('sourceLabel') if source_id else '') or coverage.get('sourceLabel') or source_id,
-            'definitionCount': len(definitions),
+            'definitionCount': applied_definition_count,
         },
         'summary': {
-            'appliedKsbCount': len(definitions),
+            'appliedKsbCount': applied_definition_count,
             'consumedKsbCount': len({row['ksb']['ksbDefinitionId'] for row in rows}),
             'learnerCount': len({str(row['learner']['id']) for row in rows}),
             'consumptionCount': len(rows),

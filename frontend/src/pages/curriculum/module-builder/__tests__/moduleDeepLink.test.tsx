@@ -125,9 +125,6 @@ vi.mock('@/hooks/useCurriculumProgrammes', () => ({
   useCurriculumProgrammes: () => ({ programmes, loading: false, error: null, reload: vi.fn() }),
 }));
 
-vi.mock('@/hooks/useCurriculumKsbSets', () => ({
-  useCurriculumKsbSets: () => ({ ksbSets: [], loading: false, error: null, reload: vi.fn() }),
-}));
 
 vi.mock('@/lib/curriculumApi', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/curriculumApi')>()),
@@ -258,7 +255,7 @@ describe('Module Builder deep links', { timeout: 15000 }, () => {
     loadModuleStructure.mockResolvedValueOnce({ weekStructure: [] } as never);
     // Scoped to the programme with exactly one module, so the card clicked is
     // not decided by how the catalogue happens to sort two of them.
-    await renderAt('?programme=Marketing+Manager');
+    await renderAt('?programme=PROG-MM');
     expect(address().get('module')).toBeNull();
     const catalogueHistoryKey = historyKey();
 
@@ -326,7 +323,7 @@ describe('Module Builder deep links', { timeout: 15000 }, () => {
   });
 
   it('reports an unknown ?moduleTitle= instead of creating a module for it', async () => {
-    await renderAt('?moduleTitle=Ghost%20Module&sessionsNumber=4&programme=Data%20Analyst');
+    await renderAt('?moduleTitle=Ghost%20Module&sessionsNumber=4&programme=PROG-DATA');
     expect(await screen.findByText('Unable to find module "Ghost Module" in Module Builder.')).toBeInTheDocument();
     expect(createNewModule).not.toHaveBeenCalled();
   });

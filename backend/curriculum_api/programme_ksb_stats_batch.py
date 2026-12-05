@@ -25,6 +25,7 @@ from curriculum_api.catalogue.api.responses import curriculum_visibility, json_e
 from curriculum_api.reporting.infrastructure.source_runtime import forced_programme_ksb_design
 from curriculum_api.catalogue.api.adapters import request_bypasses_curriculum_cache
 from .http_cache import conditional_json_response, encode_json_entry, encode_json_error_entry, entry_payload
+from curriculum_api.reporting.application.programme_statistics import KSB_STATS_UNAVAILABLE_MESSAGE, ProgrammeKsbStatsUnavailable
 
 # A page shows at most a few dozen programmes. The cap keeps one request from
 # turning into an unbounded build.
@@ -48,6 +49,10 @@ def programme_stats_entry(identifier, visibility, force):
             stats = build_programme_ksb_stats(identifier, visibility)
         if not stats:
             return encode_json_error_entry('Programme not found.', status=404)
+        if stats.get('ksbStatsUnavailable'):
+            # Raised so the cache stores nothing: the next request reads again
+            # instead of serving the failure for the whole TTL.
+            raise ProgrammeKsbStatsUnavailable('response', stats.get('ksbStatsError'))
         return encode_json_entry(stats)
 
     return cached_curriculum_value(
@@ -61,7 +66,11 @@ def programme_stats_entry(identifier, visibility, force):
 
 @require_GET
 def curriculum_programmes_ksb_stats(request):
-    """``{"stats": {<id>: <the single endpoint's body> | null}}``; null is "Programme not found"."""
+    """``{"stats": {<id>: <body> | null}, "errors": {<id>: <message>}}``.
+
+    null is "Programme not found" unless the id is also in ``errors``: then its
+    numbers could not be read, and the card says so instead of showing zeros.
+    """
     identifiers = programme_ids(request)
     if not identifiers:
         return json_error('Choose at least one programme.', status=400)
@@ -69,9 +78,14 @@ def curriculum_programmes_ksb_stats(request):
         return json_error(f'Ask for at most {MAX_PROGRAMMES} programmes at a time.', status=400)
     visibility = curriculum_visibility(request)
     force = request_bypasses_curriculum_cache(request)
-    stats = {}
+    stats, errors = {}, {}
     with curriculum_read_scope(targeted_child_reads=True):
         for identifier in identifiers:
-            entry = programme_stats_entry(identifier, visibility, force)
+            try:
+                entry = programme_stats_entry(identifier, visibility, force)
+            except ProgrammeKsbStatsUnavailable as failure:
+                stats[identifier] = None
+                errors[identifier] = failure.exc or KSB_STATS_UNAVAILABLE_MESSAGE
+                continue
             stats[identifier] = entry_payload(entry) if entry.get('status', 200) == 200 else None
-    return conditional_json_response(request, encode_json_entry({'stats': stats}))
+    return conditional_json_response(request, encode_json_entry({'stats': stats, 'errors': errors}))

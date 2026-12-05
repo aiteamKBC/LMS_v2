@@ -26,10 +26,16 @@ def learner_progress(source, profile_id, module_ids, today):
     from curriculum_api.directory.application.progress import learner_progress as implementation
     from learner_api import canonical_learning as canonical
     from learner_api.my_learning import load_context, assemble_cards
-    return implementation(source, profile_id, module_ids, today, require_profile=canonical.require_profile,
-        load_context=load_context, assemble_cards=assemble_cards,
-        activity_summary=activity_summary, ServiceError=ServiceError,
-    )
+    from learner_api.weekly_read_cache import weekly_read_scope
+    from learner_api.subject_dates import schedule_read_scope
+    from old_otjh.repository import request_read_scope
+    # Match My Learning's read reuse, isolated to this learner and invocation.
+    # Without these scopes the same facts/dates are read repeatedly per card.
+    with weekly_read_scope(), request_read_scope(), schedule_read_scope():
+        return implementation(source, profile_id, module_ids, today, require_profile=canonical.require_profile,
+            load_context=load_context, assemble_cards=assemble_cards,
+            activity_summary=activity_summary, ServiceError=ServiceError,
+        )
 
 
 def target_rows(scope, identifier):

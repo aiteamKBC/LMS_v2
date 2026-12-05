@@ -16,7 +16,7 @@ from curriculum_api import views
 
 # A placement as build_coverage serialises it (shortened): the fields the pages
 # read, plus camelCase twins, the standard KSB text and source labels they do not.
-SLIM = {'mapping_id': 'M1', 'module_name': 'Module A', 'week_name': 'Week 1', 'component_name': 'Intro',
+SLIM = {'module_id': 'MOD-A', 'week_id': 'W1', 'component_id': 'C1', 'mapping_id': 'M1', 'module_name': 'Module A', 'week_name': 'Week 1', 'component_name': 'Intro',
         'component_type': 'video', 'component_otjh': 1.5, 'mapping_level': 'component', 'classification': 'main',
         'group_name': 'Group A', 'groups': ['Group A'], 'weight': 40}
 MAPPING = {**SLIM, 'mappingId': 'M1', 'moduleName': 'Module A', 'componentName': 'Intro',
@@ -91,8 +91,8 @@ class CoverageEntryTests(SimpleTestCase):
         self.assertEqual(len(self.builds), 1)
         self.assertEqual(heatmap, views.coverage_part(json.loads(json.dumps(FULL)), 'heatmap'))
         self.assertEqual(items, views.coverage_part(json.loads(json.dumps(FULL)), 'items'))
-        # v4: the heatmap half's cells changed shape, so no v3 entry may be served.
-        self.assertEqual(sorted(self.store), ['ksb-coverage-response:programme:PROG-1:::0:parts-v4'])
+        # v5: canonical placement IDs must not be served from an older label-only cache.
+        self.assertEqual(sorted(self.store), ['ksb-coverage-response-v2:programme:PROG-1:::0:parts-v5'])
         self.assertEqual(self._get(), FULL)           # a plain request still gets the whole document
         self.assertEqual(len(self.builds), 2)
 

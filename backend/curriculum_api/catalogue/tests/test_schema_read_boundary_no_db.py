@@ -14,7 +14,7 @@ from curriculum_api import schema_compat as schema, ksb_mapping_placement as pla
 from curriculum_api.catalogue.infrastructure import schema_relations, schema_projection, ksb_placement_reads, schema_reads
 from curriculum_api.catalogue.tests.parity.authoring_storage_oracle import runtime_source
 
-RAW = (Path(__file__).parents[2] / 'catalogue/tests/fixtures/legacy_snapshots/schema_read_snapshot.json').read_bytes()
+RAW = (Path(__file__).parents[2] / 'catalogue/tests/fixtures/legacy_snapshots/schema_read_snapshot.json').read_bytes().replace(b'\r\n', b'\n')
 assert hashlib.sha256(RAW).hexdigest() == '47f31c1395974e0a47c44347ab481d0a9b80cc20a61c2033cbda8f766ca0e7f7'
 SNAPSHOT = json.loads(RAW)
 
@@ -41,6 +41,10 @@ def canonical_sql(expected):
                       "ELSE '' END from only \"curriculum\".\"programmes\" sp where sp.programme_id=t.programme_id)")
         expected = expected.replace(' from only "curriculum"."modules" t ',
                                     ', ' + expression + ' as "ksb_profile_source_id" from only "curriculum"."modules" t ')
+    if '(select m.*,' in expected and ' as standard_source_id ' not in expected:
+        source = ("CASE WHEN s.standard_ref IS NOT NULL AND s.standard_version IS NOT NULL "
+                  "THEN lower(s.standard_ref) || '-v' || replace(s.standard_version,'.','-') END")
+        expected = expected.replace(' from ', ', ' + source + ' as standard_source_id from ', 1)
     return expected
 
 
@@ -87,7 +91,6 @@ class SchemaReadParity(SimpleTestCase):
         self.old_placement = frozen('ksb_mapping_placement.py')
         self.addCleanup(schema.reset_standard_ksb_texts)
         self.addCleanup(placement.reset_standard_ksb_texts)
-        self.addCleanup(schema._ADAPTED.clear)
 
     def test_relation_and_column_contract_matrix(self):
         schemas = {
@@ -109,31 +112,10 @@ class SchemaReadParity(SimpleTestCase):
                                 self.assertEqual(schema.read_relation(table, columns, alias, defer),
                                                  canonical_sql(self.old.read_relation(table, columns, alias, defer))
                                                  if self.old.read_relation(table, columns, alias, defer) else None)
-                    expected_columns = self.old.legacy_read_columns(table, columns)
-                    if table == 'modules' and vendor == 'postgresql':
-                        expected_columns.append('ksb_profile_source_id')
-                    if table == 'ksb_mappings' and vendor == 'postgresql':
-                        expected_columns.append('ksb_id')
-                    self.assertEqual(schema.legacy_read_columns(table, columns), expected_columns)
+        # Architecture removed SQL rewriting and synthetic legacy column lists.
+        self.assertFalse(hasattr(schema, 'legacy_read_columns'))
+        self.assertFalse(hasattr(schema, 'adapt_sql'))
 
-    def test_sql_translation_and_passthrough_preserve_exact_text(self):
-        connection = SimpleNamespace(vendor='postgresql')
-        columns = lambda *_: {'module_catalogue_id', 'programme_id', 'status', 'updated_at'}
-        set_original(self.old, connection=connection, columns_of=columns)
-        with patch.object(schema, 'connection', connection), patch.object(schema, 'columns_of', columns):
-            for sql in (
-                'select m.title from curriculum.modules m where m.deleted_at is null',
-                'select * from curriculum.modules where deleted_at is null for update',
-                'delete from curriculum.modules where deleted_at is not null',
-                'update curriculum.components set title = %s from curriculum.modules m where m.deleted_at is null',
-                'select "curriculum"."modules"."title" from "curriculum"."modules" where deleted_at is null',
-                'select * from only curriculum.modules',
-                'select status from curriculum.modules',
-            ):
-                with self.subTest(sql=sql):
-                    expected = self.old.adapt_sql(sql)
-                    self.assertEqual(schema.adapt_sql(sql), canonical_sql(expected))
-                    self.assertEqual(schema.adapt_sql(canonical_sql(expected)), canonical_sql(expected))
 
     def test_lifecycle_projection_preserves_existing_values_and_selection(self):
         rows = [{'id': 'a', 'status': 'inactive', 'updated_at': 'then'},

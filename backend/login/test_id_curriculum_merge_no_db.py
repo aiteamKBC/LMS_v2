@@ -90,7 +90,6 @@ class CurriculumCountTests(unittest.TestCase):
                                require_role=lambda role: lambda fn: fn, ROLE_ADMIN='admin',
                                programme_name_sql=programme_name_sql, _optional_rows=self.read,
                                JsonResponse=lambda payload: payload, _iso=lambda value: value)
-        self.adapter = self.enterContext(patch('curriculum_api.schema_compat.adapt_sql', side_effect=lambda sql: sql))
 
     def read(self, sql, params=None):
         self.statements.append(sql)
@@ -139,10 +138,10 @@ class CurriculumCountTests(unittest.TestCase):
         self.assertEqual(set(result['programmes'][0]), {'name', 'cohorts', 'modules', 'learners'})
         self.assertEqual(set(result['cohorts'][0]), {'name', 'programme', 'learners', 'startDate', 'endDate'})
         self.assertEqual(len(self.statements), 2)
-        self.adapter.assert_not_called()  # Canonical SQL needs no legacy rewriting.
         self.assertIn('GROUP BY c.cohort_name, c.cohort_id, c.programme_id ORDER BY c.cohort_name', self.statements[1])
         for sql in self.statements:
             self.assertNotIn('to_jsonb', sql)
+            self.assertNotIn('is_archived', sql)
             self.assertNotIn('c.programme_name', sql)
             self.assertNotIn('u."Programme"', sql)
             self.assertNotIn('u."Cohort"', sql)

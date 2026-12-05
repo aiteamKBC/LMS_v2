@@ -26,8 +26,8 @@
 
 .patterns { position: fixed; z-index: 0; inset: 0; overflow: hidden; background: radial-gradient(circle at 12% 20%, rgba(196, 173, 255, .32), transparent 25%), radial-gradient(circle at 87% 78%, rgba(184, 151, 245, .28), transparent 27%); pointer-events: none; }
 .patternTopLeft, .patternBottomRight { position: absolute; display: block; width: 28%; height: 55%; background-repeat: no-repeat; background-size: contain; opacity: .34; filter: drop-shadow(0 12px 22px rgba(85, 48, 148, .08)); }
-.patternTopLeft { top: -10%; left: -4%; background-image: url('/assets/patterns/kbc-ibis-wreath.png'); background-position: left top; }
-.patternBottomRight { right: -4%; bottom: -13%; background-image: url('/assets/patterns/kbc-horse-growth.png'); background-position: right bottom; }
+.patternTopLeft { top: -10%; left: -4%; background-image: url('/assets/patterns/kbc-ibis-wreath.webp'); background-position: left top; }
+.patternBottomRight { right: -4%; bottom: -13%; background-image: url('/assets/patterns/kbc-horse-growth.webp'); background-position: right bottom; }
 .bookImage { position: absolute; z-index: 1; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; }
 
 .logoOverlay { position: absolute; z-index: 2; top: 11.5%; left: 13.2%; width: 7.5%; pointer-events: none; }
@@ -120,7 +120,7 @@
     height: 100dvh;
     min-height: 0;
     aspect-ratio: auto;
-    background: url('/login-tablet-background.png') center top / 100% 100% no-repeat;
+    background: url('../../assets/login/login-tablet-background.webp') center top / 100% 100% no-repeat;
   }
   .bookImage,
   .patterns {
@@ -170,7 +170,7 @@
     min-height: 0;
     aspect-ratio: auto;
     padding: 0;
-    background: url('/login-mobile-background.png') center top / 100% 100% no-repeat;
+    background: url('../../assets/login/login-mobile-background.webp') center top / 100% 100% no-repeat;
   }
   .bookStage::after,
   .bookImage,

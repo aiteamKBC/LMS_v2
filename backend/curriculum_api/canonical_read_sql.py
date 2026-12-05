@@ -18,6 +18,18 @@ def standard_source_sql(alias):
             f"replace({alias}.standard_version,'.','-') ELSE '' END")
 
 
+def standard_source_id_sql(alias):
+    """The standards-catalogue id (``st0612-v1-0``) of a KSB definition row.
+
+    The same slug the standards list gives each (ref, version), so a mapping's
+    standard is read from its ``standard_ksb_id`` key, never from the
+    ``source_id`` text stored beside it -- which can name another standard.
+    NULL when the row carries no standard.
+    """
+    return (f"CASE WHEN {alias}.standard_ref IS NOT NULL AND {alias}.standard_version IS NOT NULL "
+            f"THEN lower({alias}.standard_ref) || '-v' || replace({alias}.standard_version,'.','-') END")
+
+
 def current_status_sql(alias):
     """Keep every row except the explicitly inactive one.
 

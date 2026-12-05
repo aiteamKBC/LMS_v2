@@ -3299,9 +3299,7 @@ class CurriculumPersistenceTests(CurriculumPersistenceHarness):
         })
 
         programmes = views.build_programmes(
-            views.get_training_rows(),
             views.get_program_config_rows(),
-            views.get_ksb_profile_rows(),
         )
         programme = next(item for item in programmes if item['id'] == 'PROG-DATA')
 
@@ -4571,7 +4569,7 @@ class ProgrammeConfigSelectionTests(SimpleTestCase):
              patch('curriculum_api.views.active_learner_programme_counts', return_value=({}, {})), \
              patch('curriculum_api.views.programme_learner_ksb_progress', return_value={}), \
              patch('curriculum_api.views.programme_component_ksb_mapping_count', return_value=0):
-            programmes = views.build_programmes([], configs, [], include_config_only=False)
+            programmes = views.build_programmes(configs, include_config_only=False)
 
         self.assertEqual([programme['sourceId'] for programme in programmes], ['PROG-FOUDA', 'PROG-USER-FLOW'])
         self.assertEqual([programme['isArchived'] for programme in programmes], [False, False])

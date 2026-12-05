@@ -28,6 +28,8 @@ ACTIVE_MODULES_SQL = '''SELECT m.module_catalogue_id,m.title,m.start_date,m.end_
       AND lower(btrim(coalesce(c.status,'')))<>'inactive'
       AND lower(btrim(coalesce(p.status,'')))<>'inactive'
       AND m.start_date IS NOT NULL AND m.end_date IS NOT NULL AND m.end_date>=m.start_date
+      AND lower(coalesce(c.status,'active'))<>'archived'
+      AND lower(coalesce(p.status,'active'))<>'archived'
     ORDER BY m.module_catalogue_id'''
 
 

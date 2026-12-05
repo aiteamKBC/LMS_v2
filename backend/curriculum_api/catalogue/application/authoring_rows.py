@@ -1,6 +1,7 @@
 """Adapt normalized authoring records to existing training/catalogue read contracts."""
 from collections import defaultdict
 
+from curriculum_api.catalogue.application.read_errors import CatalogueReadUnavailable
 from curriculum_api.catalogue.domain.delivery_pattern import schedule_day_part as _default_schedule_day_part
 from curriculum_api.catalogue.domain.delivery_pattern import schedule_time_parts as _default_schedule_time_parts
 from curriculum_api.catalogue.domain.hierarchy_values import append_notes_meta as _default_append_notes_meta
@@ -45,9 +46,11 @@ def authoring_modules_as_training_rows(
             cohort_rows = authoring_fetch_all(COHORT_AUTHORING_DETAILS_TABLE, order_sql=COHORT_ROWS_ORDER, ensure_tables=ensure_tables)
         group_rows = {clean_str(row.get('group_id')): row for row in group_rows}
         cohort_rows = {clean_str(row.get('cohort_id')): row for row in cohort_rows}
-    except (Exception, AssertionError):
-        logger.debug('Could not build fallback training rows from authoring tables.', exc_info=True)
-        return []
+    except Exception as exc:
+        # An unreadable module, group or cohort table is not "no deliveries".
+        # This used to return [] and log at debug level, so a failed read drew
+        # the catalogue with every placed module missing and nobody was told.
+        raise CatalogueReadUnavailable('Module catalogue is unavailable. Please retry.') from exc
 
     rows = []
     for module in module_rows:
@@ -79,8 +82,14 @@ def authoring_modules_as_training_rows(
             'group_name': group_name,
             'module_name': module.get('title') or f'Module {module_id}',
             'status': clean_str(module.get('status') or 'draft').lower(),
+            # The module row's own last save, for the card's lastUpdated.
+            'updated_at': module.get('updated_at'),
             'sessions_number': module.get('sessions_number') or 0,
             'Tutor_name': module.get('tutor_name') or '',
+            # Derived from modules.tutor_id (curriculum.tutors): the identity a
+            # tutor's profile matches on, where two tutors may share a name.
+            'tutor_id': module.get('tutor_id'),
+            'tutor_email': module.get('tutor_email') or '',
             'coach_name': group.get('coach_name') or '',
             'Starting_date_lable': cohort.get('start_date') or module.get('start_date'),
             'start_date': module.get('start_date') or cohort.get('start_date'),
@@ -122,9 +131,10 @@ def authoring_modules_as_catalogue_rows(
             module_rows = module_index_rows()
         if week_rows is None:
             week_rows = authoring_fetch_all(AUTHORING_WEEKS_TABLE, columns=WEEK_INDEX_COLUMNS)
-    except (Exception, AssertionError):
-        logger.debug('Could not build fallback module catalogue rows from authoring tables.', exc_info=True)
-        return []
+    except Exception as exc:
+        # Same rule as the training rows: an empty catalogue is not a stand-in
+        # for one that could not be read.
+        raise CatalogueReadUnavailable('Module catalogue is unavailable. Please retry.') from exc
 
     week_names_by_module = defaultdict(list)
     ordered_weeks = sorted(
@@ -153,6 +163,8 @@ def authoring_modules_as_catalogue_rows(
             'Notes': module.get('description') or '',
             'session_names_json': json_db_value(session_names),
             'session_ksb_json': '[]',
+            'status': clean_str(module.get('status')).lower(),
+            'updated_at': module.get('updated_at'),
             'isProgrammeDeleted': programme_deleted_row(module),
         })
     return rows

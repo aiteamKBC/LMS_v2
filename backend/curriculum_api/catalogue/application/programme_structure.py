@@ -45,25 +45,22 @@ def authoring_programme_structure_counts(
     and "64 modules, 1 group, 641 weeks" one click later on its own page, which
     reads these tables.
 
-    Every child row is attributed to exactly ONE programme: by ``programme_id``
-    when it carries one, and only otherwise by name. That matters because a
-    rename that never reached the children leaves them holding the old name --
-    frequently another live programme's name -- and counting by name as well
-    would credit one programme's modules to that one too.
+    Every child row is attributed to exactly one programme, by its
+    ``programme_id`` foreign key. A row without one belongs to no programme and
+    is not counted: matching by name credited one programme's modules to
+    another whenever a rename had not reached the children.
 
-    Returns ``(by_programme_id, by_normalised_programme_name)``.
+    Returns ``(by_programme_id, {})``; the second slot is the shared contract's
+    name bucket and is always empty.
     """
     by_id = {}
     by_name = {}
 
     def counts_for(row):
-        """The one bucket this child row counts towards, or None if it has neither key."""
+        """The one bucket this child row counts towards, or None without a programme_id."""
         programme_id = clean_str(row.get('programme_id'))
         if programme_id:
             return by_id.setdefault(programme_id, _empty_programme_structure_counts())
-        programme_name = normalise(row.get('programme_name'))
-        if programme_name:
-            return by_name.setdefault(programme_name, _empty_programme_structure_counts())
         return None
 
     def is_countable(row):
@@ -82,15 +79,15 @@ def authoring_programme_structure_counts(
         (COHORT_AUTHORING_DETAILS_TABLE, 'cohorts', COHORT_ROWS_ORDER),
         (GROUPS_TABLE, 'groups', GROUP_ROWS_ORDER),
     ):
-        try:
-            for row in (source[key] if source is not None else authoring_fetch_all(table, order_sql=order_sql)):
-                if not is_countable(row):
-                    continue
-                counts = counts_for(row)
-                if counts is not None:
-                    counts[key] += 1
-        except (Exception, AssertionError):
-            logger.debug('Programme %s counts are not available yet.', key, exc_info=True)
+        # No try/except: a failed read used to leave the count at 0 on every
+        # card, which reads as "this programme has none". It fails the list
+        # instead, which is not cached, so the next load reads again.
+        for row in (source[key] if source is not None else authoring_fetch_all(table, order_sql=order_sql)):
+            if not is_countable(row):
+                continue
+            counts = counts_for(row)
+            if counts is not None:
+                counts[key] += 1
 
     # Authored weeks per module, so the card's WEEKS figure resolves the same way
     # the module's own structure endpoint resolves it: the stored weeks_number
@@ -98,32 +95,26 @@ def authoring_programme_structure_counts(
     # they actually hold. Narrowed to the four columns that decide it -- this
     # table is read in full and the database is remote.
     week_counts_by_module = Counter()
-    try:
-        for row in active_week_rows(source['weeks'] if source is not None else authoring_fetch_all(
-            AUTHORING_WEEKS_TABLE,
-            columns=WEEK_INDEX_COLUMNS,
-        )):
-            module_id = clean_str(row.get('module_catalogue_id'))
-            if module_id:
-                week_counts_by_module[module_id] += 1
-    except (Exception, AssertionError):
-        logger.debug('Authored week counts are not available yet.', exc_info=True)
+    for row in active_week_rows(source['weeks'] if source is not None else authoring_fetch_all(
+        AUTHORING_WEEKS_TABLE,
+        columns=WEEK_INDEX_COLUMNS,
+    )):
+        module_id = clean_str(row.get('module_catalogue_id'))
+        if module_id:
+            week_counts_by_module[module_id] += 1
 
-    try:
-        for row in (source['modules'] if source is not None else module_index_rows()):
-            # A module archived on its own is soft-deleted, so programme_deleted_row
-            # covers it; `status` on a module row is draft/published, not archived.
-            if programme_deleted_row(row):
-                continue
-            counts = counts_for(row)
-            if counts is None:
-                continue
-            counts['modules'] += 1
-            counts['weeks'] += module_stored_week_count(
-                row, week_counts_by_module.get(clean_str(row.get('module_catalogue_id')), 0)
-            )
-    except (Exception, AssertionError):
-        logger.debug('Programme module counts are not available yet.', exc_info=True)
+    for row in (source['modules'] if source is not None else module_index_rows()):
+        # A module archived on its own is soft-deleted, so programme_deleted_row
+        # covers it; `status` on a module row is draft/published, not archived.
+        if programme_deleted_row(row):
+            continue
+        counts = counts_for(row)
+        if counts is None:
+            continue
+        counts['modules'] += 1
+        counts['weeks'] += module_stored_week_count(
+            row, week_counts_by_module.get(clean_str(row.get('module_catalogue_id')), 0)
+        )
 
     return by_id, by_name
 
@@ -139,14 +130,14 @@ def programme_structure_counts(
 ):
     """This programme's authoring counts, or None when it owns no authoring rows.
 
-    None is the answer for a legacy programme that exists only as delivery rows;
-    its caller keeps whatever it derived from those rows instead.
+    Looked up by id only; ``by_name`` is accepted for the shared call contract
+    and not read.
     """
-    if by_id is None or by_name is None:
-        by_id, by_name = authoring_programme_structure_counts()
+    if by_id is None:
+        by_id, _ = authoring_programme_structure_counts()
     programme = programme or {}
     for value in (programme.get('sourceId'), programme.get('id')):
         counts = by_id.get(clean_str(value))
         if counts:
             return counts
-    return by_name.get(normalise(programme.get('name')))
+    return None

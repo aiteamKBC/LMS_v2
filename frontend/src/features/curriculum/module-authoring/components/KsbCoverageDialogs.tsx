@@ -1,14 +1,11 @@
 import { createPortal } from 'react-dom';
 import type { ModuleBuilderListItem } from '@/features/curriculum/module-authoring/model/catalogueTypes';
-import { type CurriculumKsbSet, type CurriculumStandard, type CurriculumProgramme } from '@/lib/curriculumApi';
+import { type CurriculumStandard } from '@/lib/curriculumApi';
 import { useState, useMemo, useEffect } from 'react';
 import {
   ksbMapSourceOptions,
   cleanKsbSourceId,
-  ksbSetForModule,
-  ksbSetSourceId,
-  standardForModule,
-  ksbStandardSourceId,
+  ksbSourceIdsMatch,
 } from '@/features/curriculum/module-authoring/model/ksbSources';
 import {
   moduleKsbMapRows,
@@ -22,25 +19,21 @@ import { AppIcon } from '@/components/feature/AppIcon';
 import { ksbVisualTone, ksbCodeChipClass } from '../model/ksbPresentation';
 
 
-export function ModuleKsbMapModal({ module, sourceLabels, ksbSets, standards, programmes, onClose, onBuild }: {
+export function ModuleKsbMapModal({ module, sourceLabels, standards, onClose, onBuild }: {
   module: ModuleBuilderListItem;
   sourceLabels: Record<string, string>;
-  ksbSets: CurriculumKsbSet[];
   standards: CurriculumStandard[];
-  programmes: CurriculumProgramme[];
   onClose: () => void;
   onBuild: () => void;
 }) {
   const [query, setQuery] = useState('');
-  const allSourceOptions = useMemo(() => ksbMapSourceOptions(ksbSets, standards), [ksbSets, standards]);
+  const allSourceOptions = useMemo(() => ksbMapSourceOptions(standards), [standards]);
   const defaultSourceId = useMemo(() => {
+    // The module's source is its programme's standard (set on the module by the
+    // builder); no name matching and no "first option" stand-in.
     const selected = cleanKsbSourceId(module.ksbProfileSourceId);
-    if (selected && allSourceOptions.some(option => option.id === selected)) return selected;
-    const matchingProfile = ksbSetForModule(ksbSets, module, programmes);
-    if (matchingProfile) return ksbSetSourceId(matchingProfile);
-    const matchingStandard = standardForModule(standards, module, programmes);
-    return matchingStandard ? ksbStandardSourceId(matchingStandard) : allSourceOptions[0]?.id || '';
-  }, [allSourceOptions, ksbSets, module, programmes, standards]);
+    return selected && allSourceOptions.some(option => ksbSourceIdsMatch(option.id, selected)) ? selected : '';
+  }, [allSourceOptions, module]);
   const sourceOptions = useMemo(() => {
     return allSourceOptions
       .map(option => {

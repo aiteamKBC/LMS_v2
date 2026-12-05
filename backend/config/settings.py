@@ -456,10 +456,6 @@ MIDDLEWARE = [
     # can refresh the collection that changed instead of all of them. Reads the
     # epoch either side of the view, so it has to wrap it.
     'curriculum_api.middleware.CurriculumChangeLogMiddleware',
-    # Normalised curriculum schema (NEW_ENDPOINT_URL): /curriculum_api/ reads
-    # that name a dropped legacy column go through a legacy-shaped relation.
-    # A no-op on the legacy schema. See curriculum_api/schema_compat.py.
-    'curriculum_api.schema_compat.CurriculumSchemaCompatMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     # Turns a missing Curriculum table into a 503 naming the absent relations,
@@ -1110,6 +1106,15 @@ if STORAGE_BACKEND not in ("azure", "s3"):
 AWS_S3_STORAGE_BUCKET = os.environ.get("AWS_S3_STORAGE_BUCKET", "")
 AWS_S3_STORAGE_REGION = os.environ.get("AWS_S3_STORAGE_REGION") or "eu-west-2"
 AWS_S3_STORAGE_ENDPOINT_URL = os.environ.get("AWS_S3_STORAGE_ENDPOINT_URL", "")
+
+# Public, immutable catalogue artwork (module and Free Course covers) is stored
+# under media/images/ in AZURE_CURRICULUM_CONTAINER (the S3 key prefix
+# "<AZURE_STORAGE_ACCOUNT>/<container>/media/images/"). When a CDN serves that
+# prefix -- a CloudFront behaviour "/media/images/*" whose S3 origin path is
+# "/<AZURE_STORAGE_ACCOUNT>/<container>" -- set this to its origin, e.g.
+# "https://lms.kentbusinesscollege.org", and covers are linked straight to it.
+# Empty: covers are streamed through /curriculum_api/curriculum/uploads/.
+PUBLIC_MEDIA_BASE_URL = (os.environ.get("PUBLIC_MEDIA_BASE_URL") or "").strip().rstrip("/")
 
 # Generated/signed enrolment paperwork (ILR and the other compliance documents)
 # — see enrolment_api/documents.py. Separate from the evidence containers: these

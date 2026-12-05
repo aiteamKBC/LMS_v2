@@ -12,6 +12,7 @@ import type {
   CurriculumModule,
   CurriculumProgramme,
   CurriculumProgrammeDetail,
+  CurriculumProgrammeReadiness,
   CurriculumSession,
 } from '@/lib/curriculumApi';
 
@@ -32,11 +33,21 @@ const programme = {
   sourceId: 'PROG-DATA',
   name: 'Data Analyst',
   standard: 'ST0118',
+  ksbProfileSourceId: 'standard:ST0118',
   level: 'Level 4',
   owner: 'Rachel Myers',
   color: '#6941c6',
   description: 'Data curriculum',
 } as CurriculumProgramme;
+
+const readyProgress: CurriculumProgrammeReadiness = {
+  scope: 'programme', identifier: 'PROG-DATA', assignedLearnerCount: 12,
+  otjhReadiness: { state: 'ready', reason: '', completedTotal: 20, plannedTotal: 80, progressPercentage: 25,
+    learnerCount: 12, unassignedLearnerCount: 0, missingHoursLearnerCount: 0, missingPlanHoursLearnerCount: 0 },
+  ksbReadiness: { state: 'ready', reason: '', consumedWeight: 25, expectedWeight: 100, progressPercentage: 25,
+    learnerCount: 12, unassignedLearnerCount: 0, ksbCount: 4, startedKsbCount: 3, fullyAchievedKsbCount: 1,
+    expectedLearnerKsbCount: 48, achievedLearnerKsbCount: 12 },
+};
 
 const cohorts = [
   {
@@ -213,6 +224,7 @@ vi.mock('@/lib/curriculumApi', async importOriginal => ({
     flat: { modules, sessions: [] },
   })),
   fetchProgrammeKsbStats: vi.fn(async () => ({ programmeId: 'PROG-DATA' })),
+  fetchCurriculumProgrammeReadiness: vi.fn(async () => readyProgress),
   fetchCurriculumComponents: vi.fn(async () => components),
   fetchCurriculumComponentSummary: vi.fn(async () => summaryOf(components)),
   fetchCurriculumProgrammes: vi.fn(async () => [programme]),
@@ -325,6 +337,141 @@ function moduleRow(link: HTMLElement): HTMLElement {
 }
 
 describe('Programme workspace', { timeout: 15000 }, () => {
+  it('shows pending programme readiness and retries a failed read without reporting zero learners', async () => {
+    const api = await import('@/lib/curriculumApi');
+    let rejectReadiness!: (reason: Error) => void;
+    vi.mocked(api.fetchCurriculumProgrammeReadiness).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectReadiness = reject; }));
+    await renderWorkspace();
+    expect(await screen.findAllByRole('status', { name: 'Loading learner progress...' })).toHaveLength(2);
+    expect(screen.queryByText('No learners are on record for this programme.')).not.toBeInTheDocument();
+    await act(async () => rejectReadiness(new Error('Programme progress unavailable')));
+    const retry = await screen.findByRole('button', { name: 'Retry learner progress' });
+    const progress = screen.getByText('KSB progress').parentElement!.parentElement!;
+    expect(within(progress).getByText('—')).toBeVisible();
+    expect(within(progress).queryByText('0%')).not.toBeInTheDocument();
+    vi.mocked(api.fetchCurriculumProgrammeReadiness).mockResolvedValueOnce(readyProgress);
+    await userEvent.click(retry);
+    expect(await screen.findByText(/1 of 4 KSBs have reached their assigned weight for every learner/)).toBeVisible();
+    expect(api.fetchCurriculumProgrammeReadiness).toHaveBeenCalledWith('PROG-DATA', expect.any(AbortSignal));
+  });
+
+  it('keeps a missing KSB source explicit after an empty coverage response', async () => {
+    const api = await import('@/lib/curriculumApi');
+    vi.mocked(api.fetchCurriculumProgrammeDetailShell).mockResolvedValueOnce({ schema: 'test', programme: { ...programme, ksbProfileSourceId: '' }, flat: { cohorts, groups, groupIds: ['GROUP-1'], weekTemplates: [] } });
+    let finishCoverage!: (value: never) => void;
+    vi.mocked(api.fetchCurriculumProgrammeKsbCoverageSummary).mockImplementationOnce(() => new Promise(resolve => { finishCoverage = resolve; }));
+    await renderWorkspace();
+    await vi.waitFor(() => expect(finishCoverage).toBeTypeOf('function'));
+    await act(async () => finishCoverage({
+      view: 'summary', scope: 'programme', identifier: 'PROG-DATA', items: [],
+    } as never));
+    expect(screen.getByText('No KSB source')).toBeVisible();
+    expect(screen.queryByText('0/0 mapped')).not.toBeInTheDocument();
+  });
+
+  it('does not invent modules from cohort or group names when the canonical list is empty', async () => {
+    const api = await import('@/lib/curriculumApi');
+    vi.mocked(api.fetchCurriculumProgrammeDetailModules).mockResolvedValueOnce({ schema: 'test', flat: { modules: [], sessions: [] } });
+    await renderWorkspace('?tab=modules');
+    expect(await screen.findByText('No modules yet')).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Data Foundations' })).not.toBeInTheDocument();
+  });
+
+  it('filters module placements by canonical IDs when cohort and group labels repeat', async () => {
+    const api = await import('@/lib/curriculumApi');
+    const secondCohort = { ...cohorts[0], id: 'COHORT-2' };
+    const secondGroup = { ...groups[0], id: 'GROUP-2', cohortId: 'COHORT-2' };
+    const secondModule = { ...modules[0], id: 'MOD-SECOND', moduleCatalogueId: 'MOD-SECOND', name: 'Second placement module', cohortId: 'COHORT-2', groupId: 'GROUP-2' };
+    mockProgrammeDetailOnce(api, { schema: 'test', programme, cohorts: [], flat: { cohorts: [cohorts[0], secondCohort], groups: [groups[0], secondGroup], groupIds: ['GROUP-1', 'GROUP-2'], modules: [modules[0], secondModule], sessions: [], components: [] } });
+    await renderWorkspace('?tab=modules');
+    await screen.findByRole('link', { name: /^Second placement module/ });
+    await userEvent.click(screen.getByRole('combobox', { name: 'Cohort' }));
+    await userEvent.click(screen.getAllByRole('option', { name: 'Sept 2026' })[1]);
+    expect(screen.getByRole('link', { name: /^Second placement module/ })).toBeVisible();
+    expect(screen.queryByRole('link', { name: /^Data Foundations/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('combobox', { name: 'Cohort' }));
+    await userEvent.click(screen.getByRole('option', { name: 'All cohorts' }));
+    await userEvent.click(screen.getByRole('combobox', { name: 'Group' }));
+    await userEvent.click(screen.getAllByRole('option', { name: /Group A/ })[1]);
+    expect(screen.getByRole('link', { name: /^Second placement module/ })).toBeVisible();
+    expect(screen.queryByRole('link', { name: /^Data Foundations/ })).not.toBeInTheDocument();
+  });
+
+  it('uses active delivery scope for overview counts and quality while archived records remain reachable', async () => {
+    const api = await import('@/lib/curriculumApi');
+    const archivedCohort = { ...cohorts[0], id: 'COHORT-OLD', name: 'Archived cohort', status: 'archived' };
+    const oldGroup = { ...groups[0], id: 'GROUP-OLD', name: 'Archived cohort group', cohortId: 'COHORT-OLD', cohort: 'Archived cohort', coach: '' };
+    const archivedModule = { ...modules[0], id: 'MOD-OLD', moduleCatalogueId: 'MOD-OLD', name: 'Archived module', cohortId: 'COHORT-OLD', groupId: 'GROUP-OLD', status: 'archived', tutor: '', weeks: 30 };
+    mockProgrammeDetailOnce(api, { schema: 'test', programme, cohorts: [], flat: { cohorts: [cohorts[0], archivedCohort], groups: [groups[0], oldGroup], groupIds: ['GROUP-1', 'GROUP-OLD'], modules: [modules[0], archivedModule], sessions: [], components: [] } });
+    vi.mocked(api.fetchCurriculumComponentSummary).mockResolvedValueOnce(summaryOf([...components, { ...components[0], id: 'COMP-OLD', moduleCatalogueId: 'MOD-OLD', expectedOtjh: 100 }]));
+    await renderWorkspace();
+    expect(await screen.findByRole('link', { name: /^1 module/ })).toBeVisible();
+    expect(screen.getByRole('link', { name: /^1 cohort/ })).toBeVisible();
+    expect(screen.getByRole('link', { name: /^1 group/ })).toBeVisible();
+    await vi.waitFor(() => expect(screen.getByText('Authored OTJH').parentElement).toHaveTextContent('1h'));
+    await openTab(/Quality/);
+    expect(await screen.findByRole('button', { name: /Coach assignment/ })).toHaveTextContent('Every group has a coach');
+    expect(screen.getByRole('button', { name: /Tutor assignment/ })).toHaveTextContent('Every module has a tutor');
+    await openTab(/Modules/);
+    expect(screen.queryByRole('link', { name: /^Archived module/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('combobox', { name: 'Record status' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Archived (1)' }));
+    expect(screen.getByText('Archived module')).toBeVisible();
+    expect(screen.queryByRole('link', { name: /^Archived module/ })).not.toBeInTheDocument();
+  });
+
+  it('shows unavailable learner hours in readiness without a zero percentage', async () => {
+    const api = await import('@/lib/curriculumApi');
+    vi.mocked(api.fetchCurriculumProgrammeReadiness).mockResolvedValueOnce({ ...readyProgress,
+      otjhReadiness: { ...readyProgress.otjhReadiness, state: 'unavailable', reason: 'missing_completed_hours', missingHoursLearnerCount: 2, completedTotal: null, progressPercentage: null } });
+    await renderWorkspace();
+    await screen.findByText('2 learners have no completed-hours record. Progress is unavailable until those hours are recorded.');
+    const progress = screen.getByText('OTJH progress').parentElement!.parentElement!;
+    expect(within(progress).getByText('—')).toBeVisible();
+    expect(within(progress).queryByText('0%')).not.toBeInTheDocument();
+  });
+
+  it('uses assigned-plan readiness percentages rather than catalogue statistics', async () => {
+    const api = await import('@/lib/curriculumApi');
+    vi.mocked(api.fetchProgrammeKsbStats).mockResolvedValueOnce({ programmeId: 'PROG-DATA', learnerKsbProgressPercentage: 100, learnerKsbCodesComplete: 99, learnerKsbCodesTotal: 99, learnerKsbLearnerCount: 999 } as never);
+    await renderWorkspace();
+    await screen.findByText(/20h completed against 80h across 12 learners' assigned plans/);
+    for (const label of ['OTJH progress', 'KSB progress']) {
+      const progress = screen.getByText(label).parentElement!.parentElement!;
+      expect(within(progress).getByText('25%')).toBeVisible();
+      expect(within(progress).queryByText('100%')).not.toBeInTheDocument();
+    }
+  });
+
+  it('keeps readiness unavailable for unresolved assigned plans while retaining the learner count', async () => {
+    const api = await import('@/lib/curriculumApi');
+    vi.mocked(api.fetchCurriculumProgrammeReadiness).mockResolvedValueOnce({ ...readyProgress,
+      otjhReadiness: { ...readyProgress.otjhReadiness, state: 'unavailable', reason: 'unassigned_learners', unassignedLearnerCount: 3, plannedTotal: null, progressPercentage: null },
+      ksbReadiness: { ...readyProgress.ksbReadiness, state: 'unavailable', reason: 'unassigned_learners', unassignedLearnerCount: 3, expectedWeight: null, progressPercentage: null } });
+    await renderWorkspace();
+    expect(await screen.findAllByText('3 learners have no resolved assigned plan. Progress cannot be measured for the whole programme.')).toHaveLength(2);
+    for (const label of ['OTJH progress', 'KSB progress']) {
+      const progress = screen.getByText(label).parentElement!.parentElement!;
+      expect(within(progress).getByText('—')).toBeVisible();
+      expect(within(progress).queryByText('0%')).not.toBeInTheDocument();
+    }
+  });
+
+  it('keeps unavailable quality checks separate from clear checks and omits publication status', async () => {
+    const api = await import('@/lib/curriculumApi');
+    vi.mocked(api.fetchCurriculumProgrammeKsbCoverage).mockRejectedValueOnce(new Error('Coverage unavailable'));
+    vi.mocked(api.fetchCurriculumComponentSummary).mockRejectedValueOnce(new Error('Summary unavailable'));
+    vi.mocked(api.fetchCurriculumComponents).mockRejectedValueOnce(new Error('Components unavailable'));
+    await renderWorkspace('?tab=quality');
+    await vi.waitFor(() => {
+      expect(screen.getByRole('button', { name: /KSB mapping/ })).toHaveTextContent('Unavailable');
+      expect(screen.getByRole('button', { name: /Week content/ })).toHaveTextContent('Unavailable');
+    });
+    expect(screen.queryByText('Every KSB is mapped')).not.toBeInTheDocument();
+    expect(screen.queryByText('Every week has content')).not.toBeInTheDocument();
+    expect(screen.queryByText('Published content')).not.toBeInTheDocument();
+  });
+
   it('shows KSB summary counts while modules are still pending and loads the matrix only on its tab', async () => {
     const api = await import('@/lib/curriculumApi');
     vi.clearAllMocks();

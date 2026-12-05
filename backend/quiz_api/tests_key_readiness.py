@@ -97,12 +97,13 @@ class LinkedDraftMutationTests(SimpleTestCase):
         with patch.object(views, '_ensure_quiz_course_links_table'), \
              patch.object(views, '_ensure_quiz_component_links_table'), \
              patch.object(views, '_quiz_module_options', return_value=[]), \
-             patch.object(views, '_first_existing_curriculum_table', return_value=None), \
+\
              patch.object(views, '_selected_quiz_module_link_assignments', return_value=[]), \
              patch.object(views, '_distinct_assignment_group_count', return_value=0), \
              patch.object(views, 'connection') as connection:
             response = views.quiz_course_links(self.request('patch', {'moduleCatalogueIds': []}), 7)
         self.assertEqual(response.status_code, 200)
-        connection.cursor.return_value.__enter__.return_value.execute.assert_called_once()
+        # Course links, then the quiz's component links: curriculum.components always exists.
+        self.assertEqual(connection.cursor.return_value.__enter__.return_value.execute.call_count, 2)
         self.questions.filter.assert_not_called()
         self.active[0].save.assert_not_called()
