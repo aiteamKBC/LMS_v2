@@ -1,0 +1,266 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, expect, it, vi } from 'vitest';
+import {
+  completeReviewInstance, fetchReviewInstanceForm, fetchPreviousReviewSession, saveReviewInstanceAnswers,
+  MCM_OUTCOMES_KEY, MCM_TARGETS_KEY, type ReviewInstanceFormDefinition,
+} from '@/api/reviewInstances';
+import { ReviewInstanceModal } from './ReviewInstanceModal';
+import { fetchCoachCalendarEvents, scheduleCoachCalendarEvent, type CoachCalendarEvent } from './calendarEvents';
+import { NEXT_MCM_DELAY_REASON, NEXT_MEETING_QUESTION, NEXT_REVIEW_DELAY_REASON } from '@/pages/shared/nextReviewBooking';
+
+vi.mock('@/api/reviewInstances', async original => ({
+  ...await original<typeof import('@/api/reviewInstances')>(),
+  completeReviewInstance: vi.fn(), fetchReviewInstanceForm: vi.fn(), saveReviewInstanceAnswers: vi.fn(),
+  fetchPreviousReviewSession: vi.fn(),
+}));
+vi.mock('@/hooks/useCoachIdentity', () => ({ useCoachIdentity: () => ({
+  email: 'coach@example.test', name: 'Example Coach', isInitialized: true, isViewingAsCoach: false,
+}) }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: {} }) }));
+vi.mock('./calendarEvents', async original => ({
+  ...await original<typeof import('./calendarEvents')>(), fetchCoachCalendarEvents: vi.fn(), scheduleCoachCalendarEvent: vi.fn(),
+}));
+
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+const definition: ReviewInstanceFormDefinition = {
+  source: 'curriculum',
+  instance: { id: 'mcm-2', reviewTemplateId: 'mcm-template', learnerId: 1, programmeId: 'programme-1',
+    occurrenceNumber: 2, status: 'in-progress', targetDate: '2026-06-30', startedAt: null, completedAt: null },
+  template: { id: 'mcm-template', name: 'Monthly Coaching Meeting', reviewTypeCode: 'mcm',
+    signatures: { advisor: false, participant: false, employer: false, referrer: false },
+    visibleTo: { advisor: true, participant: true, employer: true, referrer: false },
+    recurrence: { interval: 1, unit: 'months' }, notifications: {}, allowEditingPriorDays: 0 },
+  sections: [{ id: 'next-month', title: 'Preparing for Next Month (10 minutes)', estimatedMinutes: 10,
+    displayOrder: 1, enabled: true, fields: [
+      { id: 'focus-field', title: 'Next Month Focus', fieldType: 'text_multiline', required: true,
+        displayOrder: 1, configuration: {} },
+      { id: 'evidence-field', title: 'Expected Evidence Next Month', fieldType: 'text_multiline', required: true,
+        displayOrder: 2, configuration: {} },
+    ] }],
+  signatures: { advisor: { required: false, signed: false }, participant: { required: false, signed: false },
+    employer: { required: false, signed: false }, referrer: { required: false, signed: false } },
+  manualOverride: null,
+  mcmPlanning: { targets: [], legacyTargets: [], previousInstanceId: 'mcm-1', previousOutcomes: {},
+    previousTargets: [{ id: 'prior-goal', focus: 'Finish module one', evidence: 'Portfolio entry',
+      dueAt: '2026-06-15T09:00:00Z' }] },
+};
+
+it('shows an existing next MCM and opens rescheduling without Yes/No controls', async () => {
+  const bookingSection: ReviewInstanceFormDefinition['sections'][number] = {
+    id: 'confirm-next', title: 'Confirm Next Meeting & Close (5 minutes)', estimatedMinutes: 5,
+    displayOrder: 1, enabled: true, fields: [{ id: 'confirmation', title: NEXT_MEETING_QUESTION,
+      fieldType: 'boolean_case_block', required: true, displayOrder: 1, configuration: {}, answer: 'no',
+      yesFields: [{ id: 'next-date', title: 'The date for the next coaching session is',
+        fieldType: 'date', required: true, displayOrder: 1, configuration: {} }],
+      noFields: [{ id: 'reason', title: 'Why?', fieldType: 'text_multiline', required: true,
+        displayOrder: 1, configuration: {}, answer: 'Booking was deferred.' }] }],
+  };
+  vi.mocked(fetchReviewInstanceForm).mockResolvedValue({ ...definition, mcmPlanning: undefined, sections: [bookingSection] });
+  vi.mocked(saveReviewInstanceAnswers).mockResolvedValue({ ...definition, mcmPlanning: undefined, sections: [bookingSection] });
+  const current: CoachCalendarEvent = { id: 'mcm-current', title: 'Current MCM', type: 'coaching',
+    source: 'mcr', status: 'in-progress', learnerId: '1', reviewTemplateId: 'mcm-template',
+    reviewInstanceId: 'mcm-2', occurrenceNumber: 2 };
+  const next: CoachCalendarEvent = { ...current, id: 'mcm-next', title: 'Next MCM',
+    reviewInstanceId: 'mcm-3', occurrenceNumber: 3, status: 'scheduled',
+    scheduledDate: '2026-07-20', scheduledTime: '09:30' };
+  const moved = { ...next, scheduledDate: '2026-07-22', scheduledTime: '10:00' };
+  let savedNewTime = false;
+  vi.mocked(fetchCoachCalendarEvents).mockImplementation(async () => ({ events: [current, savedNewTime ? moved : next] }));
+  vi.mocked(scheduleCoachCalendarEvent).mockImplementation(async () => {
+    savedNewTime = true;
+    return { event: moved };
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><ReviewInstanceModal
+    instanceId="mcm-2" onClose={vi.fn()} presentation="page" /></MemoryRouter></QueryClientProvider>);
+
+  await waitFor(() => expect(fetchCoachCalendarEvents).toHaveBeenCalled());
+  expect(await screen.findByText(/Next MCM booked for/)).toHaveTextContent('20 Jul 2026 at 09:30');
+  await waitFor(() => expect(screen.queryByText(NEXT_MCM_DELAY_REASON)).not.toBeInTheDocument());
+  expect(screen.queryByDisplayValue('2026-07-20')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'yes' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'no' })).not.toBeInTheDocument();
+  expect(screen.getByText(/Next MCM booked for/)).toBeVisible();
+  const reschedule = screen.getByRole('button', { name: 'Reschedule next Monthly Coaching Meeting' });
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
+  fireEvent.click(reschedule);
+  expect(await screen.findByRole('dialog', { name: 'Reschedule next Monthly Coaching Meeting' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Save new time' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Close booking' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+  await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalled());
+  expect(vi.mocked(saveReviewInstanceAnswers).mock.calls[0][1]).toMatchObject({ confirmation: 'yes', 'next-date': '2026-07-20' });
+  expect(vi.mocked(saveReviewInstanceAnswers).mock.calls[0][1]).not.toHaveProperty('reason');
+  fireEvent.click(screen.getByRole('button', { name: 'Reschedule next Monthly Coaching Meeting' }));
+  await screen.findByRole('dialog', { name: 'Reschedule next Monthly Coaching Meeting' });
+  fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-07-22' } });
+  fireEvent.change(screen.getByLabelText(/Time.*UK time/), { target: { value: '10:00' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save new time' }));
+  await waitFor(() => expect(scheduleCoachCalendarEvent).toHaveBeenCalled());
+  await waitFor(() => expect(screen.getByText(/Next MCM booked for/)).toHaveTextContent('22 Jul 2026 at 10:00'));
+  await waitFor(() => expect(screen.queryByText(NEXT_MCM_DELAY_REASON)).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+  await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(saveReviewInstanceAnswers).mock.calls[1][1]).toMatchObject({ confirmation: 'yes', 'next-date': '2026-07-22' });
+  expect(vi.mocked(saveReviewInstanceAnswers).mock.calls[1][1]).not.toHaveProperty('reason');
+});
+
+it('offers booking and a required reason on an unbooked MCM without Yes/No controls', async () => {
+  const bookingSection: ReviewInstanceFormDefinition['sections'][number] = {
+    id: 'confirm-next', title: 'Confirm Next Meeting & Close (5 minutes)', estimatedMinutes: 5,
+    displayOrder: 1, enabled: true, fields: [{ id: 'confirmation', title: NEXT_MEETING_QUESTION,
+      fieldType: 'boolean_case_block', required: true, displayOrder: 1, configuration: {},
+      yesFields: [], noFields: [{ id: 'reason', title: 'Why?', fieldType: 'text_multiline',
+        required: true, displayOrder: 1, configuration: {} }] }],
+  };
+  vi.mocked(fetchReviewInstanceForm).mockResolvedValue({ ...definition, mcmPlanning: undefined, sections: [bookingSection] });
+  vi.mocked(completeReviewInstance).mockResolvedValue({ ...definition, mcmPlanning: undefined, sections: [bookingSection] });
+  const current: CoachCalendarEvent = { id: 'mcm-current', title: 'Current MCM', type: 'coaching',
+    source: 'mcr', status: 'in-progress', learnerId: '1', reviewTemplateId: 'mcm-template',
+    reviewInstanceId: 'mcm-2', occurrenceNumber: 2 };
+  vi.mocked(fetchCoachCalendarEvents).mockResolvedValue({ events: [current] });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><ReviewInstanceModal
+    instanceId="mcm-2" onClose={vi.fn()} presentation="page" /></MemoryRouter></QueryClientProvider>);
+
+  const book = await screen.findByRole('button', { name: 'Book next Monthly Coaching Meeting' });
+  expect(screen.queryByRole('button', { name: 'yes' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'no' })).not.toBeInTheDocument();
+  const reason = await screen.findByText(NEXT_MCM_DELAY_REASON);
+  expect(book.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByText('Why?')).not.toBeInTheDocument();
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'The learner is unavailable for a booking today.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
+  await waitFor(() => expect(completeReviewInstance).toHaveBeenCalledWith('mcm-2', {
+    confirmation: 'no', reason: 'The learner is unavailable for a booking today.',
+  }));
+});
+
+it('shows a booked Progress Review and opens its existing reschedule dialog', async () => {
+  const bookingSection: ReviewInstanceFormDefinition['sections'][number] = {
+    id: 'confirm-next', title: 'Confirm Next Meeting & Close (5 minutes)', estimatedMinutes: 5,
+    displayOrder: 1, enabled: true, fields: [{ id: 'confirmation', title: NEXT_MEETING_QUESTION,
+      fieldType: 'boolean_case_block', required: true, displayOrder: 1, configuration: {},
+      noFields: [{ id: 'reason', title: 'Why?', fieldType: 'text_multiline', required: true,
+        displayOrder: 1, configuration: {} }] }],
+  };
+  const progressDefinition: ReviewInstanceFormDefinition = {
+    ...definition, mcmPlanning: undefined, sections: [bookingSection],
+    instance: { ...definition.instance, id: 'pr-2', reviewTemplateId: 'pr-template' },
+    template: { ...definition.template, id: 'pr-template', name: 'Progress Review', reviewTypeCode: 'progress_review' },
+  };
+  vi.mocked(fetchReviewInstanceForm).mockResolvedValue(progressDefinition);
+  const current: CoachCalendarEvent = { id: 'pr-current', title: 'Current PR', type: 'coaching',
+    source: 'mcr', status: 'in-progress', learnerId: '1', reviewTemplateId: 'pr-template',
+    reviewInstanceId: 'pr-2', reviewTypeCode: 'progress_review', occurrenceNumber: 2 };
+  const next: CoachCalendarEvent = { ...current, id: 'pr-next', title: 'Next PR',
+    reviewInstanceId: 'pr-3', occurrenceNumber: 3, status: 'scheduled',
+    scheduledDate: '2026-07-20', scheduledTime: '09:30' };
+  vi.mocked(fetchCoachCalendarEvents).mockResolvedValue({ events: [current, next] });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><ReviewInstanceModal
+    instanceId="pr-2" onClose={vi.fn()} presentation="page" /></MemoryRouter></QueryClientProvider>);
+
+  expect(await screen.findByText(/Next Progress Review booked for/)).toHaveTextContent('20 Jul 2026 at 09:30');
+  expect(screen.queryByRole('button', { name: 'yes' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'no' })).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText(NEXT_REVIEW_DELAY_REASON)).not.toBeInTheDocument());
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
+  fireEvent.click(screen.getByRole('button', { name: 'Reschedule next Progress Review' }));
+  expect(await screen.findByRole('dialog', { name: 'Reschedule next Progress Review' })).toBeVisible();
+});
+
+it('keeps Complete review beside Save draft in the page footer on every step', async () => {
+  vi.mocked(fetchReviewInstanceForm).mockResolvedValue({
+    ...definition,
+    sections: [...definition.sections, { id: 'next-step', title: 'Learning Resources', estimatedMinutes: 5,
+      displayOrder: 2, enabled: true, fields: [] }],
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><ReviewInstanceModal
+    instanceId="mcm-2" onClose={vi.fn()} presentation="page" /></MemoryRouter></QueryClientProvider>);
+
+  const complete = await screen.findByRole('button', { name: 'Complete review' });
+  const saveFooter = screen.getByRole('button', { name: 'Save draft' }).closest('footer');
+  expect(saveFooter).not.toBeNull();
+  expect(within(saveFooter!).getByRole('button', { name: 'Complete review' })).toBe(complete);
+  expect(screen.getAllByRole('button', { name: 'Complete review' })).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Next step' }));
+  expect(within(saveFooter!).getByRole('button', { name: 'Complete review' })).toBeVisible();
+  expect(screen.getAllByRole('button', { name: 'Complete review' })).toHaveLength(1);
+});
+
+it('saves current target deadlines and prior outcomes on the current MCM', async () => {
+  vi.mocked(fetchReviewInstanceForm).mockResolvedValue(definition);
+  vi.mocked(saveReviewInstanceAnswers).mockResolvedValue(definition);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><ReviewInstanceModal
+    instanceId="mcm-2" onClose={vi.fn()} presentation="page" /></MemoryRouter></QueryClientProvider>);
+
+  fireEvent.click(await screen.findByRole('button', { name: /Targets agreed in the previous MCM/ }));
+  fireEvent.change(screen.getByRole('combobox', { name: /Outcome in this MCM/ }), { target: { value: 'achieved' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add target' }));
+  fireEvent.change(screen.getByRole('textbox', { name: /Target \/ action \*/ }), { target: { value: 'Finish module two' } });
+  fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
+  fireEvent.change(screen.getByLabelText(/Deadline date and time/), { target: { value: '2026-07-20T10:30' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+
+  await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalledOnce());
+  const [instanceId, answers] = vi.mocked(saveReviewInstanceAnswers).mock.calls[0];
+  expect(instanceId).toBe('mcm-2');
+  expect(answers[MCM_TARGETS_KEY]).toEqual([expect.objectContaining({
+    focus: 'Finish module two', evidence: 'Portfolio item two', dueAt: '2026-07-20T09:30:00.000Z',
+  })]);
+  expect(answers[MCM_OUTCOMES_KEY]).toEqual({ previousInstanceId: 'mcm-1', statuses: { 'prior-goal': 'achieved' } });
+  expect(answers['focus-field']).toContain('Finish module two');
+  expect(answers['evidence-field']).toContain('Portfolio item two');
+});
+
+it('saves imported PR targets separately from template answers and follows up the prior PR', async () => {
+  const imported: ReviewInstanceFormDefinition = {
+    ...definition, source: 'aptem', migratedForm: true, answerVersion: 'version-1',
+    instance: { ...definition.instance, id: 'imported-review:pr-2', occurrenceNumber: null },
+    template: { ...definition.template, reviewTypeCode: 'aptem_progress_review', reviewFamily: 'PR' },
+    sections: [{ ...definition.sections[0], id: 'progress-actions', title: 'Progress Targets & Actions',
+      fields: [{ id: 'agreed-actions', title: 'Agreed progress targets & actions from this review.',
+        fieldType: 'text_multiline', required: true, displayOrder: 1, configuration: { migrated: true } }] }],
+    mcmPlanning: undefined,
+    reviewPlanning: { targets: [], legacyTargets: [], previousInstanceId: null,
+      previousTargets: [], previousOutcomes: {} },
+  };
+  vi.mocked(fetchReviewInstanceForm).mockResolvedValue(imported);
+  vi.mocked(fetchPreviousReviewSession).mockResolvedValue({
+    available: true, instance: { id: 'imported-review:pr-1', occurrenceNumber: null,
+      targetDate: '2026-06-01', completedAt: null, status: 'completed' },
+    review: { name: 'Progress Review' }, summaryText: '', transcriptText: '',
+    transcriptAvailable: false, transcriptTruncated: false,
+    planningTargets: [{ id: 'prior-goal', focus: 'Finish module one', evidence: 'Portfolio entry',
+      dueAt: '2026-06-15T09:00:00Z' }],
+  });
+  vi.mocked(saveReviewInstanceAnswers).mockResolvedValue(imported);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><ReviewInstanceModal
+    instanceId="imported-review:pr-2" onClose={vi.fn()} presentation="page" /></MemoryRouter></QueryClientProvider>);
+
+  fireEvent.click(await screen.findByRole('button', { name: /Targets agreed in the previous Progress Review/ }));
+  fireEvent.change(screen.getByRole('combobox', { name: /Outcome in this Progress Review/ }), { target: { value: 'achieved' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add target' }));
+  fireEvent.change(screen.getByRole('textbox', { name: /Target \/ action \*/ }), { target: { value: 'Finish module two' } });
+  fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
+  fireEvent.change(screen.getByLabelText(/Deadline date and time/), { target: { value: '2026-07-20T10:30' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+
+  await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalledOnce());
+  const [, answers, options] = vi.mocked(saveReviewInstanceAnswers).mock.calls[0];
+  expect(answers).not.toHaveProperty(MCM_TARGETS_KEY);
+  expect(answers['agreed-actions']).toContain('Finish module two');
+  expect(options?.reviewPlanning?.targets).toEqual([expect.objectContaining({ dueAt: '2026-07-20T09:30:00.000Z' })]);
+  expect(options?.reviewPlanning?.previousOutcomes).toEqual({
+    previousInstanceId: 'imported-review:pr-1', statuses: { 'prior-goal': 'achieved' },
+  });
+});

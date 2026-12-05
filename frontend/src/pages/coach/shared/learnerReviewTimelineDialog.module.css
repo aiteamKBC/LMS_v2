@@ -35,9 +35,15 @@
 .syncWarning { padding: .5rem .75rem; border-radius: 8px; background: #fff1e2; color: #815119; overflow-wrap: anywhere; }
 .nextStep { color: #5e348e; font-weight: 600; }
 .bookingReadOnly { color: #5b4773; font-weight: 600; }
-.book { margin-left: auto; min-height: 2.5rem; padding: .5rem 1rem; border: 1px solid #5e348e; border-radius: 10px; background: #5e348e; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
-.book:hover { border-color: #4d287a; background: #4d287a; color: #fff; }
-.book:focus-visible { outline: 3px solid #9b75c7; outline-offset: 2px; }
+.navigationError { flex-basis: 100%; margin: 0; color: #8f2525; }
+.actions { display: flex; flex-basis: 100%; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+.detailsButton, .formButton, .book { min-height: 2.5rem; padding: .5rem 1rem; border: 1px solid #5e348e; border-radius: 10px; font: inherit; font-weight: 700; cursor: pointer; }
+.detailsButton { background: #fff; color: #5e348e; }
+.formButton, .book { background: #5e348e; color: #fff; }
+.detailsButton:hover { background: #f0e8fa; }
+.formButton:hover, .book:hover { border-color: #4d287a; background: #4d287a; }
+.detailsButton:focus-visible, .formButton:focus-visible, .book:focus-visible { outline: 3px solid #9b75c7; outline-offset: 2px; }
+.formButton:disabled { cursor: wait; opacity: .6; }
 @media (max-width: 640px) { .dialog { width: calc(100vw - 1rem); max-height: 92vh; } .content { max-height: 92vh; } .header, .body { padding: 1rem; } .dateGrid { grid-template-columns: 1fr; } }
 :global(:is(.dark, [data-theme="dark"])) .dialog { border-color: #35465f; background: #152338; color: #e3eaf5; }
 :global(:is(.dark, [data-theme="dark"])) .header { border-color: #35465f; }
@@ -52,5 +58,8 @@
 :global(:is(.dark, [data-theme="dark"])) .syncWarning { background: #423327; color: #f6d4a1; }
 :global(:is(.dark, [data-theme="dark"])) .error { background: #432b35; color: #ffd4d4; }
 :global(:is(.dark, [data-theme="dark"])) .bookingReadOnly { color: #d1c0ea; }
-:global(:is(.dark, [data-theme="dark"])) .book { border-color: #b58aec; background: #583786; color: #fff; }
-:global(:is(.dark, [data-theme="dark"])) .book:hover { background: #71499e; color: #fff; }
+:global(:is(.dark, [data-theme="dark"])) .navigationError { color: #ffd4d4; }
+:global(:is(.dark, [data-theme="dark"])) .detailsButton { border-color: #b58aec; background: #213049; color: #e3eaf5; }
+:global(:is(.dark, [data-theme="dark"])) .detailsButton:hover { background: #35465f; }
+:global(:is(.dark, [data-theme="dark"])) :is(.formButton, .book) { border-color: #b58aec; background: #583786; color: #fff; }
+:global(:is(.dark, [data-theme="dark"])) :is(.formButton, .book):hover { background: #71499e; color: #fff; }

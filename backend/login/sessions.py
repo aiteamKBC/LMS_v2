@@ -451,7 +451,7 @@ def authenticate_request(request):
         # the other half of an expiry, and a row that says "another fortnight" is
         # worthless if the browser drops the cookie tonight.
         setattr(request, RENEWED_UNTIL_ATTR, touch_session(session))
-        _refresh_staff_role(request.login_account)
+        request.login_staff_subject = _refresh_staff_role(request.login_account)
 
     return request.login_account
 
@@ -500,6 +500,9 @@ def _refresh_staff_role(account):
         if derived != account.role:
             account.role = derived
             account.save(update_fields=["role", "updated_at"])
+        # Reuse this freshly checked row only within the current request.
+        # /me needs these same fields to render its identity document.
+        return row
     except DatabaseError:
         account._staff_access_unavailable = True
     except Exception:  # noqa: BLE001 - never break authentication over this

@@ -107,7 +107,7 @@ function HorizontalBarChart({
           {visible.map((item) => {
             const percentage = total ? (item.value / total) * 100 : 0;
             return (
-              <li key={item.label}>
+              <li key={item.label} className={styles.barItem} tabIndex={0} title={`${item.label}: ${formatNumber(item.value)} records · ${formatPct(percentage)}`} aria-label={`${item.label}: ${formatNumber(item.value)} records, ${formatPct(percentage)}`}>
                 <div className={styles.barHeading}>
                   <span className={styles.barLabel}>{item.label}</span>
                   <span className={styles.barValue}>
@@ -137,6 +137,7 @@ function RatingCard({
   footer,
   ariaLabel,
   centerValue,
+  valueLabel,
   available = true,
 }: {
   title: string;
@@ -146,6 +147,7 @@ function RatingCard({
   footer: string;
   ariaLabel: string;
   centerValue?: string;
+  valueLabel: string;
   available?: boolean;
 }) {
   const total = items.reduce((sum, item) => sum + item.value, 0);
@@ -161,6 +163,7 @@ function RatingCard({
           centerLabel={centerLabel}
           ariaLabel={ariaLabel}
           showAllItems
+          valueLabel={valueLabel}
         />
       </div>
       <p className="mt-4 border-t border-background-200 pt-3 text-[11px] text-foreground-600">
@@ -197,6 +200,7 @@ function QualityDonuts({
           items={qualityItems}
           centerValue={formatNumber(qualityItems.reduce((sum, item) => sum + item.value, 0))}
           centerLabel="criteria"
+          valueLabel="criteria"
           footer="criteria with stored ratings"
           ariaLabel="Stored Gold Green Amber Red and Not applicable criterion ratings"
         />
@@ -205,6 +209,7 @@ function QualityDonuts({
           description="Feedback classification from saved responses"
           items={feedbackStatusItems}
           centerLabel="POSITIVE"
+          valueLabel="responses"
           footer="feedback responses rated"
           ariaLabel="Feedback positive neutral negative distribution"
           available={feedbackAvailable}

@@ -28,6 +28,10 @@ class CoachCalendarRaceTests(TransactionTestCase):
     reset_sequences = True
 
     def setUp(self):
+        # These tests exercise local reservation races, never live Outlook.
+        availability_patcher = patch("coach_api.booking_availability.ensure_coach_support_slot_available")
+        availability_patcher.start()
+        self.addCleanup(availability_patcher.stop)
         self.coach_email = f"coach-{uuid.uuid4().hex[:8]}@kbc.invalid"
         # The canonical StaffUser schema requires an explicit UUID for raw inserts.
         with connections["enrolment"].cursor() as cursor:

@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ArrowUpRight, CircleAlert, CircleCheck, CircleMinus, MessagesSquare } from "lucide-react";
@@ -178,29 +179,29 @@ export default function FeedbacksPage() {
 
   return <section aria-label="Quality feedback" className={styles.page}>
     <header className={styles.heading}><div><h2>Feedbacks</h2><p>Review submitted feedback and manage its linked Quality tickets.</p></div>
-      <button className={styles.button} type="button" onClick={() => { setRetry(value => value + 1); setTicketRetry(value => value + 1); }}>Refresh feedback</button>
+      <RecordingButton className={styles.button} type="button" onClick={() => { setRetry(value => value + 1); setTicketRetry(value => value + 1); }}>Refresh feedback</RecordingButton>
     </header>
     {report && <div className={styles.metrics}>{metrics.filter(({ kind }) => !reviewMode || kind === "neutral" || kind === "negative").map(({ kind, label: title, icon: Icon }) => {
         const value = kind === null ? counts!.total : counts![kind];
-        return <button key={title} className={styles.metric} type="button" data-classification={kind ?? "all"}
+        return <RecordingButton variant="surface" key={title} className={styles.metric} type="button" data-classification={kind ?? "all"}
           aria-label={title + " (" + value + ")"}
           aria-pressed={classification === kind} onClick={() => selectClassification(kind)}>
           <span className={styles.metricHeader}><span>{title}</span><span className={styles.metricIcon}><Icon size={18} aria-hidden="true" /></span></span>
           <span className={styles.metricValue}><strong>{value}</strong><ArrowUpRight className={styles.metricArrow} size={18} aria-hidden="true" /></span>
-        </button>;
+        </RecordingButton>;
       })}</div>}
     <div className={styles.controls}>
       <div className={styles.toolbar}>
         <label className={styles.search}><span className="sr-only">Search feedback</span><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search respondent, form, session, group, ticket or assigned staff…" /></label>
-        <button className={styles.button} type="button" aria-expanded={showFilters} aria-controls="feedback-filters" onClick={() => setShowFilters(value => !value)}>Filters</button>
-        <button className={styles.button} type="button" onClick={reset}>Clear filters</button>
+        <RecordingButton className={styles.button} type="button" aria-expanded={showFilters} aria-controls="feedback-filters" onClick={() => setShowFilters(value => !value)}>Filters</RecordingButton>
+        <RecordingButton className={styles.button} type="button" onClick={reset}>Clear filters</RecordingButton>
       </div>
       <div className={styles.tabs}>{([["all", "All responses"], ["open", "Open tickets"], ["closed", "Closed tickets"], ["none", "Without a ticket"]] as const).map(([value, text]) =>
-        <button key={value} type="button" className={styles.tab} aria-pressed={scope === value} disabled={value !== "all" && !tickets} onClick={() => setScope(value)}>{text} <span>{value === "all" || tickets ? ticketCounts[value] : "—"}</span></button>)}</div>
+        <RecordingButton key={value} type="button" className={styles.tab} aria-pressed={scope === value} disabled={value !== "all" && !tickets} onClick={() => setScope(value)}>{text} <span>{value === "all" || tickets ? ticketCounts[value] : "—"}</span></RecordingButton>)}</div>
       <div className={styles.classifications}><span>Feedback classification</span>
-        <button className={styles.chip} type="button" aria-pressed={!classification && scope === "all"} onClick={() => { setScope("all"); selectClassification(null); }}>All <small>{counts?.total ?? "—"}</small></button>
-        {Object.entries(classes).filter(([value]) => value !== "unscored").map(([value, item]) => <button key={value} type="button" className={styles.chip} aria-pressed={classification === value} onClick={() => selectClassification(value as FeedbackScoreClass)}>{item.label} <small>{counts?.[value as FeedbackScoreClass] ?? "—"}</small></button>)}
-        <button className={styles.chip} type="button" aria-pressed={classification === "review"} onClick={() => selectClassification("review")}>Needs review <small>{counts ? counts.neutral + counts.negative : "—"}</small></button>
+        <RecordingButton className={styles.chip} type="button" aria-pressed={!classification && scope === "all"} onClick={() => { setScope("all"); selectClassification(null); }}>All <small>{counts?.total ?? "—"}</small></RecordingButton>
+        {Object.entries(classes).filter(([value]) => value !== "unscored").map(([value, item]) => <RecordingButton key={value} type="button" className={styles.chip} aria-pressed={classification === value} onClick={() => selectClassification(value as FeedbackScoreClass)}>{item.label} <small>{counts?.[value as FeedbackScoreClass] ?? "—"}</small></RecordingButton>)}
+        <RecordingButton className={styles.chip} type="button" aria-pressed={classification === "review"} onClick={() => selectClassification("review")}>Needs review <small>{counts ? counts.neutral + counts.negative : "—"}</small></RecordingButton>
       </div>
       {<div id="feedback-filters" className={styles.filters}>
         {label("Feedback type", <select aria-label="Quality feedback type" value={formType} onChange={event => { setFormType(event.target.value); setFormId(""); setGroupId(""); }}><option value="all">All feedback types</option>{qualityDashboardFeedbackTypeEntries(allForms).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select>)}
@@ -216,20 +217,20 @@ export default function FeedbacksPage() {
     {tickets && ticketResult?.automationReady === false && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
       Automatic Quality ticket creation is awaiting database setup. Existing ticket states and filters are available.
     </p>}
-    {ticketError && <div role="alert" className={styles.error}>{ticketError} Ticket filters are unavailable; feedback responses remain visible. <button className={styles.button} type="button" onClick={() => setTicketRetry(value => value + 1)}>Retry tickets</button></div>}
+    {ticketError && <div role="alert" className={styles.error}>{ticketError} Ticket filters are unavailable; feedback responses remain visible. <RecordingButton className={styles.button} type="button" onClick={() => setTicketRetry(value => value + 1)}>Retry tickets</RecordingButton></div>}
     {!report && !error && <p role="status" className={styles.empty}>Loading feedback…</p>}
     {report && <>
       {classification && <p>{classification === "review" ? "Showing neutral and negative responses that need a quality review." : `Showing ${classification} responses.`} <button type="button" onClick={() => selectClassification(null)}>Show all responses</button></p>}
       <p>{rows.length} of {reviewMode ? counts!.neutral + counts!.negative : counts!.total} responses shown.</p>
       {!tickets && !ticketError && <p role="status" className="text-xs text-foreground-500">Loading linked ticket states…</p>}
       <div role="region" aria-label="Feedback responses table" tabIndex={0} className={styles.tableWrap}>
-        <table className={styles.table}><thead><tr><th>Respondent</th><th>Form / session</th><th>Score</th><th>Classification</th><th><button type="button" onClick={() => setSortNewest(value => !value)}>Submitted {sortNewest ? "↓" : "↑"}</button></th><th>Quality ticket</th><th>Assigned</th><th>Internal notes</th><th>View</th></tr></thead>
+        <table className={styles.table}><thead><tr><th>Respondent</th><th>Form / session</th><th>Score</th><th>Classification</th><th><RecordingButton type="button" onClick={() => setSortNewest(value => !value)}>Submitted {sortNewest ? "↓" : "↑"}</RecordingButton></th><th>Quality ticket</th><th>Assigned</th><th>Internal notes</th><th>View</th></tr></thead>
           <tbody>{rows.map(row => {
             const ticket = tickets?.[row.responseId];
             return <tr key={row.responseId}><td>{row.respondent || "Anonymous respondent"}</td><td><strong>{row.contextTitle || row.formTitle}</strong><small>{row.formTitle} · v{row.version}</small></td><td>{row.score == null ? "—" : Math.round(row.score) + "%"}</td>
               <td><span className={[styles.badge, classes[row.classification].tone].join(" ")}>{classes[row.classification].label}</span></td><td>{dateLabel(row.submittedAt)}</td>
               <td>{!tickets ? ticketError ? "Unavailable" : "Loading…" : ticket ? <FeedbackStatusCell key={String(accountId) + ":" + row.responseId} responseId={row.responseId} ticket={ticket} onSaved={saved => saveTicket(row.responseId, saved)} /> : "No ticket"}</td>
-              <td><FeedbackAssignmentCell key={String(accountId) + ":" + row.responseId} responseId={row.responseId} ticket={ticket} available={Boolean(tickets)} onSaved={saved => saveTicket(row.responseId, saved)} /></td><td>{tickets ? ticket?.notesCount ?? 0 : "—"}</td><td><button type="button" className={styles.view} aria-label={"View feedback response " + row.responseId} onClick={() => { if (accountId !== null) setSelected({ accountId, id: row.responseId }); }}>View</button></td></tr>;
+              <td><FeedbackAssignmentCell key={String(accountId) + ":" + row.responseId} responseId={row.responseId} ticket={ticket} available={Boolean(tickets)} onSaved={saved => saveTicket(row.responseId, saved)} /></td><td>{tickets ? ticket?.notesCount ?? 0 : "—"}</td><td><RecordingButton type="button" className={styles.view} aria-label={"View feedback response " + row.responseId} onClick={() => { if (accountId !== null) setSelected({ accountId, id: row.responseId }); }}>View</RecordingButton></td></tr>;
           })}</tbody></table>
         {!rows.length && <p className={styles.empty}>{scope !== "all" && !tickets ? "Ticket states are unavailable. Retry tickets or clear filters." : "No responses match these filters."}</p>}
       </div>
@@ -239,7 +240,7 @@ export default function FeedbacksPage() {
       <div className="space-y-6">
         {!answersOnly && <FeedbackTicketPanel key={String(accountId) + ":" + selectedId} responseId={selectedId} onSaved={saved => saveTicket(selectedId, saved)} onDirtyChange={setDirty} onBusyChange={setBusy} />}
         <section aria-label="Feedback answers"><h3 className="mb-3 text-sm font-bold text-foreground-950">Original feedback answers</h3>
-          {detailError ? <p role="alert" className={styles.error}>{detailError} <button type="button" onClick={() => setDetailRetry(value => value + 1)}>Retry answers</button></p> : detail?.id === selectedId ?
+          {detailError ? <p role="alert" className={styles.error}>{detailError} <RecordingButton type="button" onClick={() => setDetailRetry(value => value + 1)}>Retry answers</RecordingButton></p> : detail?.id === selectedId ?
             <><p className="mb-4 text-xs text-foreground-500">{detail.formTitle} · {dateLabel(detail.submittedAt)}</p><FormRenderer sections={detail.sections || []} answers={Object.fromEntries((detail.sections || []).flatMap(section => section.questions.map(question => [String(question.id), question.answer ?? null])))} readOnly /></>
             : <p role="status">Loading answers…</p>}
         </section>

@@ -1,6 +1,7 @@
+import { RecordingLink, RecordingButton } from '@/components/feature/RecordingControls';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowLeft, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Folder, Globe2, Maximize2, Minimize2, SlidersHorizontal } from 'lucide-react';
+
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Layers, Globe2, Maximize2, Minimize2, SlidersHorizontal, MonitorPlay, Video } from 'lucide-react';
 import { loadRecordingsLibrary, type RecordingsLibrary } from '@/api/sessionResults';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { curriculumNavItems } from '@/mocks/navigation';
@@ -52,6 +53,8 @@ export default function CurriculumRecordingsPage() {
   const periodOnly = agendaFilter === 'ended' || agendaFilter === 'notEnded';
   const [includeInactive, setIncludeInactive] = useState(true);
   const [mobileCalendarOpen, setMobileCalendarOpen] = useState(false);
+  const desktopDatePicker = useRef<HTMLElement>(null);
+  const mobileDatePicker = useRef<HTMLDivElement>(null);
   const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false);
   const [period, setPeriod] = useState<Period>('day');
   const [searchEverywhere, setSearchEverywhere] = useState(false);
@@ -183,6 +186,14 @@ export default function CurriculumRecordingsPage() {
     if (next) goToDate(next);
   };
   const closePanel = () => { setSelectedLectureId(null); setPlayingId(null); };
+  const chooseAnotherDate = () => {
+    setMobileCalendarOpen(true);
+    window.requestAnimationFrame(() => {
+      const picker = window.matchMedia('(min-width: 1024px)').matches ? desktopDatePicker.current : mobileDatePicker.current;
+      picker?.querySelector<HTMLButtonElement>('button[aria-current="date"]')?.focus();
+      picker?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+  };
 
   return (
     <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems}
@@ -190,49 +201,46 @@ export default function CurriculumRecordingsPage() {
       pageSubtitle="Find a lecture and download its saved recordings">
       <main className={`${styles.page} min-h-full bg-background-100 px-4 py-5 sm:px-6 lg:px-7`}>
         <div className="mx-auto w-full">
-          <div className={`${styles.hero} flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between`}>
-            <nav aria-label="Breadcrumb" className={styles.breadcrumb}>
-              <Link to="/curriculum">Curriculum</Link><span aria-hidden="true">›</span>
-              <Link to="/curriculum/recordings-hub">Recording Quality</Link><span aria-hidden="true">›</span>
-              <span aria-current="page">Tutor session recordings</span>
-            </nav>
+          <div className={styles.hero}>
+            <img className={styles.heroImage} src="/assets/tutor-recordings-banner.png" alt="" width={2048} height={683} />
             <div className={styles.heroHeading}>
               <div>
+                <span className={styles.heroBadge}><Video size={16} aria-hidden="true" />Tutor Recordings</span>
                 <h1 className="font-heading text-2xl font-extrabold tracking-tight text-foreground-950 md:text-3xl">Tutor session recordings</h1>
                 <p className="mt-1.5 max-w-2xl text-sm text-foreground-600">Find a teaching session, check its recording was saved, and open the transcript, attendance and quality check without leaving the calendar.</p>
               </div>
               <nav aria-label="Recording libraries" className="flex flex-wrap gap-2 text-sm font-semibold">
-                <Link to="/curriculum/recordings-hub"><ArrowLeft size={14} aria-hidden="true" />Recording Quality</Link>
-                <Link to="/curriculum/coaching-recordings">Coach Meetings &amp; Recordings</Link>
+                <RecordingLink variant="banner" to="/curriculum/recordings-hub"><MonitorPlay size={17} aria-hidden="true" />Recording Quality</RecordingLink>
+                <RecordingLink variant="banner" to="/curriculum/coaching-recordings"><Video size={17} aria-hidden="true" />Coach Meetings &amp; Recordings</RecordingLink>
               </nav>
             </div>
-            {<SummaryChips dayIso={selectedDate} isToday={selectedDate === todayIso(timeZone)} lecturesToday={countPool.length} periodLabel={viewMode === 'modules' || allDateSearch ? 'Lectures across all dates' : `Lectures in selected ${periodName}`}
-              readyCount={readyCount} attentionCount={attentionCount} />}
           </div>
+          <SummaryChips dayIso={selectedDate} isToday={selectedDate === todayIso(timeZone)} lecturesToday={countPool.length} periodLabel={viewMode === 'modules' || allDateSearch ? 'Lectures across all dates' : `Lectures in selected ${periodName}`}
+            readyCount={readyCount} attentionCount={attentionCount} />
 
           {loading && !library && <RecordingsLoadingSkeleton />}
           {error && <div role="alert" className="mt-5 flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
-            <span>{error}</span><button type="button" onClick={() => { load(); match.retry(); }} className="font-semibold underline">Retry</button>
+            <span>{error}</span><RecordingButton type="button" onClick={() => { load(); match.retry(); }} className="font-semibold underline">Retry</RecordingButton>
           </div>}
           {library && !library.attentionChecked && library.calendarAvailable !== false && <p role="status" className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">The session status check could not be loaded. Saved recordings are still listed.</p>}
           {library && library.calendarAvailable === false && <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
             <span>The LMS calendar could not be loaded. Sessions may be missing.</span>
-            <button type="button" onClick={() => { load(); match.retry(); }} className="font-semibold underline">Retry calendar</button>
+            <RecordingButton type="button" onClick={() => { load(); match.retry(); }} className="font-semibold underline">Retry calendar</RecordingButton>
           </div>}
 
           {library && <>
-            <div className="mt-5 flex flex-wrap gap-2" role="group" aria-label="Recordings view">
-              <button type="button" aria-pressed={viewMode === 'calendar'} onClick={() => setViewMode('calendar')}
-                className={`rounded-md px-4 py-2 text-sm font-semibold ${viewMode === 'calendar' ? 'bg-primary-600 text-white' : 'border border-background-200 bg-background-50 text-foreground-700'}`}><CalendarDays size={13} aria-hidden="true" />Calendar</button>
-              <button type="button" aria-pressed={viewMode === 'modules'} onClick={() => { closePanel(); setViewMode('modules'); setAgendaFilter(statusFilter); setCohort('all'); setGroup('all'); setModuleId('all'); }}
-                className={`rounded-md px-4 py-2 text-sm font-semibold ${viewMode === 'modules' ? 'bg-primary-600 text-white' : 'border border-background-200 bg-background-50 text-foreground-700'}`}><Folder size={13} aria-hidden="true" />All LMS modules ({library.modules?.length ?? 0})</button>
+            <div className={styles.viewTabs} role="group" aria-label="Recordings view">
+              <RecordingButton type="button" aria-pressed={viewMode === 'calendar'} onClick={() => setViewMode('calendar')}
+                className={`rounded-md px-4 py-2 text-sm font-semibold ${viewMode === 'calendar' ? 'bg-primary-600 text-white' : 'border border-background-200 bg-background-50 text-foreground-700'}`}><CalendarDays size={13} aria-hidden="true" />Calendar</RecordingButton>
+              <RecordingButton type="button" aria-pressed={viewMode === 'modules'} onClick={() => { closePanel(); setViewMode('modules'); setAgendaFilter(statusFilter); setCohort('all'); setGroup('all'); setModuleId('all'); }}
+                className={`rounded-md px-4 py-2 text-sm font-semibold ${viewMode === 'modules' ? 'bg-primary-600 text-white' : 'border border-background-200 bg-background-50 text-foreground-700'}`}><Layers size={15} aria-hidden="true" />All LMS modules ({library.modules?.length ?? 0})</RecordingButton>
             </div>
-            <div className={`${styles.search} mt-5`}>
+            <div className={styles.search}>
               <SearchAndFilters query={query} onQueryChange={setQuery} programmes={programmes} programme={programme}
                 onProgrammeChange={value => { setProgramme(value); setCohort('all'); setGroup('all'); setModuleId('all'); closePanel(); }} statusFilter={statusFilter} onStatusFilterChange={chooseFilter}
                 results={searchResults} searchScope={viewMode === 'modules' || allDateSearch ? 'all dates' : `selected ${periodName}`} onSelectResult={selectResult}
                 actions={<>
-                  <button type="button" className={styles.moreFilters} aria-expanded={advancedFiltersOpen} aria-controls="recordings-advanced-filters" onClick={() => setAdvancedFiltersOpen(value => !value)}><SlidersHorizontal size={13} aria-hidden="true" />More filters ({[cohort, group, moduleId].filter(value => value !== 'all').length})</button>
+                  <RecordingButton type="button" className={styles.moreFilters} aria-expanded={advancedFiltersOpen} aria-controls="recordings-advanced-filters" onClick={() => setAdvancedFiltersOpen(value => !value)}><SlidersHorizontal size={13} aria-hidden="true" />More filters ({[cohort, group, moduleId].filter(value => value !== 'all').length})</RecordingButton>
                   <span className={styles.resultCount}>{resultLectures.length} sessions</span>
                 </>} />
             </div>
@@ -245,10 +253,10 @@ export default function CurriculumRecordingsPage() {
               </label>
               {viewMode === 'calendar' && <>
               <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Lecture status">
-                {(['all', 'ready', 'ended', 'notEnded', 'attention'] as const).map(value => <button key={value} type="button" aria-pressed={agendaFilter === value}
+                {(['all', 'ready', 'ended', 'notEnded', 'attention'] as const).map(value => <RecordingButton key={value} type="button" aria-pressed={agendaFilter === value}
                   onClick={() => chooseFilter(value)} className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${agendaFilter === value ? 'border-primary-600 bg-primary-600 text-white' : 'border-background-200 text-foreground-700'}`}>
                   {value === 'all' ? 'All lectures' : value === 'ready' ? 'Ready to download' : value === 'ended' ? 'Ended' : value === 'notEnded' ? 'Not ended' : 'Needs attention'} ({filterCounts[value]})
-                </button>)}
+                </RecordingButton>)}
                 <span className="text-xs text-foreground-500">{allDateSearch ? 'Counts across all search dates' : `Counts in selected ${periodName}`}; select one filter</span>
               </div>
               <div className={styles.filterGrid}>
@@ -259,7 +267,7 @@ export default function CurriculumRecordingsPage() {
                 <div className={styles.filterField}><span>Cohort</span><FilterSelect ariaLabel="Filter by cohort" value={cohort} onChange={value => { setCohort(value); setGroup('all'); setModuleId('all'); closePanel(); }} searchPlaceholder="Search cohorts..." options={[{ value: 'all', label: 'All cohorts' }, ...cohorts.map(value => ({ value, label: value }))]} /></div>
                 <div className={styles.filterField}><span>Group</span><FilterSelect ariaLabel="Filter by group" value={group} onChange={value => { setGroup(value); setModuleId('all'); closePanel(); }} searchPlaceholder="Search groups..." options={[{ value: 'all', label: 'All groups' }, ...groups.map(value => ({ value, label: value }))]} /></div>
                 <div className={styles.filterField}><span>Module</span><FilterSelect ariaLabel="Filter by module" value={moduleId} onChange={value => { setModuleId(value); closePanel(); }} searchPlaceholder="Search modules..." options={[{ value: 'all', label: 'All modules' }, ...modules.map(([value, label]) => ({ value, label }))]} /></div>
-                <button type="button" onClick={clearFilters} className={styles.clearFilters}>Clear all filters</button>
+                <RecordingButton type="button" onClick={clearFilters} className={styles.clearFilters}>Clear all filters</RecordingButton>
               </div>
               </>}
             </div>
@@ -267,7 +275,7 @@ export default function CurriculumRecordingsPage() {
             {viewMode === 'modules' ? <ModuleDirectory modules={library.modules ?? []} deliveries={library.deliveries}
               lectures={calendar.lectures} query={query} programme={programme} statusFilter={statusFilter} includeInactive={includeInactive}
               onOpenLecture={selectResult} /> : <div className={`${styles.calendarLayout} ${expandedCalendar ? "fixed inset-0 z-30 flex gap-4 overflow-auto bg-background-100 p-3" : "mt-4 flex items-start gap-5"}`}>
-              <aside className="sticky top-4 hidden w-[252px] shrink-0 lg:block" aria-label="Choose lecture date">
+              <aside ref={desktopDatePicker} className={`${styles.dateSidebar} sticky top-4 hidden shrink-0 lg:block`} aria-label="Choose lecture date">
                 <MiniCalendar selectedDate={selectedDate} viewYear={view.year} viewMonth={view.month} lectureDates={lectureDates}
                   timeZone={timeZone} onSelectDate={iso => { setPeriod('day'); goToDate(iso); }} onMonthChange={moveMonth} onToday={() => { setPeriod('day'); goToDate(todayIso(timeZone)); }}
                   onPrevDay={() => goToDate(addDays(selectedDate, -1))} onNextDay={() => goToDate(addDays(selectedDate, 1))} compact />
@@ -278,10 +286,10 @@ export default function CurriculumRecordingsPage() {
                   <div className={styles.calendarField}>
                     <span className={styles.calendarFieldLabel} aria-hidden="true">View</span>
                     <div className={styles.calendarViews} role="group" aria-label="Calendar views">
-                      {(['day', 'workWeek', 'week', 'month'] as const).map(value => <button key={value} type="button" aria-pressed={period === value}
+                      {(['day', 'workWeek', 'week', 'month'] as const).map(value => <RecordingButton key={value} type="button" aria-pressed={period === value}
                         onClick={() => { setPeriod(value); setSearchEverywhere(false); closePanel(); }}>
                         {value === 'day' ? 'Day' : value === 'workWeek' ? 'Work week' : value === 'week' ? 'Week' : 'Month'}
-                      </button>)}
+                      </RecordingButton>)}
                     </div>
                     <label className={styles.calendarViewSelect}>
                       <span className="sr-only">Calendar view</span>
@@ -294,9 +302,9 @@ export default function CurriculumRecordingsPage() {
                   <div className={styles.calendarField}>
                     <span className={styles.calendarFieldLabel} aria-hidden="true">Navigate</span>
                     <div className={styles.periodNavigation} role="group" aria-label="Navigate calendar period">
-                      <button type="button" aria-label={'Previous ' + periodName} onClick={() => movePeriod(-1)}><ChevronLeft size={16} aria-hidden="true" /></button>
-                      <button type="button" onClick={() => { setPeriod('day'); goToDate(todayIso(timeZone)); }}>Today</button>
-                      <button type="button" aria-label={'Next ' + periodName} onClick={() => movePeriod(1)}><ChevronRight size={16} aria-hidden="true" /></button>
+                      <RecordingButton variant="icon" type="button" aria-label={'Previous ' + periodName} onClick={() => movePeriod(-1)}><ChevronLeft size={16} aria-hidden="true" /></RecordingButton>
+                      <RecordingButton type="button" onClick={() => { setPeriod('day'); goToDate(todayIso(timeZone)); }}>Today</RecordingButton>
+                      <RecordingButton variant="icon" type="button" aria-label={'Next ' + periodName} onClick={() => movePeriod(1)}><ChevronRight size={16} aria-hidden="true" /></RecordingButton>
                     </div>
                   </div>
                   <div className={`${styles.calendarField} ${styles.calendarDateField}`}>
@@ -319,16 +327,16 @@ export default function CurriculumRecordingsPage() {
                       {(['all', 'ready', 'ended', 'notEnded', 'attention'] as const).map(value => <option key={value} value={value}>{value === 'all' ? 'All lectures' : value === 'ready' ? 'Ready to download' : value === 'ended' ? 'Ended' : value === 'notEnded' ? 'Not ended' : 'Needs attention'} ({filterCounts[value]})</option>)}
                     </select>
                   </div>}
-                  <button type="button" aria-label={expandedCalendar ? 'Exit full screen' : 'Full screen'} title={expandedCalendar ? 'Exit full screen' : 'Full screen'} aria-pressed={expandedCalendar} onClick={() => setExpandedCalendar(value => !value)} className={styles.expandCalendar}>
+                  <RecordingButton variant="icon" type="button" aria-label={expandedCalendar ? 'Exit full screen' : 'Full screen'} title={expandedCalendar ? 'Exit full screen' : 'Full screen'} aria-pressed={expandedCalendar} onClick={() => setExpandedCalendar(value => !value)} className={styles.expandCalendar}>
                     {expandedCalendar ? <Minimize2 size={17} aria-hidden="true" /> : <Maximize2 size={17} aria-hidden="true" />}
-                  </button>
+                  </RecordingButton>
                 </div>
                 <div className="mt-3 lg:hidden">
-                  <button type="button" aria-expanded={mobileCalendarOpen} onClick={() => setMobileCalendarOpen(open => !open)}
+                  <RecordingButton type="button" aria-expanded={mobileCalendarOpen} onClick={() => setMobileCalendarOpen(open => !open)}
                     className="w-full rounded-lg border border-background-200 bg-background-50 px-4 py-3 text-left text-sm font-semibold">
                     {mobileCalendarOpen ? 'Hide calendar' : 'Change date'}
-                  </button>
-                  {mobileCalendarOpen && <div className="mt-3"><MiniCalendar selectedDate={selectedDate} viewYear={view.year} viewMonth={view.month}
+                  </RecordingButton>
+                  {mobileCalendarOpen && <div ref={mobileDatePicker} className="mt-3"><MiniCalendar selectedDate={selectedDate} viewYear={view.year} viewMonth={view.month}
                     lectureDates={lectureDates} timeZone={timeZone} onSelectDate={iso => { setPeriod('day'); goToDate(iso); }} onMonthChange={moveMonth} onToday={() => { setPeriod('day'); goToDate(todayIso(timeZone)); }}
                     onPrevDay={() => goToDate(addDays(selectedDate, -1))} onNextDay={() => goToDate(addDays(selectedDate, 1))} /></div>}
                 </div>
@@ -337,14 +345,16 @@ export default function CurriculumRecordingsPage() {
                     <p role="status" className="mb-3 text-xs text-foreground-600">{resultLectures.length} lectures{allDateSearch ? ' across all dates' : ` in selected ${periodName}`}{query.trim() ? ` matching "${query.trim()}"` : ''}</p>
                     {!allDateSearch && period !== 'month' ? <CalendarTimeline startDate={bounds.start} endDate={bounds.end} lectures={resultLectures}
                       selectedLectureId={selectedLectureId} selectedDate={selectedDate} onSelectLecture={lecture => setSelectedLectureId(lecture.id)} expanded={expandedCalendar}
-                      emptyMessage={searchPool.length ? 'No lectures match your filters' : 'No linked LMS meetings in this period'} /> : resultDates.length ? resultDates.map(date => <section key={date} className="mb-4" aria-label={`Lectures on ${date}`}>
+                      emptyMessage={searchPool.length ? 'No lectures match your filters' : period === 'day' ? 'No sessions for this day' : 'No sessions for this period'}
+                      emptyDescription={searchPool.length ? 'Try another recording status or clear your filters to see more sessions.' : period === 'day' ? `There are no lectures scheduled for ${formatFullDate(selectedDate)}.` : 'There are no lectures scheduled in the selected period.'}
+                      onChooseDate={chooseAnotherDate} onClearFilters={searchPool.length ? clearFilters : undefined} /> : resultDates.length ? resultDates.map(date => <section key={date} className="mb-4" aria-label={`Lectures on ${date}`}>
                       <h3 className="mb-2 font-heading text-sm font-bold text-foreground-900">{formatFullDate(date)}</h3>
                       <DayGrid date={date} lectures={resultLectures.filter(item => item.date === date)} selectedLectureId={selectedLectureId}
                         emptyReason="none" onSelectLecture={lecture => setSelectedLectureId(lecture.id)} onFindNextLectureDay={nextLectureDay} onClearFilters={clearFilters} timeZone={timeZone} />
                     </section>) : <div className="rounded-lg border border-background-200 bg-background-50 p-6 text-center">
                       <h3 className="font-semibold">{searchPool.length ? 'No lectures match your filters' : 'No lectures scheduled in this period'}</h3>
                       <p className="mt-2 text-sm text-foreground-600">{allDateSearch ? 'Try a different search or clear the filters.' : `Select another ${periodName}, search all dates, or clear the filters.`}</p>
-                      <button type="button" onClick={clearFilters} className="mt-3 font-semibold text-primary-700 underline">Clear search and filters</button>
+                      <RecordingButton type="button" onClick={clearFilters} className="mt-3 font-semibold text-primary-700 underline">Clear search and filters</RecordingButton>
                     </div>}
                   </>}
                 </div>

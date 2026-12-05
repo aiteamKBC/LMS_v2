@@ -2,7 +2,7 @@ import type { TrainingPlanDashboard } from '@/api/trainingPlanDashboard';
 import { systemDateParts } from '@/lib/format';
 import { percent, type TimelineModule } from './model';
 
-export type ModuleMeasure = { label: string; value: number | null; detail: string };
+export type ModuleMeasure = { label: string; value: number | null; detail: string; note?: string };
 const count = (value: number) => new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 }).format(value);
 const ratio = (done: number | null | undefined, total: number | null | undefined) =>
   done != null && total != null && total > 0 ? percent(done, total) : null;

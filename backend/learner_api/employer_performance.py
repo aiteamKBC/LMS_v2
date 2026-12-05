@@ -102,7 +102,7 @@ def legacy_assignment_count(kind, learner_id):
 
 
 def module_learning_metrics(source, kind, owner, modules):
-    """Reuse My Learning's points, recorded hours and planned hour targets."""
+    """Reuse My Learning's activity progress, points and hour targets."""
     from .my_learning import read_catalogue
 
     if not modules:
@@ -136,6 +136,10 @@ def module_learning_metrics(source, kind, owner, modules):
             'hoursProgress': {'actual': card.get('actualHours'),
                               'planned': planned} if card else None,
         }
+        if card and all(card.get(key) is not None for key in ('activityCount', 'completedActivityCount', 'progress')):
+            result[module['id']]['activityProgress'] = {
+                'completed': card['completedActivityCount'], 'total': card['activityCount'], 'percent': card['progress'],
+            }
     return result
 
 

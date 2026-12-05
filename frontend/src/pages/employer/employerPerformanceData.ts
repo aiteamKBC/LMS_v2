@@ -12,6 +12,14 @@ export const mean = (values: (number | null | undefined)[]) => {
   return { value: available.length ? available.reduce((sum, value) => sum + value, 0) / available.length : null, available: available.length };
 };
 
+function moduleKsbRate(modules: OverviewModule[]) {
+  // Recorded evidence omits unattempted points. Use the assigned module
+  // denominators, and never present incomplete mappings as full progress.
+  if (!modules.length || modules.some(module => !finite(module.ksb?.completed) || !finite(module.ksb?.total))) return null;
+  return ratio(modules.reduce((sum, module) => sum + module.ksb!.completed, 0),
+    modules.reduce((sum, module) => sum + module.ksb!.total, 0));
+}
+
 function assignmentRate(modules: OverviewModule[]) {
   // Missing fields remain unavailable, including older server responses.
   if (!modules.length || modules.some(module => !module.assignments)) return null;
@@ -53,7 +61,7 @@ export function employerPerformance(learners: EmployerLearnerCard[], records: Em
       assignments: assignmentRate(payload?.modules || []), submittedAssignments: submittedAssignments(payload?.modules || []),
       hours: finite(learner.otjhProgress?.actual) ? learner.otjhProgress.actual : null,
       otj: ratio(learner.otjhProgress?.actual, learner.otjhProgress?.planned),
-      ksb: ratio(payload?.metrics?.ksb?.completed, payload?.metrics?.ksb?.total),
+      ksb: moduleKsbRate(payload?.modules || []),
       reviews: ratio(payload?.reviews?.completed, payload?.reviews?.total) };
   });
   const rates = [mean(rows.map(row => row.attendance)), mean(rows.map(row => row.assignments)),
@@ -93,7 +101,7 @@ export function modulePerformance(learners: EmployerLearnerCard[], records: Empl
     };
     return [{ learner, values: [
       ratio(sum(module => module.hours.actual), sum(module => module.hours.planned)),
-      ratio(sum(module => module.ksb?.completed), sum(module => module.ksb?.total)),
+      moduleKsbRate(modules),
       chartAssignmentRate(modules),
       ratio(sum(module => module.attendance?.attended), sum(module => module.attendance?.total)),
     ] }];

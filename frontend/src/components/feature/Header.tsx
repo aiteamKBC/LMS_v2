@@ -33,7 +33,10 @@ interface HeaderProps {
   personalLearning?: boolean;
   /** The sidebar carries its own Sign out (the learner look), so the floating one would duplicate it. */
   sidebarSignOut?: boolean;
+  /** Supplying an empty array keeps the notification control available. */
   notifications?: HeaderNotification[];
+  notificationsLoading?: boolean;
+  notificationsError?: string;
   onNotificationClick?: (notification: HeaderNotification) => void;
 }
 
@@ -185,7 +188,9 @@ export function SignOutConfirmModal({
 }
 
 // Notification sound
-export function Header({ accountButtonRef, pageTitle, pageIcon, pageSubtitle, headerExtras, onOpenSearch, userName = 'Sarah Mitchell', onToggleMobileSidebar, mobileSidebarOpen = false, mobileMenuButtonRef, role, appearance, workspaceLabel, personalLearning = false, sidebarSignOut = false, notifications = [], onNotificationClick }: HeaderProps) {
+export function Header({ accountButtonRef, pageTitle, pageIcon, pageSubtitle, headerExtras, onOpenSearch, userName = 'Sarah Mitchell', onToggleMobileSidebar, mobileSidebarOpen = false, mobileMenuButtonRef, role, appearance, workspaceLabel, personalLearning = false, sidebarSignOut = false, notifications: notificationItems, notificationsLoading = false, notificationsError = '', onNotificationClick }: HeaderProps) {
+  const notifications = notificationItems ?? [];
+  const notificationsAvailable = !notificationsLoading && !notificationsError;
   const { auth, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   // Profile is the only dropdown left in the header, so the state that used to
@@ -351,27 +356,33 @@ export function Header({ accountButtonRef, pageTitle, pageIcon, pageSubtitle, he
 
       {/* Profile and its existing account actions. */}
       <div className="flex shrink-0 items-center gap-0.5 lg:border-l lg:border-white/15 lg:pl-4">
-        {notifications.length ? (
+        {notificationItems !== undefined ? (
           <div className="relative" ref={notificationsRef}>
             <button
               type="button"
-              aria-label={`Notifications${notifications.length ? ` (${notifications.length})` : ''}`}
+              aria-label={`Notifications${notificationsAvailable && notifications.length ? ` (${notifications.length})` : ''}`}
               aria-haspopup="menu"
               aria-expanded={notificationsOpen}
-              className={`relative flex h-10 w-10 items-center justify-center rounded-xl text-white ring-1 transition-smooth focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${notificationsOpen ? 'bg-primary-50 text-primary-700 ring-primary-200' : 'ring-transparent hover:bg-primary-50/60 hover:text-primary-700 hover:ring-primary-100'}`}
+              className={`relative flex h-10 w-10 items-center justify-center rounded-xl text-primary-700 ring-1 transition-smooth focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 ${notificationsOpen ? 'bg-primary-50 ring-primary-200' : 'ring-transparent hover:bg-primary-50/60 hover:ring-primary-100'}`}
               onClick={() => { setNotificationsOpen(value => !value); setProfileOpen(false); }}
             >
               <AppIcon name="ri-notification-3-line" className="text-[18px]" aria-hidden="true" />
-              <span className="absolute right-1 top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold leading-none text-white ring-2 ring-background-50">{notifications.length > 9 ? '9+' : notifications.length}</span>
+              {notificationsAvailable && notifications.length > 0 && <span className="absolute right-1 top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold leading-none text-white ring-2 ring-background-50">{notifications.length > 9 ? '9+' : notifications.length}</span>}
             </button>
             {notificationsOpen ? (
               <div role="menu" aria-label="Notifications" className="absolute right-0 top-full z-50 mt-2 w-[min(23rem,calc(100vw-2rem))] overflow-hidden rounded-2xl bg-background-50 ring-1 ring-foreground-100 shadow-[0_20px_44px_-20px_oklch(var(--foreground-950)/0.32)]">
                 <div className="flex items-center justify-between border-b border-background-200 px-4 py-3">
                   <p className="text-[13px] font-semibold text-foreground-900">Notifications</p>
-                  <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-700">{notifications.length} red feedback{notifications.length === 1 ? '' : 's'}</span>
+                  {notificationsAvailable && notifications.length > 0 && <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-700">{notifications.length} red feedback{notifications.length === 1 ? '' : 's'}</span>}
                 </div>
                 <div className="max-h-[min(26rem,70vh)] overflow-y-auto p-2">
-                  {notifications.map((notification) => (
+                  {notificationsLoading ? (
+                    <p role="status" className="px-3 py-5 text-center text-xs text-foreground-600">Loading notifications...</p>
+                  ) : notificationsError ? (
+                    <p role="alert" className="px-3 py-5 text-center text-xs text-red-700">{notificationsError}</p>
+                  ) : notifications.length === 0 ? (
+                    <p role="status" className="px-3 py-5 text-center text-xs text-foreground-600">No notifications to show.</p>
+                  ) : notifications.map((notification) => (
                     <button
                       key={notification.id}
                       type="button"

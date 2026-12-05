@@ -915,9 +915,10 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
                 card['id'][8:] if card['id'].startswith('current:') else None)) not in free_ids]
             summary = card_totals(cards)
     if card_metrics_only:
-        # Employer observers need the exact learner card points and hours,
+        # Employer observers need the exact learner card activities, points and hours,
         # without covers, upcoming navigation or programme-wide hour reads.
-        return {'modules': [{key: card.get(key) for key in ('id', 'moduleId', 'ksbProgress', 'actualHours', 'plannedHours', 'planModule')
+        return {'modules': [{key: card.get(key) for key in ('id', 'moduleId', 'activityCount', 'completedActivityCount', 'progress',
+                                                         'ksbProgress', 'actualHours', 'plannedHours', 'planModule')
                              if key != 'plannedHours' or key in card}
                             for card in cards]}
     if upcoming_only:

@@ -1,11 +1,57 @@
 """One durable write in New era, separate from its rebuildable session caches."""
 from contextlib import contextmanager
 from hashlib import sha256
+import atexit
 import json
 import logging
+import os
+import threading
 import uuid
 
 logger = logging.getLogger(__name__)
+_read_pool = None
+_read_pool_key = None
+_read_pool_lock = threading.Lock()
+
+
+def _reset_read_pool():
+    global _read_pool, _read_pool_key, _read_pool_lock
+    _read_pool = None
+    _read_pool_key = None
+    _read_pool_lock = threading.Lock()
+
+
+if hasattr(os, 'register_at_fork'):
+    os.register_at_fork(after_in_child=_reset_read_pool)
+
+
+def _close_read_pool():
+    if _read_pool is not None:
+        _read_pool.close()
+
+
+atexit.register(_close_read_pool)
+
+
+def _reader_pool(dsn):
+    """Bounded connections only; every checkout still queries current records."""
+    from psycopg.rows import dict_row
+    from psycopg_pool import ConnectionPool
+    global _read_pool, _read_pool_key
+    key = (os.getpid(), sha256(dsn.encode()).digest())
+    with _read_pool_lock:
+        if _read_pool is None or _read_pool_key != key:
+            previous = _read_pool
+            pool = ConnectionPool(dsn, name='quality-review-read', open=False,
+                min_size=0, max_size=4, timeout=10, max_idle=60, max_lifetime=300, reconnect_timeout=10,
+                check=ConnectionPool.check_connection,
+                kwargs={'row_factory': dict_row, 'connect_timeout': 10, 'autocommit': True,
+                        'prepare_threshold': None})
+            pool.open()
+            _read_pool, _read_pool_key = pool, key
+            if previous is not None:
+                previous.close()
+        return _read_pool
 
 
 class ReviewConflict(Exception):
@@ -29,6 +75,14 @@ def connect(*, write=False):
     if not dsn:
         raise ReviewUnavailable('The quality review store is not configured.')
     try:
+        if not write:
+            with _reader_pool(dsn).connection() as connection:
+                with connection.transaction():
+                    # Transaction-local protections survive transaction poolers
+                    # and cannot leak to another reader or a later write.
+                    connection.execute("SET TRANSACTION READ ONLY; SET LOCAL statement_timeout='5000ms'; SET LOCAL lock_timeout='2000ms'")
+                    yield connection
+            return
         # Opening the remote store can take longer than three seconds, even
         # when the saved review and its tables are available. Keep query and
         # lock deadlines separate from the connection handshake budget.
@@ -143,7 +197,9 @@ def save_review(snapshot, *, expected, request_id, actor):
 
 def list_reviews(start,end,coach='',status='',offset=0,search='',review_type='',pdf='',page_size=30):
     from .quality_review_types import type_sql
-    where = "r.starts_at >= %s AND r.starts_at < %s AND coalesce(r.payload->>'scope','coaching')='coaching'"
+    where = """r.starts_at >= %s AND r.starts_at < %s AND
+      (coalesce(r.payload->>'scope','coaching')='coaching' OR
+       (r.payload->>'scope'='teaching' AND r.payload->>'lecture' IS NULL))"""
     params = [start,end]
     if coach:
         where += ' AND r.coach_email=%s'
@@ -322,7 +378,8 @@ def reviews_for_meeting(identity, offset=0):
         rows=connection.execute('''SELECT r.id,r.learner_id,r.learner_name,r.status,r.version,r.updated_at,r.payload->'reviewer'->>'name' AS reviewer_name,r.payload->'definition'->>'title' AS form_title,'''+type_sql('r')+''' AS review_type,
           (SELECT max(d.version) FROM lms_quality.document d WHERE d.review_id=r.id) AS pdf_version
           FROM lms_quality.review r WHERE r.payload->'meeting'->>'id'=%s
-          AND coalesce(r.payload->>'scope','coaching')='coaching'
+          AND (coalesce(r.payload->>'scope','coaching')='coaching' OR
+               (r.payload->>'scope'='teaching' AND r.payload->>'lecture' IS NULL))
           ORDER BY r.learner_name,r.id LIMIT 31 OFFSET %s''',[identity,offset]).fetchall()
     return rows[:30],offset+30 if len(rows)>30 else None
 

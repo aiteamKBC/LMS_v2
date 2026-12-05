@@ -28,6 +28,23 @@ def catalogue_connection(rows=()):
 
 
 class EmployerModuleHoursTests(SimpleTestCase):
+    def test_observer_projection_keeps_the_catalogue_activity_counts_and_progress(self):
+        from . import my_learning
+        from .employer_performance import module_learning_metrics
+        card = {'id': 'current:M1', 'moduleId': 'M1', 'actualHours': 12,
+                'activityCount': 67, 'completedActivityCount': 7, 'progress': 10.45}
+        metadata = {'modules': {'M1': {'id': 'M1'}}, 'current_subjects': [], 'record_ids': []}
+        context = ([], [], [], {'components': []}, [], [], set(), set(), {}, metadata, [])
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind), \
+                 patch.object(my_learning, 'load_context', return_value=context), \
+                 patch.object(my_learning, 'assemble_cards', return_value=([deepcopy(card)], {})), \
+                 patch('learner_api.my_learning_ksbs.read_card_ksb_mappings', return_value={}):
+                result = module_learning_metrics(SimpleNamespace(), kind, {},
+                    [{'id': 'current:M1', 'moduleId': 'M1'}])
+                self.assertEqual(result['current:M1']['activityProgress'],
+                                 {'completed': 7, 'total': 67, 'percent': 10.45})
+
     def test_imported_card_uses_exact_curriculum_target_without_changing_actual_hours(self):
         from .employer_performance import module_learning_metrics
         module = {'id': 'legacy:8', 'moduleId': 'M1', 'detail': {'total_otjh': 10}}
@@ -57,6 +74,7 @@ class EmployerModuleHoursTests(SimpleTestCase):
             result = module_learning_metrics(SimpleNamespace(), 'commercial', {}, modules)
         self.assertEqual(result['legacy:8']['hoursProgress'], {'actual': None, 'planned': None})
         self.assertIsNone(result['current:M2']['hoursProgress'])
+        self.assertNotIn('activityProgress', result['current:M2'])
 
 
 class EmployerLearningParityTests(SimpleTestCase):
@@ -204,6 +222,28 @@ class EmployerLearningParityTests(SimpleTestCase):
                                     for row in actual['modules']))
                 for field in ('metrics', 'hours', 'programme', 'reviews', 'attendance'):
                     self.assertEqual(actual[field], baseline[field])
+
+    def test_employer_activity_progress_matches_my_learning_including_unstarted_catalogue_items(self):
+        from . import employer_performance
+        for kind in ('commercial', 'apprenticeship'):
+            for card_id in ('current:M1', 'legacy:8'):
+                with self.subTest(kind=kind, card_id=card_id), self.fixture() as (source, *_):
+                    baseline = employer_learning.read_dashboard(source, kind, 'overview', RequestFactory().get('/'))
+                    card = {'id': card_id, 'moduleId': 'M1', 'actualHours': 12,
+                            'activityCount': 67, 'completedActivityCount': 7, 'progress': 10.45}
+                    before = deepcopy(card)
+                    with patch('learner_api.my_learning.read_catalogue', return_value={'modules': [card]}), \
+                         patch.object(employer_performance, 'legacy_assignment_count', return_value=0):
+                        actual = employer_learning.read_dashboard(source, kind, 'overview',
+                                                                  RequestFactory().get('/?performance=1'))
+                    module = next(row for row in actual['modules'] if row['id'] == 'current:M1')
+                    self.assertEqual(module['activities'], {'completed': 7, 'total': 67})
+                    self.assertEqual(actual['programme'][0]['percent'], 10.45)
+                    self.assertEqual(module['activityProgress'], {'completed': 7, 'total': 67, 'percent': 10.45})
+                    self.assertEqual(actual['programme'][1], baseline['programme'][1])
+                    for field in ('metrics', 'hours', 'reviews', 'attendance'):
+                        self.assertEqual(actual[field], baseline[field])
+                    self.assertEqual(card, before)
 
     def test_null_explicit_additive_and_explicitly_empty_assignments_match_both_learner_tabs(self):
         for plan, ids in ((None, []), ([], []),

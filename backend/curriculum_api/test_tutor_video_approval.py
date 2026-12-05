@@ -18,6 +18,7 @@ from .tutor_video_jobs import POLICY_ID, POLICY_KIND
 from .tutor_video_rebuild import queue_visual_upgrade
 from .tutor_video_speaker import VISUAL_REVISION
 from .bunny_stream import VideoImportError
+from .tutor_video_guests import confirmed_guest_group
 
 VIDEO = '11111111-1111-4111-8111-111111111111'
 PARTICIPANT = '22222222-2222-4222-8222-222222222222'
@@ -107,6 +108,156 @@ class TutorGuestApprovalTests(unittest.TestCase):
             previous.assert_called_once_with(child)
         with patch('curriculum_api.live_recording_migration.checked_previous', return_value=child):
             self.assertEqual(approved_guest_ids(child, [self.person], {EMAIL}), set())
+
+
+class VisitingTeacherApprovalTests(unittest.TestCase):
+    def setUp(self):
+        self.asset = owner()
+        self.people = [guest(), {**guest(), 'id': 'anonymous:rejoined-device'}]
+        self.staff = SimpleNamespace(id=8, email='reviewer@example.invalid', access='curriculum',
+                                     access_extra='', status='FullUser')
+        self.accounts = [{'is_active': True}]
+        self.approval = {
+            'version': 2, 'binding': binding(self.asset), 'source_sha256': 'a'*64, 'video_id': VIDEO,
+            'participant_name': 'Example Guest Tutor',
+            'participants': [{key: row[key] for key in ('id', 'name', 'role')} for row in self.people],
+            'source_reviewed': True, 'approved_by_staff_id': 8, 'approved_by_email': self.staff.email,
+            'approved_at': '2026-12-04T12:00:00Z',
+        }
+
+    def check(self):
+        return confirmed_guest_group(self.asset, self.people, self.staff, self.accounts, self.approval)
+
+    def test_reviewed_rejoins_need_no_lms_login_but_each_guest_id_is_explicit(self):
+        self.assertEqual(self.check(), {PARTICIPANT, 'anonymous:rejoined-device'})
+        self.approval['participants'].pop()
+        self.assertEqual(self.check(), set())
+
+    def test_only_an_active_curriculum_or_super_admin_may_approve(self):
+        for role in ('coach', 'tutor', 'record-monitor', 'staff', ''):
+            with self.subTest(role=role):
+                self.staff.access = role
+                self.assertEqual(self.check(), set())
+        self.staff.access = 'super-admin'
+        self.assertEqual(len(self.check()), 2)
+        for accounts in ([], [{'is_active': False}], [{'is_active': True}, {'is_active': False}]):
+            self.accounts = accounts
+            self.assertEqual(self.check(), set())
+
+    def test_malformed_or_empty_guest_confirmation_fails_closed(self):
+        for value in (None, {}, [], [{'id': []}], [deepcopy(self.approval['participants'][0])]*2):
+            original = self.approval['participants']
+            self.approval['participants'] = value
+            self.assertEqual(self.check(), set())
+            self.approval['participants'] = original
+
+    def test_revocation_archived_approver_or_changed_mailbox_remove_consent(self):
+        for field, value in (('revoked_at', '2026-12-04T13:00:00Z'), ('source_reviewed', False),
+                             ('approved_by_staff_id', 9), ('approved_by_email', 'other@example.invalid')):
+            old = deepcopy(self.approval)
+            self.approval[field] = value
+            self.assertEqual(self.check(), set())
+            self.approval = old
+        self.staff.status = 'Archived'
+        self.assertEqual(self.check(), set())
+
+    def test_confirmation_cannot_cross_recording_source_video_or_participant(self):
+        for field, value in (('binding', 'b'*64), ('source_sha256', 'c'*64), ('video_id', 'other')):
+            old = self.approval[field]
+            self.approval[field] = value
+            self.assertEqual(self.check(), set())
+            self.approval[field] = old
+        self.people[1]['id'] = 'different-guest'
+        self.assertEqual(self.check(), set())
+
+    def test_signed_attendee_and_conflicting_identity_are_not_promoted(self):
+        for field, value in (('email', 'learner@example.invalid'), ('role', 'attendee'),
+                             ('service_account', True)):
+            original = deepcopy(self.people)
+            self.people[0][field] = value
+            self.assertEqual(self.check(), set())
+            self.people = original
+
+    def test_unconfirmed_same_name_and_duplicate_consent_ids_stay_ambiguous(self):
+        self.people.append({**guest(), 'id': 'unconfirmed-person'})
+        self.assertEqual(self.check(), set())
+        self.people.pop()
+        self.approval['participants'].append(deepcopy(self.approval['participants'][0]))
+        self.assertEqual(self.check(), set())
+
+    def test_confirmed_guest_rejoins_attribute_speech_once_and_stay_recording_scoped(self):
+        from .tutor_video_policy import elect
+        approved = self.check()
+        roster = [{**row, 'trusted_staff': row['id'] in approved,
+                   'recording_guest_binding': binding(self.asset), 'intervals': [(0, 300)]} for row in self.people]
+        cues = [{'speaker': 'Example Guest Tutor', 'start': 0, 'end': 300}]
+        winner, scores, reason = elect(roster, cues, 0, 300)
+        self.assertIsNotNone(winner)
+        self.assertEqual(reason, '')
+        self.assertEqual((len(scores), scores[0]['speech_seconds'], scores[0]['attendance_seconds']), (1, 300, 300))
+        roster[1]['recording_guest_binding'] = 'c'*64
+        self.assertIsNone(elect(roster, cues, 0, 300)[0])
+
+    def test_verified_replacement_inherits_the_confirmed_group_without_crossing_sources(self):
+        child = owner()
+        child.pk, child.status = uuid.uuid4(), 'queued'
+        child.scope = {'previous_live_import_id': str(self.asset.pk)}
+        journal = SimpleNamespace(target_kind=APPROVAL_KIND, status='reserved', target_id=str(self.asset.pk),
+                                  component_id=self.asset.component_id, scope=self.approval)
+        with patch('curriculum_api.live_recording_migration.checked_previous', return_value=self.asset), \
+                patch('curriculum_api.models.CurriculumVideoImport.objects') as journals, \
+                patch('curriculum_api.tutor_video_guests.guest_approver', return_value=(self.staff, self.accounts)):
+            journals.filter.return_value.first.return_value = journal
+            self.assertEqual(approved_guest_ids(child, self.people, set()), {PARTICIPANT, 'anonymous:rejoined-device'})
+
+
+class VisitingTeacherApprovalCommandTests(TestCase):
+    def setUp(self):
+        value = owner()
+        self.asset = CurriculumVideoImport.objects.create(id=value.pk, fingerprint='new-guest-source',
+            title='Synthetic visiting teacher', **{k: v for k, v in vars(value).items() if k != 'pk'})
+        self.people = [guest(), {**guest(), 'id': 'anonymous:rejoined-device'}]
+        self.staff = SimpleNamespace(id=8, email='reviewer@example.invalid', access='curriculum',
+                                     access_extra='', status='FullUser')
+        self.approver = self.enterContext(patch('curriculum_api.tutor_video_guests.guest_approver',
+                                               return_value=(self.staff, [{'is_active': True}])))
+        self.enterContext(patch('curriculum_api.tutor_video_evidence.current_recording', return_value={}))
+        self.enterContext(patch('curriculum_api.tutor_video_evidence.evidence', return_value={'people': self.people}))
+
+    def approve(self, **changes):
+        output = StringIO()
+        call_command('approve_new_tutor_recording_guest', stdout=output,
+            **{'import_id': str(self.asset.pk), 'expected_video_id': VIDEO, 'source_sha256': 'a'*64,
+               'approved_by_staff_id': 8, 'participant_id': [row['id'] for row in self.people],
+               'participant_name': 'Example Guest Tutor', 'source_reviewed': True, **changes})
+        return json.loads(output.getvalue())
+
+    def test_approval_and_idempotent_replay_preserve_playback_and_account_access(self):
+        original = deepcopy(self.asset.scope)
+        self.assertTrue(self.approve()['approved'])
+        journal = CurriculumVideoImport.objects.get(pk=guest_approval_id(self.asset))
+        saved, updated = deepcopy(journal.scope), journal.updated_at
+        self.assertEqual(approved_guest_ids(self.asset, self.people, set()), {row['id'] for row in self.people})
+        self.assertTrue(self.approve()['unchanged'])
+        journal.refresh_from_db(); self.asset.refresh_from_db()
+        self.assertEqual((journal.scope, journal.updated_at), (saved, updated))
+        self.assertEqual((self.asset.scope, self.asset.status, self.asset.video_id), (original, 'ready', VIDEO))
+        self.assertEqual(CurriculumVideoImport.objects.count(), 2)
+
+    def test_unreviewed_source_stale_media_and_incomplete_guest_selection_do_not_write(self):
+        for change in ({'source_reviewed': False}, {'source_sha256': 'c'*64},
+                       {'expected_video_id': 'different'}, {'participant_id': [PARTICIPANT]}):
+            with self.subTest(change=change), self.assertRaises(CommandError):
+                self.approve(**change)
+        self.assertEqual(CurriculumVideoImport.objects.count(), 1)
+
+    def test_revoked_approver_and_replacement_head_reject_a_new_confirmation(self):
+        self.approver.return_value = (self.staff, [{'is_active': False}])
+        with self.assertRaises(CommandError): self.approve()
+        self.approver.return_value = (self.staff, [{'is_active': True}])
+        self.asset.scope['live_replacement_import_id'] = str(uuid.uuid4()); self.asset.save()
+        with self.assertRaises(CommandError): self.approve()
+        self.assertEqual(CurriculumVideoImport.objects.count(), 1)
 
 
 class TutorGuestApprovalCommandTests(TestCase):

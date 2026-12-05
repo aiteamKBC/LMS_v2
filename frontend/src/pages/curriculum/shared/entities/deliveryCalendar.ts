@@ -9,17 +9,21 @@ export function calendarPreset(countries: CalendarCountry[], country = 'GB'): De
 
 /** Scope the existing mixed holiday response to the GB picker, as the API does. */
 export function englandCalendarHolidays(rows: CurriculumHoliday[]): CurriculumHoliday[] {
-  return rows.filter(row => row.source === 'gov.uk'
-    || ((!row.source || row.source === 'authored') && ['', 'GB'].includes((row.country || '').trim().toUpperCase())));
+  return rows.filter(row => (row.source === 'gov.uk' || (!row.source && String(row.id).startsWith('england-and-wales:')))
+    && ['', 'GB'].includes((row.country || '').trim().toUpperCase()));
 }
 
 export function effectiveCalendarHolidays(policy: DeliveryCalendarPolicy | null, rows: CurriculumHoliday[]): CurriculumHoliday[] {
+  // Historical manual closures remain stored, but do not close delivery dates.
+  rows = rows.filter(row => policy?.country && policy.country !== 'GB'
+      ? row.source === 'calendarific' && row.country === policy.country
+      : englandCalendarHolidays([row]).length > 0);
   if (!policy) return rows;
   const excluded = new Set(policy.excludedHolidayIds);
   const unique = new Map<string, CurriculumHoliday>();
-  [...rows, ...policy.manualHolidays].forEach(row => {
+  rows.forEach(row => {
     const identity = row.calendarHolidayId || JSON.stringify([row.source || 'authored', row.country || '', String(row.id)]);
-    if (!excluded.has(String(row.id)) && (policy.observePublicHolidays || row.source === 'authored')) unique.set(identity, row);
+    if (!excluded.has(String(row.id)) && policy.observePublicHolidays) unique.set(identity, row);
   });
   return [...unique.values()];
 }

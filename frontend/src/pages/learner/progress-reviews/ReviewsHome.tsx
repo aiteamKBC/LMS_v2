@@ -1,3 +1,5 @@
+import { ReviewTopic } from '@/components/feature/ReviewTopic';
+import { reviewDisplayTopic } from '@/lib/reviewDisplay';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -158,7 +160,7 @@ export default function ReviewsHome(props: ReviewsHomeProps) {
       <div className={styles.headerLinks}>{allView ? listLink(false, <><ArrowLeft size={19} aria-hidden="true"/>Back to current review</>, styles.secondaryButton) : listLink(true, <><List size={19} aria-hidden="true"/>View all reviews{sessions.length || (!props.loading && !props.error) ? ` (${sessions.length})` : ''}</>, styles.secondaryButton)}</div>
     </header>
     {sessions.length > 0 && <ProgrammeReviewTimeline label={employer || basePath === '/learner/reviews' ? 'Review' : 'Progress review'} activeId={current?.session.id || null} onSelect={selectTimelineItem} items={overview.all.map(state => ({
-      id: state.session.id, title: titleOf(state.session), date: state.date,
+      id: state.session.id, title: titleOf(state.session), topic: reviewDisplayTopic(state.session), date: state.date,
       status: progressTimelineStatus(state, definitions),
       markerSelection: isAptemReview(state.session),
     }))} />}
@@ -170,7 +172,7 @@ export default function ReviewsHome(props: ReviewsHomeProps) {
           <div className={styles.filters} role="group" aria-label="Filter reviews">{filters.map(item => <button type="button" key={item.id} aria-pressed={filter === item.id} onClick={() => updateView(item.id)}>{item.label} ({overview[item.id].length})</button>)}</div>
           {!rows.length ? <div className={styles.empty}><h2>{filter === 'past' ? 'No past reviews yet' : filter === 'upcoming' ? 'No upcoming reviews' : 'No reviews yet'}</h2><p>Your reviews will appear here when they are available.</p></div> : <ul className={styles.reviewList}>
             {rows.slice((page - 1) * 8, page * 8).map(state => <li key={state.session.id} className={styles.reviewRow}>
-              <div className={styles.rowIdentity}><h2>{reviewLink(state, titleOf(state.session), props.onOpenReview ? styles.textLink : undefined)}</h2><p>{state.session.reviewSource === 'aptem' && <span>{state.status === 'completed' ? 'Historical Reviewer / Coach' : 'Responsible Coach'}: </span>}<span>{state.session.coachName || 'Reviewer to be confirmed'}</span></p><p>{state.description}</p></div>
+              <div className={styles.rowIdentity}><h2>{reviewLink(state, titleOf(state.session), props.onOpenReview ? styles.textLink : undefined)}</h2><ReviewTopic review={state.session} /><p>{state.session.reviewSource === 'aptem' && <span>{state.status === 'completed' ? 'Historical Reviewer / Coach' : 'Responsible Coach'}: </span>}<span>{state.session.coachName || 'Reviewer to be confirmed'}</span></p><p>{state.description}</p></div>
               <div className={styles.rowDate}>{status(state)}<p>{state.action === 'schedule' ? 'Target date' : state.booked ? 'Meeting date' : 'Review date'}</p><strong>{dateLabel(state.date)}</strong>{state.booked && <p>{state.attendance?.startTime || state.session.scheduledTime || 'Time to be confirmed'}{props.timeZone ? ` · ${props.timeZone}` : ''}</p>}</div>
               <div className={styles.rowActions}>{action(state, true)}{options(state)}{attendanceActions(state)}</div>{warning(state)}
             </li>)}
@@ -180,14 +182,14 @@ export default function ReviewsHome(props: ReviewsHomeProps) {
           {reminders.length > 0 && <p className={styles.refreshStatus}><a className={styles.textLink} href={`#${attentionId}`}>{reminders.length} {reminders.length === 1 ? 'review needs' : 'reviews need'} your attention<ArrowRight size={17} aria-hidden="true"/></a></p>}
           {current ? <article className={styles.current} aria-label={isSelected ? 'Selected review' : 'Current review'}>
             <div className={styles.currentTop}><p className={styles.eyebrow}>{isSelected ? 'Selected review' : current.isToday ? "Today's review" : current.action === 'sign' || current.past ? 'Your next step' : 'Your next review'}</p>{status(current)}</div>
-            <h2 className={styles.title}>{titleOf(current.session)}</h2>
+            <h2 className={styles.title}>{titleOf(current.session)}</h2><ReviewTopic review={current.session} />
             <div className={styles.appointment}><span className={styles.appointmentIcon}><CalendarDays size={28} aria-hidden="true"/></span><div><p className={styles.dateLabel}>{dateLabel(current.date)}</p><p className={styles.timeLabel}>{current.action === 'schedule' ? 'Target date — a meeting time has not been booked' : current.booked ? `${current.attendance?.startTime || current.session.scheduledTime || 'Time to be confirmed'}${props.timeZone ? ` · ${props.timeZone}` : ''}` : 'Review record'}</p></div></div>
             <div className={styles.meta}><div><small>{current.session.reviewSource === 'aptem' ? current.status === 'completed' ? 'Historical Reviewer / Coach' : 'Responsible Coach' : 'Reviewer / Coach'}</small><strong>{current.session.coachName || 'Not assigned yet'}</strong></div>{props.lineManager && <div><small>Line manager</small><strong>{props.lineManager}</strong></div>}{current.booked && <div><small>Meeting</small><strong>{current.attendance?.meetingProvider || current.session.meetingProvider || 'Location to be confirmed'}{(current.attendance?.durationMinutes ?? current.session.durationMinutes) > 0 ? ` · ${current.attendance?.durationMinutes ?? current.session.durationMinutes} minutes` : ''}</strong></div>}</div>
             <p className={styles.help}>{current.description}</p>{warning(current)}
             <div className={styles.actions}>{action(current)}{options(current)}</div>
             {attendanceActions(current)}
           </article> : <article className={styles.empty} aria-label="Current review"><h2>No current review</h2><p>Your next review will appear here when it is planned. You can still open your previous records.</p>{listLink(true, <>View all reviews<ArrowRight size={18} aria-hidden="true"/></>, styles.secondaryButton)}</article>}
-          {reminders.length > 0 && <section id={attentionId} className={styles.attention} aria-label="Reviews needing attention"><h2 className={styles.attentionHeading}>Also needs your attention ({reminders.length})</h2>{reminders.map(state => <article key={state.session.id} className={styles.attentionItem}><div><h3>{titleOf(state.session)}</h3><p>{state.label} · {dateLabel(state.date)}</p><p>{state.description}</p></div>{action(state, true)}</article>)}</section>}
+          {reminders.length > 0 && <section id={attentionId} className={styles.attention} aria-label="Reviews needing attention"><h2 className={styles.attentionHeading}>Also needs your attention ({reminders.length})</h2>{reminders.map(state => <article key={state.session.id} className={styles.attentionItem}><div><h3>{titleOf(state.session)}</h3><ReviewTopic review={state.session} /><p>{state.label} · {dateLabel(state.date)}</p><p>{state.description}</p></div>{action(state, true)}</article>)}</section>}
         </>}
         {!employer && <footer className={styles.footer}><Link className={styles.textLink} to={`/learner/calendar?${new URLSearchParams({ kind: learner.kind, learner: learner.id })}`}><CalendarDays size={18} aria-hidden="true"/>Open calendar</Link></footer>}
       </>}

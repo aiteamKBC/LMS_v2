@@ -32,9 +32,37 @@ class TutorStaffTests(unittest.TestCase):
                     {'subject_id': 2, 'email': 'one@example.invalid', 'is_active': True}]
         self.assertEqual(teaching_addresses(staff, accounts), {'two@example.invalid', 'alias@example.invalid'})
 
-    def test_duplicate_email_with_non_teacher_is_not_trusted(self):
+    def test_common_primary_keeps_explicit_teaching_grant_among_administrative_rows(self):
         self.assertEqual(teaching_addresses([person(1, 'same@example.invalid'),
-            person(2, 'SAME@example.invalid', access='staff')], []), set())
+            person(2, 'SAME@example.invalid', access='staff'),
+            person(3, 'same@example.invalid', access='super-admin'),
+            person(4, 'same@example.invalid', access='')], []), {'same@example.invalid'})
+
+    def test_administrative_duplicates_alone_never_create_a_teaching_grant(self):
+        self.assertEqual(teaching_addresses([person(1, 'same@example.invalid', access='staff'),
+            person(2, 'same@example.invalid', access='super-admin')], []), set())
+
+    def test_non_teaching_duplicate_cannot_override_revocation_or_cross_primary_alias(self):
+        for access in ('staff', 'super-admin', ''):
+            with self.subTest(access=access):
+                staff = [person(1, 'same@example.invalid'), person(2, 'same@example.invalid', access=access)]
+                self.assertEqual(teaching_addresses(staff, [], excluded_staff_ids={2}), set())
+                self.assertEqual(teaching_addresses(staff, [
+                    {'subject_id':2,'email':'same@example.invalid','is_active':False}]), set())
+                staff[1].status = 'archived'
+                self.assertEqual(teaching_addresses(staff, []), set())
+                staff[1].status = 'FullUser'
+                staff[1].email = 'other@example.invalid'
+                self.assertEqual(teaching_addresses(staff, [
+                    {'subject_id':2,'email':'same@example.invalid','is_active':True}]), set())
+
+    def test_new_cover_grant_is_read_fresh_and_revocation_removes_it(self):
+        staff = [person(1, 'cover@example.invalid', access='staff')]
+        self.assertEqual(teaching_addresses(staff, []), set())
+        staff.append(person(2, 'cover@example.invalid', access='coach'))
+        self.assertEqual(teaching_addresses(staff, []), {'cover@example.invalid'})
+        staff[1].access = ''
+        self.assertEqual(teaching_addresses(staff, []), set())
 
     def test_same_mailbox_tutor_and_coach_rows_keep_the_teaching_identity(self):
         staff = [person(1, 'teacher@example.invalid', access='coach'),

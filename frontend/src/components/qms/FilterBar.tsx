@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useId, useState } from "react";
 import { PERIODS, RAG_META, RAG_ORDER, formatNumber } from "@/lib/qms";
 import type { DashboardFilters } from "@/types/qms";
@@ -107,7 +108,7 @@ export default function FilterBar({
     >
       <div className={`flex flex-wrap items-center gap-3 text-[12px] text-foreground-600 ${collapsible ? "" : "order-last mt-3 border-t border-background-200 pt-2.5"}`}>
         {collapsible ? (
-          <button
+          <RecordingButton
             type="button"
             aria-expanded={expanded}
             aria-controls={panelId}
@@ -117,7 +118,7 @@ export default function FilterBar({
             <i className="ri-filter-3-line text-[16px]" aria-hidden="true" />
             Filters
             <i className={expanded ? "ri-arrow-up-s-line" : "ri-arrow-down-s-line"} aria-hidden="true" />
-          </button>
+          </RecordingButton>
         ) : null}
         <p className={collapsible ? "order-last min-w-0 basis-full sm:order-none sm:flex-1 sm:basis-0" : "min-w-0 flex-1 basis-full sm:basis-0"}>
           <span className="font-semibold text-foreground-900">{formatNumber(resultCount)}</span>{" "}
@@ -128,7 +129,7 @@ export default function FilterBar({
             </span>
           ) : null}
         </p>
-        <button
+        <RecordingButton
           type="button"
           onClick={onReset}
           disabled={activeCount === 0}
@@ -136,7 +137,7 @@ export default function FilterBar({
         >
           <i className="ri-refresh-line text-[13px]" aria-hidden="true" />
           Reset filters
-        </button>
+        </RecordingButton>
       </div>
 
       <div

@@ -1,3 +1,5 @@
+import { reviewDisplayTitle } from '@/lib/reviewDisplay';
+import { ReviewTopic } from '@/components/feature/ReviewTopic';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { initialReviewBookingDate, initialReviewBookingDuration } from './importedReviewBooking';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
@@ -5,6 +7,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { ReviewFormRenderer } from '@/components/reviews/ReviewFormRenderer';
+import { McmPlanningSection } from '@/components/reviews/McmPlanningSection';
+import { mcmPlanningFields, mcmSummaryAnswers, planningDisplayFields, progressReviewTargetAnswer, reviewPlanningFields } from '@/components/reviews/McmPlanningSection.helpers';
 import { computeMissingRequiredFields, computeVisibleRequiredFields } from "@/components/reviews/ReviewFormRenderer.helpers";
 import { ReviewSignatures } from '@/components/reviews/ReviewSignatures';
 import { ReviewPdfDownload } from '@/components/reviews/ReviewPdfDownload';
@@ -37,10 +41,16 @@ import {
   signMigratedReviewAsCoach,
   submitMigratedReview,
   type PreviousReviewSession,
+  MCM_TARGETS_KEY,
+  MCM_OUTCOMES_KEY,
+  type McmTarget,
+  type McmTargetOutcome,
   type ReviewInstanceFormDefinition,
   type ReviewReopenReasonCode,
 } from '@/api/reviewInstances';
 import { ModalHeader, ModalShell } from './ModalHeader';
+import { UnsavedReviewChangesDialog } from './UnsavedReviewChangesDialog';
+import { useUnsavedReviewGuard } from './useUnsavedReviewGuard';
 import { fetchCoachCalendarEvents, formatDateLabel, type CoachCalendarEvent } from './calendarEvents';
 import ImportedReviewBookingDialog from './ImportedReviewBookingDialog';
 import { CoachNextReviewBookingDialog } from './CoachNextReviewBookingDialog';
@@ -55,8 +65,9 @@ import { CoachMeetingArtifactsPanel } from './CoachMeetingArtifactsPanel';
 import { EvidencePdfActions } from '@/pages/coaching-recordings/SavedEvidencePdf';
 import { loadPreviousReviewTranscriptPdf } from '@/api/coachReviewTranscriptPdf';
 import { MigratedSummaryActions } from './MigratedSummaryActions';
-import { isNextMeetingQuestion, nextReviewBooking, reviewBookingFamily } from '@/pages/shared/nextReviewBooking';
+import { answersFromNextReviewBooking, confirmedNextMcmBooking, isNextMcmDateQuestion, isNextMeetingQuestion, nextReviewBooking, reviewBookingFamily, withNextReviewBookingLabels, type NextBookingResult } from '@/pages/shared/nextReviewBooking';
 import { NextReviewBookingLink } from '@/pages/shared/NextReviewBookingLink';
+import { NextMcmBookingDetails } from '@/pages/shared/NextMcmBookingDetails';
 import { MonthlyLog } from '@/features/monthly-logs/page';
 import { getLogMonth, getLogSummary } from '@/features/monthly-logs/api';
 import monthlyLogDesign from '@/features/old-otjh/design.module.css';
@@ -66,13 +77,40 @@ import type { CoachMeetingArtifactsResponse } from './calendarEvents';
 import { adoptExistingMigratedMeeting, canInitializeMigratedReview } from './importedReviewBooking';
 
 const isAbortError = (err: unknown): boolean => err instanceof DOMException && err.name === 'AbortError';
+const REQUIRED_FIELDS_WARNING = 'Please complete every required field before finishing the review.';
 
 function persistedReviewAnswers(definition: ReviewInstanceFormDefinition): Record<string, unknown> {
   const answers: Record<string, unknown> = {};
   for (const field of flattenReviewFields(definition.sections)) {
     if (field.answer !== undefined && field.answer !== null) answers[field.id] = field.answer;
   }
+  const planning = definition.mcmPlanning || definition.reviewPlanning;
+  if (planning) {
+    answers[MCM_TARGETS_KEY] = planning.targets;
+    if (planning.previousInstanceId && Object.keys(planning.previousOutcomes).length) {
+      answers[MCM_OUTCOMES_KEY] = {
+        previousInstanceId: planning.previousInstanceId,
+        statuses: planning.previousOutcomes,
+      };
+    }
+  }
   return answers;
+}
+
+function migratedPlanningWrite(answers: Record<string, unknown>, planning?: ReviewInstanceFormDefinition['reviewPlanning'], previous?: PreviousReviewSession | null) {
+  if (!planning) return { answers };
+  const { [MCM_TARGETS_KEY]: targets, [MCM_OUTCOMES_KEY]: outcomes, ...formAnswers } = answers;
+  const previousId = previous ? (previous.available && previous.instance ? previous.instance.id : null) : planning.previousInstanceId;
+  const savedOutcomes = outcomes as { previousInstanceId: string | null; statuses: Record<string, McmTargetOutcome> } | undefined;
+  const currentStatuses = savedOutcomes?.previousInstanceId === previousId ? savedOutcomes.statuses
+    : previousId === planning.previousInstanceId ? planning.previousOutcomes : {};
+  const allowedIds = previous?.available ? new Set((previous.planningTargets || []).map(target => target.id)) : null;
+  return { answers: formAnswers, reviewPlanning: {
+    targets: (targets as McmTarget[] | undefined) || planning.targets,
+    previousOutcomes: { previousInstanceId: previousId,
+      statuses: Object.fromEntries(Object.entries(currentStatuses || {}).filter(([id]) => !allowedIds || allowedIds.has(id))),
+    },
+  } };
 }
 
 /** Review Types with a signed PDF export, by the Review Type's stable code --
@@ -229,18 +267,12 @@ function ExpandedMeetingSummaryEditor({
   );
 }
 
-function reviewTypeLabel(definition: ReviewInstanceFormDefinition) {
-  if (definition.template.reviewTypeCode === 'mcm') return 'Monthly Coaching Meeting';
-  if (definition.template.reviewTypeCode === 'progress_review') return 'Progress Review';
-  return definition.template.name;
-}
-
 /**
  * The generic "open a Curriculum-driven Review" screen -- what a coach sees
  * when they open ANY Review instance (Monthly Coaching Meeting, Progress
  * Review, or any future Review Curriculum creates), instead of a
- * per-Review-type hard-coded form. The header always shows the Review's
- * live Curriculum name (`definition.template.name`), never a fixed string.
+ * per-Review-type hard-coded form. Display labels use the review family;
+ * internal template names remain available in template administration.
  *
  * Reads and writes the Review's answers through the review instance API.
  * The next-meeting action opens the booking dialog for the next calendar event.
@@ -286,6 +318,38 @@ function ReviewInstanceContent({
   const [nextBookingNotice, setNextBookingNotice] = useState('');
   const [findingNextBooking, setFindingNextBooking] = useState(false);
   const findingNextBookingRef = useRef(false);
+  const [mcmBookingRevision, setMcmBookingRevision] = useState(0);
+  const [mcmBookingState, setMcmBookingState] = useState<{
+    instanceId: string;
+    revision: number;
+    result: NextBookingResult<CoachCalendarEvent> | null;
+    error: string;
+  } | null>(null);
+  const mcmInstanceId = definition && reviewBookingFamily(definition.template.reviewTypeCode) ? definition.instance.id : '';
+  const mcmFields = useMemo(() => definition && mcmInstanceId ? flattenReviewFields(definition.sections) : [], [definition, mcmInstanceId]);
+  const mcmConfirmationField = mcmFields.find(field => isNextMeetingQuestion(field, definition?.template.reviewTypeCode));
+  const mcmConfirmationFieldId = mcmConfirmationField?.id || '';
+  const mcmDateField = mcmFields.find(field => isNextMcmDateQuestion(field, definition?.template.reviewTypeCode));
+  const currentMcmBooking = mcmBookingState?.instanceId === mcmInstanceId ? mcmBookingState : null;
+  const confirmedMcmBooking = confirmedNextMcmBooking(currentMcmBooking?.result || null);
+
+  useEffect(() => {
+    if (!mcmInstanceId || !mcmConfirmationFieldId) return;
+    let active = true;
+    setMcmBookingState(null);
+    void fetchCoachCalendarEvents(undefined, { includeLiveSessions: false, includeSchedulerQueues: false })
+      .then(calendar => {
+        if (!active) return;
+        setMcmBookingState({ instanceId: mcmInstanceId, revision: mcmBookingRevision,
+          result: nextReviewBooking(normalizeResolvedReviews(calendar.events || []), mcmInstanceId), error: '' });
+      })
+      .catch(reason => {
+        if (!active) return;
+        setMcmBookingState({ instanceId: mcmInstanceId, revision: mcmBookingRevision, result: null,
+          error: reason instanceof Error ? reason.message : 'Unable to verify the next MCM booking.' });
+      });
+    return () => { active = false; };
+  }, [mcmInstanceId, mcmConfirmationFieldId, mcmBookingRevision]);
   const bookNextMeeting = async (currentInstanceId: string) => {
     if (isViewingAsCoach || findingNextBookingRef.current) return;
     findingNextBookingRef.current = true;
@@ -296,7 +360,7 @@ function ReviewInstanceContent({
         includeLiveSessions: false, includeSchedulerQueues: false,
       });
       const result = nextReviewBooking(normalizeResolvedReviews(calendar.events || []), currentInstanceId);
-      if (result.kind === 'book') setNextBookingEvent(result.event);
+      if (result.kind === 'book' || (result.kind === 'booked' && result.event.status === 'scheduled')) setNextBookingEvent(result.event);
       else setNextBookingNotice(result.kind === 'booked' ? 'The next review is already booked.' : result.reason);
     } catch (reason) {
       setNextBookingNotice(reason instanceof Error ? reason.message : 'Unable to load the next review booking.');
@@ -535,6 +599,15 @@ function ReviewInstanceContent({
         editedFieldsRef.current.clear();
         setAnswers(initialAnswers);
         setOpenSectionId(data.sections.find((s) => s.enabled)?.id || '');
+        if (data.migratedForm && data.reviewPlanning) {
+          setPreviousSessionLoading(true);
+          void fetchPreviousReviewSession(data.instance.id, controller.signal).then(previous => {
+            if (active && !controller.signal.aborted) setPreviousSession(previous);
+          }).catch(reason => {
+            if (active && !isAbortError(reason)) setPreviousSessionError(
+              reason instanceof Error ? reason.message : 'Unable to load previous targets.');
+          }).finally(() => { if (active) setPreviousSessionLoading(false); });
+        }
       } catch (err) {
         // A superseded request (React 18 double-invokes this effect in dev,
         // and a new instanceId aborts the previous one) is not a real load
@@ -662,6 +735,26 @@ function ReviewInstanceContent({
     && !allRequiredSignaturesSaved,
   );
   const formReadOnly = isViewingAsCoach || isImportedReadOnly || isSignatureStage || templateSyncConflict;
+  const displaySections = useMemo(() => definition
+    ? withNextReviewBookingLabels(definition.sections, definition.template.reviewTypeCode, isSignatureStage)
+    : [], [definition, isSignatureStage]);
+  useEffect(() => {
+    if (!mcmConfirmationField || !currentMcmBooking?.result || currentMcmBooking.error || formReadOnly) return;
+    if (currentMcmBooking?.revision !== mcmBookingRevision) return;
+    const updated = answersFromNextReviewBooking(answers, mcmConfirmationField, mcmDateField, currentMcmBooking.result);
+    if (updated === answers) return;
+    if (definition?.migratedForm) {
+      for (const id of new Set([...Object.keys(answers), ...Object.keys(updated)])) {
+        if (updated[id] !== answers[id]) editedFieldsRef.current.add(id);
+      }
+    }
+    setAnswers(current => {
+      const next = answersFromNextReviewBooking(current, mcmConfirmationField, mcmDateField, currentMcmBooking.result!);
+      answersRef.current = next;
+      return next;
+    });
+  }, [mcmDateField?.id, mcmConfirmationField?.id,
+    formReadOnly, answers, mcmDateField, mcmConfirmationField, confirmedMcmBooking, definition?.migratedForm, currentMcmBooking, mcmBookingRevision]);
   // PSP appointments can be managed while their imported form remains read-only.
   const independentBooking = definition?.source === 'aptem' && definition.booking?.formRequired === false;
   const hasImportedBooking = Boolean(definition?.migratedForm || independentBooking);
@@ -685,6 +778,12 @@ function ReviewInstanceContent({
   const hasUnsavedMigratedAnswers = Boolean(definition?.migratedForm && (
     editedFieldsRef.current.size > 0 || JSON.stringify(answers) !== JSON.stringify(savedAnswersRef.current)
   ));
+  // Any unsaved answer -- migrated or Curriculum-defined -- is work the coach
+  // loses on a plain Back, so every exit from the review confirms first.
+  const hasUnsavedAnswers = Boolean(definition && !formReadOnly && (
+    editedFieldsRef.current.size > 0 || JSON.stringify(answers) !== JSON.stringify(savedAnswersRef.current)
+  ));
+  const leaveGuard = useUnsavedReviewGuard(hasUnsavedAnswers);
 
   useEffect(() => {
     if (expandedSummaryFieldId || !restoreExpandFocusRef.current) return;
@@ -699,7 +798,8 @@ function ReviewInstanceContent({
 
   const handleAnswerChange = (fieldId: string, value: unknown) => {
     if (formReadOnly || saving || (checkingSession && !generatingMigratedSummary)) return;
-    if (definition?.migratedForm) editedFieldsRef.current.add(fieldId);
+    if (fieldId === mcmConfirmationField?.id && String(value).toLowerCase() === 'yes' && !confirmedMcmBooking) return;
+    if (definition?.migratedForm && fieldId !== MCM_TARGETS_KEY && fieldId !== MCM_OUTCOMES_KEY) editedFieldsRef.current.add(fieldId);
     setAnswers((current) => {
       const next = { ...current, [fieldId]: value };
       if (definition?.migratedForm && current[fieldId] !== value) {
@@ -759,15 +859,24 @@ function ReviewInstanceContent({
     }
   };
 
+  /** Resolves true only when the answers reached the server. */
   const saveDraft = async () => {
-    if (!definition || isViewingAsCoach) return;
+    if (!definition || isViewingAsCoach) return false;
+    if (definition.reviewPlanning && !previousSession) {
+      setError('Load the previous review context before saving targets.');
+      return false;
+    }
     const summaryValueAtSave = meetingSummaryFieldId ? answers[meetingSummaryFieldId] : undefined;
     setSaving(true);
     setError(null);
     try {
       const updated = definition.migratedForm
-        ? await writeMigratedAnswers(answers, (answersToWrite, answerVersion) => saveReviewInstanceAnswers(
-          definition.instance.id, answersToWrite, { answerVersion, editedFields: [...editedFieldsRef.current] }))
+        ? await writeMigratedAnswers(answers, (answersToWrite, answerVersion) => {
+          const write = migratedPlanningWrite(answersToWrite, definition.reviewPlanning, previousSession);
+          return saveReviewInstanceAnswers(definition.instance.id, write.answers, {
+            answerVersion, editedFields: [...editedFieldsRef.current], reviewPlanning: write.reviewPlanning,
+          });
+        })
         : await saveReviewInstanceAnswers(definition.instance.id, answers);
       if (definition.migratedForm) {
         const savedAnswers = persistedReviewAnswers(updated);
@@ -788,19 +897,33 @@ function ReviewInstanceContent({
         setSummaryDraftSaved(savedCurrentSummary);
         if (savedCurrentSummary) setSummaryMessage('');
       }
+      return true;
     } catch (err) {
       // A request cancelled mid-flight (e.g. a dev-server reload, or the
       // modal closing) is not a real save failure -- nothing for the coach
       // to act on, so it should not surface as an error banner.
-      if (isAbortError(err)) return;
+      if (isAbortError(err)) return false;
       setError(err instanceof Error ? err.message : 'Unable to save this review.');
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
+  /** Every exit from the review goes through here, so unsaved answers ask first. */
+  const requestClose = () => leaveGuard.requestLeave(onClose);
+  const saveDraftAndLeave = async () => { if (await saveDraft()) leaveGuard.confirmLeave(); };
+
   const complete = async () => {
     if (!definition || isViewingAsCoach) return;
+    if (mcmConfirmationField && String(answers[mcmConfirmationField.id] || '').toLowerCase() === 'yes' && !confirmedMcmBooking) {
+      setError('The next MCM must have a confirmed date and time in the booking system before you can confirm it.');
+      return;
+    }
+    if (definition.reviewPlanning && !previousSession) {
+      setError('Load the previous review context before submitting targets.');
+      return;
+    }
     if (missingFieldIds.size > 0) {
       setShowErrors(true);
       const containsMissingField = (fields: typeof definition.sections[number]['fields']): boolean => (
@@ -809,15 +932,19 @@ function ReviewInstanceContent({
       );
       const firstMissingSection = definition.sections.find((section) => containsMissingField(section.fields));
       if (firstMissingSection) setOpenSectionId(firstMissingSection.id);
-      setError('Please complete every required field before finishing the review.');
+      setError(REQUIRED_FIELDS_WARNING);
       return;
     }
     setSaving(true);
     setError(null);
     try {
       const completed = definition.migratedForm
-        ? await writeMigratedAnswers(answers, (answersToWrite, answerVersion) => submitMigratedReview(
-          definition.instance.id, answersToWrite, { answerVersion, editedFields: [...editedFieldsRef.current] }))
+        ? await writeMigratedAnswers(answers, (answersToWrite, answerVersion) => {
+          const write = migratedPlanningWrite(answersToWrite, definition.reviewPlanning, previousSession);
+          return submitMigratedReview(definition.instance.id, write.answers, {
+            answerVersion, editedFields: [...editedFieldsRef.current], reviewPlanning: write.reviewPlanning,
+          });
+        })
         : await completeReviewInstance(definition.instance.id, answers);
       setDefinition(completed);
       if (definition.migratedForm) {
@@ -924,7 +1051,7 @@ function ReviewInstanceContent({
     else setGeneratingSummary(true);
     setError(null);
     try {
-      const { meetingSummarySource: source } = await generateReviewMeetingSummary(definition.instance.id, transcript);
+      const { meetingSummarySource: source } = await generateReviewMeetingSummary(definition.instance.id, transcript, answersRef.current);
       setDefinition(current => current ? { ...current, meetingSummarySource: source } : current);
       const currentText = typeof answers[source.fieldId] === 'string' ? String(answers[source.fieldId]).trim() : '';
       // A server message alongside a generated summary is a caveat about that
@@ -1015,10 +1142,8 @@ function ReviewInstanceContent({
 
   const busy = saving || calculating || generatingSummary || uploadingTranscript || reopening || checkingSession;
   const pageMode = presentation === 'page';
-  const headingLabel = definition ? reviewTypeLabel(definition) : '';
-  const reviewName = definition
-    ? `${definition.template.name}${definition.instance.occurrenceNumber == null ? '' : ` #${definition.instance.occurrenceNumber}`}`
-    : '';
+  const headingLabel = definition ? reviewDisplayTitle(definition, 'Review', false) : '';
+  const reviewName = definition ? reviewDisplayTitle(definition) : '';
   // A present backend field is authoritative. Route state only labels older
   // responses that do not include identity metadata yet.
   const learnerLabel = definition?.learnerName === undefined
@@ -1033,7 +1158,7 @@ function ReviewInstanceContent({
   const hasPreviousOccurrence = previousOccurrenceNumber !== null && previousOccurrenceNumber >= 1;
   const hasImportedPreviousContext = definition?.source === 'aptem'
     && (definition.migratedForm || ['aptem_mcm', 'aptem_progress_review'].includes(definition.template.reviewTypeCode || ''));
-  const inlineCompletionAction = pageMode && isMonthlyCoachingMeeting
+  const mcmPageCompletion = pageMode && isMonthlyCoachingMeeting
     && Boolean(definition?.sections.some(section => section.enabled));
   const canSubmitReview = !formReadOnly && !personalSupportForm
     && definition && ['not-scheduled', 'scheduled', 'in-progress'].includes(
@@ -1041,24 +1166,38 @@ function ReviewInstanceContent({
   const completionAction = canSubmitReview ? (
     <button type="button" onClick={complete} disabled={busy || loading} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary-600 px-5 text-xs font-bold text-white shadow-sm transition hover:bg-primary-700 disabled:opacity-60">
       <AppIcon className={saving ? 'ri-loader-4-line animate-spin' : 'ri-check-double-line'}></AppIcon>
-      {saving ? 'Saving...' : inlineCompletionAction ? 'Complete review' : definition?.migratedForm ? 'Submit Review' : requiredSignatures.length ? 'Send for signatures' : 'Complete review'}
+      {saving ? 'Saving...' : mcmPageCompletion ? 'Complete review' : definition?.migratedForm ? 'Submit Review' : requiredSignatures.length ? 'Send for signatures' : 'Complete review'}
     </button>
+  ) : null;
+
+  const leaveDialog = leaveGuard.leavePending ? (
+    <UnsavedReviewChangesDialog
+      saving={saving}
+      canSave={!formReadOnly}
+      error={error}
+      onSaveAndLeave={() => { void saveDraftAndLeave(); }}
+      onLeave={leaveGuard.confirmLeave}
+      onStay={leaveGuard.cancelLeave}
+    />
   ) : null;
 
   if (expandedSummaryFieldId && meetingSummaryField) {
     return (
-      <ModalShell busy={busy} onClose={closeExpandedSummary}>
-        <ExpandedMeetingSummaryEditor
-          reviewLabel={headingLabel}
-          maxLength={meetingSummaryMaxLength}
-          value={answers[expandedSummaryFieldId]}
-          onChange={(value) => handleAnswerChange(expandedSummaryFieldId, value)}
-          readOnly={formReadOnly || (checkingSession && !generatingMigratedSummary)}
-          invalid={showErrors && missingFieldIds.has(expandedSummaryFieldId)}
-          draftSaved={summaryDraftSaved}
-          onDone={closeExpandedSummary}
-        />
-      </ModalShell>
+      <>
+        <ModalShell busy={busy} onClose={closeExpandedSummary}>
+          <ExpandedMeetingSummaryEditor
+            reviewLabel={headingLabel}
+            maxLength={meetingSummaryMaxLength}
+            value={answers[expandedSummaryFieldId]}
+            onChange={(value) => handleAnswerChange(expandedSummaryFieldId, value)}
+            readOnly={formReadOnly || (checkingSession && !generatingMigratedSummary)}
+            invalid={showErrors && missingFieldIds.has(expandedSummaryFieldId)}
+            draftSaved={summaryDraftSaved}
+            onDone={closeExpandedSummary}
+          />
+        </ModalShell>
+        {leaveDialog}
+      </>
     );
   }
 
@@ -1068,7 +1207,7 @@ function ReviewInstanceContent({
         <header className="rounded-t-3xl border-b border-white/10 bg-gradient-to-br from-[#10021f] via-primary-950 to-[#35105e] px-5 py-6 text-white sm:px-8 sm:py-7">
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             disabled={busy}
             className="mb-5 inline-flex h-9 items-center gap-2 rounded-lg bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-50"
           >
@@ -1081,8 +1220,9 @@ function ReviewInstanceContent({
             <div className="min-w-0">
               <p className="text-[12px] font-bold uppercase tracking-[0.16em] text-secondary-200">Complete review</p>
               <h1 className="mt-1 max-w-4xl text-xl font-bold leading-tight text-white sm:text-2xl lg:text-[28px]">
-                {definition ? (definition.source === 'aptem' && definition.instance.occurrenceNumber == null ? reviewName : `${headingLabel} #${definition.instance.occurrenceNumber}`) : <LoadingSkeleton label="Loading review..." variant="text" />}
+                {definition ? reviewName : <LoadingSkeleton label="Loading review..." variant="text" />}
               </h1>
+              <ReviewTopic review={definition} className="mt-1 text-sm text-white/80" />
               <p className="mt-1 text-[13px] text-white/60">{isViewingAsCoach
                 ? 'Admin view-as mode is read-only.'
                 : initializationFailed
@@ -1122,7 +1262,7 @@ function ReviewInstanceContent({
             ? 'Manage the meeting booking and read the saved review summary.'
             : 'Complete the Curriculum-defined review before closing it.'}
           busy={busy}
-          onClose={onClose}
+          onClose={requestClose}
           progressPercent={requiredCount ? Math.round((answeredCount / requiredCount) * 100) : undefined}
           progressLabel={requiredCount ? `${answeredCount}/${requiredCount} answered` : undefined}
         />
@@ -1348,9 +1488,10 @@ function ReviewInstanceContent({
                   ? definition.instance.status === 'completed' ? 'This completed review is read-only. Its saved answers and signatures are shown below.' : 'Submitted answers are locked while the required parties sign this review.'
                   : 'These historical review answers are read-only and cannot be changed here.'
                 : definition.migratedForm ? 'Save your answers as a draft, then submit the review when it is ready for signatures.'
-                : `These answers are saved to this ${definition.template.name} and follow the sections/questions configured in Curriculum.`}</span>
+                : `These answers are saved to this ${headingLabel} and follow the sections/questions configured in Curriculum.`}</span>
             </div>
 
+            {!pageMode && <ReviewTopic review={definition} />}
             {hasImportedBooking || definition.previewOnly || canInitializeMigrated ? (
               <div className="flex flex-wrap gap-x-6 gap-y-1 text-[12px] text-foreground-600">
                 <span>Review status: <strong>{displayedReviewStatus ? displayedReviewStatus.replaceAll('-', ' ') : 'Not started'}</strong></span>
@@ -1410,7 +1551,7 @@ function ReviewInstanceContent({
                   <div className="mt-4 space-y-3 border-t border-background-200 pt-4">
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-foreground-500">
                       <span className="font-semibold text-foreground-700">
-                        {previousSession.review?.name || headingLabel}
+                        {reviewDisplayTitle(previousSession.review, headingLabel, false)}
                         {previousSession.instance?.occurrenceNumber != null ? ` #${previousSession.instance.occurrenceNumber}` : ''}
                       </span>
                       {previousSession.instance?.targetDate ? <span>{formatDateLabel(previousSession.instance.targetDate)}</span> : null}
@@ -1495,13 +1636,55 @@ function ReviewInstanceContent({
 
             <ReviewFormRenderer
               sections={definition.source === 'aptem' && !definition.migratedForm && definition.progressSnapshot
-                ? definition.sections.filter((section) => section.title.trim().toLocaleLowerCase() !== 'learning progress')
-                : definition.sections}
+                ? displaySections.filter((section) => section.title.trim().toLocaleLowerCase() !== 'learning progress')
+                : displaySections}
               answers={answers}
               onAnswerChange={handleAnswerChange}
               errors={showErrors ? { missingFieldIds } : undefined}
               readOnly={formReadOnly || saving || (checkingSession && !generatingMigratedSummary)}
-              renderSectionContent={definition.source === 'aptem'
+              renderSectionContent={definition.mcmPlanning || definition.reviewPlanning ? (section, renderFields) => {
+                const imported = definition.source === 'aptem';
+                const renderRemaining = (remaining: typeof section.fields) => imported
+                  ? renderImportedSection({ ...section, fields: remaining }, answers, renderFields, (field) => (
+                    field.configuration?.semanticKey === 'meeting_summary'
+                    || (field.fieldType !== 'title_description' && !formReadOnly)
+                    || field.configuration?.imported !== true
+                    || Boolean(field.configuration?.importedTable)
+                  )) : renderFields(remaining);
+                const fields = imported
+                  ? reviewPlanningFields(section, definition.template.reviewFamily) : mcmPlanningFields(section);
+                if (!fields) return renderRemaining(section.fields);
+                const savedPlanning = (definition.mcmPlanning || definition.reviewPlanning)!;
+                const planning = imported && previousSession?.available && previousSession.instance
+                  ? { ...savedPlanning, previousInstanceId: previousSession.instance.id,
+                    previousTargets: previousSession.planningTargets || [] } : savedPlanning;
+                const targets = (answers[MCM_TARGETS_KEY] as McmTarget[] | undefined) || planning.targets;
+                const storedOutcomes = answers[MCM_OUTCOMES_KEY] as { previousInstanceId?: string; statuses?: Record<string, McmTargetOutcome> } | undefined;
+                const previousOutcomes = storedOutcomes?.previousInstanceId === planning.previousInstanceId
+                  ? storedOutcomes.statuses || {} : planning.previousOutcomes;
+                return <><McmPlanningSection planning={planning} targets={targets} previousOutcomes={previousOutcomes}
+                  reviewLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'Progress Review' : 'MCM'}
+                  periodLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'next review' : 'next month'}
+                  readOnly={formReadOnly || saving}
+                  invalid={showErrors && (missingFieldIds.has(fields.focus.id) || Boolean(fields.evidence && missingFieldIds.has(fields.evidence.id)))}
+                  onTargetsChange={next => {
+                    handleAnswerChange(MCM_TARGETS_KEY, next);
+                    if (!fields.preserveOriginal) {
+                      if (fields.evidence) {
+                        const summary = mcmSummaryAnswers(next);
+                        handleAnswerChange(fields.focus.id, summary.focus);
+                        handleAnswerChange(fields.evidence.id, summary.evidence);
+                      } else {
+                        handleAnswerChange(fields.focus.id, progressReviewTargetAnswer(next));
+                      }
+                    }
+                  }}
+                  onOutcomeChange={(targetId, status) => handleAnswerChange(MCM_OUTCOMES_KEY, {
+                    previousInstanceId: planning.previousInstanceId,
+                    statuses: { ...previousOutcomes, [targetId]: status },
+                  })} />
+                  {renderRemaining(planningDisplayFields(section, fields.preserveOriginal ? section.fields : section.fields.filter(field => field.id !== fields.focus.id && field.id !== fields.evidence?.id)))}</>;
+              } : definition.source === 'aptem'
                 ? (section, renderFields) => renderImportedSection(section, answers, renderFields, (field) => (
                   // Retain editable inputs, local continuation/preview controls,
                   // accessible table headers, and the existing summary actions.
@@ -1515,14 +1698,18 @@ function ReviewInstanceContent({
               renderFieldFooter={(field) => {
                 const code = definition.template.reviewTypeCode;
                 const family = reviewBookingFamily(code);
-                if (!family || !isNextMeetingQuestion(field, code) || String(answers[field.id] || '').toLowerCase() !== 'no'
-                    || isViewingAsCoach || definition.previewOnly) return null;
-                return <NextReviewBookingLink family={family} busy={findingNextBooking} feedback={nextBookingNotice && <p role="status" className="mt-2 font-semibold">{nextBookingNotice}</p>}
+                const bookingResult = currentMcmBooking?.result;
+                if (!family || !isNextMeetingQuestion(field, code) || isViewingAsCoach || definition.previewOnly
+                    || !currentMcmBooking || currentMcmBooking.error
+                    || (bookingResult?.kind === 'booked' && bookingResult.event.status !== 'scheduled')) return null;
+                return <NextReviewBookingLink family={family} booked={bookingResult?.kind === 'booked'} busy={findingNextBooking}
+                  feedback={nextBookingNotice && <p role="status" className="mt-2 font-semibold">{nextBookingNotice}</p>}
                   onBook={() => { void bookNextMeeting(definition.instance.id); }} />;
               }}
               renderFieldAddon={(field) => field.configuration?.semanticKey === 'meeting_summary' ? (
                 definition.migratedForm || isMigratedTemplatePreview ? (migratedSummaryBinding?.fieldKey === field.id ? <MigratedSummaryActions
                   instanceId={definition.instance.id} binding={migratedSummaryBinding}
+                  reviewAnswers={answers}
                   editable={!isMigratedTemplatePreview && !formReadOnly && ['scheduled', 'in-progress'].includes(definition.instance.status)}
                   showActions={showMigratedSummaryActions ? true : undefined}
                   teamsAvailable={Boolean(definition.booking?.booked && definition.booking.syncState === 'synced'
@@ -1539,7 +1726,7 @@ function ReviewInstanceContent({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <p className="text-[12px] font-bold text-primary-900">AI Meeting Summary</p>
-                        <p className="mt-0.5 text-[12px] leading-5 text-primary-700">Generate a draft from the linked Teams transcript, or upload a .vtt transcript if the meeting was held outside Teams, then review and edit it before saving. It is not saved automatically.</p>
+                        <p className="mt-0.5 text-[12px] leading-5 text-primary-700">Generate from the linked Teams transcript or upload a .vtt transcript. The transcript is required; available questions and current form answers provide context. Blank answers do not prevent generation. Review and edit the summary before saving.</p>
                       </div>
                       {!formReadOnly ? (
                         <div className="flex flex-wrap items-center gap-2">
@@ -1623,7 +1810,14 @@ function ReviewInstanceContent({
                   </div>
                 </div>
               ) : null}
-              renderFieldInput={(field, context) => field.configuration?.semanticKey === 'meeting_summary' && (
+              renderFieldInput={(field, context) => isNextMeetingQuestion(field, definition.template.reviewTypeCode)
+                ? <NextMcmBookingDetails family={reviewBookingFamily(definition.template.reviewTypeCode) || 'mcm'}
+                    result={currentMcmBooking?.result || null} loading={!currentMcmBooking}
+                    error={currentMcmBooking?.error} onRetry={() => setMcmBookingRevision(value => value + 1)} />
+                : !isSignatureStage && isNextMcmDateQuestion(field, definition.template.reviewTypeCode)
+                ? <NextMcmBookingDetails result={currentMcmBooking?.result || null} loading={!currentMcmBooking}
+                    error={currentMcmBooking?.error} onRetry={() => setMcmBookingRevision(value => value + 1)} />
+                : field.configuration?.semanticKey === 'meeting_summary' && (
                 definition.source !== 'aptem' || definition.migratedForm || isMigratedTemplatePreview
               ) ? (
                 <MeetingSummaryInlineEditor
@@ -1643,7 +1837,6 @@ function ReviewInstanceContent({
                 ? <ImportedValue value={context.value} label={field.title} fieldType={field.fieldType} />
                 : undefined}
               variant={pageMode ? 'steps' : 'accordion'}
-              stepActions={inlineCompletionAction ? completionAction : undefined}
             />
             {advisorSignaturePending && !isViewingAsCoach ? (
               <section aria-label="Review signature step" tabIndex={-1} className="rounded-2xl border border-violet-200 bg-violet-50 p-4">
@@ -1788,19 +1981,19 @@ function ReviewInstanceContent({
         ) : null}
 
         {error && !showReopenConfirmation ? (
-          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-700">
+          <div role="alert" className={`rounded-lg border px-4 py-3 text-xs font-semibold ${error === REQUIRED_FIELDS_WARNING ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-red-200 bg-red-50 text-red-700'}`}>
             <AppIcon className="ri-error-warning-line mr-2"></AppIcon>{error}
           </div>
         ) : null}
       </div>
 
       <footer className={pageMode ? 'sticky bottom-0 z-10 flex shrink-0 flex-col-reverse gap-3 rounded-b-3xl border-t border-background-200 bg-white/95 px-5 py-4 shadow-[0_-8px_24px_rgba(31,24,51,0.08)] backdrop-blur sm:flex-row sm:items-center sm:justify-between sm:px-8' : 'flex shrink-0 flex-col-reverse gap-2 border-t border-background-200 bg-background-50 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-7'}>
-        <button type="button" onClick={onClose} disabled={busy} className="h-10 rounded-lg px-4 text-xs font-semibold text-foreground-500 transition hover:bg-background-100 disabled:opacity-50">{pageMode ? 'Back' : 'Cancel'}</button>
-        {!formReadOnly ? <div className="flex gap-2">
+        <button type="button" onClick={requestClose} disabled={busy} className="h-10 rounded-lg px-4 text-xs font-semibold text-foreground-500 transition hover:bg-background-100 disabled:opacity-50">{pageMode ? 'Back' : 'Cancel'}</button>
+        {!formReadOnly ? <div className="flex flex-wrap justify-end gap-2">
           <button type="button" onClick={saveDraft} disabled={busy || loading} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-background-300 bg-white px-5 text-xs font-bold text-foreground-700 shadow-sm transition hover:bg-background-100 disabled:opacity-60">
             <AppIcon className={saving ? 'ri-loader-4-line animate-spin' : 'ri-save-line'}></AppIcon>{personalSupportForm ? missingFieldIds.size ? 'Save draft' : signatureFreePersonalSupport ? 'Save & complete' : 'Save & send for signatures' : 'Save draft'}
           </button>
-          {!inlineCompletionAction ? completionAction : null}
+          {completionAction}
         </div> : null}
       </footer>
     </>
@@ -1813,19 +2006,22 @@ function ReviewInstanceContent({
           onClose={() => setNextBookingEvent(null)}
           onSaved={(_updated, notice, options) => {
             setNextBookingNotice(notice);
+            setMcmBookingRevision(value => value + 1);
             if (!options?.keepOpen) setNextBookingEvent(null);
           }} />
       : <CoachNextReviewBookingDialog key={nextBookingEvent.eventKey || nextBookingEvent.id}
-          event={nextBookingEvent} onClose={() => setNextBookingEvent(null)}
+          event={nextBookingEvent} heading={nextBookingEvent.status === 'scheduled'
+            ? `Reschedule next ${reviewBookingFamily(definition.template.reviewTypeCode) === 'mcm' ? 'Monthly Coaching Meeting' : 'Progress Review'}` : undefined} onClose={() => setNextBookingEvent(null)}
           onBooked={(_updated, warning) => {
             setNextBookingNotice(warning || 'The next review has been booked.');
+            setMcmBookingRevision(value => value + 1);
             setNextBookingEvent(null);
           }} />
   );
 
   if (pageMode) {
-    return <><div className="mx-auto w-full max-w-[1500px] overflow-hidden rounded-3xl border border-background-200 bg-white shadow-[0_18px_50px_rgba(44,24,78,0.08)]">{content}</div>{nextBookingDialog}</>;
+    return <><div className="mx-auto w-full max-w-[1500px] overflow-hidden rounded-3xl border border-background-200 bg-white shadow-[0_18px_50px_rgba(44,24,78,0.08)]">{content}</div>{nextBookingDialog}{leaveDialog}</>;
   }
 
-  return <><ModalShell busy={busy} onClose={onClose}>{content}</ModalShell>{nextBookingDialog}</>;
+  return <><ModalShell busy={busy} onClose={requestClose}>{content}</ModalShell>{nextBookingDialog}{leaveDialog}</>;
 }

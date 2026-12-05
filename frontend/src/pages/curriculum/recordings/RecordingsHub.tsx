@@ -1,4 +1,5 @@
-import { Link } from 'react-router-dom';
+import { RecordingLink } from '@/components/feature/RecordingControls';
+
 import { ArrowRight, CalendarCheck, CalendarDays, CloudDownload, FileBarChart, Folder, Link2, ShieldCheck, Users } from 'lucide-react';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { curriculumNavItems } from '@/mocks/navigation';
@@ -50,7 +51,7 @@ export default function RecordingsHub() {
               ],
               meta: 'Quality checks, forms and QA calendar', action: 'Open quality assurance',
             },
-          ].map(card => <Link key={card.href} to={card.href} aria-label={card.title} className={styles.card}>
+          ].map(card => <RecordingLink variant="surface" key={card.href} to={card.href} aria-label={card.title} className={styles.card}>
             <span className={styles.hoverFill} aria-hidden="true" />
             <span className={styles.illustration} aria-hidden="true">
               <img src={`${import.meta.env.BASE_URL}recordings-hub/${card.image}`} alt="" width={480} height={480} />
@@ -67,9 +68,9 @@ export default function RecordingsHub() {
             </div>
             <div className={styles.footer}>
               <p className={styles.meta}><span className={styles.dot} aria-hidden="true" /><span>{card.meta}</span></p>
-              <span className={styles.action}>{card.action}<ArrowRight size={16} aria-hidden="true" /></span>
+              <span data-recording-button="primary" className={styles.action}>{card.action}<ArrowRight size={16} aria-hidden="true" /></span>
             </div>
-          </Link>)}
+          </RecordingLink>)}
       </div>
     </main>
     <RecordingsPageHelp guideId="recordings-hub" />

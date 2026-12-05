@@ -143,6 +143,16 @@ def canonical_url(value):
         "/curriculum_api/curriculum/uploads/"
     ):
         return ""
+    from .file_references import legacy_reference
+
+    identity = legacy_reference(value)
+    if identity:
+        # An Office wrapper is not the file. Keep its trusted attachment identity,
+        # while removing the original player's token and other credentials.
+        return (
+            "https://kentbusinesscollege.org/wp-json/kbc-lms/v1/material/"
+            + identity[0] + "/view?" + urlencode({"attachment_id": identity[1]})
+        )
     # Signed credentials are never persisted in snapshots. Retain only stable
     # public video identities, not arbitrary provider query strings.
     keys = (
@@ -467,7 +477,13 @@ def sign_asset(config, asset):
     uri = asset["uri"]
     parts = urlsplit(uri)
     host = parts.hostname or ""
-    if parts.path.startswith("/curriculum_api/curriculum/uploads/") and host in (
+    kind = asset["kind"]
+    from .file_references import grant as legacy_grant, legacy_reference
+
+    if legacy_reference(uri):
+        result = legacy_grant(uri)
+        uri, kind = result["url"], result["kind"]
+    elif parts.path.startswith("/curriculum_api/curriculum/uploads/") and host in (
         "",
         "lms.kentbusinesscollege.org",
         "lms.kentbusinesscollege.net",
@@ -483,7 +499,14 @@ def sign_asset(config, asset):
             raise ExportError("asset_unavailable", 503)
         prefix = "curriculum_component_uploads/"
         blob = name.removeprefix(prefix)
-        uri = get_read_sas(upload_storage.container_name(), blob, ttl_minutes=5)
+        from .file_recoveries import resolve
+
+        blob = resolve(blob)
+        uri = (
+            blob
+            if blob.startswith("https://")
+            else get_read_sas(upload_storage.container_name(), blob, ttl_minutes=5)
+        )
     elif host.endswith(".blob.core.windows.net"):
         from learner_api.material_storage import read_url
 
@@ -556,6 +579,6 @@ def sign_asset(config, asset):
         "schema_version": "1",
         "source_id": config.source_id,
         "url": uri,
-        "kind": asset["kind"],
+        "kind": kind,
         "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
     }

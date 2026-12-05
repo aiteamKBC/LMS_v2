@@ -261,13 +261,18 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
         historical = historical_hours.get(module['id'][7:], []) if module['id'].startswith('legacy:') else []
         actual = entry['hours']['actual'] if entry else sum(historical) if historical else None
         chart_modules.append({'id': module['id'], 'title': module['title'], 'start': module['start'], 'end': module['end'],
+            'moduleId': str(module['moduleId']) if module['moduleId'] is not None else None,
             'activities': {'completed': module['done'], 'total': module['activityCount']},
             'attendance': attendance_by_module[module['id']],
             'hours': {'actual': actual, 'planned': module['detail'].get('total_otjh')},
             'ksb': {key: entry['ksb'][key] for key in ('completed', 'total')} if entry else None})
         if assignments is not None:
             chart_modules[-1]['assignments'] = assignments[module['id']]
-            chart_modules[-1].update(learning_metrics[module['id']])
+            module_metrics = learning_metrics[module['id']]
+            chart_modules[-1].update(module_metrics)
+            activity_progress = module_metrics.get('activityProgress')
+            if activity_progress is not None:
+                chart_modules[-1]['activities'] = {key: activity_progress[key] for key in ('completed', 'total')}
         duplicate_rows = [a for a in module['_subject']['activities'] if duplicates.get(a.get('dedupe'), 0) > 1]
         if duplicate_rows:
             # Only cross-subject duplicate identities leave the reader. Browser
@@ -292,6 +297,13 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
     metadata = learning['metadata']
     programme = aggregate_module_progress(learning['activity'], native, metadata['current_subjects'],
                                          progress, metadata['builder_subjects'])
+    if learning_metrics is not None:
+        # Employer journeys use the same full catalogue (including unstarted
+        # imported activities) as the learner's module and week sidebar.
+        for row in programme:
+            activity_progress = learning_metrics.get(row['id'], {}).get('activityProgress')
+            if activity_progress is not None:
+                row['percent'] = activity_progress['percent']
     signed = [r['report_month'] for r in canonical.query('''SELECT DISTINCT report_month
         FROM "Learner".learner_monthly_signatures WHERE learner_id=%s AND review_confirmed IS TRUE''', [owner['id']])]
     today = timezone.localdate(timezone=schedule.UK).isoformat()

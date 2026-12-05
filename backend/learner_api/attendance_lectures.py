@@ -896,6 +896,7 @@ def read_native_components(source, module_refs=None, *, monthly=False,
                 'teamsLiveSessionId',c.settings_json->'teamsLiveSessionId',
                 'sessionDate',c.settings_json->'sessionDate',
                 'sessionPurpose',c.settings_json->'sessionPurpose',
+                'countsTowardLectureProgress',c.settings_json->'countsTowardLectureProgress',
                 'legacySettings',CASE WHEN jsonb_typeof(c.settings_json->'legacySettings')='object'
                     THEN jsonb_build_object('teamsOccurrenceId',c.settings_json #> '{{legacySettings,teamsOccurrenceId}}')
                     ELSE c.settings_json->'legacySettings' END
@@ -991,6 +992,7 @@ def build_lectures(register, legacy_meta, legacy_activities, components, kind, l
             'attendanceConfirmed': bool(row.get('attendance_confirmed')),
             'creditedMinutes': row.get('credited_minutes'),
             'status': outcome, 'counted': counted,
+            'countsTowardLectureProgress': True,
             'rawStatus': 'cancelled' if cancelled else (row.get('raw_attendance_status') or row['attendance_status']),
             'effectiveStatus': 'cancelled' if cancelled else (row.get('effective_attendance_status') or row['attendance_status']),
             'rawAttendanceStatus': 'cancelled' if cancelled else (row.get('raw_attendance_status') or row['attendance_status']),
@@ -1036,6 +1038,9 @@ def build_lectures(register, legacy_meta, legacy_activities, components, kind, l
             component = _component_for(row, module_activities)
             linked = []
             if component:
+                # Owner-classified non-lecture sessions retain their attendance,
+                # links and activities; only lecture-plan progress excludes them.
+                lecture['countsTowardLectureProgress'] = component['settings'].get('countsTowardLectureProgress') is not False
                 # Weekly Learning names the lecture's authored week. Reuse that
                 # label only after resolving the exact occurrence and module.
                 lecture['title'] = _text(component.get('week_title')) or component['title'] or lecture['title']

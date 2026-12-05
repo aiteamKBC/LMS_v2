@@ -290,6 +290,16 @@ describe('Saved session results', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('shows a retry when a ready native recording fails to load', async () => {
+    render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1} /></MemoryRouter>);
+    const video = await screen.findByLabelText('Session recording 1');
+    fireEvent.error(video);
+    expect(screen.getByRole('alert')).toHaveTextContent('This recording could not be loaded.');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry video' }));
+    expect(screen.queryByText('This recording could not be loaded.')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Session recording 1')).not.toBe(video);
+  });
+
   it('learner uses the scoped route and cannot access the attendance roster or export', async () => {
     render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1} learner={{ kind: 'commercial', id: '7' }} /></MemoryRouter>);
     await screen.findByText('Your original attendance: Present');

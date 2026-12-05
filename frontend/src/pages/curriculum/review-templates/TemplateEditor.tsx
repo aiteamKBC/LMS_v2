@@ -3,8 +3,11 @@ import { CornerDownRight, Layers, MessageSquareText, Plus } from 'lucide-react';
 import { Modal } from '@/pages/users/components/Modal';
 import { FormField, TextControl, TextAreaControl } from '@/pages/curriculum/shared/entities/ui';
 import { ReviewFormRenderer } from '@/components/reviews/ReviewFormRenderer';
+import { McmPlanningSection } from '@/components/reviews/McmPlanningSection';
+import { mcmSummaryAnswers, planningDisplayFields, progressReviewTargetAnswer, reviewPlanningFields } from '@/components/reviews/McmPlanningSection.helpers';
+import type { McmTarget } from '@/api/reviewInstances';
 import { FAMILY_LABELS, TemplateAnswerConflictError, previewMigratedDefinition, updateMigratedTemplate, type MigratedDefinition, type MigratedField,
-  type TemplateDetail, type TemplatePreview } from '@/api/migratedReviewTemplates';
+  type MigratedFamily, type TemplateDetail, type TemplatePreview } from '@/api/migratedReviewTemplates';
 import { definitionCounts, templateKind } from './templateDisplay';
 
 export const buttonClass = 'rounded-lg border border-primary-200 bg-background-50 px-3 py-2 text-xs font-semibold text-primary-700 hover:bg-primary-50 disabled:opacity-50';
@@ -161,12 +164,30 @@ function Fields({ fields, onChange, depth = 0, numberPrefix, addLabel, summaryMa
   </div>;
 }
 
-export function PreviewForm({ preview }: { preview: TemplatePreview }) {
+export function PreviewForm({ preview, family }: { preview: TemplatePreview; family: MigratedFamily }) {
   const [open, setOpen] = useState(preview.sections[0]?.id || '');
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
+  const [targets, setTargets] = useState<McmTarget[]>([]);
   return <div className="space-y-3">
     <p className="text-sm text-foreground-500">Try the form and its conditional questions. Preview answers are not saved.</p>
-    <ReviewFormRenderer sections={preview.sections} answers={answers} onAnswerChange={(id, value) => setAnswers(previous => ({ ...previous, [id]: value }))} openSectionId={open} onOpenSectionChange={setOpen} />
+    <ReviewFormRenderer sections={preview.sections} answers={answers} onAnswerChange={(id, value) => setAnswers(previous => ({ ...previous, [id]: value }))} openSectionId={open} onOpenSectionChange={setOpen}
+      renderSectionContent={(section, renderFields) => {
+        const fields = reviewPlanningFields(section, family);
+        if (!fields) return renderFields(section.fields);
+        return <><McmPlanningSection planning={{ targets, legacyTargets: [], previousInstanceId: null,
+          previousTargets: [], previousOutcomes: {} }} targets={targets} previousOutcomes={{}}
+          reviewLabel={family === 'MCM' ? 'MCM' : 'Progress Review'} periodLabel={family === 'MCM' ? 'next month' : 'next review'}
+          readOnly={false} onOutcomeChange={() => undefined} onTargetsChange={next => {
+            setTargets(next);
+            if (!fields.preserveOriginal) {
+              setAnswers(previous => ({ ...previous,
+                [fields.focus.id]: fields.evidence ? mcmSummaryAnswers(next).focus : progressReviewTargetAnswer(next),
+                ...(fields.evidence ? { [fields.evidence.id]: mcmSummaryAnswers(next).evidence } : {}),
+              }));
+            }
+          }} />
+          {renderFields(planningDisplayFields(section, fields.preserveOriginal ? section.fields : section.fields.filter(field => field.id !== fields.focus.id && field.id !== fields.evidence?.id)))}</>;
+      }} />
   </div>;
 }
 
@@ -258,7 +279,7 @@ export function TemplateEditor({ template, programmeName, onClose, onSaved }: { 
         : 'This programme-specific copy can be edited independently. Working reviews synchronise when opened by the coach or checked on save. Reviews awaiting signatures or completed keep their saved version.'}
     </div>
     {!template.is_active && <p className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Saved but not in use. Saving your changes does not enable this version.{template.scope === 'PROGRAMME' ? ' Choose Use Custom Version when it is ready.' : ' Enable it from More when it is ready.'}</p>}
-    {preview ? <PreviewForm preview={preview} /> : <fieldset disabled={busy} className="space-y-5">
+    {preview ? <PreviewForm preview={preview} family={template.review_family} /> : <fieldset disabled={busy} className="space-y-5">
       <div id={anchorId('name')}><FormField label="Template name" error={problemFor('name')}><TextControl value={name} onChange={setName} /></FormField><LengthHint value={name.trim()} limit={255}/></div>
       <fieldset className="space-y-3 rounded-xl border border-background-200 p-4">
         <legend className="px-1 text-sm font-semibold">Signatures required from</legend>

@@ -92,9 +92,14 @@ def migrated_review_submit(request, review_id):
                 return JsonResponse({"detail": "The review template changed. Reopen the review and check its latest questions before submitting. Your saved answers are unchanged.", "code": "template_sync_changed"}, status=409)
             answers = (payload["answers"] if "answers" in payload
                        else active_answers(overlay.template_snapshot, overlay.answers))
+            from coach_api.views import _validated_imported_review_planning
+            planning = _validated_imported_review_planning(overlay, payload, owner, completing=True)
             record_answer_edit(overlay, answers, actor=owner,
                                edited_fields=payload.get("editedFields") if isinstance(payload.get("editedFields"), list) else ())
             submit(overlay, answers)
+            if planning is not None:
+                from .migrated_review_planning import store_planning
+                store_planning(overlay, planning)
         except TemplateSyncConflict as exc:
             return JsonResponse({"detail": str(exc), "templateSync": exc.response()}, status=409)
         except AnswerConflict as exc:

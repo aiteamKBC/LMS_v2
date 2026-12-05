@@ -385,3 +385,5 @@
   .signatures { gap: 6px 10px; }
 }
 @media (prefers-reduced-motion: reduce) { .month { transition: none; } }
+.coachHero { composes: workspace-page-banner from global; }
+.indexHeader { composes: workspace-page-banner from global; }

@@ -43,13 +43,13 @@ export interface QualityContext {
 }
 export interface QualitySummary {
   reviewerName?: string;
-  id: string; coachEmail: string; coachName: string; learnerId: string; learnerName: string;
+  id: string; coachEmail: string; coachName: string; learnerId: string | null; learnerName: string;
   startsAt: string; status: 'draft' | 'completed'; version: number; updatedAt: string; title: string; actionCount: number;
   pdfVersion?: number | null; reviewType?: QualityReviewType | ''; formTitle?: string | null;
   ratingCounts?: { gold: number; green: number; amber: number; red: number; na: number } | null;
 }
 export interface ReviewList { reviews: QualitySummary[]; coaches: { email: string; name: string }[]; nextOffset: number | null }
-export interface MeetingQualityCheck { id: string; learnerId: string; learnerName: string; reviewerName?: string; reviewType?: QualityReviewType | ''; formTitle?: string | null; status: string; version: number; pdfVersion: number | null; updatedAt: string }
+export interface MeetingQualityCheck { id: string; learnerId: string | null; learnerName: string; reviewerName?: string; reviewType?: QualityReviewType | ''; formTitle?: string | null; status: string; version: number; pdfVersion: number | null; updatedAt: string }
 const base = '/coach_api/coaching-recordings/quality';
 export class QualityReviewError extends Error {
   status: number;
@@ -120,7 +120,7 @@ export function qualityReviews(filters: { start: string; end: string; coachEmail
   return read<ReviewList>(`${base}/reviews?${new URLSearchParams({ ...filters, offset: String(offset) })}`, signal);
 }
 export function overviewQualityReviews(filters: { start: string; end: string; coachEmail: string; status: string; timeZone: string; search: string }, offset = 0, signal?: AbortSignal) {
-  return withCallerSignal(overviewReads.read(`${base}/reviews?${new URLSearchParams({ ...filters, offset: String(offset), overview: '1' })}`) as Promise<ReviewList>, signal);
+  return withCallerSignal(overviewReads.read(`${base}/reviews?${new URLSearchParams({ ...filters, offset: String(offset), overview: '1', pageSize: '1000' })}`) as Promise<ReviewList>, signal);
 }
 /** A saved Quality review's ticket plus review facts that never change the ticket. */
 export type QualityReviewTicket = FeedbackQualityTicket & {
@@ -156,7 +156,7 @@ export const updateQualityReviewTicket = (id: string, payload: FeedbackQualityTi
   request<{ ticket: QualityReviewTicket }>(`${base}/tickets/${encodeURIComponent(id)}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   });
-export async function saveQualityReview(payload: { learnerId: string; expectedVersion: number; requestId: string; status: string; form: QualityForm; templateVersion?: number; reviewType?: QualityReviewType },
+export async function saveQualityReview(payload: { learnerId?: string; expectedVersion: number; requestId: string; status: string; form: QualityForm; templateVersion?: number; reviewType?: QualityReviewType },
   id?: string, eventKey = '', reference?: string) {
   const params = new URLSearchParams({ eventKey });
   if (reference) params.set('reference', reference);
