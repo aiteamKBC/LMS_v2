@@ -76,6 +76,7 @@ from coach_api.validation import (
     validation_error_response,
 )
 from coach_api.feedback_format import feedback_plain_text, sanitize_feedback
+from config.retry import retry_call
 from config.observability import metric_event
 from login.permissions import require_access
 from learner_api.evidence_storage import (
@@ -1033,25 +1034,22 @@ def _fetch_microsoft_graph_token(settings: dict, cache_key: str) -> str:
         headers={"Content-Type": "application/x-www-form-urlencoded"},
         method="POST",
     )
-    # Transient DNS/network blips otherwise fail a booking outright and leave the
-    # learner holding a slot nobody was told about, so retry the connection a
-    # couple of times. HTTP errors are real rejections -- never retried.
-    last_url_error: Exception | None = None
-    for attempt in range(3):
-        try:
-            with urllib_request.urlopen(request, timeout=20) as response:
-                data = json.loads(response.read().decode("utf-8"))
-            last_url_error = None
-            break
-        except urllib_error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="ignore")
-            raise RuntimeError(f"Microsoft token request failed: {exc.code} {detail}") from exc
-        except urllib_error.URLError as exc:
-            last_url_error = exc
-            if attempt < 2:
-                _sleep(1 + attempt)
-    if last_url_error is not None:
-        raise RuntimeError(f"Microsoft token request failed: {last_url_error}") from last_url_error
+    # Transient DNS/network blips and Microsoft 429/5xx otherwise fail a booking
+    # outright and leave the learner holding a slot nobody was told about, so
+    # the token request is retried under the shared rule (config/retry.py:
+    # 3 tries, backoff with jitter). Other HTTP errors are real rejections --
+    # never retried. Asking for a token twice is harmless.
+    def _request_token():
+        with urllib_request.urlopen(request, timeout=20) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    try:
+        data = retry_call(_request_token, base_delay=1.0, sleep=_sleep, name="Microsoft token request")
+    except urllib_error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="ignore")
+        raise RuntimeError(f"Microsoft token request failed: {exc.code} {detail}") from exc
+    except urllib_error.URLError as exc:
+        raise RuntimeError(f"Microsoft token request failed: {exc}") from exc
 
     access_token = data.get("access_token")
     if not access_token:
