@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
-  completeReviewInstance, fetchReviewInstanceForm, fetchPreviousReviewSession, saveReviewInstanceAnswers,
+  completeReviewInstance, fetchReviewInstanceForm, fetchPreviousReviewSession, saveReviewInstanceAnswers, submitMigratedReview,
   MCM_OUTCOMES_KEY, MCM_TARGETS_KEY, type ReviewInstanceFormDefinition,
 } from '@/api/reviewInstances';
 import { ReviewInstanceModal } from './ReviewInstanceModal';
@@ -12,7 +12,7 @@ import { NEXT_MCM_DELAY_REASON, NEXT_MEETING_QUESTION, NEXT_REVIEW_DELAY_REASON 
 
 vi.mock('@/api/reviewInstances', async original => ({
   ...await original<typeof import('@/api/reviewInstances')>(),
-  completeReviewInstance: vi.fn(), fetchReviewInstanceForm: vi.fn(), saveReviewInstanceAnswers: vi.fn(),
+  completeReviewInstance: vi.fn(), fetchReviewInstanceForm: vi.fn(), saveReviewInstanceAnswers: vi.fn(), submitMigratedReview: vi.fn(),
   fetchPreviousReviewSession: vi.fn(),
 }));
 vi.mock('@/hooks/useCoachIdentity', () => ({ useCoachIdentity: () => ({
@@ -193,6 +193,85 @@ it('keeps Complete review beside Save draft in the page footer on every step', a
   fireEvent.click(screen.getByRole('button', { name: 'Next step' }));
   expect(within(saveFooter!).getByRole('button', { name: 'Complete review' })).toBeVisible();
   expect(screen.getAllByRole('button', { name: 'Complete review' })).toHaveLength(1);
+});
+
+it('returns from the final step to each missing target detail before submitting', async () => {
+  const imported: ReviewInstanceFormDefinition = {
+    ...definition, source: 'aptem', migratedForm: true, answerVersion: 'version-1', localStatus: 'in-progress',
+    instance: { ...definition.instance, id: 'imported-review:mcm-2' },
+    template: { ...definition.template, reviewTypeCode: 'aptem_mcm', reviewFamily: 'MCM' },
+    sections: [
+      { ...definition.sections[0], fields: definition.sections[0].fields.map(field => ({
+        ...field, answer: field.id === 'focus-field' ? '1. Finish module two' : '1. Portfolio item two',
+      })) },
+      { id: 'summary', title: 'Meeting Summary', estimatedMinutes: 5, displayOrder: 2, enabled: true,
+        fields: [{ id: 'notes', title: 'Summary', fieldType: 'text_multiline', required: true,
+          displayOrder: 1, configuration: {}, answer: 'Discussion recorded.' }] },
+    ],
+    mcmPlanning: undefined,
+    reviewPlanning: { targets: [
+      { id: 'first', focus: 'Finish module one', evidence: 'Portfolio item one', dueAt: '2026-07-15T09:00:00Z' },
+      { id: 'second', focus: '', evidence: '', dueAt: '' },
+    ], legacyTargets: [], previousInstanceId: null, previousTargets: [], previousOutcomes: {} },
+  };
+  vi.mocked(fetchReviewInstanceForm).mockResolvedValue(imported);
+  vi.mocked(fetchPreviousReviewSession).mockResolvedValue({ available: false, summaryText: '', transcriptText: '',
+    transcriptAvailable: false, transcriptTruncated: false });
+  vi.mocked(submitMigratedReview).mockResolvedValue(imported);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><ReviewInstanceModal
+    instanceId="imported-review:mcm-2" onClose={vi.fn()} presentation="page" /></MemoryRouter></QueryClientProvider>);
+
+  const planningStep = within(await screen.findByRole('navigation', { name: 'Review steps' }))
+    .getByRole('button', { name: /Preparing for Next Month/ });
+  expect(within(planningStep).getByText('Agreed targets incomplete')).toBeInTheDocument();
+  expect(within(planningStep).queryByLabelText('Section complete')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Next step' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
+  expect(await screen.findByRole('textbox', { name: /Target \/ action \*/ })).toHaveFocus();
+  expect(screen.getByRole('button', { name: /Edit target 2/ })).toHaveAttribute('aria-expanded', 'true');
+  expect(submitMigratedReview).not.toHaveBeenCalled();
+
+  fireEvent.change(screen.getByRole('textbox', { name: /Target \/ action \*/ }), { target: { value: 'Finish module two' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
+  expect(await screen.findByRole('textbox', { name: /Expected evidence \*/ })).toHaveFocus();
+  expect(submitMigratedReview).not.toHaveBeenCalled();
+
+  fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
+  expect(screen.getByLabelText(/Deadline date and time/)).toHaveFocus();
+  expect(submitMigratedReview).not.toHaveBeenCalled();
+
+  fireEvent.change(screen.getByLabelText(/Deadline date and time/), { target: { value: '2026-07-20T10:30' } });
+  expect(screen.queryByRole('button', { name: /Agreed targets incomplete/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
+  await waitFor(() => expect(submitMigratedReview).toHaveBeenCalledOnce());
+});
+
+it('preserves native MCM completion when no structured target was added', async () => {
+  const native = { ...definition, sections: [{ ...definition.sections[0],
+    fields: definition.sections[0].fields.map(field => ({ ...field, answer: 'Review notes recorded.' })) }] };
+  vi.mocked(fetchReviewInstanceForm).mockResolvedValue(native);
+  vi.mocked(completeReviewInstance).mockResolvedValue(native);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><ReviewInstanceModal
+    instanceId="mcm-2" onClose={vi.fn()} presentation="page" /></MemoryRouter></QueryClientProvider>);
+
+  expect(await screen.findByRole('button', { name: 'Complete review' })).toBeVisible();
+  expect(screen.queryByText('Agreed targets incomplete')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
+  await waitFor(() => expect(completeReviewInstance).toHaveBeenCalledOnce());
+});
+
+it('focuses Add target when native MCM planning answers are still required', async () => {
+  vi.mocked(fetchReviewInstanceForm).mockResolvedValue(definition);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><ReviewInstanceModal
+    instanceId="mcm-2" onClose={vi.fn()} presentation="page" /></MemoryRouter></QueryClientProvider>);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Complete review' }));
+  expect(screen.getByRole('button', { name: 'Add target' })).toHaveFocus();
+  expect(completeReviewInstance).not.toHaveBeenCalled();
 });
 
 it('saves current target deadlines and prior outcomes on the current MCM', async () => {
