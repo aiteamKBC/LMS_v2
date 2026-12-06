@@ -124,6 +124,11 @@ class AuthoringReadCompositionTests(SimpleTestCase):
                         actual = authoring_sql.authoring_select_sql(
                             table, 'id = %s', 'id', columns=columns, exclude_columns=excluded,
                             learning_read_table=ref)
+                        if table == 'ksb_mappings' and (columns is None or 'standard_source_id' in columns):
+                            expected = expected.replace(
+                                '"standard_ksb_id", "status"',
+                                '"standard_ksb_id", "standard_source_id", "status"',
+                            )
                         self.assertEqual(actual, expected)
 
     def test_ksb_exports_share_state_and_completion_preserves_selected_fields(self):

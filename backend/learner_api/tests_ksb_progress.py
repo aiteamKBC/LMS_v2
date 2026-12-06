@@ -26,6 +26,15 @@ def component(component_id, codes, *, quiz_id=None):
 
 
 class KsbProgressTests(SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        standard_lookup = patch(
+            'curriculum_api.reporting.infrastructure.source_catalogue_runtime.find_skills_england_standard',
+            return_value=None,
+        )
+        standard_lookup.start()
+        self.addCleanup(standard_lookup.stop)
+
     def calculate(self, components, progress, profile=None):
         return calculate_ksb_progress(
             profile or assigned_profile(), {'components': components}, progress,

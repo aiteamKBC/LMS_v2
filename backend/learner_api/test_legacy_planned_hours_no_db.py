@@ -183,6 +183,10 @@ class LegacyPlannedHoursTests(SimpleTestCase):
         self.assertIsNone(learning_plan._totals([unknown])['totalHours'])
 
     def test_owned_historical_cards_resolve_targets_outside_the_current_module_plan(self):
+        from curriculum_api.canonical_read_sql import module_expected_otjh_sql
+        from curriculum_api.week_visibility import visible_week_sql
+        from .module_placement_sql import current_module_sql
+
         card = {'id': 'legacy:8', 'moduleId': 'M-old', 'actualHours': 12.5, 'planModule': None}
         metadata = {'modules': {}, 'current_subjects': [], 'record_ids': []}
         context = ([], [], [], {'components': []}, [], [], set(), set(), {}, metadata, [])
@@ -206,7 +210,11 @@ class LegacyPlannedHoursTests(SimpleTestCase):
                     [{'id': 'legacy:8', 'moduleId': 'M-old', 'detail': {'total_otjh': 160.4}}])
                 self.assertEqual(result['legacy:8']['hoursProgress'], {'actual': 12.5, 'planned': target})
                 self.assertEqual(cursor.execute.call_args.args[1], [['M-old']])
-                self.assertIn('deleted_at IS NULL', cursor.execute.call_args.args[0])
+                sql = cursor.execute.call_args.args[0]
+                self.assertIn(current_module_sql('m'), sql)
+                self.assertIn(module_expected_otjh_sql('m'), sql)
+                self.assertIn(visible_week_sql('w'), sql)
+                self.assertNotIn('deleted_at', sql)
         self.assertEqual(metadata['modules'], {})
         self.assertIsNone(card['planModule'])
 
@@ -304,6 +312,9 @@ class LegacyPlannedHoursTests(SimpleTestCase):
 
     def test_deleted_or_unmapped_historical_target_stays_unknown(self):
         from .planned_module_metadata import with_legacy_targets
+        from .module_placement_sql import current_module_sql
+        from curriculum_api.canonical_read_sql import module_expected_otjh_sql
+        from curriculum_api.week_visibility import visible_week_sql
 
         cursor = MagicMock()
         cursor.db = SimpleNamespace(vendor='sqlite')
@@ -316,7 +327,13 @@ class LegacyPlannedHoursTests(SimpleTestCase):
                    {'enrolment': SimpleNamespace(cursor=lambda: cursor)}):
             self.assertEqual(with_legacy_targets(subjects, {}), {})
         self.assertEqual(cursor.execute.call_args.args[1], [['deleted-module']])
-        self.assertIn('deleted_at IS NULL', cursor.execute.call_args.args[0])
+        sql = cursor.execute.call_args.args[0]
+        self.assertIn(current_module_sql('m'), sql)
+        self.assertIn(module_expected_otjh_sql('m'), sql)
+        self.assertIn(visible_week_sql('w'), sql)
+        for removed in ('m.deleted_at', 'm.deleted_via_parent', 'm.total_otjh',
+                        'w.deleted_at', 'w.deleted_via_parent'):
+            self.assertNotIn(removed, sql)
 
     def test_coach_picker_includes_the_target_of_an_owned_historical_course_outside_native_plan(self):
         from coach_api import overview_modules

@@ -9,12 +9,19 @@ from learner_api.attendance import learner_attendance
 class CaseFileAttendanceReadOnlyTests(SimpleTestCase):
     def test_case_file_skips_settlement_but_student_retains_it(self):
         source = SimpleNamespace(id=201, email="learner@example.test")
+        source_model = SimpleNamespace(
+            DoesNotExist=LookupError,
+            all_learners=SimpleNamespace(
+                only=lambda *fields: SimpleNamespace(get=lambda **lookup: source),
+            ),
+        )
         for case_file in (True, False):
             with self.subTest(case_file=case_file):
                 request = RequestFactory().get("/")
                 if case_file:
                     request._case_file_context = SimpleNamespace(request=SimpleNamespace(path="/coach/case-file/101/overview"))
                 with patch("learner_api.case_file_sources.source_for_case_file", return_value=source), \
+                     patch("learner_api.attendance.SOURCE_MODELS", {"apprenticeship": source_model}), \
                      patch("learner_api.catchup_outcomes.sync_catchup_outcomes") as sync, \
                      patch("learner_api.attendance_lectures.lecture_register", return_value=[{"session_id": "stored-occurrence"}]) as register, \
                      patch("learner_api.attendance._summarize_attendance", return_value={"sessions": 1, "present": 1}) as summarize:

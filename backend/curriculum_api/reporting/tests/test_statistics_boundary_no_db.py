@@ -86,8 +86,19 @@ class StatisticsFixtureParity(SimpleTestCase):
 
 
 CANONICAL_SOURCE_CASES = {
-    source_cases.StoredSourceReaderTests, source_cases.AppliedProfileTests,
-    source_cases.ProgrammeCardLabelTests,
+    source_cases.StoredSourceReaderTests, source_cases.ProgrammeCardLabelTests,
+}
+NORMALIZED_CURRENT_CONTRACTS = {
+    (source_cases.CoverageSourceTests,
+     'test_with_nothing_stored_a_programme_name_assigns_no_source'),
+    (stats_cases.LearnerProgressStatsTests,
+     'test_unmapped_programme_still_counts_its_learners'),
+    (design_cases.ProgrammeKsbDesignCacheTests,
+     'test_a_coverage_failure_keeps_its_own_message_and_is_not_cached'),
+    (design_cases.ProgrammeKsbDesignCacheTests,
+     'test_a_failed_read_raises_instead_of_zero_and_is_never_cached'),
+    (stats_cases.StatsScopeTests,
+     'test_grouped_sql_keeps_row_multiplicity_for_delivery_selection_and_weights'),
 }
 
 
@@ -106,7 +117,7 @@ def parity_case(case, method):
             return records
         current = run()
         self.assertTrue(current)
-        if case in CANONICAL_SOURCE_CASES:
+        if case in CANONICAL_SOURCE_CASES or (case, method) in NORMALIZED_CURRENT_CONTRACTS:
             # These fixtures assert the normalized standard_ref/version pair,
             # and reject retired manual-profile assignment. The frozen reader
             # implements the opposite requirement. Keep every current fixture
@@ -151,12 +162,13 @@ class SourceAndStatisticsContracts(SimpleTestCase):
         with original_statistics():
             self.assertEqual(views.programme_config_ksb_source(row), ('standard', 'st0310-v1-5'))
 
-    def test_retired_profile_assignment_is_an_intentional_change(self):
+    def test_retired_profile_assignment_was_already_a_noop_before_removal(self):
         row = source_cases.config('PROG-BESPOKE', 'Bespoke Programme', 'KSBP-BESPOKE')
-        self.assertIsNone(views.programme_applied_ksb_profile(row, source_cases.PROFILES, row['name']))
+        self.assertFalse(hasattr(views, 'programme_applied_ksb_profile'))
         with original_statistics():
-            self.assertEqual(views.programme_applied_ksb_profile(row, source_cases.PROFILES, row['name']),
-                             source_cases.ACTIVE_BESPOKE)
+            self.assertIsNone(
+                views.programme_applied_ksb_profile(row, source_cases.PROFILES, row['name'])
+            )
 
     def compare(self, call):
         current = value(call())

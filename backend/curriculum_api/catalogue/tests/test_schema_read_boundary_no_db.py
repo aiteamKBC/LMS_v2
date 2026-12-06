@@ -136,8 +136,12 @@ class SchemaReadParity(SimpleTestCase):
                 self.assertEqual(placement.where(module_ids, week, components),
                                  self.old_placement.where(module_ids, week, components))
             for description in (True, False):
-                self.assertEqual(placement.relation(include_description=description),
-                                 canonical_sql(self.old_placement.relation(include_description=description)))
+                expected = canonical_sql(self.old_placement.relation(include_description=description))
+                expected = expected.replace(
+                    'where m.component_id is not null',
+                    "where nullif(trim(m.component_id), '') is not null",
+                )
+                self.assertEqual(placement.relation(include_description=description), expected)
 
     def test_schema_reference_cache_preserves_expiry_missing_and_chunking(self):
         connection, cursor = connection_for([(7, 'K1', 'Synthetic standard text')])

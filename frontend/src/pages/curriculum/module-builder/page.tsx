@@ -231,6 +231,7 @@ import { reviewDateLabel } from '../teams-meetings/calendarTime';
 import { linkedRecordingsOf, moveComponentToWeek, relinkCopiedComponents, withLinkedRecordings, withRecordingLink, type RecordingLinkContext
 } from '../shared/entities/liveSessionRecordingLink';
 import { LoadingControl, LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
+import { ModuleListSkeleton } from './ModuleListSkeleton';
 
 // Course structure accordion: whether expanding a week collapses the others.
 // false = classic single-open accordion (the current default look/feel).
@@ -7934,39 +7935,6 @@ function EmptyEditor({ onAddWeek }: { onAddWeek: () => void }) {
       <p className="mt-2 text-sm font-semibold text-foreground-700">No week selected</p>
       <button onClick={onAddWeek} className="mt-4 px-4 py-2 rounded-lg bg-primary-500 text-white text-[12px] font-semibold hover:bg-primary-600">Add week</button>
     </section>
-  );
-}
-
-function ModuleListSkeleton() {
-  return (
-    <div className="space-y-3">
-      {Array.from({ length: 6 }).map((_, index) => (
-        <div key={index} className="rounded-xl border border-background-200 bg-background-50 p-4 animate-pulse">
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_280px_auto] lg:items-center">
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <span className="h-9 w-9 rounded-lg bg-background-200"></span>
-                <div className="space-y-2">
-                  <span className="block h-3 w-44 rounded bg-background-200"></span>
-                  <span className="block h-2.5 w-32 rounded bg-background-200"></span>
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <span className="h-6 w-24 rounded-full bg-background-200"></span>
-                <span className="h-6 w-20 rounded-full bg-background-200"></span>
-                <span className="h-6 w-24 rounded-full bg-background-200"></span>
-              </div>
-            </div>
-            <span className="h-16 rounded-xl bg-background-200"></span>
-            <div className="flex gap-2 lg:justify-end">
-              <span className="h-8 w-16 rounded-lg bg-background-200"></span>
-              <span className="h-8 w-8 rounded-md bg-background-200"></span>
-              <span className="h-8 w-8 rounded-md bg-background-200"></span>
-            </div>
-          </div>
-        </div>
-      ))}
-    </div>
   );
 }
 
