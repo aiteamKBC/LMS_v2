@@ -16,7 +16,7 @@ from django.test import override_settings
 
 SUITES = [
     'curriculum_api.test_source_activity_ksbs_no_db',
-    'curriculum_api.test_write_shape_no_db',
+    'curriculum_api.catalogue.tests.test_write_shape_no_db',
     'learner_api.test_journal_sources_no_db',
     'old_otjh.test_ksbs',
     'learner_api.test_response_cache_no_db',
@@ -27,8 +27,8 @@ SUITES = [
     'learner_api.test_component_ksb_mappings_no_db',
     'coach_api.tests_ksb_standards_sources',
     'coach_api.tests_otjh_ksb',
-    'curriculum_api.test_programme_ksb_source_no_db',
-    'curriculum_api.test_programme_ksb_design_cache_no_db',
+    'curriculum_api.catalogue.tests.test_programme_ksb_source_no_db',
+    'curriculum_api.catalogue.tests.test_programme_ksb_design_cache_no_db',
     'learner_api.test_curriculum_schema_compat_no_db',
 ]
 

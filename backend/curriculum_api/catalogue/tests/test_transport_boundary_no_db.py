@@ -39,7 +39,10 @@ class TransportRouting(SimpleTestCase):
                              '"curriculum"."ksb_component_mappings"')
             self.assertEqual(transport._read_source('ksb_mappings'), ksb_read_store.relation())
             self.assertIn('"ksb_standard_definitions"', transport._read_source('ksb_mappings'))
-            self.assertIn('where m.component_id is not null', transport._read_source('ksb_mappings'))
+        self.assertIn(
+            "where nullif(trim(m.component_id), '') is not null",
+            transport._read_source('ksb_mappings'),
+        )
 
     def test_normalized_mapping_uses_projection_but_routed_sources_stay_routed(self):
         with database_read_fixture('authoring_table_name', side_effect=lambda table: 'physical.' + table), \

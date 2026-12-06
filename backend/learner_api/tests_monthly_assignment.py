@@ -64,13 +64,17 @@ class MonthlyAssignmentTests(SimpleTestCase):
         payload['monthlyAssignment']['answerFile'] = {'id': 'answer-1', 'name': 'actual.docx'}
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [(101,)]
         cursor.fetchone.return_value = ('actual.docx',)
         with patch('learner_api.monthly_assignment.connections', {'enrolment': connection}):
             self.assertTrue(valid_answer_file(payload))
+            identity_sql, identity_params = cursor.execute.call_args_list[0].args
+            self.assertIn('from "Learner".learners', identity_sql)
+            self.assertEqual(identity_params, [1, 'commercial'])
             sql, params = cursor.execute.call_args.args
             self.assertIn("status = 'approved'", sql)
             self.assertIn('section_ref = %s', sql)
-            self.assertEqual(params[:4], ['answer-1', 'commercial', '1', 'COMP-1'])
+            self.assertEqual(params[:4], ['answer-1', 'commercial', 101, 'COMP-1'])
             payload['monthlyAssignment']['answerFile']['name'] = 'Forged.pdf'
             self.assertFalse(valid_answer_file(payload))
             payload['monthlyAssignment']['answerFile']['name'] = 'actual.docx'
@@ -399,7 +403,10 @@ class MonthlyDraftPersistenceTests(SimpleTestCase):
         from .reflection_submissions import _submit_reflection
         cursor = MagicMock()
         cursor.fetchone.side_effect = [existing, ("submission-1",)]
-        with patch("learner_api.reflection_submissions.connections") as connections_mock, patch("learner_api.reflection_submissions.transaction.atomic"), patch("learner_api.reflection_submissions._reflection_lineage", return_value={}):
+        with patch("learner_api.reflection_submissions.connections") as connections_mock, \
+             patch("learner_api.reflection_submissions.transaction.atomic"), \
+             patch("learner_api.reflection_submissions._reflection_lineage", return_value={}), \
+             patch("learner_api.live_session_access.access_refusal", return_value=None):
             connections_mock.__getitem__.return_value.cursor.return_value.__enter__.return_value = cursor
             response = unwrap(_submit_reflection)(RequestFactory().post("/", data=json.dumps(payload), content_type="application/json"))
         return response, cursor

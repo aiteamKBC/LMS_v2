@@ -18,6 +18,7 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from curriculum_api import views
+from curriculum_api.progress_errors import LearnerProgressUnavailable
 
 
 class FakeCursor:
@@ -353,17 +354,19 @@ class ReflectionProgressResolutionTests(SimpleTestCase):
         self.assertEqual(rows[0]['code'], '')
         self.assertEqual(rows[0]['actualOtjh'], 2.5)
 
-    def test_no_progress_link_column_means_nothing_is_reported(self):
+    def test_no_progress_link_column_is_reported_as_unavailable(self):
         """Without the deterministic key there is no sound resolution.
 
         Reporting nothing beats reporting a guess.
         """
-        declared, rows, excluded, unlinked, _cursor = self._run(
-            [reflection_row()],
-            columns={'ksb_weights', 'id', 'learner_id', 'activity_id'},
-        )
-
-        self.assertEqual((declared, rows, excluded, unlinked), ({}, [], [], []))
+        with self.assertRaisesRegex(
+            LearnerProgressUnavailable,
+            'Learning reflections are unavailable',
+        ):
+            self._run(
+                [reflection_row()],
+                columns={'ksb_weights', 'id', 'learner_id', 'activity_id'},
+            )
 
 
 class LearnerProgressOtjhVisibilityTests(SimpleTestCase):

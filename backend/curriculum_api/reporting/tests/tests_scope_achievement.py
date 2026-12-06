@@ -20,6 +20,7 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from curriculum_api import views
+from curriculum_api.reporting.domain.hours_values import learner_plans_for_scope
 
 
 PROGRESS_COLUMNS = [
@@ -163,8 +164,8 @@ class ScopeAuthoredPlanTests(SimpleTestCase):
     """A module belongs to one group, so a scope total is not a learner total."""
 
     MODULES = [
-        {'module_catalogue_id': 'MOD-A1', 'group_name': 'A1'},
-        {'module_catalogue_id': 'MOD-A2', 'group_name': 'A2'},
+        {'module_catalogue_id': 'MOD-A1', 'group_id': 'G-A1', 'group_name': 'A1'},
+        {'module_catalogue_id': 'MOD-A2', 'group_id': 'G-A2', 'group_name': 'A2'},
     ]
     COMPONENTS = [
         {'id': 'C1', 'module_catalogue_id': 'MOD-A1', 'expected_otjh': 3},
@@ -184,27 +185,30 @@ class ScopeAuthoredPlanTests(SimpleTestCase):
         plan = views.scope_authored_plan(self.MODULES, self.COMPONENTS, self.COVERAGE)
 
         self.assertEqual(plan['scopeOtjh'], 10)
-        self.assertEqual(plan['otjhByGroup']['a1'], 5)
-        self.assertEqual(plan['otjhByGroup']['a2'], 5)
+        self.assertEqual(plan['otjhByGroup']['G-A1'], 5)
+        self.assertEqual(plan['otjhByGroup']['G-A2'], 5)
         self.assertEqual(plan['scopeKsbWeights']['K1'], 100)
-        self.assertEqual(plan['ksbByGroup']['a1']['K1'], 50)
-        self.assertEqual(plan['ksbByGroup']['a2']['K1'], 50)
+        self.assertEqual(plan['ksbByGroup']['G-A1']['K1'], 50)
+        self.assertEqual(plan['ksbByGroup']['G-A2']['K1'], 50)
 
     def test_a_learner_is_measured_against_their_own_group(self):
         plan = views.scope_authored_plan(self.MODULES, self.COMPONENTS, self.COVERAGE)
-        learner_plan = views.learner_authored_plan(plan, {'group': 'A1'})
+        learner_plan = views.learner_authored_plan(
+            plan, {'groupId': 'G-A1', 'assignedModuleIds': ['MOD-A1']},
+        )
 
-        self.assertEqual(learner_plan['basis'], 'group')
+        self.assertEqual(learner_plan['basis'], 'assigned_modules')
         self.assertEqual(learner_plan['otjh'], 5)
         self.assertEqual(learner_plan['ksbWeights'], {'K1': 50})
 
-    def test_a_learner_with_no_matching_group_falls_back_to_the_scope(self):
-        """Stated as `scope`, so the figure is never read as per-learner."""
+    def test_a_learner_without_a_canonical_assignment_is_unavailable(self):
         plan = views.scope_authored_plan(self.MODULES, self.COMPONENTS, self.COVERAGE)
-        learner_plan = views.learner_authored_plan(plan, {'group': 'Nowhere'})
+        learner_plan = views.learner_authored_plan(
+            plan, {'groupId': 'G-NOWHERE', 'assignedModuleIds': []},
+        )
 
-        self.assertEqual(learner_plan['basis'], 'scope')
-        self.assertEqual(learner_plan['otjh'], 10)
+        self.assertEqual(learner_plan['basis'], 'unavailable')
+        self.assertIsNone(learner_plan['otjh'])
 
 
 class ScopeOtjhSummaryTests(SimpleTestCase):
@@ -214,8 +218,10 @@ class ScopeOtjhSummaryTests(SimpleTestCase):
         {'id': 'C2', 'module_catalogue_id': 'MOD-A1', 'expected_otjh': 2},
     ]
     LEARNERS = [
-        {'id': 19, 'name': 'Amelia Hart', 'email': 'a@example.com', 'cohort': 'C1', 'group': 'A1'},
-        {'id': 20, 'name': 'Ben Carter', 'email': 'b@example.com', 'cohort': 'C1', 'group': 'A1'},
+        {'id': 19, 'name': 'Amelia Hart', 'email': 'a@example.com', 'cohort': 'C1', 'group': 'A1',
+         'assignedModuleIds': ['MOD-A1']},
+        {'id': 20, 'name': 'Ben Carter', 'email': 'b@example.com', 'cohort': 'C1', 'group': 'A1',
+         'assignedModuleIds': ['MOD-A1']},
     ]
 
     def _plan(self):
@@ -223,7 +229,7 @@ class ScopeOtjhSummaryTests(SimpleTestCase):
 
     def _summary(self, activities):
         plan = self._plan()
-        learner_plans = views.learner_plans_for_scope(plan, self.LEARNERS)
+        learner_plans = learner_plans_for_scope(plan, self.LEARNERS)
         return views.scope_otjh_summary(plan, learner_plans, self.LEARNERS, activities)
 
     def test_planned_otjh_is_the_group_component_total_per_learner(self):
@@ -272,7 +278,7 @@ class ScopeOtjhSummaryTests(SimpleTestCase):
 
         self.assertEqual([row['learnerId'] for row in summary['learners']], [19, 20])
         self.assertEqual(summary['learners'][0]['plannedOtjh'], 5)
-        self.assertEqual(summary['learners'][0]['plannedBasis'], 'group')
+        self.assertEqual(summary['learners'][0]['plannedBasis'], 'assigned_modules')
         self.assertEqual(summary['learners'][0]['achievedOtjh'], 0)
 
     def test_progress_percentage_cannot_exceed_one_hundred(self):
@@ -295,11 +301,11 @@ class ScopeOtjhSummaryTests(SimpleTestCase):
             {'id': 'C2', 'module_catalogue_id': 'MOD-A2', 'expected_otjh': 5},
         ]
         learners = [
-            {'id': 19, 'group': 'A1'},
-            {'id': 20, 'group': 'A2'},
+            {'id': 19, 'group': 'A1', 'assignedModuleIds': ['MOD-A1']},
+            {'id': 20, 'group': 'A2', 'assignedModuleIds': ['MOD-A2']},
         ]
         plan = views.scope_authored_plan(modules, components, [])
-        learner_plans = views.learner_plans_for_scope(plan, learners)
+        learner_plans = learner_plans_for_scope(plan, learners)
         summary = views.scope_otjh_summary(plan, learner_plans, learners, [{
             'learnerId': 19, 'countsTowardAchievement': True, 'scopeStatus': 'in_scope',
             'expectedOtjh': 5, 'actualOtjh': 5,
@@ -324,7 +330,8 @@ class LearnerActivityPlanTests(SimpleTestCase):
     WEEKS = [{'id': 'W1', 'title': 'Week 1'}, {'id': 'W2', 'title': 'Week 2'}]
 
     def test_assigned_component_without_progress_is_not_started(self):
-        learners = [{'id': 19, 'name': 'Amelia', 'email': 'a@example.com', 'group': 'A1'}]
+        learners = [{'id': 19, 'name': 'Amelia', 'email': 'a@example.com', 'group': 'A1',
+                     'assignedModuleIds': ['MOD-A1']}]
         plan = views.scope_authored_plan(self.MODULES, self.COMPONENTS, [])
         rows = views.learner_activity_plan(learners, self.COMPONENTS, self.MODULES, self.WEEKS, [], plan)
         self.assertEqual(len(rows), 1)
@@ -334,7 +341,8 @@ class LearnerActivityPlanTests(SimpleTestCase):
         self.assertEqual(rows[0]['points'], 10)
 
     def test_history_links_to_plan_and_completed_status(self):
-        learners = [{'id': 19, 'name': 'Amelia', 'email': 'a@example.com', 'group': 'A1'}]
+        learners = [{'id': 19, 'name': 'Amelia', 'email': 'a@example.com', 'group': 'A1',
+                     'assignedModuleIds': ['MOD-A1']}]
         plan = views.scope_authored_plan(self.MODULES, self.COMPONENTS, [])
         activities = [{'progressId': 44, 'learnerId': 19, 'componentId': 'C1', 'progressStatus': 'achieved', 'submittedAt': '2026-10-06T09:00:00Z', 'countsTowardAchievement': True, 'scopeStatus': 'in_scope'}]
         rows = views.learner_activity_plan(learners, self.COMPONENTS, self.MODULES, self.WEEKS, activities, plan)
@@ -343,7 +351,8 @@ class LearnerActivityPlanTests(SimpleTestCase):
         self.assertEqual(rows[0]['progressIds'], [44])
 
     def test_group_plan_does_not_assign_another_groups_components(self):
-        learners = [{'id': 19, 'name': 'Amelia', 'email': 'a@example.com', 'group': 'A1'}]
+        learners = [{'id': 19, 'name': 'Amelia', 'email': 'a@example.com', 'group': 'A1',
+                     'assignedModuleIds': ['MOD-A1']}]
         plan = views.scope_authored_plan(self.MODULES, self.COMPONENTS, [])
         rows = views.learner_activity_plan(learners, self.COMPONENTS, self.MODULES, self.WEEKS, [], plan)
         self.assertEqual([row['componentId'] for row in rows], ['C1'])
@@ -365,7 +374,13 @@ class ScopeKsbAchievementTests(SimpleTestCase):
     def _run(self, consumption, learners, coverage=None):
         coverage = self.COVERAGE if coverage is None else coverage
         plan = views.scope_authored_plan(self.MODULES, [], coverage)
-        learner_plans = views.learner_plans_for_scope(plan, learners)
+        learners = [
+            {**learner, 'assignedModuleIds': learner.get(
+                'assignedModuleIds', ['MOD-A1'] if learner.get('group') == 'A1' else [],
+            )}
+            for learner in learners
+        ]
+        learner_plans = learner_plans_for_scope(plan, learners)
         return views.scope_ksb_achievement(coverage, consumption, learners, plan, learner_plans)
 
     @staticmethod
@@ -431,8 +446,10 @@ class ScopeKsbAchievementTests(SimpleTestCase):
         row = next(item for item in result['rows'] if item['code'] == 'K1')
 
         self.assertEqual(row['learnerCount'], 1)
-        self.assertEqual(row['expectedWeightTotal'], 50)
-        self.assertEqual(row['status'], 'complete')
+        self.assertIsNone(row['expectedWeightTotal'])
+        self.assertEqual(row['status'], 'unavailable')
+        self.assertIsNone(row['achievementPercentage'])
+        self.assertEqual(result['planState'], 'unavailable')
 
     def test_a_required_but_unmapped_ksb_is_unmapped_not_unplanned(self):
         """Two different facts: a coverage gap, and a code outside the profile."""
@@ -477,10 +494,10 @@ class LearnerConsumptionExpectedWeightTests(SimpleTestCase):
     ]
     LEARNERS = [{'id': 19, 'name': 'A', 'group': 'A1'}]
 
-    def test_without_a_per_learner_plan_the_scope_total_stands_in(self):
+    def test_without_a_per_learner_plan_expected_weight_is_unknown(self):
         rows = views.learner_consumption_payload(self.LEARNERS, self.COVERAGE, {}, {})
 
-        self.assertEqual(rows[0]['expectedWeightTotal'], 140)
+        self.assertIsNone(rows[0]['expectedWeightTotal'])
 
     def test_a_per_learner_plan_replaces_the_scope_total(self):
         rows = views.learner_consumption_payload(
@@ -506,20 +523,26 @@ class LearnerPlanFallbackTests(SimpleTestCase):
 
     def test_a_learner_outside_every_delivering_group_has_nothing_planned(self):
         """Some placements match, so a non-match is a real answer, not a gap."""
-        learners = [{'id': 19, 'group': 'A1'}, {'id': 20, 'group': 'A2'}]
-        plans = views.learner_plans_for_scope(self._plan(), learners)
+        learners = [
+            {'id': 19, 'group': 'A1', 'assignedModuleIds': ['MOD-A1']},
+            {'id': 20, 'group': 'A2', 'assignedModuleIds': []},
+        ]
+        plans = learner_plans_for_scope(self._plan(), learners)
 
-        self.assertEqual(plans[19]['basis'], 'group')
+        self.assertEqual(plans[19]['basis'], 'assigned_modules')
         self.assertEqual(plans[19]['otjh'], 5)
-        self.assertEqual(plans[20]['basis'], 'none')
-        self.assertEqual(plans[20]['otjh'], 0)
+        self.assertEqual(plans[20]['basis'], 'unavailable')
+        self.assertIsNone(plans[20]['otjh'])
 
     def test_when_no_placement_matches_the_scope_stands_in_and_says_so(self):
         """A label mismatch is not an empty curriculum."""
-        learners = [{'id': 19, 'group': 'Group One'}, {'id': 20, 'group': 'Group Two'}]
-        plans = views.learner_plans_for_scope(self._plan(), learners)
+        learners = [
+            {'id': 19, 'group': 'Group One', 'assignedModuleIds': ['MOD-A1']},
+            {'id': 20, 'group': 'Group Two', 'assignedModuleIds': ['MOD-A1']},
+        ]
+        plans = learner_plans_for_scope(self._plan(), learners)
 
-        self.assertEqual({row['basis'] for row in plans.values()}, {'scope'})
+        self.assertEqual({row['basis'] for row in plans.values()}, {'assigned_modules'})
         self.assertEqual(plans[19]['otjh'], 5)
 
     def test_a_scope_with_no_group_labels_measures_everyone_against_it(self):
@@ -527,9 +550,11 @@ class LearnerPlanFallbackTests(SimpleTestCase):
         plan = views.scope_authored_plan(modules, [
             {'id': 'C1', 'module_catalogue_id': 'MOD-X', 'expected_otjh': 4},
         ], [])
-        plans = views.learner_plans_for_scope(plan, [{'id': 19, 'group': ''}])
+        plans = learner_plans_for_scope(
+            plan, [{'id': 19, 'group': '', 'assignedModuleIds': ['MOD-X']}],
+        )
 
-        self.assertEqual(plans[19]['basis'], 'scope')
+        self.assertEqual(plans[19]['basis'], 'assigned_modules')
         self.assertEqual(plans[19]['otjh'], 4)
 
 

@@ -2,9 +2,11 @@
 from django.db import connections
 from curriculum_api.canonical_read_sql import component_ksb_codes_sql
 from curriculum_api.catalogue.infrastructure.course_storage_reads import read_sql
+from curriculum_api.source_activity_ksbs import relation as source_activity_ksbs_relation
 from curriculum_api.week_visibility import visible_child_sql
 
 from . import canonical_learning as canonical
+from . import journal_sources
 from .dashboard_metrics import point_codes, ratio, unavailable
 from .ksb_domain import official_progress_relation
 from .ksb_exclusions import and_not_excluded
@@ -22,7 +24,9 @@ def read_catalogue_ksb_mappings(owner, definitions):
     references = sorted({(str(row['source_course_ref']), row['source_activity_id']) for row in definitions})
     if not references:
         return {}
-    rows = canonical.query('''
+    source_activity_ksbs = source_activity_ksbs_relation('a.id')
+    learner_activity_ksbs = journal_sources.table('learner_activity_ksbs')
+    rows = canonical.query(f'''
         SELECT a.source_activity_id,c.source_course_ref,
             CASE WHEN jsonb_typeof(mapping.ksbs)='array' THEN
                 (SELECT coalesce(jsonb_agg(CASE WHEN jsonb_typeof(item)='object' THEN
@@ -41,13 +45,13 @@ def read_catalogue_ksb_mappings(owner, definitions):
         CROSS JOIN LATERAL (SELECT coalesce(CASE
             WHEN a.source_payload->>'activity_id' ~ '^[1-9][0-9]*$'
             THEN (a.source_payload->>'activity_id')::bigint END,a.source_material_id) AS activity_id) origin
-        LEFT JOIN curriculum.source_activity_ksbs ak ON ak.activity_id=origin.activity_id
-        LEFT JOIN "Learner".learner_activity_ksbs lk
+        LEFT JOIN LATERAL {source_activity_ksbs} ak ON ak.activity_id=origin.activity_id
+        LEFT JOIN {learner_activity_ksbs} lk
             ON lk.activity_id=origin.activity_id AND lk.aptem_id=l.aptem_id
         LEFT JOIN "Last_audit".activities old ON old.activity_id=origin.activity_id
         CROSS JOIN LATERAL (SELECT coalesce(
             CASE WHEN lk.source_preference='learner' THEN lk.ksbs ELSE ak.ksbs END,
-            old.raw #> '{live_lms_component,ksbs}') AS ksbs) mapping
+            old.raw #> '{{live_lms_component,ksbs}}') AS ksbs) mapping
     ''', [[course for course, _ in references], [activity for _, activity in references], owner['id']])
     facts = {}
     for row in rows:

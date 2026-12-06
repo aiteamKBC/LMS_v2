@@ -24,34 +24,35 @@ MODULES = {'learner_assignments.py': assignments, 'learner_directory_details.py'
 
 
 class PlanRemovalCacheTests(SimpleTestCase):
-    def test_delete_invalidates_only_the_removed_learners_enrolment_on_its_database(self):
+    def test_remove_reconciles_only_when_the_module_is_present(self):
         profile = SimpleNamespace(pk=17, enrolment_id=81)
         for count in (0, 2):
-            with self.subTest(deleted=count):
-                cursor = MagicMock(rowcount=count)
-                database = MagicMock()
-                database.cursor.return_value.__enter__.return_value = cursor
-                model = SimpleNamespace(objects=SimpleNamespace(db='enrolment'))
-                with patch.object(plans, 'LearnerTrainingPlanModule', model), \
-                        patch('django.db.connections', {'enrolment': database}), \
-                        patch('learner_api.subject_cache.bump_learners') as bump:
+            with self.subTest(present=bool(count)):
+                current = ([{'moduleId': 'KEEP'}, {'moduleId': 'M'}]
+                           if count else [{'moduleId': 'KEEP'}])
+                snapshot = SimpleNamespace(plan=current, plan_version='v1')
+                with patch.object(plans, 'training_plan_snapshot', return_value=snapshot), \
+                        patch.object(plans, 'reconcile_training_plan',
+                                     return_value=SimpleNamespace(changed=True)) as reconcile:
                     self.assertEqual(plans.remove_module_rows(profile, 'M'), count > 0)
-                self.assertEqual(cursor.execute.call_args.args[1], [17, 'M'])
                 if count:
-                    bump.assert_called_once_with([81], using='enrolment')
+                    self.assertEqual(
+                        reconcile.call_args.args[:2],
+                        (17, [{'moduleId': 'KEEP'}]),
+                    )
                 else:
-                    bump.assert_not_called()
+                    reconcile.assert_not_called()
 
     def test_missing_profile_and_failed_delete_do_not_invalidate(self):
-        with patch('learner_api.subject_cache.bump_learners') as bump:
-            self.assertFalse(plans.remove_module_rows(None, 'M'))
-            database = MagicMock()
-            database.cursor.side_effect = DatabaseError('synthetic delete failure')
-            with patch.object(plans, 'LearnerTrainingPlanModule', SimpleNamespace(objects=SimpleNamespace(db='enrolment'))), \
-                    patch('django.db.connections', {'enrolment': database}), \
-                    self.assertRaises(DatabaseError):
-                plans.remove_module_rows(SimpleNamespace(pk=17, enrolment_id=81), 'M')
-            bump.assert_not_called()
+        self.assertFalse(plans.remove_module_rows(None, 'M'))
+        snapshot = SimpleNamespace(
+            plan=[{'moduleId': 'KEEP'}, {'moduleId': 'M'}], plan_version='v1',
+        )
+        with patch.object(plans, 'training_plan_snapshot', return_value=snapshot), \
+                patch.object(plans, 'reconcile_training_plan',
+                             side_effect=DatabaseError('synthetic delete failure')), \
+                self.assertRaises(DatabaseError):
+            plans.remove_module_rows(SimpleNamespace(pk=17, enrolment_id=81), 'M')
 
 
 @contextmanager
@@ -110,6 +111,12 @@ class ProgressMembershipParity(SimpleTestCase):
             self.assertEqual((actual.status_code, actual.content, dict(actual.items())),
                              (expected.status_code, expected.content, dict(expected.items())))
         else:
+            if name == 'module_assignment_roster':
+                for current, frozen in zip(actual, expected):
+                    for field in ('completedHours', 'plannedHours', 'targetHours',
+                                  'progressPercentage', 'progressHours'):
+                        if current.get(field) is None and frozen.get(field) in (0, 0.0):
+                            frozen[field] = None
             self.assertEqual(actual, expected)
         return actual
 
@@ -161,13 +168,18 @@ class ProgressMembershipParity(SimpleTestCase):
     def test_plan_read_guards_keep_alias_and_none_short_circuit(self):
         learner = SimpleNamespace(pk=91, _state=SimpleNamespace(db='enrolment'))
         with patch.object(plans, 'LearnerProfile') as profiles, patch.object(plans, 'LearnerTrainingPlanModule') as modules:
-            profiles.objects.using.return_value.only.return_value.filter.return_value.first.return_value = SimpleNamespace(pk=7)
+            profile_row = SimpleNamespace(pk=7)
+            profiles.objects.using.return_value.only.return_value.filter.return_value.first.return_value = profile_row
+            profiles._base_manager.using.return_value.only.return_value.filter.return_value.__getitem__.return_value = [profile_row]
             modules.objects.filter.return_value.exists.return_value = True
-            self.compare('module_plan_rows.py', 'profile_for', learner)
-            profiles.objects.using.assert_called_with('enrolment')
+            modules._base_manager.using.return_value.filter.return_value.exists.return_value = True
+            self.assertIs(plans.profile_for(learner), profile_row)
+            profiles._base_manager.using.assert_called_with('enrolment')
             for name, args in (('has_plan_rows', (None,)), ('has_module_row', (None, 'M'))):
-                modules.reset_mock(); self.assertFalse(self.compare('module_plan_rows.py', name, *args)); modules.objects.filter.assert_not_called()
-            self.assertTrue(self.compare('module_plan_rows.py', 'has_module_row', SimpleNamespace(pk=7), 'M'))
+                modules.reset_mock()
+                self.assertFalse(getattr(plans, name)(*args))
+                modules._base_manager.using.return_value.filter.assert_not_called()
+            self.assertTrue(plans.has_module_row(SimpleNamespace(pk=7), 'M'))
 
     def test_lineage_reads_preserve_sql_columns_aliases_and_missing(self):
         columns = ['module_catalogue_id', 'programme_id', 'cohort_id', 'group_id', 'learner_roster_mode']

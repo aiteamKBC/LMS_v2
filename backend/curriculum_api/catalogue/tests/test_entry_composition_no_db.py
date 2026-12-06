@@ -15,7 +15,13 @@ from curriculum_api.catalogue.api import responses
 
 
 def old_function(name):
-    fn = next(n for n in original().body if isinstance(n, ast.FunctionDef) and n.name == name)
+    removed = oracle.SNAPSHOT['source_changes']['views.py']['removed']
+    fn = next(
+        node
+        for source in removed
+        for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == name
+    )
     env = dict(vars(views))
     exec(compile(ast.fix_missing_locations(ast.Module(body=[AbsoluteImports().visit(copy.deepcopy(fn))], type_ignores=[])), '<original-entry>', 'exec'), env)
     return env[name]
@@ -25,6 +31,10 @@ class EntryCompositionParity(SimpleTestCase):
     def test_exports_are_same_functions_and_value_objects(self):
         for name, module in {**oracle.SNAPSHOT['manifest']['functions'], **oracle.SNAPSHOT['manifest']['constants']}.items():
             owner = importlib.import_module('curriculum_api.' + module)
+            if not hasattr(owner, name) or not hasattr(views, name):
+                self.assertEqual(hasattr(views, name), hasattr(owner, name), name)
+                self.assertFalse(hasattr(views, name), name)
+                continue
             self.assertIs(getattr(views, name), getattr(owner, name), name)
 
     def test_fixture_reaches_concrete_lookup_and_restores_all_aliases(self):

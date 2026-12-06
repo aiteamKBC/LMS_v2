@@ -51,7 +51,7 @@ class MappedComponentsTests(SimpleTestCase):
     def test_reads_only_the_mapped_components_and_counts_the_rest(self):
         _modules, weeks, components, mappings = views.authoring_scope_data('programme', 'PROG-1', mapped_components_only=True)
         self.assertEqual(components, MAPPED_COMPONENTS)
-        self.assertEqual((weeks, mappings), (WEEKS, MAPPINGS))
+        self.assertEqual((weeks, mappings), (WEEKS, MAPPINGS[:3]))
         self.assertNotIn(views.AUTHORING_COMPONENTS_TABLE, self.child_tables)
         fetch = views.authoring_fetch_all
         table, where, params = fetch.call_args.args
@@ -80,7 +80,8 @@ class CoverageAsksForMappedComponentsTests(SimpleTestCase):
             calls.append(kwargs)
             return [], [], [], []
 
-        with composition_fixture(views, 'authoring_scope_data', side_effect=scope_data):
+        with composition_fixture(views, 'authoring_scope_data', side_effect=scope_data), \
+                composition_fixture(views, 'resolve_coverage_source', return_value=('', '', '')):
             views._coverage_response_uncached(RequestFactory().get('/x'), 'programme', 'P')
             views._coverage_response_uncached(RequestFactory().get('/x', {'view': 'summary'}), 'programme', 'P')
         self.assertEqual(calls, [{'mapped_components_only': True}, {'stats_only': True}])

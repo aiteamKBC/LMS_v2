@@ -27,6 +27,9 @@ TARGETS += [
     'curriculum_api.catalogue.tests.tests_free_course_authoring_postgres',
 ]
 TARGETS += ['curriculum_api.catalogue.tests.test_database_read_composition_no_db',
+            # Loaded via importlib from a file path by the holiday parity
+            # oracle, so the static import walker cannot discover it.
+            'curriculum_api.catalogue.tests.parity.read_dependencies_oracle',
             'curriculum_api.catalogue.tests.test_entry_composition_no_db',
             'curriculum_api.catalogue.tests.test_runtime_ownership_no_db',
             'curriculum_api.catalogue.tests.test_registry_composition_no_db',
@@ -38,6 +41,7 @@ TARGETS += ['curriculum_api.catalogue.tests.test_database_read_composition_no_db
             'curriculum_api.catalogue.tests.test_curriculum_names_no_db',
             'curriculum_api.catalogue.tests.test_catalogue_content_composition_no_db',
             'curriculum_api.catalogue.tests.test_authoring_workspace_composition_no_db']
+TARGETS += ['curriculum_api.catalogue.tests.parity.canonical_dev_contracts']
 TARGETS += ['curriculum_api.catalogue.application.overview',
             'curriculum_api.catalogue.tests.parity.read_entry_oracle',
             'curriculum_api.catalogue.application.overview_delivery',
@@ -65,8 +69,9 @@ TARGETS += ['curriculum_api.catalogue.application.programme_builder',
 'learner_api.learning_plans.application.module_membership',
             'learner_api.learning_plans.infrastructure.membership_facts',
 'learner_api.learning_plan', 'learner_api.active_users', 'login.sessions', 'login.identity',
+            'learner_api.subject_cache',
             'learner_api.programme_access', 'old_otjh.gate', 'login.middleware', 'learner_api.learning_plans.domain.membership_policy', 'curriculum_api.cache_scope',
-            'config.management_safety', 'curriculum_api.read_model', 'learner_api.routers']
+            'config.management_safety', 'config.performance', 'curriculum_api.read_model', 'learner_api.routers']
 
 TARGETS += ['curriculum_api.authoring_read_transport', 'curriculum_api.catalogue.application.programme_enrichment', 'curriculum_api.catalogue.application.programme_detail', 'curriculum_api.catalogue.application.home_projection', 'curriculum_api.catalogue.infrastructure.programme_reads', 'curriculum_api.catalogue.tests.test_programme_read_boundary_no_db', 'curriculum_api.catalogue.tests.tests_programme_detail_sections', 'curriculum_api.catalogue.tests.test_programme_modules_workspace_no_db', 'curriculum_api.catalogue.tests.test_programme_workspace_latency_no_db', 'curriculum_api.catalogue.tests.test_programme_workspace_text_no_db']
 
@@ -130,6 +135,7 @@ TARGETS += ['curriculum_api.catalogue.application.cohort_calendar',
             'curriculum_api.catalogue.tests.test_cohort_calendar_boundary_no_db',
             'curriculum_api.calendar_policy', 'curriculum_api.delivery_calendar',
             'curriculum_api.country_calendars', 'curriculum_api.england_holidays']
+TARGETS += ['curriculum_api.catalogue.tests.test_delivery_calendar_no_db']
 
 TARGETS += ['curriculum_api.catalogue.application.inherited_calendar',
             'curriculum_api.catalogue.tests.test_inherited_calendar_boundary_no_db',
@@ -159,7 +165,14 @@ TARGETS += ['curriculum_api.catalogue.domain.staff_identity',
             'curriculum_api.catalogue.infrastructure.staff_directory',
             'curriculum_api.catalogue.tests.test_staff_profiles_boundary_no_db']
 
-TARGETS += ['curriculum_api.reporting.domain.ksb', 'curriculum_api.reporting.domain.otjh', 'curriculum_api.reporting.application.activity', 'curriculum_api.reporting.application.consumption', 'curriculum_api.reporting.infrastructure.progress', 'curriculum_api.reporting.infrastructure.reflections', 'curriculum_api.reporting.tests.test_reporting_boundary_no_db', 'curriculum_api.reporting.tests.tests_ksb_achievement', 'curriculum_api.reporting.tests.tests_scope_achievement', 'curriculum_api.reporting.tests.test_achievement_performance_no_db']
+TARGETS += ['curriculum_api.reporting.domain.ksb', 'curriculum_api.reporting.domain.otjh',
+            'curriculum_api.reporting.domain.planned_content',
+            'curriculum_api.reporting.application.activity', 'curriculum_api.reporting.application.consumption',
+            'curriculum_api.reporting.infrastructure.progress', 'curriculum_api.reporting.infrastructure.reflections',
+            'curriculum_api.reporting.tests.test_reporting_boundary_no_db',
+            'curriculum_api.reporting.tests.tests_ksb_achievement',
+            'curriculum_api.reporting.tests.tests_scope_achievement',
+            'curriculum_api.reporting.tests.test_achievement_performance_no_db']
 
 
 TARGETS += ['curriculum_api.reporting.application.queries', 'curriculum_api.reporting.application.achievement', 'curriculum_api.reporting.application.coverage', 'curriculum_api.reporting.application.supplementary', 'curriculum_api.reporting.api.responses', 'curriculum_api.reporting.infrastructure.achievement_cache', 'curriculum_api.reporting.infrastructure.supplementary', 'curriculum_api.reporting.tests.test_report_delivery_boundary_no_db', 'curriculum_api.reporting.tests.test_ksb_coverage_parts_no_db', 'curriculum_api.reporting.tests.test_coverage_summary_no_db', 'curriculum_api.reporting.tests.test_coverage_mapped_components_no_db', 'curriculum_api.reporting.tests.test_ksb_stats_latency_no_db', 'curriculum_api.catalogue.tests.test_programme_ksb_design_cache_no_db', 'curriculum_api.ksb_stats_reads', 'curriculum_api.learner_impact_summary']
@@ -266,6 +279,9 @@ TARGETS += ['curriculum_api.catalogue.infrastructure.' + name for name in (
 TARGETS += ['curriculum_api.catalogue.tests.test_schema_read_boundary_no_db']
 
 TARGETS += ['curriculum_api.catalogue.tests.test_cache_ownership_boundary_no_db']
+TARGETS += ['curriculum_api.review_management.infrastructure.' + name for name in (
+    'template_schema', 'schedule_schema', 'type_schema', 'instance_schema',
+)]
 TARGETS += ['curriculum_api.catalogue.infrastructure.' + name for name in (
     'runtime_state', 'cache_epochs', 'cache_invalidation', 'cache_runtime',
 )]
@@ -427,6 +443,10 @@ def bundle():
             for child in ast.iter_child_nodes(node):
                 inspect(child)
         inspect(ast.parse(path.read_text(encoding='utf-8-sig')))
+    # The parity oracles intentionally resolve several reviewed transforms at
+    # runtime. Include that small, test-only package explicitly instead of
+    # relying on top-level static import discovery.
+    files.update((BACKEND / 'curriculum_api/catalogue/tests/parity').glob('*.py'))
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode='w') as archive:
         # The explicit isolated migration regression loads this owned SQL file.
@@ -447,6 +467,13 @@ def bundle():
         archive.add(BACKEND / kbc_fixture, arcname='phase1f/backend/' + kbc_fixture)
         fixture = 'curriculum_api/catalogue/tests/fixtures/approved_dev_source_deltas.json'
         archive.add(BACKEND / fixture, arcname='phase1f/backend/' + fixture)
+        for fixture in (
+            'curriculum_api/catalogue/tests/fixtures/composition_merge_deltas.json',
+            'curriculum_api/catalogue/tests/fixtures/country_sync_3c_reviewed_edits.json',
+            'curriculum_api/catalogue/tests/fixtures/country_sync_3c5_reviewed_edits.json',
+            'curriculum_api/catalogue/tests/fixtures/dev_reconciliation_99f81.json',
+        ):
+            archive.add(BACKEND / fixture, arcname='phase1f/backend/' + fixture)
         fixture = 'curriculum_api/meetings/tests/fixtures/policy_composition_snapshot.json'
         archive.add(BACKEND / fixture, arcname='phase1f/backend/' + fixture)
         archive.add(BACKEND / 'phase1f_tests/image/session_editing_postgresql.py', arcname='phase1f/session_editing_postgresql.py')
@@ -466,6 +493,13 @@ def bundle():
                     arcname='phase1f/holiday_boundary_postgresql.py')
         fixture = 'curriculum_api/catalogue/tests/fixtures/legacy_snapshots/holiday_boundary_snapshot.json'
         archive.add(BACKEND / fixture, arcname='phase1f/backend/' + fixture)
+        # read_dependencies_oracle is loaded dynamically and reads both of
+        # these frozen inputs outside the static module dependency graph.
+        for fixture in (
+            'curriculum_api/catalogue/tests/fixtures/legacy_snapshots/database_reads_snapshot.json',
+            'curriculum_api/catalogue/tests/fixtures/legacy_snapshots/read_dependencies_snapshot.json',
+        ):
+            archive.add(BACKEND / fixture, arcname='phase1f/backend/' + fixture)
         archive.add(BACKEND / 'phase1f_tests/image/row_persistence_postgresql.py',
                     arcname='phase1f/row_persistence_postgresql.py')
         fixture = 'curriculum_api/catalogue/tests/fixtures/legacy_snapshots/row_persistence_snapshot.json'
@@ -572,6 +606,7 @@ def bundle():
         archive.add(BACKEND / 'curriculum_api/catalogue/tests/fixtures/legacy_snapshots/placement_names_snapshot.json', arcname='phase1f/backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/placement_names_snapshot.json')
         archive.add(BACKEND / 'curriculum_api/catalogue/tests/fixtures/legacy_snapshots/entry_composition_snapshot.json', arcname='phase1f/backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/entry_composition_snapshot.json')
         archive.add(BACKEND / 'curriculum_api/catalogue/tests/fixtures/legacy_snapshots/runtime_ownership_snapshot.json', arcname='phase1f/backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/runtime_ownership_snapshot.json')
+        archive.add(BACKEND / 'curriculum_api/catalogue/tests/fixtures/canonical_dev_source_deltas.json', arcname='phase1f/backend/curriculum_api/catalogue/tests/fixtures/canonical_dev_source_deltas.json')
         archive.add(BACKEND / 'curriculum_api/catalogue/tests/fixtures/legacy_snapshots/registry_composition_snapshot.json', arcname='phase1f/backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/registry_composition_snapshot.json')
         archive.add(BACKEND / 'curriculum_api/catalogue/tests/fixtures/legacy_snapshots/calendar_composition_snapshot.json', arcname='phase1f/backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/calendar_composition_snapshot.json')
         archive.add(BACKEND / 'curriculum_api/catalogue/tests/fixtures/legacy_snapshots/cache_composition_snapshot.json', arcname='phase1f/backend/curriculum_api/catalogue/tests/fixtures/legacy_snapshots/cache_composition_snapshot.json')

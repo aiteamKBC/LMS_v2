@@ -65,6 +65,11 @@ class IsolatedProgressWriteTests(TestCase):
         from . import free_courses_view as view
         self.enterContext(patch.object(view, 'accepted_activity_seconds', return_value={}))
         self.enterContext(patch.object(view.free_course_attempts, 'activity_times', return_value={}))
+        # This suite owns only the assignment/progress tables. The optional KSB
+        # projection has separate PostgreSQL coverage and must not probe an
+        # unprovisioned relation through PostgreSQL-only to_regclass on SQLite.
+        self.enterContext(patch('learner_api.free_course_ksbs.project_configured_evidence', return_value=0))
+        self.enterContext(patch.object(view, 'achievements_by_course', return_value={}))
         database = connections["enrolment"]
         self.assertEqual(database.vendor, "sqlite")
         self.original_table = LearnerFreeCourseProgress._meta.db_table

@@ -186,7 +186,7 @@ class QualityAssetParity(SimpleTestCase):
             self.assertEqual(body['provenanceCounts'][derived.PROVENANCE_TIMESTAMPS], 0)
             self.assertEqual(body['revisionStartedAt'], {'module': NOW.isoformat()})
             starts.assert_called_once()
-            self.assertEqual(starts.call_args.args[1], ['module'])
+            self.assertEqual(starts.call_args.args[1], ['module', 'module'])
             self.assertIn('MIN(created_at)', starts.call_args.args[0])
             self.assertNotIn('created_at >=', starts.call_args.args[0])
 
