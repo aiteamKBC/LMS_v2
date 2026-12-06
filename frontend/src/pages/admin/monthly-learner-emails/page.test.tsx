@@ -139,7 +139,11 @@ describe('Monthly Learner Emails — overview', () => {
     // The header carries no duplicate KPI figures.
     expect(screen.queryAllByTestId(/^hero-/)).toHaveLength(0);
     expect(within(screen.getByTestId('metric-Accepted by Gmail')).getByText('430')).toBeInTheDocument();
-    expect(screen.getByText('429 mapped learner IDs · 1 unmapped')).toBeInTheDocument();
+    // Business wording: no learner-ID mapping breakdown, no internal system names.
+    expect(screen.getByTestId('metric-Campaign recipients').textContent).not.toMatch(/mapped/i);
+    expect(screen.getByTestId('metric-Accepted by Gmail').textContent).toMatch(/not confirmed inbox delivery/);
+    expect(document.body.textContent).not.toMatch(/n8n|canonical|legacy|automation/i);
+    expect(screen.queryByText(/the LMS only reads/)).not.toBeInTheDocument();
     expect(within(screen.getByTestId('metric-Send success rate')).getByText('100.0%')).toBeInTheDocument();
     expect(within(screen.getByTestId('metric-Recipients currently unsubscribed')).getByText('1')).toBeInTheDocument();
     // One concise note replaces the tracking cards, funnel and open columns; nothing reads as zero opens.
@@ -153,7 +157,7 @@ describe('Monthly Learner Emails — overview', () => {
     expect(screen.queryByRole('region', { name: 'Monthly campaign performance' })).not.toBeInTheDocument();
     // Every programme row stays.
     expect(screen.getByRole('rowheader', { name: 'Programme One' })).toBeInTheDocument();
-    expect(screen.getByRole('rowheader', { name: 'Unmapped historical delivery' })).toBeInTheDocument();
+    expect(screen.getByRole('rowheader', { name: 'No matching learner (historical)' })).toBeInTheDocument();
     // Genuine zeros remain visible in the outcome summary.
     expect(within(screen.getByTestId('outcome-sent')).getByText('430')).toBeInTheDocument();
     for (const outcome of ['retry_scheduled', 'failed', 'uncertain', 'skipped', 'pending', 'processing']) {
@@ -168,12 +172,12 @@ describe('Monthly Learner Emails — overview', () => {
     await screen.findByText('January 2027 campaign.');
     expect(within(screen.getByTestId('metric-Unique open rate')).getByText('25.0%')).toBeInTheDocument();
     expect(within(screen.getByTestId('metric-Total recorded opens')).getByText('180')).toBeInTheDocument();
-    expect(screen.getByText(/30 of 430 accepted emails have no tracking record/)).toBeInTheDocument();
+    expect(screen.getByText(/Opens were not tracked for 30 of 430 accepted emails/)).toBeInTheDocument();
     expect(screen.queryByText(/Open tracking not available/)).not.toBeInTheDocument();
     expect(screen.getByRole('list', { name: 'Email engagement funnel' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Monthly campaign performance' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Open rate' })).toBeInTheDocument();
-    const unmapped = screen.getByRole('rowheader', { name: 'Unmapped historical delivery' }).closest('tr')!;
+    const unmapped = screen.getByRole('rowheader', { name: 'No matching learner (historical)' }).closest('tr')!;
     expect(within(unmapped).getByText('Not tracked')).toBeInTheDocument();
     expect(fetchOverview).toHaveBeenCalledWith(expect.objectContaining({ month: '2027-01' }));
   });
@@ -192,7 +196,7 @@ describe('Monthly Learner Emails — overview', () => {
     renderAt('/admin/monthly-learner-emails?month=2027-02');
     await screen.findByText('February 2027 campaign.');
     const note = screen.getByText('Open tracking not available for February 2027').parentElement!;
-    expect(note.textContent).toMatch(/No tracking record matches an accepted email/);
+    expect(note.textContent).toMatch(/Opens were not tracked for this month/);
     expect(note.textContent).toMatch(/unavailable, not zero/);
     expect(note.textContent).not.toMatch(/January 2027|started with/);
   });
@@ -211,8 +215,12 @@ describe('Monthly Learner Emails — overview', () => {
     expect(within(outcomes).getByTestId('outcome-retry_scheduled').textContent).toMatch(/retry scheduled/);
     expect(within(within(outcomes).getByTestId('outcome-uncertain')).getByText('1')).toBeInTheDocument();
     expect(within(outcomes).getByTestId('outcome-sent').textContent).toMatch(/425/);
-    expect(screen.getByText(/scheduled retries excluded/)).toBeInTheDocument();
-    expect(screen.getByText(/have a retry scheduled/)).toBeInTheDocument();
+    // The calculation sits in a tooltip on the Send success rate card.
+    const info = within(screen.getByTestId('metric-Send success rate')).getByRole('button', { name: 'How send success rate is calculated' });
+    const tooltip = screen.getByRole('tooltip');
+    expect(info).toHaveAttribute('aria-describedby', tooltip.id);
+    expect(tooltip.textContent).toBe('Accepted ÷ (accepted + final failures + uncertain). Emails waiting for a scheduled retry are not counted yet.');
+    expect(screen.getByText(/due to be retried/)).toBeInTheDocument();
   });
 
   it('labels the global unsubscribe record count apart from this month\'s filtered recipients', async () => {
@@ -221,9 +229,9 @@ describe('Monthly Learner Emails — overview', () => {
     await screen.findByText('December 2026 campaign.');
     const scoped = screen.getByTestId('metric-Recipients currently unsubscribed');
     expect(within(scoped).getByText('1')).toBeInTheDocument();
-    expect(scoped.textContent).toMatch(/Of this month.s filtered recipients/);
+    expect(scoped.textContent).toMatch(/Of this month.s recipients matching the filters/);
     expect(screen.getByTestId('global-unsubscribe-records').textContent)
-      .toBe('12 unsubscribe records in total (all months, unfiltered; records, not people).');
+      .toBe('12 unsubscribes in total across all months, unaffected by filters.');
   });
 
   it('keeps a requested month without campaign data selected and labelled', async () => {
@@ -257,15 +265,21 @@ describe('Monthly Learner Emails — overview', () => {
     await screen.findByText('December 2026 campaign.');
     fireEvent.change(screen.getByLabelText('Learner type (current)'), { target: { value: 'commercial' } });
     await waitFor(() => expect(fetchOverview).toHaveBeenLastCalledWith(expect.objectContaining({ learnerType: 'commercial' })));
+    const match = screen.getByLabelText('Learner match');
+    expect(within(match).getByRole('option', { name: 'Earlier record, no learner match' })).toHaveValue('legacy_unmapped');
+    fireEvent.change(match, { target: { value: 'legacy_unmapped' } });
+    await waitFor(() => expect(fetchOverview).toHaveBeenLastCalledWith(expect.objectContaining({ identitySource: 'legacy_unmapped' })));
   });
 });
 
 describe('Monthly Learner Emails — deliveries', () => {
   it('lists the unmapped historical delivery without inventing an identity', async () => {
     renderAt('/admin/monthly-learner-emails?tab=deliveries');
-    expect(await screen.findByText('Unmapped historical delivery')).toBeInTheDocument();
+    expect(await screen.findByText('No matching learner')).toBeInTheDocument();
+    expect(screen.getByText('Earlier record, no learner match', { selector: 'p' })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/n8n|canonical|legacy/i);
     expect(screen.getByText('historic@example.invalid')).toBeInTheDocument();
-    expect(screen.getByText('ID 101 · Legacy (mapped)')).toBeInTheDocument();
+    expect(screen.getByText('ID 101 · Earlier record, matched to learner')).toBeInTheDocument();
     expect(screen.getAllByText('Accepted by Gmail').length).toBeGreaterThan(0);
     const table = screen.getByRole('table', { name: 'Monthly learner email deliveries' });
     expect(within(table).getAllByText('Not tracked')).toHaveLength(2);
@@ -283,14 +297,15 @@ describe('Monthly Learner Emails — deliveries', () => {
     await within(table).findByText('Failed - retry scheduled');
     expect(within(table).getByText('Failed (final)')).toBeInTheDocument();
     expect(within(table).getAllByText(/^Next try /)).toHaveLength(1);
-    expect(screen.getByText(/Eligibility for a future campaign is checked against the learner.s current email/)).toBeInTheDocument();
+    expect(screen.getByText(/shows whether this recipient has opted out of the monthly email today/)).toBeInTheDocument();
+    expect(screen.getByText(/learner.s current address, which may differ/)).toBeInTheDocument();
     const outcome = screen.getByLabelText('Delivery outcome');
     expect(within(outcome).getByRole('option', { name: 'Failed - retry scheduled' })).toHaveValue('retry_scheduled');
   });
 
   it('filters, sorts and returns to page one on change', async () => {
     renderAt('/admin/monthly-learner-emails?tab=deliveries');
-    await screen.findByText('Unmapped historical delivery');
+    await screen.findByText('No matching learner');
     fireEvent.change(screen.getByLabelText('Opens'), { target: { value: 'not_tracked' } });
     await waitFor(() => expect(fetchDeliveries).toHaveBeenLastCalledWith(expect.objectContaining({ opened: 'not_tracked', page: 1 })));
     fireEvent.click(screen.getByRole('button', { name: /Attempts/ }));
@@ -300,7 +315,7 @@ describe('Monthly Learner Emails — deliveries', () => {
 
   it('exports the complete filtered set through the server', async () => {
     renderAt('/admin/monthly-learner-emails?tab=deliveries&identitySource=legacy_unmapped');
-    await screen.findByText('Unmapped historical delivery');
+    await screen.findByText('No matching learner');
     fireEvent.change(screen.getByLabelText('Delivery outcome'), { target: { value: 'sent' } });
     await waitFor(() => expect(fetchDeliveries).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'sent' })));
     fireEvent.click(screen.getByRole('button', { name: /Export CSV/ }));
@@ -324,11 +339,14 @@ describe('Monthly Learner Emails — unsubscribes', () => {
   it('is informational: current preferences, no change actions, no campaign month', async () => {
     fetchUnsubscribes.mockResolvedValue(unsubscribes);
     renderAt('/admin/monthly-learner-emails?tab=unsubscribes');
-    expect(await screen.findByText('Unmapped historical identity')).toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Current monthly learner email unsubscribe preferences' });
+    expect(await within(table).findByText('No matching learner')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/n8n|canonical|legacy|retained/i);
+    expect(screen.queryByText(/Managed by/)).not.toBeInTheDocument();
     // One month of records: a sentence, not a chart.
-    expect(screen.getByText('All 2 matching records were made in December 2026.')).toBeInTheDocument();
+    expect(screen.getByText('All 2 matching unsubscribes were made in December 2026.')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Unsubscribes by month' })).not.toBeInTheDocument();
-    expect(within(screen.getByTestId('metric-Current unsubscribe records (all)')).getByText('2')).toBeInTheDocument();
+    expect(within(screen.getByTestId('metric-Current unsubscribes (all)')).getByText('2')).toBeInTheDocument();
     expect(screen.queryByLabelText('Campaign month')).not.toBeInTheDocument();
     // Outside the column headers (sorting only), the tab offers nothing but export and paging.
     const panel = screen.getByRole('tabpanel');
@@ -347,6 +365,6 @@ describe('Monthly Learner Emails — unsubscribes', () => {
     fetchUnsubscribes.mockResolvedValue({ ...unsubscribes, trend: [{ month: '2026-12', count: 1 }, { month: '2027-01', count: 1 }] });
     renderAt('/admin/monthly-learner-emails?tab=unsubscribes');
     expect(await screen.findByRole('region', { name: 'Unsubscribes by month' })).toBeInTheDocument();
-    expect(screen.queryByText(/matching records were made in/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/matching unsubscribes were made in/)).not.toBeInTheDocument();
   });
 });

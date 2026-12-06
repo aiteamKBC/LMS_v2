@@ -32,6 +32,7 @@ from .models import (
 
 
 DEFAULT_DATABASE_ALIAS = "enrolment"
+_INSERT_BATCH_SIZE = 1000
 
 
 class TrainingPlanWriteError(Exception):
@@ -438,9 +439,12 @@ def _validate_curriculum(
         for component in week.components
     }
 
-    modules = ModuleAuthoringModule.objects.using(using).in_bulk(module_ids)
-    weeks = ModuleAuthoringWeek.objects.using(using).in_bulk(week_ids)
-    components = ModuleAuthoringComponent.objects.using(using).in_bulk(component_ids)
+    # Validation needs identity/ownership, not authored content or settings JSON.
+    modules = ModuleAuthoringModule.objects.using(using).only("module_catalogue_id").in_bulk(module_ids)
+    weeks = ModuleAuthoringWeek.objects.using(using).only("id", "module_catalogue_id").in_bulk(week_ids)
+    components = ModuleAuthoringComponent.objects.using(using).only(
+        "id", "week_id", "module_catalogue_id"
+    ).in_bulk(component_ids)
 
     missing_modules = sorted(module_ids.difference(modules))
     retained_weeks = existing_week_placements or {}
@@ -672,6 +676,7 @@ def _place_rows(
     using: str,
     counts: _ChangeCounts,
     count_entity: str,
+    pending_inserts: list[Any] | None = None,
 ):
     existing = list(existing_by_curriculum.values())
     desired_rows = []
@@ -716,6 +721,7 @@ def _place_rows(
             model._base_manager.using(using).bulk_update(moved, ["position"])
         return desired_rows
 
+    new_rows = []
     next_position = max((row.position for row in existing), default=0) + 1
     for curriculum_id in desired_ids:
         row = existing_by_curriculum.get(curriculum_id)
@@ -727,10 +733,23 @@ def _place_rows(
                     "position": next_position,
                 }
             )
-            row.save(using=using, force_insert=True)
+            if model is LearnerTrainingPlanModule:
+                # Module post_save handlers invalidate subject caches and queue
+                # read-model refreshes. Keep their existing per-module behavior.
+                row.save(using=using, force_insert=True)
+            else:
+                new_rows.append(row)
             next_position += 1
             counts.record(count_entity, "created")
         desired_rows.append(row)
+    if new_rows:
+        # Weeks/components have no save overrides or Django save receivers.
+        # PostgreSQL constraints and invalidation triggers still run for bulk SQL.
+        # Week IDs are returned before their child components are constructed.
+        if pending_inserts is not None:
+            pending_inserts.extend(new_rows)
+        else:
+            model._base_manager.using(using).bulk_create(new_rows, batch_size=_INSERT_BATCH_SIZE)
     return desired_rows
 
 
@@ -937,6 +956,7 @@ def reconcile_training_plan(
             count_entity="modules",
         )
 
+        pending_components = []
         for requested_module, plan_module in zip(requested, plan_modules, strict=True):
             current_module_weeks = [
                 week for week in weeks_by_module.get(plan_module.id, [])
@@ -980,7 +1000,16 @@ def reconcile_training_plan(
                     using=using,
                     counts=counts,
                     count_entity="components",
+                    pending_inserts=pending_components,
                 )
+
+        if pending_components:
+            # One bounded batch stream across weeks replaces one round trip per
+            # component. It remains inside the same learner-locked transaction;
+            # any batch failure rolls back parents, children and queued effects.
+            LearnerTrainingPlanComponent._base_manager.using(using).bulk_create(
+                pending_components, batch_size=_INSERT_BATCH_SIZE
+            )
 
         final_modules, final_weeks, final_components = _load_locked_plan(learner_id, using=using)
         plan_version = _fingerprint(final_modules, final_weeks, final_components)

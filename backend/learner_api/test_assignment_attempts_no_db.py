@@ -151,7 +151,8 @@ class SaveBoundaryTests(unittest.TestCase):
                      SUBMISSION_AUDIT_SQL=SUBMISSION_AUDIT_SQL, record_submission_row=audit,
                      VALID_KINDS={'commercial', 'apprenticeship'}, connections={'enrolment': connection},
                      transaction=SimpleNamespace(atomic=lambda **_: nullcontext()), DatabaseError=RuntimeError,
-                     _reflection_lineage=lambda *_: {}, preserve_attempts=preserve_attempts, submission_attempts=submission_attempts)
+                     _reflection_lineage=lambda *_: {}, _learner_profile_ids_for_source=lambda *_: [901],
+                     preserve_attempts=preserve_attempts, submission_attempts=submission_attempts)
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), scope)
         request = SimpleNamespace(method='POST', body=json.dumps({'learnerKind': 'commercial', 'learnerId': '1', 'activityType': 'assignment', 'activityId': 'A1', 'submissionMode': 'draft', 'assignmentAnswer': 'New answer', HISTORY_KEY: []}).encode())
         with patch('learner_api.live_session_access.access_refusal', return_value=None) as access:

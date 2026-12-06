@@ -38,8 +38,21 @@ SUBMISSION_AUDIT_COLUMNS = (
     'coach_feedback', 'reviewed_by', 'reviewed_at', 'submitted_at', 'component_ref',
 )
 
-#: The same list as a SQL fragment, for `returning`.
-SUBMISSION_AUDIT_SQL = ', '.join(SUBMISSION_AUDIT_COLUMNS)
+# Names are audit aliases, not stored submission columns. Resolve through the
+# same canonical owner/kind relationship used by the coach marking queue.
+_CANONICAL_NAME_SQL = {
+    'learner_name': '''(SELECT owner.full_name FROM "Learner".learners owner
+        WHERE owner.id=learning_reflection_submissions.learner_id
+          AND owner.learner_type=learning_reflection_submissions.learner_kind)''',
+    'programme_name': '''(SELECT programme.name FROM "Learner".learners owner
+        LEFT JOIN curriculum.programmes programme ON programme.programme_id=owner.programme_id
+        WHERE owner.id=learning_reflection_submissions.learner_id
+          AND owner.learner_type=learning_reflection_submissions.learner_kind)''',
+}
+SUBMISSION_AUDIT_SQL = ', '.join(
+    f'{_CANONICAL_NAME_SQL[column]} AS {column}' if column in _CANONICAL_NAME_SQL else column
+    for column in SUBMISSION_AUDIT_COLUMNS
+)
 
 
 def record_submission_row(row):
