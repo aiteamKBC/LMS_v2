@@ -15,6 +15,9 @@ class CaseFileOverviewTests(SimpleTestCase):
         context = MagicMock()
         context.profile = SimpleNamespace(enrolment_id=201, aptem_id=aptem, start_date=None, end_date=None)
         context.source = SimpleNamespace(start_date='2026-01-01', end_date='2026-01-11')
+        context.canonical_owner.side_effect = (
+            lambda: canonical_learning.require_profile(context.profile.enrolment_id)
+        )
         context.parallel.side_effect = lambda readers: {name: reader() for name, reader in readers.items()}
         context.payload.side_effect = lambda resource: {
             'summary': {'attendance': {'present': 1, 'sessions': 3}},
@@ -171,11 +174,14 @@ class CaseFileOverviewTests(SimpleTestCase):
     def test_native_reader_reuses_student_plan_and_retained_quiz_helpers(self):
         from learner_api.module_progress import read_native_progress
         profile = MagicMock()
+        profile.pk = 101
+        profile.enrolment_id = 201
         profile.progress_entries.using.return_value.exclude.return_value.values.return_value = []
         source = SimpleNamespace(pk=201, programme='Synthetic')
         components = [{'moduleId': 'M1', 'module': 'Module', 'componentId': 'C1'}]
         connection = MagicMock()
-        with patch('learner_api.learning_plan.effective_training_plan', return_value=[{'moduleId': 'M1'}]), \
+        with patch('learner_api.learning_plan.install_canonical_training_plan_progress') as install, \
+             patch('learner_api.learning_plan.effective_training_plan', return_value=[{'moduleId': 'M1'}]), \
              patch('learner_api.mappers.get_training_plan', return_value=[]), \
              patch('learner_api.mappers.flatten_training_plan', return_value=([], [], [])), \
              patch('learner_api.learner_detail._resolve_from_master', return_value=(['Module'], [], components)) as resolve, \
@@ -187,7 +193,10 @@ class CaseFileOverviewTests(SimpleTestCase):
              patch('django.db.connections', {'enrolment': connection}), \
              patch('learner_api.learner_detail.build_learner_detail', side_effect=AssertionError('must not invoke repair writes')):
             result = read_native_progress(source, profile)
-        resolve.assert_called_once_with([], [], [], assigned_modules=[{'moduleId': 'M1'}], compact=True)
+        install.assert_called_once_with(source, profile)
+        resolve.assert_called_once_with(
+            [], [], [], assigned_modules=[{'moduleId': 'M1'}], compact=True, routing_only=True,
+        )
         quizzes.assert_called_once()
         retain.assert_called_once()
         self.assertEqual(result[:3], ({'components': components, 'quizAttempts': []}, [{'id': 'M1', 'title': 'Module'}], []))

@@ -80,8 +80,14 @@ class SchemaReadsPostgreSQL(unittest.TestCase):
                 expected = rows('select * from ' + old + ' order by id')
                 self.assertEqual([r['id'] for r in actual], ['M1','M2','M4'])
                 self.assertTrue(all(r['template_component_id'] is None for r in actual))
-                self.assertEqual([{k:v for k,v in r.items() if k != 'template_component_id'} for r in actual],
-                                 [r for r in expected if r['component_id'] is not None])
+                legacy = [r for r in expected if r['component_id'] is not None]
+                for current, previous in zip(actual, legacy):
+                    for key in ('id', 'component_id', 'standard_ksb_id', 'weight', 'classification',
+                                'source_type', 'source_id', 'weight_class', 'status', 'updated_at',
+                                'module_catalogue_id', 'week_id', 'ksb_code'):
+                        self.assertEqual(current[key], previous[key], key)
+                self.assertEqual(actual[0]['ksb_id'], 'st9999-v1-0-7')
+                self.assertEqual(actual[0]['standard_source_id'], 'st9999-v1-0')
                 self.assertEqual((actual[0]['module_catalogue_id'], actual[0]['ksb_code']), ('MOD-SYNTHETIC', 'K1'))
                 self.assertEqual(actual[2]['module_catalogue_id'], 'MOD-SYNTHETIC')
                 self.assertEqual(actual[2]['ksb_code'], '')

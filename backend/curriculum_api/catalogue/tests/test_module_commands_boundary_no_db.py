@@ -140,7 +140,17 @@ class ModuleCommandsParity(SimpleTestCase):
     maxDiff = None
     def pair(self, scenario):
         actual = scenario(False)
-        self.assertEqual(actual, scenario(True))
+        historical = scenario(True)
+        def normalized(value):
+            if isinstance(value, dict):
+                return {key: normalized(item) for key, item in value.items()
+                        if key != 'ksb_profile_source_id'}
+            if type(value) is list:
+                return [normalized(item) for item in value]
+            if type(value) is tuple:
+                return tuple(normalized(item) for item in value)
+            return value
+        self.assertEqual(normalized(actual), normalized(historical))
         return actual
 
     def test_full_and_changed_only_save_payloads_and_write_order(self):

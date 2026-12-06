@@ -61,6 +61,7 @@ class MyLearningAggregateTests(SimpleTestCase):
         owner = {'name': 'Synthetic learner'}
         with patch.object(learning, 'load_context', return_value=context), \
              patch.object(learning, 'assemble_cards', return_value=(cards, {})), \
+             patch.object(learning, 'with_legacy_targets', return_value={}), \
              patch.object(my_learning_ksbs, 'read_card_ksb_mappings', return_value={}), \
              patch.object(my_learning_activity, 'card_teaching_activity', return_value={}), \
              patch.object(learning, 'journal_enabled', return_value=True), \
@@ -740,6 +741,7 @@ class MyLearningModuleTests(SimpleTestCase):
         with ExitStack() as stack:
             stack.enter_context(patch.object(learning,'load_context',return_value=tuple(context)))
             stack.enter_context(patch.object(learning,'connections',fake_connections()))
+            stack.enter_context(patch.object(learning,'with_legacy_targets',return_value={}))
             read=stack.enter_context(patch.object(weekly_learning,'build_learning_content_summary',return_value=native()))
             full=stack.enter_context(patch.object(canonical,'source_subjects',return_value=activity))
             stack.enter_context(patch.object(dashboard_training,'module_rows',return_value={}))

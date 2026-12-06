@@ -37,7 +37,7 @@ def where(
 
 def relation(
     *, include_description=True, live_placement=False, AUTHORING_COMPONENTS_TABLE, AUTHORING_KSB_MAPPINGS_TABLE,
-    _only, authoring_table_name,
+    _only, authoring_table_name, retired_component_types=(),
 ):
     """FROM text for a read that wants each mapping with its placement and code.
 
@@ -64,9 +64,14 @@ def relation(
     live = ''
     if live_placement:
         weeks = authoring_table_name('weeks')
+        retired = ', '.join(
+            "'" + str(value).replace("'", "''") + "'"
+            for value in sorted(retired_component_types)
+        )
         live = (
             f' and {active_condition("c")}'
             f' and not exists (select 1 from {only}{weeks} w where w.id = c.week_id and {inactive_condition("w")})'
+            + (f" and lower(trim(coalesce(c.type, ''))) not in ({retired})" if retired else '')
         )
     return (
         f'(select m.*, {standard_ksb_compatibility_id_sql("s")} as ksb_id, c.module_catalogue_id, c.week_id, '
@@ -75,7 +80,7 @@ def relation(
         f'from {only}{table} m '
         f'left join {only}{components} c on c.id = m.component_id '
         f'left join {only}{standards} s on s.id = m.standard_ksb_id '
-        f'where m.component_id is not null{live}) as "ksb_mappings"'
+        f"where nullif(trim(m.component_id), '') is not null{live}) as \"ksb_mappings\""
     )
 
 

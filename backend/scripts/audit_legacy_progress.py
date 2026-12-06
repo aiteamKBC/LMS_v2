@@ -1,6 +1,6 @@
 """Read-only reconciliation of every enrolled learner against the original LMS.
 
-Run from backend: .venv/Scripts/python scripts/audit_legacy_progress.py --fetch
+Run from backend: .venv/Scripts/python scripts/audit_legacy_progress.py --fetch --database
 Snapshots contain no API credentials or quiz answers and stay under .cache.
 PostgreSQL connections enforce read-only transactions. Only HTTP GET is used.
 """
@@ -25,9 +25,20 @@ sys.path.insert(0, str(ROOT / 'backend'))
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
 os.environ['CURRICULUM_WARM'] = '0'
 from config import settings as config
+from curriculum_api.week_visibility import visible_child_sql
+from learner_api.module_placement_sql import current_module_sql
 
 CACHE = ROOT / '.cache' / 'legacy-progress-audit'
 MAX_BYTES = 80 * 1024 * 1024
+MODULE_SNAPSHOT_SQL = f'''SELECT m.module_catalogue_id AS id,m.title,
+    ({current_module_sql('m')}) AS is_current
+    FROM curriculum.modules m'''
+COMPONENT_SNAPSHOT_SQL = f'''SELECT c.id,c.module_catalogue_id AS module_id,c.title,c.type,c.week_id,
+    ({visible_child_sql('c')}) AS is_current,
+    coalesce((SELECT q.quiz_id::text FROM curriculum.quiz_component_links q
+              WHERE q.component_id=c.id ORDER BY q.id LIMIT 1),
+             c.settings_json->>'linkedQuizId') AS quiz_id
+    FROM curriculum.components c'''
 
 
 def connect(alias):
@@ -51,6 +62,15 @@ def save(name, value):
 def load(name):
     with gzip.open(CACHE / (name + '.json.gz'), 'rt', encoding='utf-8') as stream:
         return json.load(stream)
+
+
+def current_catalogue_rows(name):
+    rows = load(name)
+    if any('is_current' not in row for row in rows):
+        raise ValueError(
+            f'{name} predates normalized status snapshots; rerun --database before --analyse.'
+        )
+    return [row for row in rows if row['is_current']]
 
 
 class SameOrigin(urllib.request.HTTPRedirectHandler):
@@ -201,11 +221,9 @@ def database_snapshot():
             p.component_link_source,p.passed FROM "Learner".learners l
             JOIN "Learner".learner_progress_entries p ON p.learner_id=l.id WHERE l.enrolment_id=ANY(%s)''', [ids])
         save('native-progress', cur.fetchall())
-        cur.execute('''SELECT module_catalogue_id AS id,title,deleted_at,deleted_via_parent FROM curriculum.modules''')
+        cur.execute(MODULE_SNAPSHOT_SQL)
         save('native-modules', cur.fetchall())
-        cur.execute('''SELECT c.id,c.module_catalogue_id AS module_id,c.title,c.type,c.week_id,
-            c.deleted_at,c.deleted_via_parent,coalesce((SELECT q.quiz_id::text FROM curriculum.quiz_component_links q WHERE q.component_id=c.id ORDER BY q.id LIMIT 1),c.settings_json->>'linkedQuizId') AS quiz_id
-            FROM curriculum.components c''')
+        cur.execute(COMPONENT_SNAPSHOT_SQL)
         save('native-components', cur.fetchall())
         cur.execute('''WITH exports AS (
             SELECT course_id,CASE WHEN jsonb_typeof(curriculum)='string'
@@ -260,11 +278,10 @@ def analyse_snapshot():
                 source_by_id[learner['learner_id']].append((number, group, learner))
                 source_by_email[str(learner['learner_email'] or '').strip().casefold()].add(learner['learner_id'])
     routing = subject_source.hints()
-    modules = {m['id']: m for m in load('native-modules') if m['deleted_at'] is None or m['deleted_via_parent'] is not None}
+    modules = {m['id']: m for m in current_catalogue_rows('native-modules')}
     components = defaultdict(list)
-    for c in load('native-components'):
-        if c['deleted_at'] is None or c['deleted_via_parent'] is not None:
-            components[c['module_id']].append(c)
+    for c in current_catalogue_rows('native-components'):
+        components[c['module_id']].append(c)
     native_progress = defaultdict(list)
     for p in load('native-progress'):
         if p['kind'] != 'activity_event':

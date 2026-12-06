@@ -93,9 +93,9 @@ class StatsScopeTests(SimpleTestCase):
         totals = build_coverage([], grouped[3], *grouped[:3], totals_only=True)
         self.assertEqual(totals['items'], [{'code': item['code'], 'raw_total_weight': item['raw_total_weight']}
                                          for item in full_coverage['items']])
-        self.assertEqual(totals['items'], [{'code': 'K1', 'raw_total_weight': 4.36}, {'code': 'K2', 'raw_total_weight': 9}])
+        self.assertEqual(totals['items'], [{'code': 'K1', 'raw_total_weight': 4.24}, {'code': 'K2', 'raw_total_weight': 9}])
         self.assertEqual(len(grouped[3]), 4)
-        self.assertEqual(sum(row['_stats_count'] for row in grouped[3]), 6)
+        self.assertEqual(sum(row['_stats_count'] for row in grouped[3]), 5)
 
     def test_projection_keeps_duplicate_delivery_selection_and_deletion_flags(self):
         modules = [
@@ -117,7 +117,6 @@ class StatsScopeTests(SimpleTestCase):
             views.AUTHORING_KSB_MAPPINGS_TABLE: [
                 {'module_catalogue_id': 'M1', 'component_id': 'C1', 'ksb_code': 'K1', 'weight': 3},
                 {'module_catalogue_id': 'M2', 'component_id': 'C2', 'ksb_code': 'K1', 'weight': 5},
-                {'module_catalogue_id': 'M2', 'component_id': '', 'ksb_code': 'K2', 'weight': 6},
                 {'module_catalogue_id': 'M2', 'component_id': 'C2', 'ksb_code': 'K1', 'weight': 90, 'status': 'inactive'},
             ],
         }

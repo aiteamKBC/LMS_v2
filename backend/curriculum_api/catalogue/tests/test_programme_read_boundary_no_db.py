@@ -50,7 +50,7 @@ def original_reads():
             if filename in {'home_summary.py', 'programme_list.py'}:
                 stack.enter_context(patch.object(owner, 'views', views, create=True))
             # Preserve the same fixture-provided read results in both branches.
-            if isinstance(getattr(owner,name),Mock):
+            if isinstance(getattr(owner,name,None),Mock):
                 continue
             namespace=dict(vars(owner))
             exec(compile(entry['source'],'<frozen-programme-reads>','exec'),namespace)
@@ -58,7 +58,7 @@ def original_reads():
             fn=FunctionType(source.__code__,vars(owner),name,source.__defaults__)
             fn.__kwdefaults__=source.__kwdefaults__
             if name=='active_learner_programme_counts': fn=views.scoped_curriculum_read(fn)
-            stack.enter_context(composition_fixture(owner,name,fn))
+            stack.enter_context(composition_fixture(owner,name,fn,create=not hasattr(owner,name)))
         yield
 
 

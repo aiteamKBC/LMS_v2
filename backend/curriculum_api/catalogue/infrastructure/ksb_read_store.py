@@ -39,12 +39,14 @@ def where(module_ids=None, week_id=None, component_ids=None):
 
 def relation(*, include_description=True, live_placement=False):
     from . import database_reads
+    from ..domain.read_contracts import RETIRED_COMPONENT_TYPES
     from .ksb_placement_reads import relation as read
     return read(
         include_description=include_description, live_placement=live_placement,
         AUTHORING_COMPONENTS_TABLE=database_reads.AUTHORING_COMPONENTS_TABLE,
         AUTHORING_KSB_MAPPINGS_TABLE=database_reads.AUTHORING_KSB_MAPPINGS_TABLE, _only=_only,
         authoring_table_name=database_reads.authoring_table_name,
+        retired_component_types=RETIRED_COMPONENT_TYPES,
     )
 
 

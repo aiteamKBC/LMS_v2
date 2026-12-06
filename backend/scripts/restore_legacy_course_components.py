@@ -23,6 +23,7 @@ from psycopg.types.json import Jsonb
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from learner_api import subject_content
+from curriculum_api.canonical_read_sql import current_status_sql
 from reconcile_old_lms_missing_ssot import database_url, env_values
 from restore_source_material_content import AUTHOR_FIELDS, MEDIA_FIELDS, stored_definition
 
@@ -38,8 +39,9 @@ def read_state(cur, course_id, module_id):
         AND source_course_ref=%s AND deleted_at IS NULL''', [str(course_id)]).fetchall()
     if len(course) != 1 or course[0]['curriculum_module_ref'] != module_id:
         raise ValueError('The source course does not uniquely identify the selected module.')
-    module = cur.execute('SELECT * FROM curriculum.modules WHERE module_catalogue_id=%s', [module_id]).fetchone()
-    if not module or module['deleted_at'] is not None or module['source_id'] != str(course_id):
+    module = cur.execute(f'''SELECT * FROM curriculum.modules m
+        WHERE module_catalogue_id=%s AND {current_status_sql('m')}''', [module_id]).fetchone()
+    if not module or module['source_id'] != str(course_id):
         raise ValueError('The native module source identity is not verified.')
     exported = cur.execute('SELECT curriculum FROM "MBA".course_curriculum WHERE course_id=%s', [course_id]).fetchone()
     if not exported:
@@ -51,8 +53,10 @@ def read_state(cur, course_id, module_id):
     material_ids = [int(d['source_activity_id'].split(':')[1]) for d in definitions
                     if d['source_activity_kind'] in ('material', 'quiz')]
     return dict(course=course[0], module=module, export=export, definitions=definitions,
-        weeks=cur.execute('SELECT * FROM curriculum.weeks WHERE module_catalogue_id=%s ORDER BY id', [module_id]).fetchall(),
-        components=cur.execute('SELECT * FROM curriculum.components WHERE module_catalogue_id=%s ORDER BY id', [module_id]).fetchall(),
+        weeks=cur.execute(f'''SELECT w.*,{current_status_sql('w')} AS _is_current
+            FROM curriculum.weeks w WHERE module_catalogue_id=%s ORDER BY id''', [module_id]).fetchall(),
+        components=cur.execute(f'''SELECT c.*,{current_status_sql('c')} AS _is_current
+            FROM curriculum.components c WHERE module_catalogue_id=%s ORDER BY id''', [module_id]).fetchall(),
         materials=cur.execute('SELECT * FROM curriculum.source_materials WHERE material_id=ANY(%s) ORDER BY id', [material_ids]).fetchall())
 
 
@@ -176,22 +180,22 @@ def make_plan(state, inventory, schemas):
         component_id = old_ids.get(ref, f'COMP-OLDLMS-{course_id}-{prefix.upper()}-{ident}')
         section = dict(id=week_id, module_catalogue_id=module_id,
                        week_number=int(fact['section_order']), display_order=int(fact['section_order']) - 1,
-                       title=fact['section_title'], is_programme_deleted=False)
+                       title=fact['section_title'], status='active')
         if section_id in sections and sections[section_id] != section:
             raise ValueError('Inconsistent section metadata in live inventory.')
         sections[section_id] = section
-        if week_id in weeks and weeks[week_id]['deleted_at'] is not None:
-            raise ValueError('Never resurrect an explicitly deleted week automatically.')
+        if week_id in weeks and not weeks[week_id]['_is_current']:
+            raise ValueError('Never reactivate an explicitly inactive week automatically.')
         if component_id in components:
-            if components[component_id]['deleted_at'] is not None:
-                raise ValueError('Never resurrect an explicitly deleted component automatically.')
+            if not components[component_id]['_is_current']:
+                raise ValueError('Never reactivate an explicitly inactive component automatically.')
         else:
             native_type, settings, quiz, hours = native_settings(fact, schemas[ident])
             plan['components'].append(dict(id=component_id, week_id=week_id, module_catalogue_id=module_id,
                 type=native_type, title=fact['title'], description='', expected_otjh=hours.quantize(Decimal('.01')),
                 points=0, reflection_required=False, workplace_evidence_required=False, tutor_validation_required=False,
-                display_order=int(fact['component_order']) - 1, settings_json=settings, ksb_mappings=[],
-                is_programme_deleted=False, _quiz=quiz, _duration_seconds=(fact.get('configured_duration_seconds')
+                display_order=int(fact['component_order']) - 1, settings_json=settings, status='active',
+                _quiz=quiz, _duration_seconds=(fact.get('configured_duration_seconds')
                     if fact.get('configured_duration_seconds') is not None else (schemas[ident].get('content_duration') or {}).get('seconds'))))
         if definition['source_material_id'] not in (None, ident):
             raise ValueError('A material link points to a different source identity.')
@@ -256,11 +260,8 @@ def apply_plan(cur, state, plan, fingerprint):
                     [*link['fields'].values(), link['id'], state['course']['id']])
         if cur.rowcount != 1:
             raise ValueError('The source link is no longer in this course.')
-    # Preserve meeting/session counts, calendar dates and manually authored totals.
-    if plan['weeks']:
-        cur.execute('''UPDATE curriculum.modules SET weeks_number=(SELECT count(*) FROM curriculum.weeks
-            WHERE module_catalogue_id=%s AND deleted_at IS NULL) WHERE module_catalogue_id=%s''',
-            [state['module']['module_catalogue_id']] * 2)
+    # Week totals are derived from the canonical relationship. The module row is
+    # deliberately untouched: normalized storage has no copied weeks_number.
 
 
 def verify(before, after, plan):
@@ -275,10 +276,7 @@ def verify(before, after, plan):
     expected = [{**row, **links.get(row['id'], {})} for row in before['definitions']]
     if expected != after['definitions'] or before['course'] != after['course']:
         raise ValueError('Source metadata changed outside the planned links.')
-    expected_module = dict(before['module'])
-    if plan['weeks']:
-        expected_module['weeks_number'] = sum(w['deleted_at'] is None for w in after['weeks'])
-    if expected_module != after['module']:
+    if before['module'] != after['module']:
         raise ValueError('Module schedule or authored metadata changed.')
 
 
@@ -332,7 +330,9 @@ def main():
             if preserved(cur, args.module_id, state['course']['id']) != invariant:
                 raise ValueError('Learner records or other course content changed.')
             result.update(applied=True, verified=True, idempotent=True, learner_records_preserved=True,
-                          native_components_after=len(after['components']), other_courses_preserved=True)
+                          native_components_after=len(after['components']),
+                          active_weeks_after=sum(bool(row['_is_current']) for row in after['weeks']),
+                          other_courses_preserved=True)
             audit = cur.execute('''INSERT INTO "Learner".activity_sync_runs
                 (run_key,run_kind,status,dry_run,finished_at,source_counts,result_counts)
                 VALUES(%s,%s,'completed',false,now(),%s,%s) RETURNING id''',

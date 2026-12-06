@@ -10,8 +10,7 @@ from django.test import RequestFactory, SimpleTestCase, TransactionTestCase
 
 from curriculum_api import learner_assignments as assignments
 from learner_api import free_course_catalogue
-from learner_api.learning_plan import _effective_plan_ids, _serialize
-from learner_api.learning_plans.infrastructure import assignment_reads
+from learner_api.learning_plan import _serialize
 
 
 def learner(plan=None, **overrides):
@@ -25,24 +24,46 @@ def learner(plan=None, **overrides):
 
 
 MODULE = {'id': 'MOD-1', 'name': 'Leadership', 'scope': 'module', 'programmeName': 'Business', 'programmeId': 'PROG-1', 'moduleIds': ['MOD-1']}
-COHORT = {**MODULE, 'id': 'COHORT-1', 'name': 'September', 'scope': 'cohort', 'moduleIds': ['MOD-1', 'MOD-2'], 'groupNames': {'Group A'}}
+COHORT = {**MODULE, 'id': 'COHORT-1', 'name': 'September', 'scope': 'cohort',
+          'moduleIds': ['MOD-1', 'MOD-2'], 'groupIds': {'G1'}}
 CATALOGUE = {key: {'moduleId': key, 'moduleTitle': key, 'hours': 1, 'programmeId': 'PROG-1', 'programmeName': 'Business'} for key in ('MOD-1', 'MOD-2', 'OLD')}
 
 
 class AssignmentTests(SimpleTestCase):
     def setUp(self):
-        self.mirror = self.enterContext(patch.object(assignments.plans, 'sync_learning_plan_mirror'))
-        self.enterContext(patch.object(assignments.plans, '_group_module_ids', return_value=[]))
-        self.enterContext(patch.object(assignments, 'hydrate_training_plan', side_effect=lambda plan, **kw: [dict(m, weeks=[]) for m in plan]))
         self.profiles = self.enterContext(patch.object(assignments, 'LearnerProfile'))
-        # Membership and plan rows come from the normalized records; no database here.
+        # The canonical profile, snapshot and reconciliation ports are the only
+        # plan storage used by the normalized assignment service.
+        self.canonical = {}
+
+        def initial_ids(row):
+            source = row.training_plan if row.training_plan is not None else row.learning_plan
+            return [entry['moduleId'] for entry in source or []]
+
+        def profile_for(row):
+            self.canonical.setdefault(row.pk, initial_ids(row))
+            return SimpleNamespace(id=row.pk)
+
+        def snapshot(profile_id, **_kwargs):
+            return SimpleNamespace(plan=[{'moduleId': value} for value in self.canonical[profile_id]])
+
+        def reconcile(row, module_ids, **_kwargs):
+            profile_for(row)
+            changed = list(module_ids) != self.canonical[row.pk]
+            self.canonical[row.pk] = list(module_ids)
+            return SimpleNamespace(id=row.pk), SimpleNamespace(changed=changed), None
+
+        self.enterContext(patch.object(assignments.plans, '_canonical_profile_for', side_effect=profile_for))
+        self.enterContext(patch.object(assignments, 'training_plan_snapshot', side_effect=snapshot))
+        self.reconcile = self.enterContext(patch.object(
+            assignments.plans, 'reconcile_canonical_module_selection', side_effect=reconcile,
+        ))
+        # Membership comes from normalized records; no database here.
         self.members = set()
         self.cohort_members = {}
         self.enterContext(patch.object(assignments, '_module_members', side_effect=lambda target, cache: self.members))
         self.enterContext(patch.object(assignments, '_cohort_members', side_effect=lambda target, cache: self.cohort_members))
         self.enterContext(patch.object(assignments, '_plan_row_counts', return_value={}))
-        self.rows = self.enterContext(patch.object(assignments, 'module_plan_rows'))
-        self.rows.has_plan_rows.return_value = False
         self.placement = {'programme_id': 'PROG-1', 'cohort_id': 'OTHER', 'group_id': None}
         self.enterContext(patch.object(assignments, 'placement_ids', side_effect=lambda row: self.placement))
 
@@ -50,56 +71,55 @@ class AssignmentTests(SimpleTestCase):
         old = {'moduleId': 'OLD', 'weeks': [{'weekId': 'W1', 'components': [{'componentId': 'C1'}]}]}
         row = learner([old])
         self.assertTrue(assignments._assign(row, MODULE, CATALOGUE, {}))
-        self.assertEqual([entry['moduleId'] for entry in row.learning_plan], ['OLD', 'MOD-1'])
+        self.assertEqual(self.canonical[row.pk], ['OLD', 'MOD-1'])
         self.assertEqual(row.learning_plan[0]['weeks'], old['weeks'])
         self.assertEqual((row.programme, row.cohort, row.group, row.employer), ('Original programme', 'Original cohort', 'Original group', 'Al Fanar'))
-        row.save.assert_called_once_with(update_fields=['learning_plan'])
+        row.save.assert_not_called()
         self.profiles.objects.filter.assert_not_called()
-        self.mirror.assert_called_once_with(row, strict=True)
+        self.assertEqual(self.reconcile.call_args.args[1], ['OLD', 'MOD-1'])
 
     def test_single_module_after_empty_plan_never_inherits_group_siblings(self):
         row = learner([])
-        placement = {**self.placement, 'group_id': 'GROUP-1'}
-        with patch.object(assignments.plans, 'placement_ids', return_value=placement), \
-                patch.object(assignments.plans, '_group_module_ids', return_value=['MOD-2']):
-            assignments._assign(row, MODULE, CATALOGUE, {})
-            self.assertEqual(_effective_plan_ids(row, {}), ['MOD-1'])
-            with patch.object(assignments.plans, '_programme_modules', return_value=list(CATALOGUE.values())), \
-                    patch.object(assignments.plans, '_all_modules', return_value=list(CATALOGUE.values())), \
-                    patch.object(assignments.plans, '_meetings', return_value=([], '')), \
-                    patch.object(assignments.plans, '_canonical_free_course_assignment_ids', return_value=[]), \
-                    patch.object(assignments.plans, '_canonical_free_course_assignment_version', return_value='synthetic-free-v1'), \
-                    patch.object(free_course_catalogue, 'builder_free_courses', return_value=[]):
-                # The serializer receives normalized assignments explicitly; it
-                # must not merge the independently available group preset.
-                data = _serialize(row, canonical_plan=[{'moduleId': 'MOD-1'}], plan_version='synthetic-plan-v1')
+        assignments._assign(row, MODULE, CATALOGUE, {})
+        self.assertEqual(self.canonical[row.pk], ['MOD-1'])
+        with patch.object(assignments.plans, 'placement_ids',
+                          return_value={**self.placement, 'group_id': 'GROUP-1'}), \
+                patch.object(assignments.plans, '_group_module_ids', return_value=['MOD-2']), \
+                patch.object(assignments.plans, '_programme_modules', return_value=list(CATALOGUE.values())), \
+                patch.object(assignments.plans, '_all_modules', return_value=list(CATALOGUE.values())), \
+                patch.object(assignments.plans, '_modules_by_id',
+                             return_value={'MOD-1': CATALOGUE['MOD-1']}), \
+                patch.object(assignments.plans, '_meetings', return_value=([], '')), \
+                patch.object(assignments.plans, '_canonical_free_course_assignment_ids', return_value=[]), \
+                patch.object(assignments.plans, '_canonical_free_course_assignment_version', return_value='synthetic-free-v1'), \
+                patch.object(free_course_catalogue, 'builder_free_courses', return_value=[]):
+            # The serializer receives normalized assignments explicitly; it
+            # must not merge the independently available group preset.
+            data = _serialize(row, canonical_plan=[{'moduleId': 'MOD-1'}], plan_version='synthetic-plan-v1')
             self.assertEqual([entry['moduleId'] for entry in data['plan']], ['MOD-1'])
             self.assertEqual([entry['moduleId'] for entry in data['preset']], ['MOD-2'])
             self.assertEqual(data['planVersion'], 'synthetic-plan-v1')
             self.assertEqual(data['inheritedCount'], 0)
 
-    def test_unsaved_learner_keeps_modules_they_already_inherit(self):
+    def test_unpersisted_json_does_not_invent_inherited_modules(self):
         row = learner()
-        placement = {**self.placement, 'group_id': 'GROUP-1'}
-        with patch.object(assignment_reads, 'placement_ids', return_value=placement), \
-                patch.object(assignment_reads, '_group_module_ids', return_value=['OLD']) as preset:
-            assignments._assign(row, MODULE, CATALOGUE, {})
-        self.assertEqual([entry['moduleId'] for entry in row.learning_plan], ['OLD', 'MOD-1'])
-        preset.assert_called_once_with('', '', group_id='GROUP-1')
+        assignments._assign(row, MODULE, CATALOGUE, {})
+        self.assertEqual(self.canonical[row.pk], ['MOD-1'])
 
     def test_commercial_plan_column_is_used_even_when_explicitly_empty(self):
         row = learner([{'moduleId': 'OLD'}], training_plan=[])
         assignments._assign(row, MODULE, CATALOGUE, {})
-        self.assertEqual([entry['moduleId'] for entry in row.training_plan], ['MOD-1'])
+        self.assertEqual(self.canonical[row.pk], ['MOD-1'])
+        self.assertEqual(row.training_plan, [])
         self.assertEqual(row.learning_plan, [{'moduleId': 'OLD'}])
-        row.save.assert_called_once_with(update_fields=['training_plan'])
+        row.save.assert_not_called()
 
     def test_cohort_includes_every_target_module_and_preserves_other_modules(self):
         row = learner([{'moduleId': 'OLD'}], _state=SimpleNamespace(db='enrolment'))
         profile_query = self.profiles.objects.using.return_value.filter.return_value
         profile_query.update.return_value = 1
         assignments._assign(row, COHORT, CATALOGUE, {})
-        self.assertEqual([entry['moduleId'] for entry in row.learning_plan], ['OLD', 'MOD-1', 'MOD-2'])
+        self.assertEqual(self.canonical[row.pk], ['OLD', 'MOD-1', 'MOD-2'])
         # Placement belongs to the linked profile; registration display fields
         # are no longer a second writable placement source.
         self.assertEqual((row.programme, row.cohort, row.group), ('Original programme', 'Original cohort', 'Original group'))
@@ -107,7 +127,7 @@ class AssignmentTests(SimpleTestCase):
         self.profiles.objects.using.return_value.filter.assert_called_once_with(enrolment_id=row.pk)
         profile_query.update.assert_called_once_with(
             programme_id='PROG-1', cohort_id='COHORT-1', group_id=None)
-        row.save.assert_called_once_with(update_fields=['learning_plan'])
+        row.save.assert_not_called()
 
     def test_repeat_assignment_does_not_write_or_duplicate_modules(self):
         row = learner([{'moduleId': 'MOD-1', 'assignmentMode': 'explicit'}])
@@ -134,24 +154,22 @@ class AssignmentTests(SimpleTestCase):
         self.assertEqual([(row['assigned'], row['moduleCount']) for row in data['learners']], [(False, 0), (True, 5)])
         self.assertEqual(data['totals'], {'learnerCount': 2, 'assignedCount': 1})
 
-    def test_cohort_assignment_adds_only_its_rows_for_a_learner_with_plan_rows(self):
+    def test_cohort_assignment_reconciles_only_the_canonical_selection(self):
         row = learner([{'moduleId': 'OLD'}], _state=SimpleNamespace(db='default'))
         self.profiles.objects.using.return_value.filter.return_value.update.return_value = 1
-        self.rows.has_plan_rows.return_value = True
         self.assertTrue(assignments._assign(row, COHORT, CATALOGUE, {}))
-        self.assertEqual([call.args[1]['moduleId'] for call in self.rows.add_module_row.call_args_list], ['MOD-1', 'MOD-2'])
-        self.rows.remove_module_rows.assert_not_called()
-        self.mirror.assert_not_called()
+        self.assertEqual(self.canonical[row.pk], ['OLD', 'MOD-1', 'MOD-2'])
+        self.reconcile.assert_called_once()
 
-    def test_cohort_removal_deletes_only_its_rows_for_a_learner_with_plan_rows(self):
+    def test_cohort_removal_reconciles_only_its_canonical_modules(self):
         row = learner([{'moduleId': 'OLD'}, {'moduleId': 'MOD-1'}, {'moduleId': 'MOD-2'}])
         self.placement = {'programme_id': 'PROG-1', 'cohort_id': 'COHORT-1', 'group_id': None}
         self.cohort_members = {'MOD-1': {'1'}, 'MOD-2': {'1'}}
-        self.rows.has_plan_rows.return_value = True
         self.assertTrue(assignments._unassign(row, COHORT, CATALOGUE, {}))
-        self.assertEqual({call.args[1] for call in self.rows.remove_module_rows.call_args_list}, {'MOD-1', 'MOD-2'})
-        self.assertEqual([entry['moduleId'] for entry in row.learning_plan], ['OLD'])
-        self.mirror.assert_not_called()
+        self.assertEqual(self.canonical[row.pk], ['OLD'])
+        self.assertEqual(row.learning_plan, [
+            {'moduleId': 'OLD'}, {'moduleId': 'MOD-1'}, {'moduleId': 'MOD-2'},
+        ])
 
     def test_directory_includes_company_and_accurate_assignment_state(self):
         with composition_patch('curriculum_api.learner_status_counts.module_member_enrolment_ids', return_value={'2'}):
@@ -299,8 +317,20 @@ class ModuleRosterTests(SimpleTestCase):
         self.assertEqual(roster[0]['cohortId'], 'COHORT-OTHER')
         from curriculum_api.views import learner_authored_plan
         assigned_plan = learner_authored_plan(
-            {'scopeOtjh': 12, 'scopeKsbWeights': {'K1': 2}}, roster[0], unmatched='none')
-        self.assertEqual(assigned_plan, {'otjh': 12, 'ksbWeights': {'K1': 2}, 'basis': 'module'})
+            {
+                'moduleIds': {'MOD-1'},
+                'moduleRows': [{'module_catalogue_id': 'MOD-1'}],
+                'otjhByModule': {'MOD-1': 12},
+                'ksbByModule': {'MOD-1': {'K1': 2}},
+                'unknownHoursModuleIds': set(),
+            },
+            {**roster[0], 'assignedModuleIds': ['MOD-1']},
+            unmatched='none',
+        )
+        self.assertEqual(assigned_plan, {
+            'otjh': 12, 'ksbWeights': {'K1': 2}, 'basis': 'assigned_modules',
+            'state': 'ready', 'hoursAvailable': True, 'moduleIds': ['MOD-1'],
+        })
 
     def test_explicit_module_only_plan_is_excluded_from_sibling_roster(self):
         profile = SimpleNamespace(

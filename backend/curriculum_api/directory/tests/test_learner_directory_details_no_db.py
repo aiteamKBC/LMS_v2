@@ -79,8 +79,11 @@ class DirectoryDetailsEndpointTests(SimpleTestCase):
         self.roster = self.enterContext(patch.object(details, 'target_rows', return_value=self.rows))
         self.enrolments = self.enterContext(patch('learner_api.models.EnrolmentUser'))
         self.profiles = self.enterContext(patch('learner_api.models.LearnerProfile'))
-        self.atomic = self.enterContext(patch.object(details.transaction, 'atomic', side_effect=lambda **kwargs: nullcontext()))
+        # Import the broad compatibility module before replacing Django's
+        # shared transaction.atomic object. Otherwise a later module import can
+        # encounter this context-manager-only double as a decorator.
         self.invalidate = self.enterContext(patch('curriculum_api.views.invalidate_curriculum_cache'))
+        self.atomic = self.enterContext(patch.object(details.transaction, 'atomic', side_effect=lambda **kwargs: nullcontext()))
         self.source = SimpleNamespace(pk=91, programme='Example programme', programme_status='Active', save=Mock())
         self.profile = SimpleNamespace(programme='Example programme', programme_status='Active', lifecycle_status='active', save=Mock(), plan_marker=[{'moduleId': 'M1'}])
         self.enrolments.all_learners.select_for_update.return_value.filter.return_value.first.return_value = self.source
