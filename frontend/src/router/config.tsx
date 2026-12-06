@@ -31,6 +31,7 @@ const AdminCertificatesPage = lazyRoute(() => import("../pages/admin/certificate
 const AdminDocumentsPage = lazyRoute(() => import("../pages/admin/documents/page"));
 const AdminEvidencePage = lazyRoute(() => import("../pages/admin/evidence/page"));
 const AdminNotificationsPage = lazyRoute(() => import("../pages/admin/notifications/page"));
+const MonthlyLearnerEmailsPage = lazyRoute(() => import("../pages/admin/monthly-learner-emails/page"));
 const AdminPermissionsPage = lazyRoute(() => import("../pages/admin/permissions/page"));
 const AdminRolesPage = lazyRoute(() => import("../pages/admin/roles/page"));
 const AdminSystemSettingsPage = lazyRoute(() => import("../pages/admin/system/page"));
@@ -530,6 +531,10 @@ const routes: RouteObject[] = [
   {
     path: "/admin/notifications",
     element: <AdminNotificationsPage />,
+  },
+  {
+    path: "/admin/monthly-learner-emails",
+    element: <MonthlyLearnerEmailsPage />,
   },
   {
     path: "/users",
