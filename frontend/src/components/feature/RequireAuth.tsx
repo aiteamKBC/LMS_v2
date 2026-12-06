@@ -5,6 +5,7 @@ import { homeRouteFor, mayAccessRoute } from '@/lib/routeAccess';
 import { OldOtjhGate } from '@/features/old-otjh/hooks';
 import { LearnerProgrammeGate } from './LearnerProgrammeGate';
 import { FirstSessionGate } from './FirstSessionGate';
+import { unmatchedReviewLoginPath } from '@/lib/unmatchedReviewIntent';
 
 /**
  * The router-level gate. Everything that is not explicitly public in
@@ -56,8 +57,8 @@ export function RequireAuth() {
   const account = auth.account;
 
   if (!account) {
-    // A fresh sign-in starts at the account home, without a remembered page.
-    return <Navigate to="/login" replace />;
+    // Preserve only the explicit coach attendance review intent.
+    return <Navigate to={unmatchedReviewLoginPath(location)} replace />;
   }
 
   if (!mayAccessRoute(location.pathname, account)) {

@@ -16,6 +16,7 @@ import { formatHoursMinutes } from '@/lib/format';
 // Free courses render with the Module Builder catalogue card's own styles, so
 // both tabs of the catalogue read as one list.
 import catalogueStyles from '../module-builder/ModuleCatalogue.module.css';
+import { ModuleListSkeleton } from '../module-builder/ModuleListSkeleton';
 import { FreeCourseCreateDrawer } from './FreeCourseCreateDrawer';
 import { FreeCourseLearnersDialog } from './FreeCourseLearnersDialog';
 import { COVER_IMAGE_ACCEPT, coverSrcSet } from '../../../lib/coverImage';
@@ -1216,13 +1217,13 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
         // like the module cards in the other tabs: no extra frame or heading.
         <section className={embedded ? '' : 'overflow-hidden rounded-lg border border-background-200 bg-white shadow-sm'}>
           <div className={embedded ? '' : 'border-b border-background-200 bg-background-50 px-5 py-5 md:px-7'}>
-            <div className={embedded ? (savedCoursesLoading || archivedCourseCards.length ? 'mb-3 flex items-center justify-between gap-3' : 'hidden') : 'mb-3 flex items-center justify-between gap-3'}>
+            <div className={embedded ? (archivedCourseCards.length ? 'mb-3 flex items-center justify-between gap-3' : 'hidden') : 'mb-3 flex items-center justify-between gap-3'}>
               {embedded ? <span /> : <div>
                 <h2 className="text-sm font-bold uppercase tracking-wide text-foreground-700">Created free courses</h2>
                 <p className="mt-1 text-xs text-foreground-400">Courses saved for the curriculum team.</p>
               </div>}
               <div className="flex items-center gap-2">
-                {savedCoursesLoading && <AppIcon name="ri-loader-4-line" className="animate-spin text-foreground-400" size={16} />}
+                {savedCoursesLoading && !embedded && <AppIcon name="ri-loader-4-line" className="animate-spin text-foreground-400" size={16} />}
                 {archivedCourseCards.length > 0 && (
                   <button
                     type="button"
@@ -1256,8 +1257,12 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
                   />
                 ))}
               </div>
+            ) : savedCoursesLoading ? (
+              // Same placeholder cards as the other catalogue tabs, instead of a
+              // lone spinner over an empty list.
+              <ModuleListSkeleton />
             ) : (
-              !savedCoursesLoading && (
+              (
                 <div className="rounded-lg border border-dashed border-background-300 bg-white px-4 py-8 text-center">
                   <AppIcon name="ri-graduation-cap-line" className="mx-auto text-3xl text-foreground-300" />
                   {allSavedCourseCards.length > 0 ? (

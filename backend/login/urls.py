@@ -7,6 +7,7 @@ from . import support_sso
 from . import coach_directory
 from . import lms_introduction
 from . import monthly_learner_unsubscribe
+from . import monthly_email_analytics
 
 from . import admin_certificates, admin_evidence, advanced_admin, announcements, advanced_admin_assignment_uploads, access_requests, microsoft_sso, platform_admin, saved_signature, views
 from old_otjh.entry import entry_status
@@ -123,6 +124,13 @@ urlpatterns = [
         platform_admin.email_acknowledge,
         name="admin-email-acknowledge",
     ),
+    # Monthly learner email reporting (read-only; n8n owns sending, tracking and
+    # unsubscribes). Separate from the Email Delivery endpoints above.
+    path("admin/monthly-learner-emails/overview/", monthly_email_analytics.overview, name="admin-monthly-learner-emails-overview"),
+    path("admin/monthly-learner-emails/deliveries/", monthly_email_analytics.deliveries, name="admin-monthly-learner-emails-deliveries"),
+    path("admin/monthly-learner-emails/deliveries/export/", monthly_email_analytics.deliveries_export, name="admin-monthly-learner-emails-deliveries-export"),
+    path("admin/monthly-learner-emails/unsubscribes/", monthly_email_analytics.unsubscribes, name="admin-monthly-learner-emails-unsubscribes"),
+    path("admin/monthly-learner-emails/unsubscribes/export/", monthly_email_analytics.unsubscribes_export, name="admin-monthly-learner-emails-unsubscribes-export"),
     path("admin/system/", platform_admin.system, name="admin-system"),
     path("admin/announcements/", announcements.admin_list, name="admin-announcements"),
     path("admin/announcements/<int:pk>/", announcements.admin_detail, name="admin-announcement-detail"),
