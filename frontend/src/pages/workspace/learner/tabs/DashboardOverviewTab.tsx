@@ -56,7 +56,7 @@ export default function DashboardOverviewTab(props: DashboardTabsProps) {
     {read.error && <div role="alert" className={layout.error}>Your learning modules could not refresh. {read.error} <button onClick={read.refresh}>Retry learning modules</button></div>}
     {read.payload ? <OverviewCharts key={`${kind}:${learnerId}:${params.get('subject') || ''}:${params.get('month') || ''}`} payload={read.payload}
       programmeStartDate={programmeStartDate} programmeEndDate={programmeEndDate} targetAsOfToday={metrics.otjTargetHours}
-      lectureWorkspace={lectureRead.error ? null : lectureRead.data} />
+      lectureSummary={lectureRead.error ? null : lectureRead.data ?? null} />
       : read.loading && <div role="status" aria-label="Loading monthly learning and coaching" className={layout.loading}><div aria-hidden="true"><span /><span /><span /></div></div>}
   </div>;
 }

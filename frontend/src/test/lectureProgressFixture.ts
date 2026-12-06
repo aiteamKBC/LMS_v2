@@ -1,4 +1,7 @@
 import type { AttendanceLecture, AttendanceWorkspace } from '@/api/attendanceLectures';
+import type { LectureProgressSummary } from '@/api/lectureProgress';
+import { lectureProgress, programmeLectureProgress } from '@/pages/learner/attendance/lectureProgress';
+import { attendanceLecturesForDisplay, attendanceModuleGroups } from '@/pages/learner/attendance/moduleGroups';
 
 export function lectureFixture(id: string, status: AttendanceLecture['status'], extra: Partial<AttendanceLecture> = {}): AttendanceLecture {
   return { id, sessionId: id, reportId: id, date: '2026-12-01', title: `Lecture ${id}`,
@@ -15,4 +18,12 @@ export function lectureProgressFixture(): AttendanceWorkspace {
     totals: { total: 16, attended: 11, absent: 2, covered: 0, upcoming: 3, attendanceRate: 85 },
     mode: { available: true, mode: 'live', requestedMode: null, status: '', emailSent: false,
       managerAvailable: false, remindersEnabled: false, updatedAt: null }, recentActivity: [] };
+}
+
+/** Project the old workspace fixture so card tests retain their numeric assertions. */
+export function lectureSummaryFixture(workspace = lectureProgressFixture()): LectureProgressSummary {
+  const lectures = attendanceLecturesForDisplay(workspace.lectures, workspace.modules);
+  return { programme: programmeLectureProgress(workspace), modules: attendanceModuleGroups(workspace.modules).map(group => ({
+    moduleIds: group.moduleIds, progress: lectureProgress(lectures.filter(row => group.moduleIds.includes(row.moduleId))),
+  })) };
 }

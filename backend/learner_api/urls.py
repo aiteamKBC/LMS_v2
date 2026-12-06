@@ -25,6 +25,7 @@ from .web_week_points import web_points
 from .rewards_summary import learner_rewards_summary
 from .profile_photo import learner_profile_photo
 from .attendance_lectures import attendance_lectures
+from .lecture_progress import lecture_progress
 from .attendance_confirmation import confirm_attendance
 from .meeting_attendance import meeting_attendance, confirm_meeting_attendance
 from .attendance_mode import attendance_mode, attendance_modes, review_attendance_mode
@@ -98,6 +99,7 @@ urlpatterns = [
     path('monthly-logs/<int:learner_id>/<str:month>/activities/<int:row_id>/', monthly_logs.content, name='monthly-log-content'),
     path('monthly-logs/<int:learner_id>/<str:month>/activities/<int:row_id>/materials/<int:material_id>/', monthly_logs.canonical_material, name='monthly-log-canonical-material'),
     path('attendance/<str:kind>/<int:learner_id>/lectures/', attendance_lectures, name='attendance-lectures'),
+    path('attendance/<str:kind>/<int:learner_id>/progress/', lecture_progress, name='attendance-progress'),
     path('attendance/<str:kind>/<int:learner_id>/attend/', confirm_attendance, name='confirm-attendance'),
     path('meeting-attendance/<str:kind>/<int:learner_id>/', meeting_attendance, name='meeting-attendance'),
     path('meeting-attendance/<str:kind>/<int:learner_id>/attend/', confirm_meeting_attendance, name='confirm-meeting-attendance'),
