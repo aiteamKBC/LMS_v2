@@ -72,6 +72,7 @@ const ClubEventsPage = lazyRoute(() => import("../pages/learner/clubs/events/pag
 const ClubsPage = lazyRoute(() => import("../pages/learner/clubs/page"));
 const CoachAiMarking = lazyRoute(() => import("../pages/coach/ai-marking/page"));
 const CoachAttendance = lazyRoute(() => import("../pages/coach/attendance/page"));
+const CoachUnmatchedAttendance = lazyRoute(() => import("../pages/coach/unmatched-attendance/page"));
 const CoachSupportTickets = lazyRoute(() => import("../pages/coach/support-tickets/page"));
 const CoachInfoSource = lazyRoute(() => import("../pages/coach/info-source/page"));
 const CoachAttendanceProfile = lazyRoute(() => import("../pages/coach/attendance-profile/page"));
@@ -964,6 +965,10 @@ const routes: RouteObject[] = [
   {
     path: "/coach/attendance",
     element: <CoachAttendance />,
+  },
+  {
+    path: "/coach/attendance/unmatched",
+    element: <CoachUnmatchedAttendance />,
   },
   {
     path: "/coach/attendance/:learnerId",

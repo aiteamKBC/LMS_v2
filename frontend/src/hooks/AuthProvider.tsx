@@ -15,6 +15,7 @@ import { clearTutorViewAs, syncTutorViewAsAccount } from '@/lib/tutorViewAs';
 import { installSessionExpiryHandler, resetSessionExpiryNotice } from '@/lib/sessionExpiry';
 import { useToastOptional } from '@/hooks/useToast';
 import { clearAllCachedResources } from '@/api/cachedRequest';
+import { clearUnmatchedReview, unmatchedReviewLoginPath } from '@/lib/unmatchedReviewIntent';
 
 // ============================================================
 // Helpers
@@ -245,7 +246,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        // Re-authentication starts at the account home after the login form.
+        // Keep the fixed attendance-review intent; other sign-ins start at home.
         localStorage.removeItem(AUTH_STORAGE_KEY);
         clearCoachViewAs();
         clearTutorViewAs();
@@ -256,7 +257,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           'Your session has ended',
           'Please sign in again to continue.',
         );
-        navigate('/login', { replace: true });
+        navigate(unmatchedReviewLoginPath(window.location), { replace: true });
       })();
     });
 
@@ -321,6 +322,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    clearUnmatchedReview();
     clearAllCachedResources();
     cachedIdentity = null;
     // Revoke server-side first so the session dies even if this tab is closed
