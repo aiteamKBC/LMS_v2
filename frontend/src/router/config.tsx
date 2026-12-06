@@ -31,6 +31,7 @@ const AdminCertificatesPage = lazyRoute(() => import("../pages/admin/certificate
 const AdminDocumentsPage = lazyRoute(() => import("../pages/admin/documents/page"));
 const AdminEvidencePage = lazyRoute(() => import("../pages/admin/evidence/page"));
 const AdminNotificationsPage = lazyRoute(() => import("../pages/admin/notifications/page"));
+const MonthlyLearnerEmailsPage = lazyRoute(() => import("../pages/admin/monthly-learner-emails/page"));
 const AdminPermissionsPage = lazyRoute(() => import("../pages/admin/permissions/page"));
 const AdminRolesPage = lazyRoute(() => import("../pages/admin/roles/page"));
 const AdminSystemSettingsPage = lazyRoute(() => import("../pages/admin/system/page"));
@@ -72,6 +73,7 @@ const ClubEventsPage = lazyRoute(() => import("../pages/learner/clubs/events/pag
 const ClubsPage = lazyRoute(() => import("../pages/learner/clubs/page"));
 const CoachAiMarking = lazyRoute(() => import("../pages/coach/ai-marking/page"));
 const CoachAttendance = lazyRoute(() => import("../pages/coach/attendance/page"));
+const CoachUnmatchedAttendance = lazyRoute(() => import("../pages/coach/unmatched-attendance/page"));
 const CoachSupportTickets = lazyRoute(() => import("../pages/coach/support-tickets/page"));
 const CoachInfoSource = lazyRoute(() => import("../pages/coach/info-source/page"));
 const CoachAttendanceProfile = lazyRoute(() => import("../pages/coach/attendance-profile/page"));
@@ -532,6 +534,10 @@ const routes: RouteObject[] = [
     element: <AdminNotificationsPage />,
   },
   {
+    path: "/admin/monthly-learner-emails",
+    element: <MonthlyLearnerEmailsPage />,
+  },
+  {
     path: "/users",
     element: <UsersListPage />,
   },
@@ -964,6 +970,10 @@ const routes: RouteObject[] = [
   {
     path: "/coach/attendance",
     element: <CoachAttendance />,
+  },
+  {
+    path: "/coach/attendance/unmatched",
+    element: <CoachUnmatchedAttendance />,
   },
   {
     path: "/coach/attendance/:learnerId",

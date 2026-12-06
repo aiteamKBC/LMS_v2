@@ -23,13 +23,15 @@ def closest_live_occurrence(occurrences, timestamp):
     )
 
 
-def launch_linked_live_occurrence(occurrences, timestamp, launches, report_id=''):
+def launch_linked_live_occurrence(occurrences, timestamp, launches, report_id='', *, report_end=None, participants=None):
     """Resolve a Graph run to the Week whose Join button opened it.
 
     Graph reports identify the online meeting and run time, but not the calendar
-    occurrence. The LMS redirect records that missing context. Existing report
-    bindings win on re-sync; a launch within 24 hours wins for a new run; the
-    scheduled-date heuristic remains only for historical runs with no launch log.
+    occurrence. Saved attendance remains authoritative. For a completed report,
+    a Join click (including a previously bound click) may only choose a session
+    whose delivery window accepts that run. A click on another week's shared
+    link is not evidence that the other week's lecture happened.
+    Calls without a completed report retain the artifact/launch lookup behavior.
     """
     if not occurrences or not timestamp:
         return None, None
@@ -37,11 +39,22 @@ def launch_linked_live_occurrence(occurrences, timestamp, launches, report_id=''
         stored = next((row for row in occurrences if clean_str(row.get('attendance_report_id')) == clean_str(report_id)), None)
         if stored:
             return stored, None
+    if report_end is not None:
+        from ...teams_calendar_integrity import as_utc, run_not_delivery
+        eligible = [row for row in occurrences
+                    if not run_not_delivery(row, timestamp, report_end, participants)]
+        if eligible:
+            occurrences = eligible
+            # DB schedule values are naive UTC; Graph may use an explicit offset.
+            timestamp = as_utc(timestamp)
+        # No eligible delivery: retain the original attribution so the caller
+        # can log the off-schedule/test run, without accepting it as attendance.
     by_id = {clean_str(row.get('id')): row for row in occurrences}
     report_id = clean_str(report_id)
     if report_id:
         exact = next(
-            (row for row in launches if clean_str(row.get('attendance_report_id')) == report_id),
+            (row for row in launches if clean_str(row.get('attendance_report_id')) == report_id
+             and clean_str(row.get('occurrence_id')) in by_id),
             None,
         )
         occurrence = by_id.get(clean_str((exact or {}).get('occurrence_id')))
