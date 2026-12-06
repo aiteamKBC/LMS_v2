@@ -1,9 +1,15 @@
 # ------------------------------------------------------------
 # CI/CD for https://lms.kentbusinesscollege.org (AWS London)
 #
-# Runs only when main is updated (a merged PR) or by hand (Run workflow):
-# every check below, then the deploy using the aws-staging environment.
-# Pull requests do not run this workflow.
+# Runs only when main is updated (a merged PR), by hand (Run workflow), or
+# once a week (weekly rebuild, below): every check below, then the deploy
+# using the aws-staging environment. Pull requests do not run this workflow.
+#
+# Weekly rebuild (improvement plan V2 H7/F3): every Sunday the latest main is
+# rebuilt with a fresh base-image pull and no build cache, so OS and Python
+# image security fixes reach production without an app change. It goes
+# through the same checks, schema gate, watch and rollback as any deploy,
+# and only the backend is rebuilt.
 #
 #   backend        Docker image, Django checks, no-database tests (each
 #                  module in its own process: they stub parts of Django),
@@ -38,6 +44,10 @@ name: CI/CD
 on:
   push:
     branches: [main]
+  schedule:
+    # Sunday 09:00 UTC = 09:00 UK in winter (GMT), 10:00 in summer (BST);
+    # outside class hours. Scheduled runs use the latest main.
+    - cron: "0 9 * * 0"
   workflow_dispatch:
     inputs:
       ref:
@@ -79,7 +89,7 @@ jobs:
       commit: ${{ steps.diff.outputs.commit }}
       calendar_schema: ${{ steps.diff.outputs.calendar_schema }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.CHECKOUT_REF }}
           fetch-depth: 0
@@ -101,6 +111,11 @@ jobs:
           fi
           all() { echo "backend=true" >> "$GITHUB_OUTPUT"; echo "frontend=true" >> "$GITHUB_OUTPUT"; echo "Deploying everything: $1"; exit 0; }
           [ "$EVENT" = "workflow_dispatch" ] && all "manual run"
+          if [ "$EVENT" = "schedule" ]; then
+            # Weekly rebuild: backend only, fresh base image (see the build step)
+            echo "backend=true" >> "$GITHUB_OUTPUT"; echo "frontend=false" >> "$GITHUB_OUTPUT"
+            echo "Weekly rebuild of the backend image"; exit 0
+          fi
           BASE=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
             "https://api.github.com/repos/${{ github.repository }}/actions/workflows/deploy-aws.yml/runs?branch=main&status=success&per_page=1" \
             | python3 -c 'import json,sys;r=json.load(sys.stdin)["workflow_runs"];print(r[0]["head_sha"] if r and r[0].get("event")=="push" else "")') || BASE=""
@@ -122,14 +137,14 @@ jobs:
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.changes.outputs.commit }}
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Build image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: backend
           platforms: linux/amd64
@@ -138,6 +153,9 @@ jobs:
           tags: lms-backend:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          # Weekly rebuild: pull the base images again and rebuild every layer
+          pull: ${{ github.event_name == 'schedule' }}
+          no-cache: ${{ github.event_name == 'schedule' }}
 
       - name: Django system checks
         run: |
@@ -162,7 +180,7 @@ jobs:
           exit 1
 
       - name: Image vulnerability scan (fixable CRITICAL)
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: lms-backend:ci
           scanners: vuln
@@ -182,7 +200,7 @@ jobs:
       - name: Save image for the deploy job
         run: docker save lms-backend:ci | gzip > image.tar.gz
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: backend-image
           path: image.tar.gz
@@ -200,14 +218,14 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.changes.outputs.commit }}
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Build image (from cache)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: backend
           platforms: linux/amd64
@@ -234,11 +252,11 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.changes.outputs.commit }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
@@ -253,7 +271,7 @@ jobs:
       - name: Build
         run: npm run build
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: frontend-out
           path: frontend/out
@@ -271,11 +289,11 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.changes.outputs.commit }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
@@ -310,7 +328,7 @@ jobs:
     needs: changes
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.changes.outputs.commit }}
           fetch-depth: 0
@@ -331,7 +349,7 @@ jobs:
           docker run --rm -v "$PWD:/repo" -w /repo zricethezav/gitleaks:v8.21.2 \
             git --redact --no-banner --log-opts="$RANGE" .
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
 
@@ -411,7 +429,7 @@ jobs:
       BACKEND: ${{ needs.changes.outputs.backend }}
       FRONTEND: ${{ needs.changes.outputs.frontend }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Use current reviewed tooling even when rolling back an older app.
           ref: ${{ github.sha }}
@@ -424,7 +442,7 @@ jobs:
           MANUAL_REF: ${{ inputs.ref }}
         run: python3 .github/ci/deployment_freshness.py --commit "$COMMIT" --event "$DEPLOY_EVENT" --manual-ref "$MANUAL_REF"
 
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
@@ -432,9 +450,9 @@ jobs:
       # ---- backend (only when backend/ changed) ----
       - id: ecr
         if: env.BACKEND == 'true'
-        uses: aws-actions/amazon-ecr-login@v2
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: env.BACKEND == 'true'
         with:
           name: backend-image
@@ -451,7 +469,7 @@ jobs:
 
       - name: Retain release image and schema verification receipt
         if: always() && env.BACKEND == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: calendar-release-receipt
           path: |
@@ -480,7 +498,7 @@ jobs:
         run: python3 .github/ci/recording-runtime.py
 
       # ---- frontend (only when frontend/ changed) ----
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: env.FRONTEND == 'true'
         with:
           name: frontend-out
@@ -498,6 +516,16 @@ jobs:
       - name: Watch errors and response time for 5 minutes
         if: env.BACKEND == 'true'
         run: bash .github/ci/deploy.sh watch
+
+      # Stops one task of the busiest API service and waits for a healthy
+      # replacement (improvement plan V2 H6); a failure rolls back
+      - name: Resiliency check - lose one task
+        if: env.BACKEND == 'true'
+        # Off until the deploy role can list tasks and read target health
+        # (infra github_actions.tf); then set the repo variable RESILIENCE_CHECK=on
+        env:
+          RESILIENCE_CHECK: ${{ vars.RESILIENCE_CHECK || 'off' }}
+        run: bash .github/ci/deploy.sh resilience
 
       - name: Mark this image as last-good
         if: env.BACKEND == 'true'

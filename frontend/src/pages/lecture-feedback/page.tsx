@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { lecturePublicFeedbackApi, type PublicLectureFeedback } from '@/api/lecturePublicFeedback';
 import type { FeedbackAnswerValue } from '@/api/feedback';
 import { FeedbackFormExperience, FormRenderer } from '@/features/feedback/FormRenderer';
@@ -6,15 +6,57 @@ import { lecturePresentationSections } from '@/features/feedback/lecturePresenta
 import { missingRequiredQuestionIds } from '@/features/feedback/formPresentation';
 
 export default function PublicLectureFeedbackPage() {
-  const [token, setToken] = useState('');
+  const [personalToken, setPersonalToken] = useState(() => {
+    const fragment = new URLSearchParams(window.location.hash.slice(1));
+    const stored: unknown = window.history.state?.lectureFeedbackToken;
+    return fragment.get('token') || (typeof stored === 'string' ? stored : '');
+  });
+
+  useEffect(() => {
+    const changeLink = () => {
+      const next = new URLSearchParams(window.location.hash.slice(1)).get('token');
+      if (next && next !== personalToken) setPersonalToken(next);
+    };
+    window.addEventListener('hashchange', changeLink);
+    return () => window.removeEventListener('hashchange', changeLink);
+  }, [personalToken]);
+
+  // A new bearer gets a new component, so pending reads/saves from the
+  // previous learner cannot update the next learner's form.
+  return <LectureFeedbackContent key={personalToken || 'shared-qr'} personalToken={personalToken} />;
+}
+
+function LectureFeedbackContent({ personalToken }: { personalToken: string }) {
+  const [token, setToken] = useState(personalToken);
   const [email, setEmail] = useState('');
   const [matchedEmail, setMatchedEmail] = useState('');
   const [data, setData] = useState<PublicLectureFeedback | null>(null);
   const [answers, setAnswers] = useState<Record<string, FeedbackAnswerValue>>({});
   const [step, setStep] = useState(0);
   const [invalidIds, setInvalidIds] = useState<Set<number>>(new Set());
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(Boolean(personalToken));
   const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    if (!personalToken) return;
+    // Keep the bearer out of the address bar and referrers, but retain it
+    // for reloads of this history entry. Never fall back to another lecture.
+    window.history.replaceState(
+      { ...window.history.state, lectureFeedbackToken: personalToken }, '', window.location.pathname,
+    );
+    let active = true;
+    setBusy(true); setError('');
+    lecturePublicFeedbackApi.read(personalToken, '').then(result => {
+      if (!active) return;
+      setData(result);
+      setAnswers(result.form.response.answers);
+      setStep(0);
+    }).catch(reason => {
+      if (active) setError(reason instanceof Error ? reason.message : 'Could not open your feedback link.');
+    }).finally(() => { if (active) setBusy(false); });
+    return () => { active = false; };
+  }, [personalToken, retry]);
 
   const form = data?.form;
   const sections = useMemo(() => form ? lecturePresentationSections('post_lecture', form.sections) : [], [form]);
@@ -72,6 +114,11 @@ export default function PublicLectureFeedbackPage() {
         <h1 className="max-w-[220px] pt-1 text-xl font-bold leading-tight text-foreground-900">Live Sessions Feedback</h1>
         <img src="/kbc-logo.png" alt="Kent Business College" className="h-22 w-36 shrink-0 object-contain object-right" />
       </header>
+      {personalToken ? <div className="mt-6" aria-live="polite">
+        {busy ? <p role="status" className="text-sm text-foreground-600">Opening your session feedback…</p>
+          : <><p className="text-sm text-foreground-600">We could not open your personal feedback link. If it has expired, please contact Quality Support.</p>
+            <button type="button" onClick={() => setRetry(value => value + 1)} className="mt-4 rounded-lg border border-primary-300 px-4 py-2 text-sm font-semibold text-primary-700">Try again</button></>}
+      </div> : <>
       <p className="mt-4 text-sm leading-relaxed text-foreground-600">Enter your Aptem or LMS email to open your latest available Live Sessions Feedback.</p>
       <form onSubmit={event => void open(event)} className="mt-6 space-y-4">
         <div className="space-y-2">
@@ -81,13 +128,14 @@ export default function PublicLectureFeedbackPage() {
         </div>
         <button type="submit" disabled={busy} className="w-full rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 disabled:opacity-40">{busy ? 'Checking…' : 'Open feedback'}</button>
       </form>
+      </>}
     </> : <>
       <div className="mb-5 rounded-xl bg-primary-50 p-4">
         <p className="text-xs font-semibold uppercase text-primary-700">Live Sessions Feedback</p>
         <h1 className="mt-1 text-xl font-bold text-foreground-900">{data.lecture.title}</h1>
         <p className="mt-1 text-sm text-foreground-600">{data.lecture.moduleName}{data.lecture.startsAt ? ` · ${new Date(data.lecture.startsAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London' })}` : ''}</p>
         <p className="mt-2 text-sm text-foreground-700">Welcome, {data.learner.name}.</p>
-        <button type="button" onClick={() => { setData(null); setToken(''); setEmail(''); setMatchedEmail(''); setAnswers({}); setError(''); }} className="mt-2 text-xs font-semibold text-primary-700 underline">Use a different email</button>
+        {!personalToken && <button type="button" onClick={() => { setData(null); setToken(''); setEmail(''); setMatchedEmail(''); setAnswers({}); setError(''); }} className="mt-2 text-xs font-semibold text-primary-700 underline">Use a different email</button>}
       </div>
       {completed ? <>
         <p className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-semibold text-emerald-800">Your feedback has been submitted. Your answers are shown below.</p>

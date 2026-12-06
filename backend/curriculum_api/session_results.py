@@ -626,6 +626,21 @@ def link_attendance_alias(request, series_id, session_number):
         candidate = next((row for row in roster if row.get('learner_profile_id') == learner_profile_id), None)
         if action != 'unlink' and (not candidate or not candidate.get('learner_email')):
             return JsonResponse({'error': 'Choose a learner assigned to this module session.'}, status=400)
+        allowed_profiles = None
+        actor = getattr(request, 'login_account', None)
+        if getattr(request, 'coach_email', '') or getattr(actor, 'subject_type', '') == 'staff':
+            from coach_api.unmatched_attendance import link_scope
+            allowed_profiles = link_scope(request, module_id)
+            targets = {learner_profile_id} if action == 'link' else {expected_learner}
+            if action == 'change':
+                targets.add(learner_profile_id)
+            if allowed_profiles is not None and not targets.issubset(allowed_profiles):
+                return JsonResponse({'error': 'Choose one of your learners assigned to this module.'}, status=403)
+            if allowed_profiles is not None and action == 'link':
+                from coach_api.unmatched_attendance import saved_session, reviewable_identity
+                review = saved_session(series_id, session_number, module_id)
+                if not review or not reviewable_identity(review, module_id, allowed_profiles, alias_email, source_ids):
+                    return JsonResponse({'error': 'Unconfirmed identities must be reviewed in Curriculum.'}, status=403)
         records = read('SELECT * FROM curriculum.live_session_attendance WHERE occurrence_id=%s', [occurrence['id']])
         selected = [row for row in records if
                     (str(row.get('email') or '').strip().casefold() == alias_email if alias_email else
@@ -678,6 +693,8 @@ def link_attendance_alias(request, series_id, session_number):
                                        if identity_key(row) == spec or record_key(row) == spec
                                        or len(specs) == 1), None)
                     if before and before.get('active', True):
+                        if allowed_profiles is not None and int(before['learner_profile_id']) not in allowed_profiles:
+                            return JsonResponse({'error': 'This identity is linked to a learner outside your caseload.'}, status=403)
                         if action == 'link':
                             if int(before['learner_profile_id']) != learner_profile_id:
                                 return JsonResponse({'error': 'Already linked. Use Change learner to correct this link.'}, status=409)
@@ -705,6 +722,10 @@ def link_attendance_alias(request, series_id, session_number):
                     name_spec = identity_key(selected[0])
                     recurring = by_key.get(name_spec)
                     if recurring and recurring.get('active'):
+                        if allowed_profiles is not None and int(recurring['learner_profile_id']) not in allowed_profiles:
+                            # Do not revoke another coach's recurring decision as
+                            # a side effect of linking a duplicate-name record.
+                            raise ValueError('This name has another reviewed identity. Ask an administrator to review it.')
                         save_rule(cursor, module_id, name_spec, recurring,
                                   {**recurring, 'active': False}, actor_label)
         # Reporting uses a separate DB alias: recalculate only after the decision commits.

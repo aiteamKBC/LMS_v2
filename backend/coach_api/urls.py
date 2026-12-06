@@ -16,6 +16,7 @@ from .attendance_loading import coach_attendance_options, coach_attendance_group
 from . import personal_learning
 from . import monthly_logs
 from . import extra_activities
+from . import unmatched_attendance
 from . import presentations
 from . import lms_support_tickets
 from .monthly_reports import coach_monthly_report_detail, coach_monthly_reports
@@ -91,6 +92,8 @@ from .views import (
 
 
 urlpatterns = [
+    path('coach/attendance/unmatched', unmatched_attendance.inbox, name='coach-unmatched-attendance'),
+    path('coach/attendance/unmatched/<str:series_id>/<int:session_number>/link', unmatched_attendance.link, name='coach-unmatched-link'),
     path('coach/extra-activities', extra_activities.activities, name='coach-extra-activities'),
     path('coach/extra-activities/learners', extra_activities.learners, name='coach-extra-activities-learners'),
     path('coach/completion-notifications', completion_notifications, name='coach-completion-notifications'),

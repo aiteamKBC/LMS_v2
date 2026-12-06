@@ -27,6 +27,28 @@ tag_manifest() { # tag manifest-json; no error if the tag already points there
   fi
 }
 
+# The repository's tags are immutable except the moving ones ($IMAGE_TAG and
+# last-good). A re-run, or a manual deploy of an older commit, builds a new
+# image whose commit tag already names the earlier build; that tag is only a
+# label, so keep it and carry on. The candidate tag and the recorded digest
+# say exactly which build went live. Until the next commit is deployed,
+# recording-runtime.py and tutor_video_release.py (which look images up by
+# the commit tag) see the earlier build and report a digest mismatch.
+tag_commit() { # manifest-json
+  local out
+  if ! out=$(aws ecr put-image --repository-name "$ECR_REPOSITORY" --image-tag "$COMMIT" \
+               --image-manifest "$1" 2>&1); then
+    if grep -q ImageAlreadyExistsException <<<"$out"; then
+      return 0
+    elif grep -q ImageTagAlreadyExistsException <<<"$out"; then
+      echo "::warning::ECR tag $COMMIT already names an earlier build of this commit and can't be moved (immutable tags); the candidate tag records this build; recording and tutor-video checks will report a digest mismatch until the next commit is deployed"
+      return 0
+    fi
+    echo "$out" >&2
+    return 1
+  fi
+}
+
 services() {
   if [ ! -s "$STATE/services" ]; then
     aws ecs list-services --cluster "$ECS_CLUSTER" --query 'serviceArns[]' --output text \
@@ -91,7 +113,7 @@ case "${1:?sub-command}" in
       [ -n "$current" ] || { echo 'No previous image available for rollback' >&2; exit 1; }
       tag_manifest last-good "$current"
     fi
-    tag_manifest "$COMMIT" "$manifest"
+    tag_commit "$manifest"
     # Record intent before the network write: an ambiguous put-image failure
     # must still trigger rollback. Additive database fields are retained.
     echo "pushed" > "$STATE/pushed"
@@ -164,6 +186,68 @@ PY
         exit 1
       fi
     done
+    ;;
+
+  resilience)
+    # Resiliency check (improvement plan V2 H6): stop one running task of the
+    # API service with the most tasks and check that ECS replaces it and the
+    # replacement passes the load balancer's health checks. This proves the
+    # new release survives losing a task. Skipped when no API service runs 2
+    # or more tasks (stopping the only task would be an outage), or with
+    # RESILIENCE_CHECK=off. A failure fails the deploy, so it rolls back.
+    [ "${RESILIENCE_CHECK:-on}" != off ] || { echo 'Resiliency check: off'; exit 0; }
+    target=""; most=1
+    for s in $(services); do
+      case "$s" in *-api) ;; *) continue ;; esac   # web services only
+      read -r running desired < <(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$s" \
+        --query 'services[0].[runningCount,desiredCount]' --output text) || true
+      # Only a steady service: every task it should have is running
+      if [ "${running:-0}" -gt "$most" ] && [ "$running" -ge "${desired:-0}" ]; then
+        target=$s; most=$running
+      fi
+    done
+    if [ -z "$target" ]; then
+      echo 'Resiliency check: skipped, no API service runs 2 or more tasks'; exit 0
+    fi
+    stopped=$(aws ecs list-tasks --cluster "$ECS_CLUSTER" --service-name "$target" \
+      --desired-status RUNNING --query 'taskArns[0]' --output text)
+    [[ "$stopped" == arn:* ]] || { echo "::error::No running task found in $target"; exit 1; }
+    groups=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$target" \
+      --query 'services[0].loadBalancers[].targetGroupArn' --output text)
+    aws ecs stop-task --cluster "$ECS_CLUSTER" --task "$stopped" \
+      --reason 'deploy resiliency check' --query 'task.taskArn' --output text >/dev/null
+    echo "Resiliency check: stopped 1 of $most tasks of $target; waiting for its replacement"
+    healthy_everywhere() { # task-ip -> 0 if healthy in every target group of the service
+      local tg state
+      for tg in $groups; do
+        state=$(aws elbv2 describe-target-health --target-group-arn "$tg" \
+          --query "TargetHealthDescriptions[?Target.Id=='$1'].TargetHealth.State | [0]" --output text)
+        [ "$state" = healthy ] || return 1
+      done
+    }
+    started=$SECONDS
+    deadline=$((SECONDS + ${RESILIENCE_TIMEOUT:-420}))   # night-api holds traffic ~150 s after start
+    while [ "$SECONDS" -lt "$deadline" ]; do
+      sleep "${RESILIENCE_POLL:-15}"
+      tasks=$(aws ecs list-tasks --cluster "$ECS_CLUSTER" --service-name "$target" \
+        --desired-status RUNNING --query 'taskArns[]' --output text | tr '\t' ' ')
+      case " $tasks " in *" $stopped "*) continue ;; esac   # not stopped yet
+      read -r running desired < <(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$target" \
+        --query 'services[0].[runningCount,desiredCount]' --output text) || true
+      [ -n "$tasks" ] && [ "${running:-0}" -ge "${desired:-1}" ] || continue
+      ok=1
+      while read -r arn status ip; do
+        [ "$status" = RUNNING ] && healthy_everywhere "$ip" || { ok=0; break; }
+      done < <(aws ecs describe-tasks --cluster "$ECS_CLUSTER" --tasks $tasks \
+        --query 'tasks[].[taskArn,lastStatus,attachments[0].details[?name==`privateIPv4Address`].value|[0]]' \
+        --output text)
+      if [ "$ok" = 1 ]; then
+        echo "Resiliency check: passed, $target is back to $running healthy tasks after $((SECONDS - started)) s"
+        exit 0
+      fi
+    done
+    echo "::error::Resiliency check: $target did not get back to its healthy task count in ${RESILIENCE_TIMEOUT:-420} s"
+    exit 1
     ;;
 
   mark-good)

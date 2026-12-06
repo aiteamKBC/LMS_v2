@@ -8,6 +8,7 @@ import { AppIcon } from '@/components/feature/AppIcon';
 import { postLoginRouteFor } from '@/lib/routeAccess';
 import styles from './page.module.css';
 import AndroidInstaller from './AndroidInstaller';
+import { clearUnmatchedReview, pendingUnmatchedReview, rememberUnmatchedReview, unmatchedReviewFor, unmatchedReviewPath } from '@/lib/unmatchedReviewIntent';
 
 const BOOK_IMAGE_URL = '/login-open-book.png';
 const SIDEBAR_LOGO_URL = 'https://jokdxsdbxorzciulkdyl.supabase.co/storage/v1/object/public/images/16480272afc94729b2911a62d1bbf85d.webp';
@@ -20,7 +21,9 @@ function canDownloadAndroid(account: AuthUser | null) {
       && (account.access === 'coach' || account.accesses?.includes('coach'))));
 }
 
-function destinationFor(account: AuthUser, lectureFeedbackIntent: boolean) {
+function destinationFor(account: AuthUser, lectureFeedbackIntent: boolean, reviewTarget: string | null) {
+  const review = unmatchedReviewFor(account, reviewTarget);
+  if (review) return review;
   return lectureFeedbackIntent && account.role === 'learner' && account.subjectType === 'learner'
     ? '/learner/feedback?category=lecture'
     : postLoginRouteFor(account);
@@ -32,6 +35,10 @@ export default function LoginPage() {
   const location = useLocation();
   const androidDownload = new URLSearchParams(location.search).get('download') === 'android';
   const lectureFeedbackIntent = !androidDownload && new URLSearchParams(location.search).get('lectureFeedback') === '1';
+  const [pendingReview] = useState(pendingUnmatchedReview);
+  const reviewTarget = androidDownload || lectureFeedbackIntent ? null
+    : new URLSearchParams(location.search).get('attendanceReview') === '1'
+      ? unmatchedReviewPath(location.search) : pendingReview;
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
@@ -61,8 +68,9 @@ export default function LoginPage() {
   useEffect(() => {
     if (!isInitialized || !auth.account) return;
     if (androidDownload && canDownloadAndroid(auth.account)) return;
-    navigate(destinationFor(auth.account, lectureFeedbackIntent), { replace: true });
-  }, [isInitialized, auth.account, androidDownload, lectureFeedbackIntent, navigate]);
+    clearUnmatchedReview();
+    navigate(destinationFor(auth.account, lectureFeedbackIntent, reviewTarget), { replace: true });
+  }, [isInitialized, auth.account, androidDownload, lectureFeedbackIntent, reviewTarget, navigate]);
 
   const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -89,9 +97,11 @@ export default function LoginPage() {
         setIsLoading(false);
         return;
       }
-      navigate(destinationFor(account, lectureFeedbackIntent), { replace: true });
+      clearUnmatchedReview();
+      navigate(destinationFor(account, lectureFeedbackIntent, reviewTarget), { replace: true });
     } catch (err) {
       if (err instanceof PasswordSetupRequired) {
+        rememberUnmatchedReview(reviewTarget);
         const path = androidDownload ? `${err.setPasswordPath}&download=android` : err.setPasswordPath;
         navigate(path, { replace: true, state: { firstSignIn: true } });
         return;
@@ -111,7 +121,11 @@ export default function LoginPage() {
     try {
       // This is a full navigation so Microsoft can return to the callback that
       // creates the server session cookie.
-      window.location.href = await (androidDownload ? apiMicrosoftStart('android') : lectureFeedbackIntent ? apiMicrosoftStart(undefined, 'lecture-feedback') : apiMicrosoftStart());
+      const url = await (androidDownload ? apiMicrosoftStart('android') : lectureFeedbackIntent ? apiMicrosoftStart(undefined, 'lecture-feedback') : apiMicrosoftStart());
+      // SSO returns to this origin's login page. Keep only this fixed intent in
+      // the current tab, briefly, without changing Microsoft state or cookies.
+      rememberUnmatchedReview(reviewTarget);
+      window.location.href = url;
     } catch (err) {
       setError(
         err instanceof AuthError

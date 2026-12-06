@@ -136,6 +136,14 @@ def module_learning_metrics(source, kind, owner, modules):
             'hoursProgress': {'actual': card.get('actualHours'),
                               'planned': planned} if card else None,
         }
+        if metric.get('status') == 'unavailable' and metric.get('reason') == 'activity_points_missing':
+            # Keep the full percentage unknown, but let the employer identify
+            # incomplete mappings and inspect the points that are known.
+            result[module['id']]['ksbMapping'] = {
+                'missingActivities': metric['unmappedActivities'],
+                'mappedCompleted': metric['mappedCompleted'],
+                'mappedTotal': metric['mappedTotal'],
+            }
         if card and all(card.get(key) is not None for key in ('activityCount', 'completedActivityCount', 'progress')):
             result[module['id']]['activityProgress'] = {
                 'completed': card['completedActivityCount'], 'total': card['activityCount'], 'percent': card['progress'],
