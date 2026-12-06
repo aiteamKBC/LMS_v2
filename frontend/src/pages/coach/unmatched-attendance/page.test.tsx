@@ -41,7 +41,7 @@ describe('Coach unmatched review', () => {
     expect(mocks.link).toHaveBeenCalledWith(session, session.participants[0], 1);
     mocks.read.mockResolvedValue({ session: { ...session, participants: [] }, readOnly: false });
     await act(async () => finish({ learnerName: 'Assigned learner', scope: 'module', recalculation: 'complete' }));
-    expect(await screen.findByText('All reported identities in this session are matched.')).toBeInTheDocument();
+    expect(await screen.findByText('No identities belonging to your learners need review in this session.')).toBeInTheDocument();
     expect(screen.getAllByText('0')).toHaveLength(2);
     expect(mocks.invalidate).toHaveBeenCalledWith('coach-attendance-detail');
     expect(mocks.invalidate).toHaveBeenCalledWith('coach-attendance-context');
@@ -74,7 +74,7 @@ describe('Coach unmatched review', () => {
       .mockResolvedValueOnce({ sessions: [], readOnly: false });
     const view = mount();
     view.rerender(<MemoryRouter><UnmatchedAttendanceContent enabled identity="next@example.test" /></MemoryRouter>);
-    await waitFor(() => expect(screen.getByText('No unmatched participants in these sessions')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('No attendance identities need your review')).toBeInTheDocument());
     await act(async () => oldResponse({ sessions: [session], readOnly: false }));
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });

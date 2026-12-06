@@ -68,18 +68,62 @@ def saved_session(series_id, number, module_id):
     return session
 
 
+def confirmed_identity_learners(person, candidates, links):
+    """Ownership evidence only: exact roster email or a reviewed email/record.
+
+    Names and suggested matches never establish coach ownership. Every source
+    record in a grouped guest must have the same explicit reviewed owner.
+    Conflicting evidence deliberately leaves the identity with Curriculum.
+    """
+    email = str(person.get('email') or '').strip().casefold()
+    owners = {c['learnerProfileId'] for c in candidates
+              if email and str(c.get('email') or '').strip().casefold() == email}
+    source_ids = set(person.get('sourceRecordIds') or [])
+    record_owners = {source_id: set() for source_id in source_ids}
+    for link in links:
+        if link.get('automatic') or not link.get('revision'):
+            continue
+        profile = link.get('learnerProfileId')
+        if profile is None:
+            continue
+        kind = link.get('identityKind')
+        if kind == 'email' and email and str(link.get('aliasEmail') or '').strip().casefold() == email:
+            owners.add(profile)
+        elif kind == 'record':
+            for source_id in source_ids.intersection(link.get('sourceRecordIds') or []):
+                record_owners[source_id].add(profile)
+    if record_owners:
+        reviewed = set().union(*record_owners.values())
+        if reviewed and (any(not values for values in record_owners.values()) or len(reviewed) != 1):
+            return set()
+        owners.update(reviewed)
+    return owners if len(owners) == 1 else set()
+
+
 def review_payload(session, module_id, allowed):
     candidates = [c for c in session.get('attendanceCandidates', []) if c['learnerProfileId'] in allowed]
     if not candidates:
         return None
     ids = {c['learnerProfileId'] for c in candidates}
-    people = [{**p, 'suggestedLearnerProfileId': p.get('suggestedLearnerProfileId')
-               if p.get('suggestedLearnerProfileId') in ids else None}
-              for p in session.get('unmatchedAttendance', [])]
+    people = []
+    for person in session.get('unmatchedAttendance', []):
+        confirmed = confirmed_identity_learners(person, session.get('attendanceCandidates', []),
+                                                session.get('linkedIdentities', []))
+        if confirmed and confirmed.issubset(ids):
+            people.append({**person, 'suggestedLearnerProfileId': next(iter(confirmed))})
     # No other learners' roster, identity history or recording URLs in this API.
     return {key: session.get(key) for key in ('id', 'seriesId', 'sessionNumber', 'title', 'startsAt', 'endsAt', 'reportReady')} | {
         'moduleId': module_id, 'participants': people, 'candidates': candidates,
     }
+
+
+def reviewable_identity(session, module_id, allowed, email, source_ids):
+    payload = review_payload(session, module_id, allowed)
+    return bool(payload and any(
+        (email and str(person.get('email') or '').strip().casefold() == email)
+        or (not email and not person.get('email') and source_ids
+            and set(source_ids) == set(person.get('sourceRecordIds') or []))
+        for person in payload['participants']))
 
 
 def pending_reviews(modules):
@@ -167,13 +211,9 @@ def link(request, series_id, session_number):
         source_ids = payload.get('sourceRecordIds') or []
         if not isinstance(source_ids, list) or not all(isinstance(value, str) for value in source_ids):
             raise ValueError()
-        unresolved = any(
-            (email and str(person.get('email') or '').strip().casefold() == email)
-            or (not email and not person.get('email') and source_ids
-                and set(source_ids) == set(person.get('sourceRecordIds') or []))
-            for person in session.get('unmatchedAttendance', []))
+        unresolved = reviewable_identity(session, module_id, allowed, email, source_ids)
         if not unresolved:
-            return JsonResponse({'error': 'This participant has already been reviewed or the report changed. Refresh the session.'}, status=409)
+            return JsonResponse({'error': 'This identity is not available for your review. Refresh the session; unconfirmed identities are reviewed in Curriculum.'}, status=409)
         return results.link_attendance_alias(request, series_id, session_number)
     except (ValueError, TypeError, UnicodeDecodeError):
         return JsonResponse({'error': 'Invalid identity link.'}, status=400)

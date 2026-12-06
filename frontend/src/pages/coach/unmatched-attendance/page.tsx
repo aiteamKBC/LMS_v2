@@ -56,12 +56,12 @@ export function UnmatchedAttendanceContent({ enabled, identity }: { enabled: boo
       </div>}
     </header>
     <div className={styles.guidance}><span aria-hidden="true"><AppIcon name="ri-shield-check-line" /></span>
-      <p><strong>Review first, then link.</strong> Choose a learner only when you have verified their Teams identity. Only your learners in this module are available.</p></div>
+      <p><strong>Your learners only.</strong> These identities are confirmed as belonging to your learners in this module. Unconfirmed identities remain with Curriculum for review.</p></div>
     {current?.data?.readOnly && <p role="status" className={styles.guidance}>You are viewing this coach’s workspace in read-only mode.</p>}
     {!enabled && <p role="status">Waiting for your coach workspace…</p>}
     {enabled && !current && <p role="status">Loading attendance reviews…</p>}
     {current?.error && <div role="alert" className={styles.error}>{current.error} <button type="button" onClick={() => setRevision(v => v + 1)}>Try again</button></div>}
-    {current?.data && !sessions.length && <div className={styles.empty}><h2>No unmatched participants in these sessions</h2><p>{current.data.hasNext ? 'Check earlier sessions using Next.' : 'There are no outstanding identities to review here.'}</p></div>}
+    {current?.data && !sessions.length && <div className={styles.empty}><h2>No attendance identities need your review</h2><p>{current.data.hasNext ? 'Check earlier sessions using Next.' : 'No outstanding identities are confirmed as belonging to your learners. Unconfirmed identities remain with Curriculum.'}</p></div>}
     {sessions.map(session => <SessionReview key={`${key}:${session.id}:${session.moduleId}`} session={session}
       readOnly={!!current?.data?.readOnly} onUpdated={updateSession} />)}
     {current?.data && !params.has('seriesId') && <nav className={styles.pagination} aria-label="Attendance review pages">
@@ -111,7 +111,7 @@ function SessionReview({ session: initial, readOnly, onUpdated }: { session: Rev
     {notice && <p role="status" className={styles.success}>{notice}</p>}
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {!session.reportReady && <p>Awaiting a completed Teams attendance report.</p>}
-    {!session.participants.length && <p className={styles.success}>All reported identities in this session are matched.</p>}
+    {!session.participants.length && <p className={styles.success}>No identities belonging to your learners need review in this session.</p>}
     {session.participants.map((person, index) => <div className={styles.person} key={`${person.email}:${person.sourceRecordIds?.join(',')}:${index}`}>
       <div className={styles.identity}><span className={styles.avatar} aria-hidden="true">{(person.name || '?').trim().split(/\s+/).slice(0,2).map(word => word[0]).join('').toUpperCase()}</span>
         <div><span className={styles.fieldLabel}>Teams participant</span><strong>{person.name || 'Unnamed participant'}</strong><p>{person.email || 'No reported email'}</p>

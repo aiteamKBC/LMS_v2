@@ -7,6 +7,8 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 from io import StringIO
+from html.parser import HTMLParser
+from urllib.parse import parse_qs, urlsplit
 
 from django.db import connections, IntegrityError, transaction
 from django.test import RequestFactory
@@ -23,6 +25,8 @@ def session():
     return dict(id='O1', seriesId='S1', sessionNumber=1, title='Example module', moduleId='M1', state='completed',
         startsAt=(NOW-timedelta(hours=3)).isoformat(), endsAt=(NOW-timedelta(hours=1)).isoformat(), reportReady=True,
         unmatchedAttendance=[dict(name='<Guest>', email='guest@example.test', seconds=3600, sourceRecordIds=['R1'], suggestedLearnerProfileId=2)],
+        linkedIdentities=[dict(identityKind='email', aliasEmail='guest@example.test', learnerProfileId=1,
+                               revision=1, automatic=False, sourceRecordIds=['R1'])],
         attendanceCandidates=[dict(learnerProfileId=1, name='Own learner', email='own@example.test'),
                               dict(learnerProfileId=2, name='Other learner', email='other@example.test')])
 
@@ -51,7 +55,7 @@ class CoachScopeTests(TestCase):
     def test_projection_never_exposes_other_learners_or_suggestions(self):
         payload = api.review_payload(session(), 'M1', {1})
         self.assertEqual([c['learnerProfileId'] for c in payload['candidates']], [1])
-        self.assertIsNone(payload['participants'][0]['suggestedLearnerProfileId'])
+        self.assertEqual(payload['participants'][0]['suggestedLearnerProfileId'], 1)
         self.assertNotIn('attendance', payload)
         self.assertNotIn('linkedIdentities', payload)
         self.assertIsNone(api.review_payload(session(), 'M1', {99}))
@@ -75,7 +79,13 @@ class CoachScopeTests(TestCase):
 
     @patch.object(api, 'coach_modules')
     @patch.object(api, 'saved_session', side_effect=lambda *args: session())
-    def test_shared_session_keeps_participants_but_separates_each_coachs_choices(self, saved, modules):
+    def test_shared_session_only_exposes_each_coachs_confirmed_participants(self, saved, modules):
+        row = session()
+        row['unmatchedAttendance'].extend([
+            dict(name='Other learner', email='other@example.test', seconds=60, sourceRecordIds=['R2']),
+            dict(name='Unknown', email='unknown@example.test', seconds=60, sourceRecordIds=['R3'], suggestedLearnerProfileId=1),
+        ])
+        saved.side_effect = lambda *a: row
         scopes = {OWNER: {'M1': {1}}, 'second@example.test': {'M1': {2}}}
         modules.side_effect = scopes.__getitem__
         payloads = []
@@ -87,9 +97,63 @@ class CoachScopeTests(TestCase):
             payload = json.loads(response.content)['session']
             self.assertEqual([c['learnerProfileId'] for c in payload['candidates']], [expected_id])
             payloads.append(payload)
-        self.assertEqual(payloads[0]['participants'][0]['email'], payloads[1]['participants'][0]['email'])
-        self.assertIsNone(payloads[0]['participants'][0]['suggestedLearnerProfileId'])
+        self.assertEqual([p['email'] for p in payloads[0]['participants']], ['guest@example.test'])
+        self.assertEqual([p['email'] for p in payloads[1]['participants']], ['other@example.test'])
+        self.assertEqual(payloads[0]['participants'][0]['suggestedLearnerProfileId'], 1)
         self.assertEqual(payloads[1]['participants'][0]['suggestedLearnerProfileId'], 2)
+
+    def test_unknown_and_name_only_suggestions_remain_in_curriculum(self):
+        row = session()
+        row['linkedIdentities'] = []
+        row['unmatchedAttendance'][0].update(name='Own learner', suggestedLearnerProfileId=1)
+        self.assertEqual(api.review_payload(row, 'M1', {1})['participants'], [])
+        self.assertEqual(len(row['unmatchedAttendance']), 1)
+
+    def test_exact_email_is_normalized_but_conflicting_owners_are_hidden(self):
+        row = session()
+        row['linkedIdentities'] = []
+        row['unmatchedAttendance'][0]['email'] = ' OWN@Example.Test '
+        self.assertEqual(len(api.review_payload(row, 'M1', {1})['participants']), 1)
+        row['attendanceCandidates'].append(dict(learnerProfileId=2, name='Other', email='own@example.test'))
+        self.assertEqual(api.review_payload(row, 'M1', {1})['participants'], [])
+
+    def test_automatic_or_name_only_links_do_not_prove_ownership(self):
+        for changes in ({'automatic': True}, {'revision': 0}, {'identityKind': 'guest_name'}):
+            with self.subTest(changes=changes):
+                row = session()
+                row['linkedIdentities'][0].update(changes)
+                self.assertEqual(api.review_payload(row, 'M1', {1})['participants'], [])
+
+    def test_guest_requires_reviewed_ownership_of_every_source_record(self):
+        row = session()
+        row['unmatchedAttendance'][0].update(email='', sourceRecordIds=['R1', 'R2'])
+        row['linkedIdentities'] = [dict(identityKind='record', learnerProfileId=1, revision=1, sourceRecordIds=['R1'])]
+        self.assertEqual(api.review_payload(row, 'M1', {1})['participants'], [])
+        row['linkedIdentities'].append(dict(identityKind='record', learnerProfileId=1, revision=1, sourceRecordIds=['R2']))
+        self.assertEqual(len(api.review_payload(row, 'M1', {1})['participants']), 1)
+        row['linkedIdentities'][1]['learnerProfileId'] = 2
+        self.assertEqual(api.review_payload(row, 'M1', {1})['participants'], [])
+
+    @patch.object(api, 'coach_modules', return_value={'M1': {1}})
+    @patch.object(api, 'saved_session', side_effect=lambda *a: {**session(), 'linkedIdentities': []})
+    @patch.object(api.results, 'link_attendance_alias')
+    def test_forged_post_cannot_link_an_unknown_participant_to_own_learner(self, writer, saved, modules):
+        req = self.authorized(self.factory.post('/', json.dumps({'moduleId': 'M1', 'learnerProfileId': 1,
+            'aliasEmail': 'guest@example.test', 'suggestedLearnerProfileId': 1}), content_type='application/json'))
+        self.assertEqual(api.link(req, 'S1', 1).status_code, 409)
+        writer.assert_not_called()
+
+    @patch.object(api, 'saved_session', side_effect=lambda *a: {**session(), 'linkedIdentities': []})
+    @patch.object(api, 'link_scope', return_value={1})
+    @patch.object(api.results, 'effective_module_register_rows', return_value=[])
+    @patch.object(api.results, 'read')
+    def test_original_staff_url_cannot_link_an_unknown_identity_for_coach(self, read, roster, scope, saved):
+        read.side_effect = [[{'id': 'O1', 'module_catalogue_id': 'M1'}],
+                            [{'learner_profile_id': 1, 'learner_email': 'own@example.test'}]]
+        req = self.factory.post('/', json.dumps({'moduleId': 'M1', 'learnerProfileId': 1,
+                               'aliasEmail': 'guest@example.test'}), content_type='application/json')
+        req.login_account = SimpleNamespace(subject_type='staff')
+        self.assertEqual(unwrap(api.results.link_attendance_alias)(req, 'S1', 1).status_code, 403)
 
     @patch.object(api, 'coach_modules', return_value={'M1': {1}, 'M2': {3}})
     @patch.object(api, 'saved_session')
@@ -270,10 +334,50 @@ class NoticeTests(TestCase):
     @patch.object(mail, 'coach_modules', side_effect=lambda owner: {'M1': {1 if owner == OWNER else 2}})
     @patch.object(mail.LearnerProfile, 'objects')
     def test_each_current_coach_receives_one_notice_even_after_resync(self, profiles, scopes, owners, saved, read, now):
+        row = session()
+        row['unmatchedAttendance'].append(dict(name='Other', email='other@example.test', seconds=60, sourceRecordIds=['R2']))
+        saved.side_effect = lambda *a: row
         profiles.filter.return_value.values_list.return_value = [OWNER, 'second@example.test', 'unassigned@example.test']
         self.assertEqual(mail.queue_series('S1'), 2)
         self.assertEqual(mail.queue_series('S1'), 0)
         self.assertEqual(set(Notice.objects.values_list('coach_email', flat=True)), {OWNER, 'second@example.test'})
+
+    @patch.object(mail.timezone, 'now', return_value=NOW)
+    @patch.object(mail, 'review_targets', return_value=[{'moduleId': 'M1', 'sessionNumber': 1}])
+    @patch.object(mail, 'saved_session', side_effect=lambda *a: {**session(), 'linkedIdentities': []})
+    @patch.object(mail, 'coach_owners', return_value={OWNER})
+    @patch.object(mail, 'coach_modules', return_value={'M1': {1}})
+    @patch.object(mail.LearnerProfile, 'objects')
+    def test_unknown_identity_does_not_queue_an_email(self, profiles, scopes, owners, saved, read, now):
+        profiles.filter.return_value.values_list.return_value = [OWNER]
+        self.assertEqual(mail.queue_series('S1'), 0)
+        self.assertFalse(Notice.objects.exists())
+
+    def test_pending_notice_rechecks_filter_and_never_sends_unknown_people(self):
+        notice = self.notice()
+        saved = self.delivery_mocks()
+        saved.side_effect = lambda *a: {**session(), 'linkedIdentities': []}
+        sender = Mock()
+        self.assertEqual(mail.deliver_pending(sender=sender, origin='https://lms.example.test'), 0)
+        sender.assert_not_called()
+        notice.refresh_from_db()
+        self.assertEqual(notice.state, 'cancelled')
+
+    def test_email_body_omits_other_and_unknown_participants(self):
+        self.notice()
+        saved = self.delivery_mocks()
+        row = session()
+        row['unmatchedAttendance'].extend([
+            dict(name='Foreign', email='other@example.test', seconds=60, sourceRecordIds=['R2']),
+            dict(name='Unknown', email='unknown@example.test', seconds=60, sourceRecordIds=['R3']),
+        ])
+        saved.side_effect = lambda *a: row
+        sender = Mock(return_value=(True, 'accepted'))
+        self.assertEqual(mail.deliver_pending(sender=sender, origin='https://lms.example.test'), 1)
+        for field in ('html_body', 'text_body'):
+            self.assertIn('guest@example.test', sender.call_args.kwargs[field])
+            self.assertNotIn('other@example.test', sender.call_args.kwargs[field])
+            self.assertNotIn('unknown@example.test', sender.call_args.kwargs[field])
 
     @patch.object(mail.timezone, 'now', return_value=NOW)
     @patch.object(mail, 'review_targets', return_value=[{'moduleId': 'M1', 'sessionNumber': 1}])
@@ -353,6 +457,64 @@ class NoticeTests(TestCase):
         self.assertIn('local development app', mail.message(payload, 'http://localhost:3001', preview=True)['html_body'])
         with self.assertRaises(ValueError):
             mail.message(payload, 'http://external.example.test', preview=True)
+
+    def test_every_email_action_opens_the_same_session_without_linking(self):
+        payload = api.review_payload(session(), 'M1', {1})
+        payload.update(seriesId='series & special', moduleId='module/one', sessionNumber=7)
+        body = mail.message(payload, 'https://lms.example.test')
+        class Links(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.urls = []
+            def handle_starttag(self, tag, attrs):
+                if tag == 'a':
+                    self.urls.append(dict(attrs)['href'])
+        links = Links()
+        links.feed(body['html_body'])
+        self.assertGreaterEqual(len(links.urls), 1)
+        for url in links.urls:
+            parsed = urlsplit(url)
+            self.assertEqual(parsed.scheme, 'https')
+            self.assertEqual(parsed.netloc, 'lms.example.test')
+            self.assertEqual(parsed.path, '/coach/attendance/unmatched')
+            self.assertEqual(parse_qs(parsed.query), {
+                'seriesId': ['series & special'], 'moduleId': ['module/one'], 'sessionNumber': ['7']})
+            self.assertIn(url, body['text_body'])
+
+    def test_email_summary_count_and_uk_time_match_the_session(self):
+        payload = api.review_payload(session(), 'M1', {1})
+        payload['startsAt'] = '2026-07-10T09:00:00Z'
+        body = mail.message(payload, 'https://lms.example.test')
+        for field in ('html_body', 'text_body'):
+            self.assertIn('1 identity to review', body[field])
+            self.assertIn('10 Jul 2026, 10:00', body[field])
+            self.assertIn('60m 0s in Teams', body[field])
+        payload['participants'].append(dict(name='Second learner', email='', seconds=None))
+        body = mail.message(payload, 'https://lms.example.test')
+        for field in ('html_body', 'text_body'):
+            self.assertIn('2 identities to review', body[field])
+            self.assertIn('No reported email', body[field])
+            self.assertIn('0m 0s in Teams', body[field])
+
+    def test_untrusted_session_and_email_fields_cannot_inject_markup(self):
+        payload = api.review_payload(session(), 'M1', {1})
+        payload['title'] = '<img src=x onerror=alert(1)>'
+        payload['participants'][0]['email'] = '<script>alert(1)</script>'
+        body = mail.message(payload, 'https://lms.example.test')
+        self.assertNotIn('<img', body['html_body'])
+        self.assertNotIn('<script', body['html_body'])
+        self.assertIn('&lt;img', body['html_body'])
+        self.assertIn('&lt;script&gt;', body['html_body'])
+
+    def test_test_banner_is_not_in_live_notices(self):
+        payload = api.review_payload(session(), 'M1', {1})
+        live = mail.message(payload, 'https://lms.example.test')
+        preview = mail.message(payload, 'http://localhost:5198', preview=True)
+        self.assertNotIn('TEST EMAIL', live['html_body'])
+        self.assertNotIn('[TEST]', live['subject'])
+        self.assertIn('TEST EMAIL', preview['html_body'])
+        self.assertTrue(preview['subject'].startswith('[TEST]'))
+        self.assertIn('local development app', preview['text_body'])
 
 
 class TestEmailCommandTests(TestCase):

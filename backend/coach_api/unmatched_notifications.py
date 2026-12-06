@@ -52,7 +52,8 @@ def queue_series(series_id):
         for owner in sorted(recipients):
             if owner not in scopes:
                 scopes[owner] = coach_modules(owner)
-            if not review_payload(session, mid, scopes[owner].get(mid, set())):
+            payload = review_payload(session, mid, scopes[owner].get(mid, set()))
+            if not payload or not payload['participants']:
                 continue
             group = groups.setdefault((session['id'], owner), {'number': target['sessionNumber'], 'modules': set()})
             group['modules'].add(mid)
@@ -78,24 +79,68 @@ def message(payload, origin, *, preview=False):
     when = instant(payload['startsAt']).astimezone(ZoneInfo('Europe/London')).strftime('%d %b %Y, %H:%M')
     title = str(payload.get('title') or 'Lecture')
     subject = ('[TEST] ' if preview else '') + 'Attendance identities need your review'
-    intro = f'{title} — {when} (UK time). {len(payload["participants"])} participant(s) need identity review.'
+    count = len(payload['participants'])
+    count_label = f'{count} {"identity" if count == 1 else "identities"} to review'
+    intro = f'{title} — {when} (UK time). {count_label}.'
+    safe_url = escape(url, quote=True)
     entries, lines = [], [intro, '']
     for person in payload['participants']:
         seconds = max(0, int(person.get('seconds') or 0))
-        label = f'{person.get("name") or "Unnamed participant"} · {person.get("email") or "No reported email"} · {seconds // 60}m {seconds % 60}s'
+        name = str(person.get('name') or 'Unnamed participant')
+        email = str(person.get('email') or 'No reported email')
+        duration = f'{seconds // 60}m {seconds % 60}s in Teams'
+        label = f'{name} · {email} · {duration}'
         lines.append(label)
-        entries.append(f'<tr><td style="padding:12px;border-bottom:1px solid #e8e0f0">{escape(label)}</td>'
-                       f'<td><a href="{escape(url, quote=True)}">Review identity</a></td></tr>')
-    instruction = 'Sign in to review. Link only an identity you have verified, to one of your learners assigned to this module. Other coaches with learners in this session may also receive this notice.'
+        entries.append(
+            '<tr><td style="padding:18px 0;border-bottom:1px solid #e9e3ef;vertical-align:top;overflow-wrap:anywhere;word-break:break-word">'
+            f'<div style="font-size:15px;line-height:22px;font-weight:bold;color:#291342">{escape(name)}</div>'
+            f'<div style="font-size:13px;line-height:21px;color:#675b76">{escape(email)}</div>'
+            f'<div style="font-size:12px;line-height:20px;color:#675b76;padding-top:5px">{escape(duration)}</div></td>'
+            '<td width="106" align="right" style="width:106px;padding:18px 0 18px 10px;border-bottom:1px solid #e9e3ef;vertical-align:top">'
+            f'<a href="{safe_url}" style="font-size:13px;line-height:22px;font-weight:bold;color:#6332a0;text-decoration:underline">Review identity</a></td></tr>')
+    instruction = 'Sign in to review identities confirmed as belonging to your learners in this module. Unconfirmed identities remain with Curriculum for review.'
+    test_note = ''
     if preview:
-        instruction = 'Test message sent only to this coach account. ' + instruction
+        test_note = 'Test message for this coach account.'
         if local_preview:
-            instruction += ' This test link opens your local development app; start it on this computer before opening the review.'
-    lines.extend(['', instruction, url])
-    html = (f'<div style="font-family:Arial,sans-serif;max-width:680px;color:#291342">'
-            f'<h2>{escape(subject)}</h2><p>{escape(intro)}</p><table style="width:100%">'
-            + ''.join(entries) + f'</table><p>{escape(instruction)}</p>'
-            f'<p><a style="background:#5c2b89;color:white;padding:12px 18px;border-radius:8px;display:inline-block" href="{escape(url, quote=True)}">Review unmatched attendance</a></p></div>')
+            test_note += ' This test link opens your local development app; start it on this computer before opening the review.'
+    lines.extend(['', instruction, 'Review session: ' + url])
+    if test_note:
+        lines.extend(['', test_note])
+    preview_banner = (
+        '<tr><td style="padding:12px 24px;background:#fff5dc;color:#705013;font-size:12px;line-height:19px">'
+        f'<strong>TEST EMAIL</strong> &nbsp; {escape(test_note)}</td></tr>' if preview else '')
+    html = (
+        '<div lang="en" dir="ltr" style="margin:0;background:#f4f1f8;font-family:Arial,Helvetica,sans-serif;color:#291342">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background:#f4f1f8">'
+        '<tr><td align="center" style="padding:24px 12px">'
+        '<!--[if mso]><table role="presentation" width="640" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:640px;background:#ffffff;border:1px solid #e5ddef;border-radius:16px">'
+        '<tr><td style="padding:24px;background:#39205b;border-radius:16px 16px 0 0">'
+        '<div style="font-size:13px;line-height:20px;font-weight:bold;color:#e4d7f2">KENT BUSINESS COLLEGE</div>'
+        '<h1 style="margin:12px 0 6px;font-size:26px;line-height:33px;color:#ffffff">Attendance needs review</h1>'
+        '<p style="margin:0;font-size:14px;line-height:22px;color:#e4d7f2">Connect Teams participants to your learners.</p></td></tr>'
+        + preview_banner +
+        '<tr><td style="padding:24px">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background:#f7f4fb;border:1px solid #e9e1f2;border-radius:10px">'
+        '<tr><td style="padding:18px;overflow-wrap:anywhere;word-break:break-word">'
+        f'<div style="font-size:12px;line-height:18px;font-weight:bold;color:#6332a0">SESSION {escape(str(payload["sessionNumber"]))}</div>'
+        f'<h2 style="margin:7px 0;font-size:19px;line-height:27px;color:#291342">{escape(title)}</h2>'
+        f'<div style="font-size:13px;line-height:21px;color:#675b76">{escape(when)} &middot; UK time</div>'
+        f'<div style="margin-top:12px;font-size:13px;line-height:21px;font-weight:bold;color:#705013">{escape(count_label)}</div>'
+        '</td></tr></table>'
+        '<h2 style="margin:26px 0 2px;font-size:16px;line-height:24px;color:#291342">Participants to review</h2>'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;table-layout:fixed">'
+        + ''.join(entries) + '</table>'
+        '<p style="margin:22px 0 18px;font-size:14px;line-height:23px;color:#675b76">Open the session, check each identity, then choose the correct learner and select <strong>Link identity</strong>.</p>'
+        '<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>'
+        '<td bgcolor="#6332a0" style="background:#6332a0;border-radius:8px;mso-padding-alt:14px 22px">'
+        f'<a href="{safe_url}" style="display:inline-block;padding:14px 22px;border:1px solid #6332a0;border-radius:8px;font-size:15px;line-height:22px;font-weight:bold;color:#ffffff;text-decoration:none;mso-padding-alt:0">Review this session</a>'
+        '</td></tr></table>'
+        f'<p style="margin:20px 0 0;font-size:12px;line-height:20px;color:#675b76">{escape(instruction)}</p>'
+        '</td></tr><tr><td style="padding:18px 24px;border-top:1px solid #e9e3ef;font-size:12px;line-height:20px;color:#675b76">'
+        '<strong>KBC Learning Support</strong><br>Identity changes are made securely inside your coach workspace.'
+        '</td></tr></table><!--[if mso]></td></tr></table><![endif]--></td></tr></table></div>')
     return dict(subject=subject, html_body=html, text_body='\n'.join(lines))
 
 

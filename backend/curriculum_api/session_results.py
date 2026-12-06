@@ -636,6 +636,11 @@ def link_attendance_alias(request, series_id, session_number):
                 targets.add(learner_profile_id)
             if allowed_profiles is not None and not targets.issubset(allowed_profiles):
                 return JsonResponse({'error': 'Choose one of your learners assigned to this module.'}, status=403)
+            if allowed_profiles is not None and action == 'link':
+                from coach_api.unmatched_attendance import saved_session, reviewable_identity
+                review = saved_session(series_id, session_number, module_id)
+                if not review or not reviewable_identity(review, module_id, allowed_profiles, alias_email, source_ids):
+                    return JsonResponse({'error': 'Unconfirmed identities must be reviewed in Curriculum.'}, status=403)
         records = read('SELECT * FROM curriculum.live_session_attendance WHERE occurrence_id=%s', [occurrence['id']])
         selected = [row for row in records if
                     (str(row.get('email') or '').strip().casefold() == alias_email if alias_email else

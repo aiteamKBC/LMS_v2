@@ -25,8 +25,8 @@ export function AttendanceReviewCard({ identity, enabled }: { identity: string; 
     <div className={styles.copy}>
       <div className={styles.titleRow}><h2 id="attendance-review-title">{clear ? 'Attendance review' : 'Attendance needs review'}</h2>
         {summary && <span className={styles.badge}>{clear ? 'Up to date' : `${summary.participants} to review`}</span>}</div>
-      <p>{clear ? 'All reported participant identities in your sessions are matched.'
-        : 'Help connect Teams participants to the right learners.'}</p>
+      <p>{clear ? 'No identities confirmed as belonging to your learners need review.'
+        : 'Review Teams identities confirmed as belonging to your learners.'}</p>
       <div className={styles.detail} aria-live="polite">
         {!current && <span>Checking attendance reviews…</span>}
         {summary && !clear && <span>{summary.participants} unmatched {summary.participants === 1 ? 'identity' : 'identities'} across {summary.sessions} {summary.sessions === 1 ? 'session' : 'sessions'}</span>}
