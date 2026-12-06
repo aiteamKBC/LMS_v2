@@ -375,7 +375,7 @@ async function sha256Hex(value: string) {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
-export async function calendarBookingIdempotencyKey(input: CoachCalendarBookingInput) {
+export async function calendarBookingIdempotencyKey(input: CoachCalendarBookingInput, bookingIntentId?: string) {
   const fingerprint = JSON.stringify({
     learnerId: String(input.learnerId),
     sessionType: input.sessionType.trim().toLowerCase(),
@@ -385,15 +385,15 @@ export async function calendarBookingIdempotencyKey(input: CoachCalendarBookingI
     notes: input.notes.trim(),
     absenceReportId: input.absenceReportId || '',
   });
-  return `coach-book:${await sha256Hex(fingerprint)}`;
+  return `coach-book:${await sha256Hex(fingerprint)}${bookingIntentId ? `:${bookingIntentId}` : ''}`;
 }
 
-export async function bookCoachCalendarEvent(input: CoachCalendarBookingInput) {
+export async function bookCoachCalendarEvent(input: CoachCalendarBookingInput, bookingIntentId?: string) {
   const response = await coachFetch(BOOK_ENDPOINT, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Idempotency-Key': await calendarBookingIdempotencyKey(input),
+      'Idempotency-Key': await calendarBookingIdempotencyKey(input, bookingIntentId),
     },
     body: JSON.stringify(input),
   });

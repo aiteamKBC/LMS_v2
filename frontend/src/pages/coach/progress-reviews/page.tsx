@@ -434,9 +434,10 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
       ? 'The next Progress Review is already booked.' : result.reason);
   }, [loading, events, coach.isViewingAsCoach, openScheduleModal]);
 
-  const schedulableReviews = selectedMonthEvents.filter(event => event.status !== 'in-progress' && (isImportedPersonalSupportPlan(event)
+  const schedulableReviews = selectedMonthEvents.filter(event => isImportedPersonalSupportPlan(event)
     ? Boolean(reviewActionMatrix(event).schedule)
-    : event.reviewSource !== 'aptem' && !event.aptemReviewId && Boolean(reviewActionMatrix(event).schedule)));
+    : event.status !== 'in-progress' && event.reviewSource !== 'aptem' && !event.aptemReviewId
+      && Boolean(reviewActionMatrix(event).schedule));
 
   const openSchedulePicker = () => {
     const preferred = schedulableReviews.find(needsScheduling) || schedulableReviews[0];
