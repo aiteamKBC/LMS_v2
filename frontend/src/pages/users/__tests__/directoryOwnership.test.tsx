@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { fetchEnrolmentUsers } from '@/api/enrolmentUsers';
@@ -11,7 +11,8 @@ import UsersListPage from '../page';
 import type { UserListRow } from '../types';
 import * as directoryExport from '../directoryExport';
 
-vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ isAdmin: true }) }));
+const auth = vi.hoisted(() => ({ isAdmin: true }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => auth }));
 vi.mock('@/pages/users/presentation/EnrolmentWorkspaceShell', () => ({
   EnrolmentWorkspaceShell: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
@@ -37,6 +38,8 @@ beforeEach(() => {
   vi.stubGlobal('AppIcon', AppIcon);
   vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Unexpected network request'); }));
   vi.mocked(fetchAttendanceModes).mockResolvedValue({ available: true, modes: {} });
+  vi.mocked(fetchStaffUsers).mockResolvedValue([]);
+  vi.mocked(listEmployers).mockResolvedValue({ count: 0, results: [] });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
@@ -47,10 +50,21 @@ function user(id: number, over: Partial<UserListRow> = {}): UserListRow {
     programmeStatus: 'Delivery', hasAccount: true, hasSignedIn: true, ...over };
 }
 
-async function show(users: UserListRow[]) {
+function Where() {
+  const { pathname } = useLocation();
+  return <p data-testid="where">{pathname}</p>;
+}
+
+async function show(users: UserListRow[], entry = '/users') {
   vi.mocked(fetchEnrolmentUsers).mockResolvedValue(users);
-  render(<MemoryRouter initialEntries={['/users']}><UsersListPage /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={[entry]}>
+    <Routes><Route path="/users" element={<UsersListPage />} /><Route path="*" element={<Where />} /></Routes>
+  </MemoryRouter>);
   await screen.findByText(users[0].name);
+}
+
+function staff(id: number, email: string) {
+  return { id: String(id), name: `Staff ${id}`, email } as unknown as Awaited<ReturnType<typeof fetchStaffUsers>>[number];
 }
 
 function choose(label: string, option: string) {
@@ -70,8 +84,6 @@ it('loads only Created_users and preserves separate IDs sharing email and empty 
   expect(screen.getByText('Example User 900')).toBeInTheDocument();
   expect(screen.getAllByText('shared@example.test')).toHaveLength(2);
   expect(screen.getByText('Showing 1 to 2 of 2 users')).toBeInTheDocument();
-  expect(fetchStaffUsers).not.toHaveBeenCalled();
-  expect(listEmployers).not.toHaveBeenCalled();
   const first = screen.getByText('Example User 42').closest('tr')!;
   expect(within(first.querySelector('[data-label="Type"]')!).getByText('Admin')).toBeInTheDocument();
   expect(within(first).queryByText('Programme A')).not.toBeInTheDocument();
@@ -175,23 +187,77 @@ it('uses the displayed dash for unavailable attendance and blocks an unresolvabl
   expect(screen.getByRole('button', { name: 'Export CSV' })).toBeDisabled();
 });
 
-it('preserves all Created_users types and derives summary categories from that Type', async () => {
-  await show(['User', 'Employer', 'Referrer', 'Admin', 'Caseowner'].map((type, i) => user(i + 1, { type })));
+it('preserves all Created_users types and still answers a Type-based summary link', async () => {
+  const rows = ['User', 'Employer', 'Referrer', 'Admin', 'Caseowner'].map((type, i) => user(i + 1, { type }));
+  await show(rows);
   expect(screen.getByText('Showing 1 to 5 of 5 users')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /Admins/ }));
+  cleanup();
+  await show(rows.slice(3), '/users?summary=admins');
   expect(await screen.findByText('Showing 1 to 1 of 1 users')).toBeInTheDocument();
   expect(screen.getByText('Example User 4')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /Employers/ }));
-  expect(await screen.findByText('Example User 2')).toBeInTheDocument();
 });
 
-it('retains the export control and staff/employer creation menu without fetching their directory rows', async () => {
+it('counts staff once per email and employers from their own tables, never as directory rows', async () => {
+  vi.mocked(fetchStaffUsers).mockResolvedValue([
+    staff(1, 'a@example.test'), staff(2, 'A@Example.test '), staff(3, 'b@example.test'),
+  ]);
+  vi.mocked(listEmployers).mockResolvedValue({ count: 7, results: [] });
+  await show([user(1)]);
+  const staffCard = await screen.findByRole('button', { name: /Staff/ });
+  await waitFor(() => expect(within(staffCard).getByText('2')).toBeInTheDocument());
+  const employerCard = screen.getByRole('button', { name: /Employers/ });
+  await waitFor(() => expect(within(employerCard).getByText('7')).toBeInTheDocument());
+  expect(screen.getByText('Showing 1 to 1 of 1 users')).toBeInTheDocument();
+  expect(screen.queryByText('Staff 1')).not.toBeInTheDocument();
+  fireEvent.click(staffCard);
+  expect(screen.getByTestId('where')).toHaveTextContent('/admin/users');
+});
+
+it('opens the employer list from its card', async () => {
+  await show([user(1)]);
+  fireEvent.click(await screen.findByRole('button', { name: /Employers/ }));
+  expect(screen.getByTestId('where')).toHaveTextContent('/workspace/admin/employers');
+});
+
+it('shows the counts without links to a non-administrator, who cannot open those pages', async () => {
+  auth.isAdmin = false;
+  try {
+    vi.mocked(fetchStaffUsers).mockResolvedValue([staff(1, 'a@example.test')]);
+    await show([user(1)]);
+    await screen.findByText('Admins, tutors and coaches');
+    expect(screen.queryByRole('button', { name: /Staff/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Employers/ })).not.toBeInTheDocument();
+  } finally {
+    auth.isAdmin = true;
+  }
+});
+
+it('says a count could not load instead of showing zero', async () => {
+  vi.mocked(fetchStaffUsers).mockRejectedValue(new Error('denied'));
+  vi.mocked(listEmployers).mockRejectedValue(new Error('denied'));
+  await show([user(1)]);
+  expect(await screen.findByText('Could not load the staff count')).toBeInTheDocument();
+  expect(await screen.findByText('Could not load the employer count')).toBeInTheDocument();
+});
+
+it('retains the export control and staff/employer creation menu', async () => {
   await show([user(1)]);
   expect(screen.getByRole('button', { name: 'Export CSV' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
-  for (const name of ['Create admin', 'Create tutor', 'Create employer profile', 'Create organisation profile']) {
+  for (const name of ['Create admin', 'Create tutor', 'Create coach', 'Create employer profile', 'Create organisation profile']) {
     expect(screen.getByRole('button', { name })).toBeInTheDocument();
   }
-  expect(fetchStaffUsers).not.toHaveBeenCalled();
-  expect(listEmployers).not.toHaveBeenCalled();
+});
+
+it('offers Create tutor and Create coach to administrators only, since granting access is admin-only', async () => {
+  auth.isAdmin = false;
+  try {
+    await show([user(1)]);
+    fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
+    expect(screen.getByRole('button', { name: 'Create admin' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create tutor' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create coach' })).not.toBeInTheDocument();
+  } finally {
+    auth.isAdmin = true;
+  }
 });

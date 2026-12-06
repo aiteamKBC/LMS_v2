@@ -51,6 +51,15 @@ FIELD_LABELS = {
     'deleted_by': 'Archived by handler',
     'Reflection_Question': 'Reflection question',
     'ksb_code': 'KSB code',
+    # A live session's schedule. The two UTC keys hold the same start time,
+    # stored once for the calendar and once for Teams; the audit page shows
+    # them in UK time, so their labels do not say UTC.
+    'settings.sessionDate': 'Session date',
+    'settings.sessionDay': 'Session day',
+    'settings.sessionTime': 'Start time (UK)',
+    'settings.sessionDateTimeUtc': 'Session start',
+    'settings.teamsStartDateTimeUtc': 'Teams meeting start',
+    'settings.teamsDurationMinutes': 'Length',
     # Learner and staff records. The underscore fallback below already reads
     # most of these correctly; named here are the ones where it does not, and
     # the handful where the column name is not what the LMS calls the field.

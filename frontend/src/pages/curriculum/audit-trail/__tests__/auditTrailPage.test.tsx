@@ -480,7 +480,10 @@ describe('Curriculum audit trail page', () => {
     expect(screen.getByText(/never what it held before or\s+after/)).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: /1 changed field/ }));
-    expect(screen.getByText(/· Revision history/)).toBeInTheDocument();
+    // A logged save says which save of the record it was, in words; only a
+    // recovered event names its provenance, so "Revision history" is not shown.
+    expect(screen.getByText(/Saved by ayman@kentbusinesscollege\.com · Save 4 of this record · via Auto-save/)).toBeInTheDocument();
+    expect(screen.queryByText(/Revision history/)).not.toBeInTheDocument();
   });
 
   it('explains a first-seen component instead of leaving First recorded without context', async () => {
