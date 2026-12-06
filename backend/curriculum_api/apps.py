@@ -46,6 +46,7 @@ def serves_curriculum_pages(argv=None, environ=None):
 
 
 class CurriculumApiConfig(AppConfig):
+    default_auto_field = 'django.db.models.BigAutoField'
     name = 'curriculum_api'
 
     def ready(self):

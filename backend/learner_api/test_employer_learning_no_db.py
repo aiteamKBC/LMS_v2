@@ -401,11 +401,17 @@ class EmployerLearningParityTests(SimpleTestCase):
         before = deepcopy(baseline)
         rows = [('M1', 'Assigned', False, 'native', None),
                 ('FREE', 'Free', True, 'mba-legacy', '8')]
-        with patch.object(employer_learning, 'connections', {'enrolment': catalogue_connection(rows)}):
+        connection = catalogue_connection(rows)
+        with patch.object(employer_learning, 'connections', {'enrolment': connection}):
             result = employer_learning.without_free_courses(baseline)
         self.assertEqual(baseline, before)
         self.assertEqual(result, {'modules': [{'id': 'M1'}], 'programme': [],
                                   'freeCourses': [], 'standaloneCourses': []})
+        sql = connection.cursor().execute.call_args.args[0]
+        self.assertNotIn('converted_at', sql)
+        self.assertNotIn('content_ref', sql)
+        self.assertIn("m.source_type = 'free_course'", sql)
+        self.assertIn("f.id = 'FREECOURSE-MM-' || m.module_catalogue_id", sql)
 
 
 class EmployerLearningSecurityTests(SimpleTestCase):

@@ -335,7 +335,7 @@ def _snapshot_with_fallbacks(snapshot, kind, pk, module_ref="", module_title="",
     data = _json_dict(snapshot).copy()
     try:
         source = _load_source(kind, pk)
-        detail = build_learner_detail(source, pk)
+        detail = build_learner_detail(source, pk, read_only=True)
         fallback_learner = _learner_identity(detail, source, kind, pk)
     except SOURCE_DOES_NOT_EXIST + (ValueError, DatabaseError):
         fallback_learner = {}
@@ -435,9 +435,9 @@ def _lock_certificate_scope(cursor, kind, pk, module_ref=''):
                    [f'certificate:{kind}:{pk}:{module_ref}'])
 
 
-def _eligibility(kind, pk, template):
+def _eligibility(kind, pk, template, *, read_only=False):
     source = _load_source(kind, pk)
-    detail = build_learner_detail(source, pk)
+    detail = build_learner_detail(source, pk, read_only=read_only)
     progress = _learner_progress(detail)
     missing = []
     if not progress["trackableTotal"] or progress["trackableDone"] * 100 < template["minimumProgress"] * progress["trackableTotal"]:
@@ -516,7 +516,7 @@ def learner_certificate_status(request, kind, pk):
             if not template:
                 return JsonResponse({"configured": True, "template": None, "certificate": None})
             certificate = _certificate_dict(_issued_certificate(cursor, kind, learner_id))
-        eligibility = _eligibility(kind, pk, template)
+        eligibility = _eligibility(kind, pk, template, read_only=True)
     except SOURCE_DOES_NOT_EXIST:
         return _error("Learner not found.", 404)
     except ValueError as exc:

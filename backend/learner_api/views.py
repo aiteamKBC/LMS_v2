@@ -21,6 +21,7 @@ import json
 import logging
 
 from django.db import DatabaseError, IntegrityError, transaction
+from django.db.models import Prefetch, Q
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -79,7 +80,16 @@ from .mappers import (
     validate_learner_dates,
     write_staff_fields,
 )
-from .models import CommercialUser, Employer, EnrolmentUser, LearnerProfile, LearnerTrainingPlanModule, StaffUser
+from .models import (
+    CommercialUser,
+    Employer,
+    EnrolmentUser,
+    LearnerProfile,
+    LearnerTrainingPlanComponent,
+    LearnerTrainingPlanModule,
+    LearnerTrainingPlanWeek,
+    StaffUser,
+)
 from .constants import ACCESS_TUTOR
 from .progress_rules import progress_record_counts_as_achieved
 from .teams_attendance import fetch_verified_teams_attendance_rows
@@ -89,8 +99,54 @@ logger = logging.getLogger(__name__)
 
 def _learner_profiles_with_plan():
     """Load a learner list and its nested plan in four queries, not one per row."""
-    return LearnerProfile.objects.prefetch_related(
-        'plan_modules__weeks__components',
+    components = LearnerTrainingPlanComponent.objects.select_related('curriculum_component')
+    weeks = LearnerTrainingPlanWeek.objects.select_related('curriculum_week').prefetch_related(
+        Prefetch('components', queryset=components),
+    )
+    modules = LearnerTrainingPlanModule.objects.select_related('curriculum_module').prefetch_related(
+        Prefetch('weeks', queryset=weeks),
+    )
+    return LearnerProfile.objects.select_related(
+        'programme_record', 'cohort_record', 'group_record',
+    ).prefetch_related(
+        Prefetch('plan_modules', queryset=modules),
+    )
+
+
+def _commercial_profile_predicate():
+    """The stored learner type plus the established legacy fallback."""
+    untyped = Q(learner_type__isnull=True) | Q(learner_type__regex=r"^\s*$")
+    typed_commercial = (
+        ~untyped
+        & ~Q(learner_type__iregex=r"^\s*apprenticeship\s*$")
+    )
+    non_apprenticeship_programme = (
+        Q(programme_record__isnull=True)
+        | (
+            ~Q(programme_record__name__icontains="apprentice")
+            & ~Q(programme_record__name__iregex=r"^\s*apm")
+        )
+    )
+    untyped_commercial = (
+        untyped
+        & non_apprenticeship_programme
+        & ~Q(lifecycle_status__iregex=r"^\s*onboarding\s*$")
+    )
+    return typed_commercial | untyped_commercial
+
+
+def _commercial_profiles_with_plan():
+    """Exclude apprentices before prefetching their complete plans."""
+    return _learner_profiles_with_plan().filter(_commercial_profile_predicate())
+
+
+def _commercial_profiles_summary():
+    """Directory projection without every nested week and component."""
+    modules = LearnerTrainingPlanModule.objects.select_related("curriculum_module")
+    return LearnerProfile.objects.select_related(
+        "programme_record", "cohort_record", "group_record",
+    ).filter(_commercial_profile_predicate()).prefetch_related(
+        Prefetch("plan_modules", queryset=modules),
     )
 
 
@@ -447,8 +503,7 @@ def _profile_is_apprenticeship(profile):
     return "apprentice" in programme or programme.startswith("apm") or lifecycle == "onboarding"
 
 
-def _profile_commercial_row(profile):
-    training_plan = profile.training_plan
+def _profile_commercial_base(profile):
     return {
         **placement_payload(profile),
         "id": str(profile.id),
@@ -462,10 +517,28 @@ def _profile_commercial_row(profile):
         "programme": profile.programme or "",
         "cohort": profile.cohort or "",
         "group": profile.group_name or "",
+    }
+
+
+def _profile_commercial_row(profile):
+    training_plan = profile.training_plan
+    return {
+        **_profile_commercial_base(profile),
         "modules": ", ".join(item.get("moduleTitle", "") for item in training_plan if item.get("moduleTitle")),
         "weeks": "",
         "components": "",
         "trainingPlan": training_plan,
+    }
+
+
+def _profile_commercial_summary_row(profile):
+    """Scalar directory fields and module labels; full plan is deliberately omitted."""
+    module_titles = [module.module_title for module in profile.plan_modules.all() if module.module_title]
+    return {
+        **_profile_commercial_base(profile),
+        "modules": ", ".join(module_titles),
+        "weeks": "",
+        "components": "",
     }
 
 
@@ -1120,14 +1193,40 @@ def enrolment_user_finish(request, pk):
 def commercial_users(request):
     if request.method == "GET":
         try:
+            summary = request.GET.get("view") == "summary"
+            profiles = (
+                _commercial_profiles_summary() if summary else _commercial_profiles_with_plan()
+            ).order_by("id")
+            page_value = request.GET.get("page")
+            page_size_value = request.GET.get("page_size")
+            paginated = page_value is not None or page_size_value is not None
+            if paginated:
+                try:
+                    page = int(page_value or 1)
+                    page_size = int(page_size_value or 25)
+                except (TypeError, ValueError):
+                    return _error("page and page_size must be integers.", 400)
+                if page < 1 or page_size < 1 or page_size > 100:
+                    return _error("page must be positive and page_size must be between 1 and 100.", 400)
+                count = profiles.count()
+                start = (page - 1) * page_size
+                profiles = profiles[start:start + page_size]
             rows = [
-                _profile_commercial_row(profile)
-                for profile in _learner_profiles_with_plan().order_by("id")
-                if not _profile_is_apprenticeship(profile)
+                _profile_commercial_summary_row(profile) if summary else _profile_commercial_row(profile)
+                for profile in profiles
             ]
         except DatabaseError as exc:
             return _error(f"Database error: {exc}", 502)
-        return JsonResponse({"count": len(rows), "results": rows})
+        response = {"count": count if paginated else len(rows), "results": rows}
+        if paginated:
+            response.update({
+                "page": page,
+                "pageSize": page_size,
+                "hasNext": start + len(rows) < count,
+            })
+        if summary:
+            response["view"] = "summary"
+        return JsonResponse(response)
 
     if request.method == "POST":
         try:

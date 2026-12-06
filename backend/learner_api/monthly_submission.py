@@ -21,6 +21,7 @@ from login.errors import DATABASE_ERRORS, database_unavailable
 from login.permissions import learner_self_or_staff
 
 from .identity import learner_profile_for_source
+from . import canonical_learning
 from .learner_detail import (
     SOURCE_MODELS, _annotate_otjh, _apply_programme_assignment_template, _resolve_from_master,
 )
@@ -217,9 +218,12 @@ def monthly_submission(request, kind, pk):
     if error is not None:
         return error
     try:
+        canonical_learning.require_profile(pk)
         with measure_projection("monthly-submission", kind=kind, learner_id=pk, section="list") as measurement:
             with measurement.stage("assignments"):
                 return _private(assignment_list(source, pk))
+    except canonical_learning.ServiceError as exc:
+        return _private({"error": str(exc)}, exc.status)
     except DATABASE_ERRORS as exc:
         return _unavailable("monthly_submission.build", exc, kind, pk, LIST_UNAVAILABLE)
 
@@ -234,9 +238,12 @@ def monthly_submission_assignment(request, kind, pk, component_id):
     if error is not None:
         return error
     try:
+        canonical_learning.require_profile(pk)
         with measure_projection("monthly-submission", kind=kind, learner_id=pk, section="assignment") as measurement:
             with measurement.stage("assignment"):
                 detail = assignment_detail(source, component_id)
+    except canonical_learning.ServiceError as exc:
+        return _private({"error": str(exc)}, exc.status)
     except DATABASE_ERRORS as exc:
         return _unavailable("monthly_submission_assignment.build", exc, kind, pk, DETAIL_UNAVAILABLE)
     if detail is None:

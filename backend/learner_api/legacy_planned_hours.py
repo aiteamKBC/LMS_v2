@@ -5,6 +5,7 @@ times weekly hours. Never write the learner's target back to a shared module
 or change recorded learning time.
 """
 from datetime import date
+from decimal import Decimal
 from math import isfinite
 import re
 
@@ -55,4 +56,14 @@ def project_modules(modules, owner, links=None):
 def total_hours(values):
     """An unknown module target must not become a partial plan total."""
     values = list(values)
-    return None if any(value is None for value in values) else round(sum(values), 2)
+    if any(value is None for value in values):
+        return None
+    # Decimal and float cannot be added directly.  Convert only the mixed
+    # case through the decimal string representation, so homogeneous callers
+    # retain their existing return type while API callers still receive a
+    # JSON-number-compatible float when any input was a float.
+    if (any(isinstance(value, Decimal) for value in values)
+            and any(isinstance(value, float) for value in values)):
+        total = round(sum((Decimal(str(value)) for value in values), Decimal()), 2)
+        return float(total)
+    return round(sum(values), 2)

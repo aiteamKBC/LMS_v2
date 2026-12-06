@@ -115,15 +115,16 @@ def table_exists(
 
 
 def fetch_assets(
-    programme_id, kind='', *, ASSET_COLUMNS, asset_table_name, connection, quote_ident,
-    require_programme_audit_table, rows_as_dicts, serialise_asset_row,
+    programme_id, kind='', *, ASSET_COLUMNS, PROGRAMME_AUDIT_SCHEMA, UI_MATERIAL_TABLES,
+    connection, quote_ident, rows_as_dicts, serialise_asset_row, ui_material_table_exists,
 ):
-    require_programme_audit_table()
+    tables = sorted({definition['table'] for definition in UI_MATERIAL_TABLES.values()})
+    tables = [table for table in tables if ui_material_table_exists(table)]
+    if not tables:
+        return []
     where = ['programme_id = %s']
-    params = [programme_id]
     if kind:
         where.append('content_kind = %s')
-        params.append(kind)
     kind_order = """
         case content_kind
             when 'live_session' then 1
@@ -137,18 +138,18 @@ def fetch_assets(
             else 99
         end
     """
-    if connection.vendor == 'postgresql':
-        sql = (
-            f'select {", ".join(quote_ident(column) for column in ASSET_COLUMNS)} '
-            f'from {asset_table_name()} where {" and ".join(where)} '
-            f'order by module_title, week_number nulls last, week_title, {kind_order}, title'
-        )
-    else:
-        sql = (
-            f'select {", ".join(quote_ident(column) for column in ASSET_COLUMNS)} '
-            f'from {asset_table_name()} where {" and ".join(where)} '
-            f'order by module_title, week_number, week_title, {kind_order}, title'
-        )
+    columns = ", ".join(quote_ident(column) for column in ASSET_COLUMNS)
+    selects, params = [], []
+    for table in tables:
+        qualified = f'{quote_ident(PROGRAMME_AUDIT_SCHEMA)}.{quote_ident(table)}'
+        selects.append(f'select {columns} from {qualified} where {" and ".join(where)}')
+        params.append(programme_id)
+        if kind:
+            params.append(kind)
+    sql = f'select * from ({" union all ".join(selects)}) normalised_assets '
+    sql += (f'order by module_title, week_number nulls last, week_title, {kind_order}, title'
+            if connection.vendor == 'postgresql'
+            else f'order by module_title, week_number, week_title, {kind_order}, title')
     with connection.cursor() as cursor:
         cursor.execute(sql, params)
         return [serialise_asset_row(row) for row in rows_as_dicts(cursor)]

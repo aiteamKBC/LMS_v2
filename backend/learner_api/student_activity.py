@@ -561,6 +561,7 @@ def source_material_file(request, kind, pk, group_id, activity_id):
         OFFICE_PREVIEW_SUFFIXES, curriculum_archive_url, file_response, office_preview_response,
     )
     try:
+        canonical_learning.require_profile(pk)
         _aptem_id, stored = _owned_material(kind, pk, group_id, activity_id, demo_preview=True)
         row = stored['_source']
         if not row.get('_material_blob_ready'):
@@ -583,6 +584,8 @@ def source_material_file(request, kind, pk, group_id, activity_id):
         response['Cache-Control'] = 'private, no-store'
         response['Referrer-Policy'] = 'no-referrer'
         return response
+    except canonical_learning.ServiceError as error:
+        return _error(str(error), error.status)
     except LookupError:
         return _error('Activity not found.', 404)
     except ValueError:
@@ -597,6 +600,7 @@ def subject_file(request, kind, pk, group_id, activity_id, attachment_id):
     from .subject_content import _attachment_id
     from .media_proxy import _legacy_attachment_upload_path
     try:
+        canonical_learning.require_profile(pk)
         _aptem_id, stored = _owned_material(kind, pk, group_id, activity_id, demo_preview=True)
         # Previously issued file links keep working when the attachment has
         # been archived. Never stream missing bytes from the old LMS.
@@ -608,6 +612,8 @@ def subject_file(request, kind, pk, group_id, activity_id, attachment_id):
         if not path:
             return _error('This file has not been copied to the LMS yet.', 404)
         return HttpResponseRedirect('/curriculum_api/curriculum/uploads/' + path)
+    except canonical_learning.ServiceError as error:
+        return _error(str(error), error.status)
     except LookupError:
         return _error('Activity not found.', 404)
     except (DatabaseError, ContentUnavailable):

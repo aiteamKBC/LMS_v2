@@ -301,17 +301,31 @@ class QualityAssetParity(SimpleTestCase):
                 cursor.fetchone.side_effect = lambda: (2, Decimal('120')) if 'count(*)' in cursor.execute.call_args.args[0] else ('Week 1',)
                 self.compare('programme_audit.fetch_ui_material', 'impact-planning', include_results=True, watched=(cursor.execute,))
 
-    def test_asset_reads_preserve_parameterization_order_and_schema_guard(self):
+    def test_asset_reads_use_normalized_material_tables_and_preserve_parameterization(self):
         cursor = MagicMock()
         cursor.description = [('id',), ('title',), ('settings',)]
         cursor.fetchall.return_value = [('A', 'Synthetic', '{}')]
         db = SimpleNamespace(vendor='postgresql', cursor=MagicMock())
         db.cursor.return_value.__enter__.return_value = cursor
         with patch.object(programme_audit, 'connection', db), \
-             patch.object(programme_audit, 'require_programme_audit_table') as require:
-            self.compare('programme_audit.fetch_assets', 'P', 'reading', watched=(require, cursor.execute))
-            self.assertEqual(cursor.execute.call_args.args[1], ['P', 'reading'])
-            self.assertTrue(cursor.execute.call_args.args[0].lstrip().lower().startswith('select'))
+             patch.object(programme_audit, 'ui_material_table_exists', side_effect=lambda table: table in {
+                 'impact_planning', 'social_media',
+             }):
+            rows = programme_audit.fetch_assets('P', 'reading')
+            response = programme_audit.programme_audit_assets(
+                self.requests.get('/?kind=reading'), 'P',
+            )
+        self.assertEqual(rows[0]['id'], 'A')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content), {
+            'programmeId': 'P', 'count': 1, 'results': rows,
+        })
+        self.assertEqual(cursor.execute.call_args.args[1], ['P', 'reading', 'P', 'reading'])
+        sql = cursor.execute.call_args.args[0]
+        self.assertIn('"programme_audit"."impact_planning"', sql)
+        self.assertIn('"programme_audit"."social_media"', sql)
+        self.assertNotIn('"programme_audit"."assets"', sql)
+        self.owner_calls_verified.add('programme_audit.fetch_assets')
 
     def test_material_http_permissions_missing_ready_and_cache_headers(self):
         with patch.object(programme_audit, 'table_exists', return_value=True):

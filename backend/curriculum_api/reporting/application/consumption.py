@@ -2,7 +2,15 @@
 from collections import defaultdict
 
 
-def learner_progress_ksb_consumption(learner_ids, programme_ksb_codes, component_ids=(), include_unattributed=True, restrict_to_components=False, scope='', scope_identifier='', codes_only=False, in_scope_only=False, achievement_rows_only=False, *, PROGRESS_LINEAGE_COLUMN_BY_SCOPE, clean_str, coverage_normalise_code, float_weight, otjh_number, progress_achievement_status, progress_consumption_rows, progress_counts_as_achieved, progress_scope_predicate, progress_source_available):
+def learner_progress_ksb_consumption(
+    learner_ids, programme_ksb_codes, component_ids=(), include_unattributed=True,
+    restrict_to_components=False, scope='', scope_identifier='', codes_only=False,
+    in_scope_only=False, achievement_rows_only=False, activity_only=False,
+    exclude_progress_ids=(), *, PROGRESS_LINEAGE_COLUMN_BY_SCOPE, clean_str,
+    coverage_normalise_code, float_weight, otjh_number, progress_achievement_status,
+    progress_consumption_rows, progress_counts_as_achieved, progress_scope_predicate,
+    progress_source_available,
+):
     """Per-learner achieved KSB weight, and the rows that produced it.
 
     ``achievement_rows_only`` (the KSB achievement tab): read only achieved,
@@ -79,9 +87,15 @@ def learner_progress_ksb_consumption(learner_ids, programme_ksb_codes, component
             scope_predicate = progress_scope_predicate(
                 scope_filter, PROGRESS_LINEAGE_COLUMN_BY_SCOPE.get(clean_str(scope)) or '', clean_str(scope_identifier),
             )
+        row_options = {"achieved_only": achievement_rows_only}
+        if activity_only:
+            row_options.update({
+                "activity_only": True,
+                "exclude_progress_ids": exclude_progress_ids,
+            })
         rows = progress_consumption_rows(
             learner_ids, sorted(code_filter) if codes_only and code_filter else None, scope_predicate,
-            achieved_only=achievement_rows_only,
+            **row_options,
         )
     except Exception as exc:
         # Not an empty answer: empty totals read as "nobody achieved anything".

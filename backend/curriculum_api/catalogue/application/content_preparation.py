@@ -231,7 +231,8 @@ def get_free_programme_modules_payload(
     free_programme_module_response,
 ):
     programme_id = clean_str(programme_id)
-    # One round trip for the three reads (free_course_catalogue.fetch_many).
+    # The batched reader projects course OTJH from canonical live week totals;
+    # it never selects the retired free_courses.total_otjh column.
     course_rows, week_rows, component_rows = free_course_catalogue.fetch_many([
         (FREE_COURSES_TABLE, '', [], 'display_order, course_name, id', None),
         (FREE_PROGRAMME_MODULES_TABLE, '', [], 'display_order, week_number, id', None),

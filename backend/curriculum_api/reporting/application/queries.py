@@ -101,14 +101,35 @@ def _scope_learner_ksb_impact_payload(
     # history for one module -- stays in the database and is only counted.
     # The Achievement panels list it under Activity, so they still read it.
     in_scope_only = query.get('moduleProgress') == '1' and not include_unattributed
+    programme_summary = scope == 'programme' and query.get('view') == 'summary'
     with stage('impact-progress'):
         progress_totals, progress_rows, excluded_progress_rows = learner_progress_ksb_consumption(
             learner_ids, scope_codes, component_ids, include_unattributed,
             restrict_to_components=not include_unattributed,
             scope=scope,
             scope_identifier=identifier,
+            codes_only=programme_summary,
             in_scope_only=in_scope_only,
         )
+    trace_progress_rows = progress_rows
+    trace_excluded_progress_rows = excluded_progress_rows
+    if programme_summary:
+        linked_progress_ids = {
+            row.get('progressId')
+            for row in progress_rows + excluded_progress_rows
+            if row.get('progressId') not in (None, '')
+        }
+        with stage('impact-progress-without-ksbs'):
+            _activity_totals, activity_rows, excluded_activity_rows = learner_progress_ksb_consumption(
+                learner_ids, scope_codes, component_ids, include_unattributed,
+                restrict_to_components=False,
+                scope=scope,
+                scope_identifier=identifier,
+                activity_only=True,
+                exclude_progress_ids=linked_progress_ids,
+            )
+        trace_progress_rows = activity_rows + progress_rows
+        trace_excluded_progress_rows = excluded_activity_rows + excluded_progress_rows
     out_of_scope_count = None
     if in_scope_only and learner_ids and is_postgresql():
         with stage('impact-out-of-scope'):
@@ -131,7 +152,7 @@ def _scope_learner_ksb_impact_payload(
             include_unattributed=include_unattributed,
         )
     with stage('impact-evidence'):
-        evidence_by_progress = progress_evidence_index(
+        evidence_by_progress = {} if programme_summary else progress_evidence_index(
             [row.get('progressId') for row in progress_rows]
             + [row.get('progressId') for row in excluded_progress_rows]
             + [row.get('progressEntryId') for row in reflection_rows]
@@ -139,8 +160,8 @@ def _scope_learner_ksb_impact_payload(
         )
     with stage('impact-trace'):
         activities = learner_activity_trace(
-            progress_rows,
-            excluded_progress_rows,
+            trace_progress_rows,
+            trace_excluded_progress_rows,
             reflection_rows,
             excluded_reflection_rows,
             evidence_by_progress,
