@@ -3967,13 +3967,15 @@ def live_session_join_launches(occurrences):
     )
 
 
-def launch_linked_live_occurrence(occurrences, timestamp, launches, report_id=''):
+def launch_linked_live_occurrence(occurrences, timestamp, launches, report_id='', *, report_end=None, participants=None):
     """Resolve a Graph run to the Week whose Join button opened it.
 
     Graph reports identify the online meeting and run time, but not the calendar
-    occurrence. The LMS redirect records that missing context. Existing report
-    bindings win on re-sync; a launch within 24 hours wins for a new run; the
-    scheduled-date heuristic remains only for historical runs with no launch log.
+    occurrence. Saved attendance remains authoritative. For a completed report,
+    a Join click (including a previously bound click) may only choose a session
+    whose delivery window accepts that run. A click on another week's shared
+    link is not evidence that the other week's lecture happened.
+    Calls without a completed report retain the artifact/launch lookup behavior.
     """
     if not occurrences or not timestamp:
         return None, None
@@ -3981,11 +3983,22 @@ def launch_linked_live_occurrence(occurrences, timestamp, launches, report_id=''
         stored = next((row for row in occurrences if clean_str(row.get('attendance_report_id')) == clean_str(report_id)), None)
         if stored:
             return stored, None
+    if report_end is not None:
+        from .teams_calendar_integrity import as_utc, run_not_delivery
+        eligible = [row for row in occurrences
+                    if not run_not_delivery(row, timestamp, report_end, participants)]
+        if eligible:
+            occurrences = eligible
+            # DB schedule values are naive UTC; Graph may use an explicit offset.
+            timestamp = as_utc(timestamp)
+        # No eligible delivery: retain the original attribution so the caller
+        # can log the off-schedule/test run, without accepting it as attendance.
     by_id = {clean_str(row.get('id')): row for row in occurrences}
     report_id = clean_str(report_id)
     if report_id:
         exact = next(
-            (row for row in launches if clean_str(row.get('attendance_report_id')) == report_id),
+            (row for row in launches if clean_str(row.get('attendance_report_id')) == report_id
+             and clean_str(row.get('occurrence_id')) in by_id),
             None,
         )
         occurrence = by_id.get(clean_str((exact or {}).get('occurrence_id')))
@@ -5225,18 +5238,12 @@ def curriculum_teams_meeting_artifacts(request, live_session_id):
             for report in response.get('value') or []:
                 report_id = clean_str(report.get('id'))
                 report_start = parse_graph_datetime(report.get('meetingStartDateTime'))
-                occurrence, launch = launch_linked_live_occurrence(group, report_start, launches, report_id)
+                occurrence, launch = launch_linked_live_occurrence(
+                    group, report_start, launches, report_id,
+                    report_end=parse_graph_datetime(report.get('meetingEndDateTime')),
+                    participants=report.get('totalParticipantCount'))
                 if not occurrence or not report_id:
                     continue
-                assigned_reports_by_occurrence[occurrence['id']].add(report_id)
-                if launch and clean_str(launch.get('attendance_report_id')) != report_id:
-                    update_authoring_rows(
-                        LIVE_SESSION_JOIN_LAUNCHES_TABLE,
-                        'id = %s',
-                        [launch['id']],
-                        {'attendance_report_id': report_id},
-                    )
-                    launch['attendance_report_id'] = report_id
                 stored_end = parse_graph_datetime(occurrence.get('actual_end'))
                 matching = [row for row in stored_records[occurrence['id']]
                     if report_id in (parse_json_value(row.get('raw_data'), {}).get('sourceAttendanceReportIds') or [])]
@@ -5258,6 +5265,13 @@ def curriculum_teams_meeting_artifacts(request, live_session_id):
                 run_start = parse_graph_datetime(detail.get('meetingStartDateTime'))
                 run_end = parse_graph_datetime(detail.get('meetingEndDateTime'))
                 participants = int(detail.get('totalParticipantCount') or len(records))
+                # The detail response is authoritative even when the list entry
+                # omitted its end/count. Never bind a click before validating it.
+                occurrence, launch = launch_linked_live_occurrence(
+                    group, run_start, launches, report_id, report_end=run_end, participants=participants)
+                if not occurrence:
+                    continue
+                assigned_reports_by_occurrence[occurrence['id']].add(report_id)
                 current = {**occurrence, **delivered.get(occurrence['id'], {})}
                 not_delivery = run_not_delivery(current, run_start, run_end, participants)
                 if not_delivery:
@@ -5271,6 +5285,10 @@ def curriculum_teams_meeting_artifacts(request, live_session_id):
                                        reason=not_delivery)
                     continue
                 with transaction.atomic():
+                    if launch and clean_str(launch.get('attendance_report_id')) != report_id:
+                        update_authoring_rows(LIVE_SESSION_JOIN_LAUNCHES_TABLE, 'id = %s', [launch['id']],
+                                              {'attendance_report_id': report_id})
+                        launch['attendance_report_id'] = report_id
                     returned_report_ids.add(report_id)
                     if run_replaces_stored(current, report_id, run_start, run_end, participants):
                         delivery = {

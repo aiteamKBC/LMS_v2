@@ -466,6 +466,51 @@ class TeamsMultiDayRecurrenceTests(SimpleTestCase):
 
 
 class TeamsAttendanceRosterTests(SimpleTestCase):
+    def test_completed_report_ignores_future_week_launch_even_when_report_bound(self):
+        current = {'id': 'CURRENT', 'session_number': 11,
+                   'scheduled_start': datetime(2026, 12, 4, 9), 'scheduled_end': datetime(2026, 12, 4, 11)}
+        future = {'id': 'FUTURE', 'session_number': 12,
+                  'scheduled_start': datetime(2026, 12, 11, 9), 'scheduled_end': datetime(2026, 12, 11, 11)}
+        for bound in ('', 'REPORT'):
+            with self.subTest(bound=bound):
+                result, launch = views.launch_linked_live_occurrence([current, future],
+                    datetime(2026, 12, 4, 8, 48, tzinfo=timezone.utc),
+                    [{'id': 'WRONG-JOIN', 'occurrence_id': 'FUTURE',
+                      'launched_at': datetime(2026, 12, 4, 8, 47), 'attendance_report_id': bound}], 'REPORT',
+                    report_end=datetime(2026, 12, 4, 11, 9, tzinfo=timezone.utc), participants=30)
+                self.assertEqual(result['id'], 'CURRENT')
+                self.assertIsNone(launch)
+
+    def test_completed_report_keeps_valid_launch_for_rescheduled_session(self):
+        moved = {'id': 'MOVED', 'scheduled_start': datetime(2026, 12, 4, 9),
+                 'scheduled_end': datetime(2026, 12, 4, 11)}
+        other = {'id': 'OTHER', 'scheduled_start': datetime(2026, 12, 4, 9, 15),
+                 'scheduled_end': datetime(2026, 12, 4, 11, 15)}
+        result, launch = views.launch_linked_live_occurrence([moved, other], datetime(2026, 12, 4, 9, 14),
+            [{'id': 'VALID-JOIN', 'occurrence_id': 'MOVED', 'launched_at': datetime(2026, 12, 4, 9, 13)}],
+            'REPORT', report_end=datetime(2026, 12, 4, 11, 30), participants=20)
+        self.assertEqual(result['id'], 'MOVED')
+        self.assertEqual(launch['id'], 'VALID-JOIN')
+
+    def test_completed_report_does_not_rewrite_previously_saved_attendance(self):
+        saved = {'id': 'SAVED', 'attendance_report_id': 'REPORT', 'scheduled_start': datetime(2026, 12, 11, 9)}
+        current = {'id': 'CURRENT', 'scheduled_start': datetime(2026, 12, 4, 9)}
+        result, launch = views.launch_linked_live_occurrence([current, saved], datetime(2026, 12, 4, 9), [],
+            'REPORT', report_end=datetime(2026, 12, 4, 11), participants=20)
+        self.assertEqual(result['id'], 'SAVED')
+        self.assertIsNone(launch)
+
+    def test_completed_report_does_not_use_previous_week_click(self):
+        previous = {'id': 'PREVIOUS', 'scheduled_start': datetime(2026, 11, 27, 9),
+                    'scheduled_end': datetime(2026, 11, 27, 11)}
+        current = {'id': 'CURRENT', 'scheduled_start': datetime(2026, 12, 4, 9),
+                   'scheduled_end': datetime(2026, 12, 4, 11)}
+        result, launch = views.launch_linked_live_occurrence([previous, current], datetime(2026, 12, 4, 9),
+            [{'id': 'OLD-WEEK', 'occurrence_id': 'PREVIOUS', 'launched_at': datetime(2026, 12, 4, 8, 59)}],
+            'REPORT', report_end=datetime(2026, 12, 4, 11, 20), participants=20)
+        self.assertEqual(result['id'], 'CURRENT')
+        self.assertIsNone(launch)
+
     def test_join_launches_override_closest_scheduled_week(self):
         occurrences = [
             {'id': 'WEEK-6', 'session_number': 6, 'scheduled_start': datetime(2026, 9, 7, 19)},
