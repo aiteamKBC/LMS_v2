@@ -1,7 +1,7 @@
 // Small presentational pieces shared by the three tabs. Styling follows the
 // Email Delivery page (tiles, selects, table headers) so the two read as one
 // console.
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { AppIcon } from '@/components/feature/AppIcon';
 import type { Tone } from './labels';
 
@@ -24,13 +24,15 @@ const TILE_TONE: Record<Tone, string> = {
  * A headline figure. `unavailable` replaces the value with a labelled
  * "not available" state so a missing metric never reads as zero.
  */
-export function MetricTile({ label, value, icon, tone = 'neutral', sub, unavailable }: {
+export function MetricTile({ label, value, icon, tone = 'neutral', sub, unavailable, info }: {
   label: string;
   value: ReactNode;
   icon: string;
   tone?: Tone;
   sub?: ReactNode;
   unavailable?: string;
+  /** How the figure is calculated, shown in a tooltip beside the label. */
+  info?: string;
 }) {
   return (
     <div className={`${PANEL_CLASS} p-3 md:p-4`} data-testid={`metric-${label}`}>
@@ -42,9 +44,36 @@ export function MetricTile({ label, value, icon, tone = 'neutral', sub, unavaila
       ) : (
         <p className="font-heading text-2xl font-semibold tabular-nums text-primary-800">{value}</p>
       )}
-      <p className="mt-1 text-[11px] text-foreground-400">{label}</p>
+      <p className="mt-1 flex items-center gap-1 text-[11px] text-foreground-400">
+        {label}
+        {info && <InfoTip label={`How ${label.toLowerCase()} is calculated`} text={info} />}
+      </p>
       {sub && <p className="mt-0.5 text-[10px] text-foreground-400">{sub}</p>}
     </div>
+  );
+}
+
+/** Keyboard- and hover-accessible explanation, announced to assistive tech. */
+export function InfoTip({ label, text }: { label: string; text: string }) {
+  const id = useId();
+  return (
+    <span className="group relative inline-flex">
+      <button
+        type="button"
+        aria-label={label}
+        aria-describedby={id}
+        className="inline-flex cursor-help items-center rounded-full text-foreground-400 hover:text-primary-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+      >
+        <AppIcon className="ri-information-line text-[13px]" aria-hidden="true"></AppIcon>
+      </button>
+      <span
+        role="tooltip"
+        id={id}
+        className="pointer-events-none invisible absolute bottom-full left-1/2 z-20 mb-1.5 w-56 -translate-x-1/2 rounded-lg border border-background-200 bg-background-50 px-2.5 py-1.5 text-[11px] leading-snug text-foreground-700 opacity-0 shadow-md transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+      >
+        {text}
+      </span>
+    </span>
   );
 }
 

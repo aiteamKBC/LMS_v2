@@ -74,17 +74,17 @@ export default function MonthlyLearnerEmailsPage() {
   return (
     <AdminPage
       title="Monthly Learner Emails"
-      subtitle="Delivery, open tracking and unsubscribes for the monthly learner email"
+      subtitle="Performance of the monthly learner email"
       icon="ri-line-chart-line"
       heroTitle="Monthly learner email analytics"
-      heroBlurb="Read-only reporting on the monthly learner resources email sent by n8n."
+      heroBlurb="Delivery, engagement and unsubscribes for the monthly learner resources email."
       actions={(
         <button
           type="button"
           onClick={() => { setRefreshKey(key => key + 1); reload(); }}
           disabled={loading}
           className={BUTTON_CLASS}
-          title="Re-read the latest records. This does not run or trigger any automation."
+          title="Reload the latest figures. This does not send any emails."
         >
           <AppIcon className={loading ? 'ri-loader-4-line animate-spin' : 'ri-refresh-line'} aria-hidden="true"></AppIcon>
           Refresh data
@@ -118,8 +118,8 @@ export default function MonthlyLearnerEmailsPage() {
             <option value="">All types</option>
             {(options?.learnerTypes ?? []).map(value => <option key={value} value={value}>{LEARNER_TYPE_LABEL[value]}</option>)}
           </FilterSelect>
-          <FilterSelect label="Identity source" value={params.get('identitySource') || ''} onChange={value => update({ identitySource: value })}>
-            <option value="">All identities</option>
+          <FilterSelect label="Learner match" value={params.get('identitySource') || ''} onChange={value => update({ identitySource: value })}>
+            <option value="">All recipients</option>
             {(options?.identitySources ?? []).map(value => <option key={value} value={value}>{IDENTITY_LABEL[value]}</option>)}
           </FilterSelect>
           {anySegment && (
@@ -134,7 +134,7 @@ export default function MonthlyLearnerEmailsPage() {
         </div>
         <p className="text-[11px] text-foreground-400">
           Programme, cohort and type are the learner&rsquo;s <strong>current</strong> values.
-          {data && <> · Latest recorded activity: <span className="font-medium text-foreground-600">{dateTime(data.dataUpdatedAt)}</span> · Loaded: <span className="font-medium text-foreground-600">{dateTime(data.generatedAt)}</span></>}
+          {data && <> · Last activity: <span className="font-medium text-foreground-600">{dateTime(data.dataUpdatedAt)}</span> · Loaded: <span className="font-medium text-foreground-600">{dateTime(data.generatedAt)}</span></>}
         </p>
       </div>
 
