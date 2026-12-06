@@ -269,7 +269,7 @@ export const curriculumNavItems: SidebarNavItem[] = [
       { id: 'curriculum-coach-meetings', label: 'Coach meetings', icon: 'ri-user-settings-line', href: '/curriculum/coaching-recordings' },
       { id: 'curriculum-quality-assurance', label: 'Quality Assurance', icon: 'ri-shield-check-line', href: '/curriculum/quality-demo' },
       { id: 'curriculum-quality-checks', label: 'Quality Checks', icon: 'ri-checkbox-circle-line', href: '/curriculum/coaching-recordings/reviews', matchPaths: ['/curriculum/quality/forms'], permissionParentId: 'curriculum-quality-assurance' },
-      { id: 'curriculum-coach-effectiveness', label: 'Coach Effectiveness', icon: 'ri-line-chart-line', href: '/curriculum/coach-effectiveness', permissionParentId: 'curriculum-quality-assurance' },
+      { id: 'curriculum-coach-effectiveness', label: 'Coach Quality', icon: 'ri-bar-chart-grouped-line', href: '/curriculum/coach-effectiveness', permissionParentId: 'curriculum-quality-assurance' },
       { id: 'curriculum-quality-deep-dive', label: 'Deep Dive', icon: 'ri-file-chart-line', href: '/curriculum/quality-demo?view=deep-dive', permissionParentId: 'curriculum-quality-assurance' },
     ],
   },

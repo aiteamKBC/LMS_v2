@@ -11,6 +11,7 @@ vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: PropsWithChildren) => <div>{children}</div>,
   BarChart: ({ children }: PropsWithChildren) => { renders.bars += 1; return <div>{children}</div>; },
   LineChart: ({ children }: PropsWithChildren) => { renders.lines += 1; return <div>{children}</div>; },
+  PieChart: ({ children }: PropsWithChildren) => <div>{children}</div>, Pie: ({ children }: PropsWithChildren) => <div>{children}</div>,
   CartesianGrid: () => null, Cell: () => null, Line: () => null, Bar: () => null,
   Tooltip: () => null, XAxis: () => null, YAxis: () => null,
 }));
@@ -45,8 +46,11 @@ it('does not redraw the charts when opening and closing a report or exporting a 
   await user.click(screen.getByRole('button', { name: 'Export report' }));
 
   expect(renders).toEqual({ shell: 1, bars: 2, lines: 1 });
-  await user.click(screen.getByRole('button', { name: /Filter by red ratings/ }));
-  expect(screen.getByRole('heading', { name: 'Red by meeting' })).toBeInTheDocument();
-  expect(renders.shell).toBe(1);
+  await user.click(screen.getByRole('button', { name: /Open red ratings details/ }));
+  expect(screen.getByRole('dialog', { name: 'Red ratings details' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Red, Amber and Green by meeting' })).toBeInTheDocument();
+  expect(renders).toEqual({ shell: 1, bars: 2, lines: 1 });
+  await user.click(screen.getByRole('button', { name: 'Close Red ratings details' }));
+  expect(renders).toEqual({ shell: 1, bars: 2, lines: 1 });
   expect(coachEffectivenessReviews).toHaveBeenCalledTimes(1);
 });
