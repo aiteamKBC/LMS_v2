@@ -111,6 +111,12 @@ def queue_for_marking(*, component_id, kind, learner_id, context):
     assignment = context.get("activityType") == "assignment"
     try:
         with (transaction.atomic(using="enrolment") if assignment else nullcontext()), connections["enrolment"].cursor() as cur:
+            from .reflection_submissions import _learner_profile_ids_for_source
+            owner_ids = _learner_profile_ids_for_source(cur, learner_id, kind)
+            if len(owner_ids) != 1:
+                logger.warning("Could not queue activity: canonical learner identity is unavailable.")
+                return None
+            owner_id = owner_ids[0]
             if assignment:
                 # Topic saves use the same transaction lock, including their
                 # first insert. Completion/reward retries must not create an
@@ -123,7 +129,7 @@ def queue_for_marking(*, component_id, kind, learner_id, context):
                        ORDER BY CASE status WHEN 'accepted' THEN 0
                            WHEN 'submitted_for_tutor_review' THEN 1 ELSE 2 END,
                            assignment_topic_id LIMIT 1''',
-                    [kind, str(learner_id), component_id],
+                    [kind, owner_id, component_id],
                 )
                 topic = cur.fetchone()
                 if topic:
@@ -157,7 +163,7 @@ def queue_for_marking(*, component_id, kind, learner_id, context):
                 'select id, status, progress_entry_id from "Learner"."learning_reflection_submissions" '
                 "where learner_kind = %s and learner_id = %s and activity_type = %s "
                 "and activity_id = %s and assignment_topic_id = ''",
-                [kind, str(learner_id), context.get("activityType") or "", component_id],
+                [kind, owner_id, context.get("activityType") or "", component_id],
             )
             existing = cur.fetchone()
             if existing and str(existing[1] or "") in TERMINAL_STATUSES:
@@ -168,13 +174,13 @@ def queue_for_marking(*, component_id, kind, learner_id, context):
             cur.execute(
                 """
                 insert into "Learner"."learning_reflection_submissions" (
-                    id, learner_kind, learner_id, learner_name, programme_name,
+                    id, learner_kind, learner_id, legacy_enrolment_id,
                     activity_type, activity_id, activity_title, module_title,
                     week_title, planned_otjh, learning_reflection,
                     evidence_files, actual_time_hours, quality_score,
                     progress_entry_id, component_ref, status
                 ) values (
-                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s,
                     %s, %s, %s, %s,
                     %s, %s, %s,
                     %s::jsonb, %s, %s,
@@ -200,9 +206,8 @@ def queue_for_marking(*, component_id, kind, learner_id, context):
                 [
                     str(uuid.uuid4()),
                     kind,
+                    owner_id,
                     str(learner_id),
-                    context.get("learnerName") or "",
-                    context.get("programmeName") or "",
                     context.get("activityType") or "",
                     component_id,
                     context.get("activityTitle") or "",

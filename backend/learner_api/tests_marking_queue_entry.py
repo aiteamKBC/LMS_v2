@@ -52,6 +52,8 @@ class QueueForMarkingTests(SimpleTestCase):
     def setUp(self):
         self.atomic = patch.object(entry.transaction, "atomic").start()
         self.audit = patch.object(entry, "record_submission_row").start()
+        patch('learner_api.reflection_submissions._learner_profile_ids_for_source', return_value=[901]).start()
+        patch('learner_api.evidence_ownership.profile_id_for_source', return_value=901).start()
         self.addCleanup(patch.stopall)
 
     def _conn(self, *, existing=None, evidence=(), inserted=("sub-1",), topic=None, assignment=True):
@@ -163,7 +165,7 @@ class QueueForMarkingTests(SimpleTestCase):
                         self.assertEqual(cursor.execute.call_args_list[0].args[1],
                                          [f'["assignment-daily-hours", "{kind}", "101"]'])
                         self.assertEqual(cursor.execute.call_count, 2)
-                        self.assertEqual(cursor.execute.call_args.args[1], [kind, "101", "COMP-1"])
+                        self.assertEqual(cursor.execute.call_args.args[1], [kind, 901, "COMP-1"])
                         self.assertIn("assignment_topic_id <> ''", cursor.execute.call_args.args[0])
                         self.assertIn("activity_type='assignment'", cursor.execute.call_args.args[0])
                         self.audit.assert_not_called()

@@ -87,7 +87,7 @@ def configured_topics(cur, component_id):
     return topics_from_settings(component_settings(cur, component_id))
 
 
-def prepare_topic_save(cur, payload):
+def prepare_topic_save(cur, payload, *, owner_id=None):
     """Serialize topic selection; a delayed save cannot unlock submitted work."""
     identity = topic_id(payload.get('assignmentTopicId'))
     if not identity:
@@ -102,7 +102,7 @@ def prepare_topic_save(cur, payload):
     cur.execute(f'''SELECT assignment_topic_id, status, full_submission FROM "Learner".learning_reflection_submissions AS submission
         WHERE learner_kind=%s AND learner_id=%s AND activity_type='assignment' AND activity_id=%s
           AND {VISIBLE_SUBMISSION_SQL} ORDER BY assignment_topic_id''',
-        [payload['learnerKind'], str(payload['learnerId']), payload['activityId']])
+        [payload['learnerKind'], str(owner_id if owner_id is not None else payload['learnerId']), payload['activityId']])
     existing = cur.fetchall()
     # Work already saved against a topic the author has since emptied stays
     # editable; a new selection needs a topic that is currently offered.
