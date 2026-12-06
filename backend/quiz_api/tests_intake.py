@@ -123,7 +123,13 @@ class IntakeConversionTests(SimpleTestCase):
 
 
 class IntakeEndpointTests(SimpleTestCase):
-    setUp = publication.PublicationTests.setUp
+    def setUp(self):
+        publication.PublicationTests.setUp(self)
+        # These tests are about request validation, not programme matching. The
+        # matcher no longer hides a database error, so keep it off the database.
+        matcher = patch.object(views, '_match_programme_catalogue_id', return_value='')
+        matcher.start()
+        self.addCleanup(matcher.stop)
     request = publication.PublicationTests.request
 
     def test_atomic_endpoint_never_falls_back_to_empty_shell_creation(self):

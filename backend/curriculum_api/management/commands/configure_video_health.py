@@ -15,6 +15,9 @@ class Command(BaseCommand):
         options=parser.add_mutually_exclusive_group(required=True)
         options.add_argument('--enable',action='store_true')
         options.add_argument('--disable',action='store_true')
+        visual=parser.add_mutually_exclusive_group()
+        visual.add_argument('--visual-diagnostics',action='store_true',dest='visual_diagnostics',default=None)
+        visual.add_argument('--no-visual-diagnostics',action='store_false',dest='visual_diagnostics')
 
     def handle(self,*args,**options):
         with transaction.atomic():
@@ -23,6 +26,8 @@ class Command(BaseCommand):
                 'status':'reserved','title':'Video worker health reporting','scope':{}})
             row=CurriculumVideoImport.objects.select_for_update().get(pk=CONTROL_ID,target_kind=CONTROL_KIND)
             row.scope={**row.scope,'enabled':bool(options['enable'])}
+            if options.get('visual_diagnostics') is not None:
+                row.scope['visual_diagnostics']=options['visual_diagnostics']
             row.lease_until=None
             row.save(update_fields=['scope','lease_until','updated_at'])
         self.stdout.write('Sanitized worker reporting '+('enabled.' if options['enable'] else 'disabled.'))

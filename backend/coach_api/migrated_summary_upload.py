@@ -14,6 +14,7 @@ from .migrated_summary_generation import apply_suggestion, parse_upload, summary
 from .migrated_summary_errors import summary_generation_error
 from .migrated_template_sync import active_answers, snapshot_fingerprint
 from .migrated_summary_attempts import claim, owns, release, SummaryInProgress
+from .meeting_summary_context import build_review_context, request_answers
 
 EDITABLE = {"scheduled", "in-progress"}
 
@@ -50,6 +51,7 @@ def migrated_review_summary_upload(request, review_id):
     if family not in {"aptem_mcm", "aptem_progress_review"}:
         return JsonResponse({"detail": "Unsupported migrated review family."}, status=409)
     try:
+        review_context = build_review_context(definition, request_answers(request))
         if len(request.FILES.getlist("transcript")) != 1 or set(request.FILES) != {"transcript"}:
             raise ValueError("Select one .vtt or .txt transcript.")
         transcript, provenance = parse_upload(request.FILES.get("transcript"))
@@ -59,7 +61,8 @@ def migrated_review_summary_upload(request, review_id):
                       generatedBy=owner, transcriptTruncated=meeting_summary_transcript_excerpt(transcript)[1])
     context = MeetingSummaryContext(event_type="mcr" if family == "aptem_mcm" else "progress-review",
                                     learner_name=definition.get("learnerName", ""),
-                                    owner_name=getattr(getattr(request, "login_account", None), "display_name", ""))
+                                    owner_name=getattr(getattr(request, "login_account", None), "display_name", ""),
+                                    review_context=review_context)
     original_fingerprint = snapshot_fingerprint(overlay.template_snapshot)
     with transaction.atomic():
         locked = _owned_migrated_overlay(owner, definition, lock=True)

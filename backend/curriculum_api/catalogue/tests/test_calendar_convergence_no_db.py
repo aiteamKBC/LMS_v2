@@ -158,7 +158,10 @@ class CalendarConvergence(SimpleTestCase):
         with composition_fixture(views, 'module_week_delivery_slots', side_effect=ValueError('synthetic planner failure')):
             with self.assertRaises(CurriculumOverviewUnavailable):
                 delivery_dashboard.build_calendar_snapshot()
-        with composition_fixture(views, 'cohort_selected_holidays_by_id', side_effect=RuntimeError('synthetic calendar failure')):
+        # Hydrated modules use canonical calendars and no longer call the
+        # legacy cohort-only holiday selector. Fail their actual storage port.
+        with patch('curriculum_api.catalogue.infrastructure.module_calendar.calendar_countries',
+                   side_effect=ValueError('synthetic calendar failure')):
             with self.assertRaises(CurriculumOverviewUnavailable):
                 views.read_programme_sessions({'id': 'P1'}, 'all')
 

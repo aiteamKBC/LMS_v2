@@ -77,7 +77,7 @@ class CurriculumCountTests(unittest.TestCase):
         self.statements = []
         self.programme_name = 'Same name'
         self.fixture = '''WITH
-            programmes(programme_id,name,is_archived) AS (VALUES ('P1',?),('P2',?),('P3','Archived',1)),
+            programmes(programme_id,name,status) AS (VALUES ('P1',?,'active'),('P2',?,'active'),('P3','Archived','inactive')),
             cohorts(cohort_id,cohort_name,programme_id,start_date,end_date) AS
               (VALUES ('C1','Intake','P1','2026-01-01','2026-06-01'),
                       ('C2','Intake','P1','2026-02-01','2026-07-01'),
@@ -85,12 +85,11 @@ class CurriculumCountTests(unittest.TestCase):
             modules(module_catalogue_id,programme_id) AS (VALUES ('M1','P1'),('M2','P2')),
             users(id,programme_id,cohort_id) AS (VALUES (1,'P1','C1'),(2,'P1','C2'),(3,'P2','C3'),
                                                     (4,'P1',NULL),(5,NULL,NULL),(6,'missing','missing'))
-        '''.replace("('P1',?),('P2',?)", "('P1',?,0),('P2',?,0)")
+        '''
         self.reader = function('platform_admin.py', 'curriculum', require_GET=lambda fn: fn,
                                require_role=lambda role: lambda fn: fn, ROLE_ADMIN='admin',
                                programme_name_sql=programme_name_sql, _optional_rows=self.read,
                                JsonResponse=lambda payload: payload, _iso=lambda value: value)
-        self.adapter = self.enterContext(patch('curriculum_api.schema_compat.adapt_sql', side_effect=lambda sql: sql))
 
     def read(self, sql, params=None):
         self.statements.append(sql)
@@ -138,10 +137,11 @@ class CurriculumCountTests(unittest.TestCase):
         self.assertIsNone(result['error'])
         self.assertEqual(set(result['programmes'][0]), {'name', 'cohorts', 'modules', 'learners'})
         self.assertEqual(set(result['cohorts'][0]), {'name', 'programme', 'learners', 'startDate', 'endDate'})
-        self.assertEqual(self.adapter.call_count, 2)
+        self.assertEqual(len(self.statements), 2)
         self.assertIn('GROUP BY c.cohort_name, c.cohort_id, c.programme_id ORDER BY c.cohort_name', self.statements[1])
         for sql in self.statements:
             self.assertNotIn('to_jsonb', sql)
+            self.assertNotIn('is_archived', sql)
             self.assertNotIn('c.programme_name', sql)
             self.assertNotIn('u."Programme"', sql)
             self.assertNotIn('u."Cohort"', sql)

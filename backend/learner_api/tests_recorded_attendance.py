@@ -27,6 +27,10 @@ def lecture(identifier='OCC-1', **changes):
 class RecordedAttendanceTests(SimpleTestCase):
     def setUp(self):
         self.source = SimpleNamespace(id=7, learner_type='commercial', attendance_type=None)
+        # These cases describe a learner already in Recorded delivery for the
+        # whole fixture period. The real due-time mode resolver still runs.
+        self.enterContext(patch('learner_api.live_attendance_reporting.delivery_timeline',
+                                return_value=('lazy', [])))
 
     def apply(self, rows, **kwargs):
         return apply_recorded_attendance(rows, self.source, now=NOW, **kwargs)

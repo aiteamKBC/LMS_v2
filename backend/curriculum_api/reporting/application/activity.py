@@ -209,21 +209,10 @@ def learner_activity_plan(learners, component_rows, module_rows, week_rows, acti
             continue
         by_learner_component[(str(learner_id), component_id)].append(activity)
 
-    def component_group_key(module):
-        group_id = clean_str(module.get('group_id'))
-        if group_id:
-            key = (plan or {}).get('groupKeyById', {}).get(group_id)
-            if key:
-                return key
-        return normalise(module.get('group_name') or group_id)
-
     def include_component(learner, learner_plan, module):
-        basis = clean_str((learner_plan or {}).get('basis'))
-        if basis in {'module', 'scope'}:
-            return True
-        if basis == 'none':
+        if (learner_plan or {}).get('state') != 'ready':
             return False
-        return component_group_key(module) == learner_plan_group_key(plan or {}, learner)
+        return clean_str(module.get('module_catalogue_id')) in set(learner_plan.get('moduleIds') or [])
 
     rows = []
     for learner in learners:
@@ -295,14 +284,8 @@ def learner_consumption_payload(learners, coverage_items, progress_totals, refle
     actually assigned, which is not the same as the scope total whenever the scope
     spans more than one group: a module belongs to one group, so a cohort holds
     one module instance per group and summing them all over-states every
-    learner's denominator. Omit it and the scope total stands in for everyone,
-    which is only correct for a single-group scope.
+    learner's denominator. Missing assigned-plan facts leave expectations unknown.
     """
-    expected = {
-        coverage_normalise_code(item.get('code')): float(item.get('raw_total_weight') or item.get('rawTotalWeight') or 0)
-        for item in coverage_items
-        if coverage_normalise_code(item.get('code'))
-    }
     expected_by_learner = expected_by_learner or {}
     achieved = merge_ksb_totals(progress_totals)
     declared = merge_ksb_totals(reflection_declared_totals)
@@ -313,9 +296,10 @@ def learner_consumption_payload(learners, coverage_items, progress_totals, refle
         declared_weights = declared.get(learner_id, {})
         consumed_total = sum(float(value or 0) for value in weights.values())
         learner_expected = expected_by_learner.get(learner_id)
-        learner_expected = expected if learner_expected is None else {
+        plan_available = learner_expected is not None
+        learner_expected = {
             coverage_normalise_code(code): float(value or 0)
-            for code, value in learner_expected.items()
+            for code, value in (learner_expected or {}).items()
             if coverage_normalise_code(code)
         }
         expected_total = sum(learner_expected.values())
@@ -323,16 +307,16 @@ def learner_consumption_payload(learners, coverage_items, progress_totals, refle
         for code in sorted(set(learner_expected) | set(weights), key=ksb_sort_key):
             expected_weight = learner_expected.get(code, 0)
             consumed_weight = float(weights.get(code, 0) or 0)
-            pct = round((consumed_weight / expected_weight) * 100, 1) if expected_weight else (100 if consumed_weight else 0)
+            pct = (round((consumed_weight / expected_weight) * 100, 1) if expected_weight else 0) if plan_available else None
             ksb_rows.append({
                 'code': code,
-                'expectedWeight': float_weight(expected_weight),
+                'expectedWeight': float_weight(expected_weight) if plan_available else None,
                 'consumedWeight': float_weight(consumed_weight),
-                'cappedConsumedWeight': float_weight(min(consumed_weight, expected_weight) if expected_weight else consumed_weight),
+                'cappedConsumedWeight': float_weight(min(consumed_weight, expected_weight)) if plan_available else None,
                 'declaredReflectionWeight': float_weight(float(declared_weights.get(code, 0) or 0)),
-                'progressPercentage': min(pct, 100),
+                'progressPercentage': min(pct, 100) if pct is not None else None,
                 'rawProgressPercentage': pct,
-                'status': 'complete' if expected_weight and consumed_weight >= expected_weight else ('in_progress' if consumed_weight else 'not_started'),
+                'status': ('complete' if expected_weight and consumed_weight >= expected_weight else ('in_progress' if consumed_weight else 'not_started')) if plan_available else 'unavailable',
             })
         output.append({
             'learnerId': learner_id,
@@ -343,9 +327,10 @@ def learner_consumption_payload(learners, coverage_items, progress_totals, refle
             'consumedWeightTotal': float_weight(consumed_total),
             'consumedWeightSource': 'ksb_learner_progress',
             'declaredReflectionWeightTotal': float_weight(sum(float(value or 0) for value in declared_weights.values())),
-            'expectedWeightTotal': float_weight(expected_total),
-            'cappedConsumedWeightTotal': float_weight(sum(row['cappedConsumedWeight'] for row in ksb_rows)),
-            'progressPercentage': round((sum(row['cappedConsumedWeight'] for row in ksb_rows) / expected_total) * 100, 1) if expected_total else 0,
+            'planState': 'ready' if plan_available else 'unavailable',
+            'expectedWeightTotal': float_weight(expected_total) if plan_available else None,
+            'cappedConsumedWeightTotal': float_weight(sum(row['cappedConsumedWeight'] or 0 for row in ksb_rows)) if plan_available else None,
+            'progressPercentage': (round((sum(row['cappedConsumedWeight'] or 0 for row in ksb_rows) / expected_total) * 100, 1) if expected_total else 0) if plan_available else None,
             'ksbs': ksb_rows,
         })
     return output

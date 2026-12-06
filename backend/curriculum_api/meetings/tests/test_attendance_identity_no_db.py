@@ -13,7 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).parents[2]
 package = types.ModuleType('curriculum_api')
 package.__path__ = [str(ROOT)]
-sys.modules['curriculum_api'] = package
+sys.modules.setdefault('curriculum_api', package)
 from curriculum_api.attendance_identity import (RESOLUTION_KEY, identity_check, keep_directory_lookup, needs_directory_lookup,  # noqa: E402
                                                 resolve_directory_accounts, staff_roles)
 

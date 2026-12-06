@@ -169,18 +169,26 @@ class QualityAssetParity(SimpleTestCase):
     def test_canonical_history_feed_pagination_filters_and_no_recovery(self):
         result = {'total': 2, 'page': 1, 'pages': 1, 'rows': [],
                   'action_counts': {'updated': 2}, 'entity_counts': {'module': 2},
-                  'unreadable': [], 'provenance_counts': {derived.PROVENANCE_REVISION: 2}, 'boundaries': {}}
+                  'unreadable': [], 'provenance_counts': {derived.PROVENANCE_REVISION: 2},
+                  'boundaries': {'module': NOW}}
         request = self.requests.get('/?workspace=curriculum&days=99&page=1&limit=2&entity=module&action=updated&actor=synthetic@example.test&source=manual&actorType=user&scope=module&scopeId=M&search=example')
         with patch.object(versioning, 'metadata_columns_available', return_value=True), \
              patch.object(derived, 'read_hybrid', return_value=result) as read, \
              patch.object(quality, 'revision_actors', return_value=[]) as actors, \
              patch.object(quality, 'transaction', SimpleNamespace(atomic=nullcontext)), \
+             composition_fixture(views, 'fetch_all', return_value=[
+                 {'entity_type': 'module', 'first_event_at': NOW}]) as starts, \
              patch.object(writes, 'revision_workspace_clause', return_value=('entity_type = %s', ['module'])):
             actual = self.compare('quality.revision_trail', request, watched=(read, actors))
             body = json.loads(actual[1])
             self.assertFalse(body['recoveredHistory'])
             self.assertEqual(read.call_args.kwargs['recover'], False)
             self.assertEqual(body['provenanceCounts'][derived.PROVENANCE_TIMESTAMPS], 0)
+            self.assertEqual(body['revisionStartedAt'], {'module': NOW.isoformat()})
+            starts.assert_called_once()
+            self.assertEqual(starts.call_args.args[1], ['module'])
+            self.assertIn('MIN(created_at)', starts.call_args.args[0])
+            self.assertNotIn('created_at >=', starts.call_args.args[0])
 
     def test_history_unavailable_and_read_failures_keep_http_contracts(self):
         self.compare('quality.history_off_response')

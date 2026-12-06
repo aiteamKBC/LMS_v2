@@ -28,7 +28,16 @@ class CacheCompositionRuntime(SimpleTestCase):
                 if isinstance(node, (ast.Import, ast.ImportFrom)):
                     for alias in node.names:
                         symbol = alias.asname or alias.name.split('.')[0]
-                        self.assertIs(getattr(owner, symbol), getattr(views, symbol), (name, symbol))
+                        # Internal capabilities now bind directly to their
+                        # canonical owners; public export identity is checked
+                        # separately against the complete frozen manifest above.
+                        if isinstance(node, ast.ImportFrom):
+                            source = importlib.import_module(
+                                '.' * node.level + (node.module or ''), owner.__package__)
+                            expected = getattr(source, alias.name)
+                        else:
+                            expected = importlib.import_module(alias.name if alias.asname else symbol)
+                        self.assertIs(getattr(owner, symbol), expected, (name, symbol))
 
     def test_relocated_lifecycle_and_overview_exports_keep_actual_owner_identity(self):
         manifest = LIFECYCLE_SNAPSHOT['manifest']
@@ -80,8 +89,11 @@ class CacheCompositionRuntime(SimpleTestCase):
             self.assertEqual(views.warm_curriculum_caches(), 'synthetic')
         supplied = warm.call_args.kwargs
         for name in ('build_curriculum_payload', 'curriculum_read_scope', 'cached_curriculum_value',
-                     'enrich_modules_with_authoring', 'enrich_programmes_with_module_counts'):
+                     'enrich_modules_with_authoring'):
             self.assertIs(supplied[name], getattr(views, name))
+        # The programmes key is warmed by the builder the request runs.
+        from curriculum_api.catalogue.api.catalogue_endpoints import build_programme_list
+        self.assertIs(supplied['build_programme_list'], build_programme_list)
 
     def test_schedule_entry_preserves_flag_and_callback(self):
         with patch.object(worker, 'schedule_curriculum_warm', return_value=False) as schedule:

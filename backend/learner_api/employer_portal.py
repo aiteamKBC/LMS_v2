@@ -563,12 +563,12 @@ def _attach_learner_otjh_progress(cards, learners):
             learner_ids, learner_workspace=True,
         )
 
-    # Resolve the profile ids in one query; plan_planned_hours needs the
-    # canonical owner id only for the Learner's inherited-course fallback.
+    # Resolve owner metadata in one query. Imported plan targets need both
+    # the learner's start date and programme to choose the weekly coefficient.
     profiles_by_learner = {}
     duplicate_profiles = set()
     profiles = LearnerProfile.objects.filter(enrolment_id__in=learner_ids).values(
-        'id', 'enrolment_id', 'start_date', 'end_date', 'email', 'aptem_id', 'otjh_status',
+        'id', 'enrolment_id', 'start_date', 'end_date', 'programme', 'email', 'aptem_id', 'otjh_status',
     )
     for profile in profiles:
         enrolment_id = profile['enrolment_id']
@@ -781,7 +781,7 @@ def employer_dashboard_metrics(request, employer_id):
         # values below come from the same compact home projection as Student Home.
         profiles = {}
         saved = LearnerProfile.objects.filter(enrolment_id__in=learner_ids).values(
-            'id', 'enrolment_id', 'email', 'aptem_id', 'otjh_status',
+            'id', 'enrolment_id', 'email', 'aptem_id', 'otjh_status', 'start_date', 'programme',
         ) if learner_ids else []
         for profile in saved:
             if profile['enrolment_id'] in profiles:

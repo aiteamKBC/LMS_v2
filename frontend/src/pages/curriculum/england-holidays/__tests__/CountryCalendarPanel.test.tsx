@@ -128,29 +128,27 @@ describe('saved country calendar Retry', () => {
     expect(fetchCountryCalendars).not.toHaveBeenCalled();
   });
 
-  it('preserves a sibling editor draft and settings during Retry without importing holidays', async () => {
+  it('preserves sibling editor history and settings during Retry without importing holidays', async () => {
     const onChange = vi.fn();
     const policy = { country: 'GB', weekendDays: [], observePublicHolidays: false,
-      manualHolidays: [], excludedHolidayIds: [] };
+      manualHolidays: [{ id: 'history', label: 'Saved historical closure', startDate: '2026-10-15', endDate: '2026-10-15', source: 'authored' as const }], excludedHolidayIds: [] };
+    const before = JSON.stringify(policy);
     vi.mocked(syncCountryCalendars).mockRejectedValueOnce(new Error('Sync unavailable'));
     render(<><CountryCalendarPanel onSynced={vi.fn()} /><DeliveryCalendarEditor
       value={policy} onChange={onChange} legacyHolidays={[]}
       startDate="2026-01-01" endDate="2026-12-31" onHolidaysChange={vi.fn()} onReadyChange={vi.fn()}
     /></>);
-    fireEvent.click(screen.getByRole('button', { name: 'Add custom holiday' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Holiday name' }), { target: { value: 'Keep this unfinished draft' } });
-    fireEvent.change(screen.getByLabelText('First day off'), { target: { value: '2026-10-15' } });
+    expect(screen.queryByRole('button', { name: 'Add custom holiday' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Sync saved calendars' }));
     await screen.findByText('Sync unavailable');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(screen.queryByText('Loading saved country calendars...')).not.toBeInTheDocument());
     const editor = within(screen.getByRole('region', { name: 'Delivery calendar' }));
-    expect(editor.getByRole('textbox', { name: 'Holiday name' })).toHaveValue('Keep this unfinished draft');
-    expect(editor.getByLabelText('First day off')).toHaveValue('2026-10-15');
+    expect(editor.getByRole('button', { name: 'Restore England default' })).toBeDisabled();
     expect(editor.getByLabelText('Apply public holidays')).not.toBeChecked();
     expect(editor.getByLabelText('Saturday')).not.toBeChecked();
     expect(onChange).not.toHaveBeenCalled();
     expect(importCountryCalendar).not.toHaveBeenCalled();
-    expect(policy).toEqual({ country: 'GB', weekendDays: [], observePublicHolidays: false, manualHolidays: [], excludedHolidayIds: [] });
+    expect(JSON.stringify(policy)).toBe(before);
   });
 });

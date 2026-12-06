@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { ChevronDown, X } from 'lucide-react';
 import { useAuth } from "@/hooks/useAuth";
 import { SidebarIcon, type SidebarNavItem } from './Sidebar';
-import { LEARNER_LOGO_URL, LEARNER_SIDEBAR_PATTERN_URL } from './learnerShellAssets';
+import { LEARNER_LOGO_URL } from './learnerShellAssets';
 import styles from './CoachSidebar.module.css';
 
 interface CoachSidebarProps {
@@ -56,7 +56,6 @@ export function CoachSidebar({ navItems, mobileOpen, onCloseMobile }: CoachSideb
 
   const panel = (mobile: boolean) => {
     return <>
-    <div className={`kbc-sidebar-theme-pattern ${styles.pattern}`} aria-hidden="true" style={{ backgroundImage: `url(${LEARNER_SIDEBAR_PATTERN_URL})` }} />
     <div className={`kbc-sidebar-theme-brand ${styles.brand}`}><img src={LEARNER_LOGO_URL} alt="Kent Business College" />
       {mobile && <button type="button" className={styles.close} aria-label="Close navigation" onClick={onCloseMobile}><X size={18} /></button>}
     </div>

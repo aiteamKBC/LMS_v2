@@ -38,6 +38,12 @@ class SessionEnrichmentParity(SimpleTestCase):
         self.enterContext(patch('requests.sessions.Session.request', side_effect=AssertionError('Network forbidden')))
         self.module = {'module_catalogue_id': 'M', 'title': 'Synthetic', 'programme_id': 'P',
                        'programme_name': 'Programme', 'cohort_id': 'C', 'group_id': 'G'}
+        self.module['holidayCalendar'] = {
+            'effectivePolicy': {'country': 'GB', 'observePublicHolidays': True,
+                                'weekendDays': ['Saturday', 'Sunday'],
+                                'excludedHolidayIds': [], 'manualHolidays': []},
+            'effectiveHolidays': [],
+        }
         self.week = {'id': 'W', 'module_catalogue_id': 'M', 'title': 'Week', 'week_number': 1}
         self.component = {'id': 'COMP', 'module_catalogue_id': 'M', 'week_id': 'W',
                           'type': 'live_session', 'title': 'Synthetic session', 'settings_json': {}}
@@ -142,7 +148,7 @@ class RequiredOverviewCalendar(SimpleTestCase):
         self.build = Mock(return_value=[])
         self.holidays = Mock(return_value={})
         self.rows = {'_delivery_rows': {'groups': [{'group_id': 'G', 'session_week_day': 'Monday'}]}}
-        self.modules = [{'module_catalogue_id': 'M', 'sessions_number': 99}]
+        self.modules = [{'module_catalogue_id': 'M', 'cohort_id': 'C', 'sessions_number': 99}]
 
     def run_calendar(self, cohorts=None):
         return session_calendar.required_curriculum_sessions(

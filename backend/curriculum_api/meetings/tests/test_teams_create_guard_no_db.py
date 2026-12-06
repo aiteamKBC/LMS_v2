@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).parents[2]
 package = types.ModuleType('curriculum_api')
 package.__path__ = [str(ROOT)]
-sys.modules.setdefault('curriculum_api', package)
+package = sys.modules.setdefault('curriculum_api', package)
 
 from django.conf import settings
 if not settings.configured:

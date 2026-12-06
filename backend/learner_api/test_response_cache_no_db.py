@@ -56,6 +56,14 @@ class ResponseCacheTests(unittest.TestCase):
         self.assertEqual(second['Cache-Control'], 'private, no-store')
 
     def test_learner_id_route_keyword_is_cached_with_the_verified_viewer(self):
+        # The calendar generation is a database read; keep this no-DB test at
+        # that port while exercising the actual response-cache key and rebuild.
+        generation_patcher = mock.patch(
+            'curriculum_api.catalogue.api.cache_generation.calendar_read_generation',
+            return_value='calendar-1',
+        )
+        generation = generation_patcher.start()
+        self.addCleanup(generation_patcher.stop)
         @response_cache.cached_learner_read('attendance-lectures', default_ttl=30)
         def lectures(req, kind, learner_id):
             self.calls += 1
@@ -68,6 +76,18 @@ class ResponseCacheTests(unittest.TestCase):
         self.assertEqual(first.content, second.content)
         self.assertEqual(second['X-Learner-Cache'], 'hit')
         self.assertEqual(self.calls, 1)
+
+        generation.return_value = 'calendar-2'
+        changed = lectures(request('/learner_api/attendance/commercial/7/lectures/'),
+                           kind='commercial', learner_id=7)
+        self.assertNotEqual(changed.content, second.content)
+        self.assertEqual(self.calls, 2)
+        generation.side_effect = RuntimeError('generation unavailable')
+        uncached = lectures(request('/learner_api/attendance/commercial/7/lectures/'),
+                            kind='commercial', learner_id=7)
+        self.assertNotEqual(uncached.content, changed.content)
+        self.assertEqual(self.calls, 3)
+        self.assertNotIn('X-Learner-Cache', uncached)
 
     def test_source_ksb_change_invalidates_both_role_responses(self):
         learner = request()

@@ -444,7 +444,7 @@ describe('restored monthly coaching list', () => {
     await screen.findByText('Scheduled Learner');
     const table = screen.getByRole('table');
     expect(within(table).getAllByRole('columnheader').map(header => header.textContent)).toEqual([
-      'Learner', 'Programme', 'Cohort', 'Last MCM', 'Scheduled for (UK time)', 'Completed on', 'Status', 'Actions',
+      'Learner', 'Programme', 'Cohort', 'Last MCM', 'Planned month', 'Scheduled for (UK time)', 'Completed on', 'Status', 'Actions',
     ]);
     const scheduledRow = within(screen.getByText('Scheduled Learner').closest('tr')!);
     expect(scheduledRow.getByText('scheduled@example.com')).toBeVisible();

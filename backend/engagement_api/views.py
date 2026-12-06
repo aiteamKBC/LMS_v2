@@ -10,6 +10,7 @@ from django.utils import timezone as dj_timezone
 from django.utils.dateparse import parse_date, parse_time
 
 from . import ai
+from .analytics_cache import AnalyticsPreparing, cached_build
 from .helpers import json_body, json_error, require_fields
 from .models import (
     AttendanceIntervention, Club, ClubMeeting, ClubMeetingAttendance, ClubMembership, Event,
@@ -26,6 +27,7 @@ FLASH_CARD_RULE_KEY = 'flash_card_opened'
 DECK_STATUSES = {'draft', 'published'}
 
 # Dashboard analytics doesn't need per-request freshness — see learner_analytics.
+# (learner-analytics itself now uses analytics_cache: 15 minutes, one build at a time.)
 CACHE_TTL_SECONDS = 45
 
 
@@ -568,11 +570,17 @@ def learner_analytics(request):
     whole ChatLearner table) — measured at several seconds per call. Django's
     ConditionalGetMiddleware answering a repeat request with 304 does NOT
     save that cost: the view still runs to completion to compute the ETag
-    before the 304 swap happens. So this is cached server-side for
-    CACHE_TTL_SECONDS — dashboard analytics doesn't need per-request
-    freshness, and every page that mounts this (attendance-risk,
-    learner-engagement, the command-centre charts) shares one cached result
-    instead of each re-running the full computation.
+    before the 304 swap happens. So this is cached server-side —
+    dashboard analytics doesn't need per-request freshness, and every page
+    that mounts this (attendance-risk, learner-engagement, the command-centre
+    charts) shares one cached result instead of each re-running the full
+    computation.
+
+    C8 (Dec 2026): the build took over 60 s and several GB, CloudFront retried
+    it, two workers built it at once and one was killed for memory. Now
+    (analytics_cache.cached_build) the result is cached for 15 minutes, only
+    one worker builds it at a time while the others get the last good result
+    (or wait), and build_learner_analytics loads learners in batches.
     """
     if request.method != 'GET':
         return json_error('Method not allowed.', status=405)
@@ -583,22 +591,44 @@ def learner_analytics(request):
     programme = request.GET.get('programme') or None
     cohort = request.GET.get('cohort') or None
 
+    # Same key as before: the result depends only on the filters, and every
+    # staff member may see the whole roster (staff_error above).
     cache_key = f'engagement:learner-analytics:{programme or ""}:{cohort or ""}'
-    cached = cache.get(cache_key)
-    if cached is not None:
-        return JsonResponse({'learners': cached})
+    try:
+        learners = cached_build(cache_key, lambda: build_learner_analytics(programme, cohort))
+    except AnalyticsPreparing:
+        response = json_error('Learner analytics are being prepared. Try again in a moment.', status=503, code='preparing')
+        response['Retry-After'] = '15'
+        return response
+    return JsonResponse({'learners': learners})
 
-    from coach_api.views import fetch_all_learner_profiles, serialize_caseload_learner
+
+def learner_analytics_batch_size():
+    try:
+        return max(1, int(getattr(settings, 'LEARNER_ANALYTICS_BATCH_SIZE', 200)))
+    except (TypeError, ValueError):
+        return 200
+
+
+def build_learner_analytics(programme=None, cohort=None, batch_size=None):
+    """The learner-analytics rows, built in batches of learners (C8).
+
+    The whole roster's ids are read first (cheap), so the bulk sidecar queries
+    still run once for everyone. The profiles themselves, with their progress
+    history, plan and KSBs, are then loaded and serialised one batch at a
+    time, so memory follows one batch instead of the whole roster. The rows
+    and their order are the same as the single-pass version.
+    """
+    from coach_api.views import all_learner_profile_keys, iter_learner_profile_batches, serialize_caseload_learner
     from learner_api.attendance import _summarize_attendance
     from learner_api.teams_attendance import fetch_verified_teams_attendance_rows
 
-    profiles = fetch_all_learner_profiles(programme=programme, cohort=cohort)
-    if not profiles:
-        cache.set(cache_key, [], CACHE_TTL_SECONDS)
-        return JsonResponse({'learners': []})
+    keys = all_learner_profile_keys(programme=programme, cohort=cohort)
+    if not keys:
+        return []
 
-    profile_ids = [row.id for row in profiles]
-    learner_ids = [str(row.enrolment_id) for row in profiles]
+    profile_ids = [profile_id for profile_id, _ in keys]
+    learner_ids = [str(enrolment_id) for _, enrolment_id in keys]
 
     # -- Bulk sidecars: one query each, never one per learner -----------------
     attendance_rows = fetch_verified_teams_attendance_rows(profile_ids)
@@ -628,58 +658,57 @@ def learner_analytics(request):
     ):
         open_interventions.setdefault(intervention.enrolment_id, intervention)  # most recent wins
     learners = []
-    for row in profiles:
-        engagement_id = str(row.enrolment_id)
-        base = serialize_caseload_learner(row, refresh_live_snapshots=False)
-        progress_entries = row.training_plan_progress or []
-        attendance = attendance_by_profile_id.get(row.id)
+    for profiles in iter_learner_profile_batches(profile_ids, batch_size or learner_analytics_batch_size()):
+        for row in profiles:
+            engagement_id = str(row.enrolment_id)
+            base = serialize_caseload_learner(row, refresh_live_snapshots=False)
+            progress_entries = row.training_plan_progress or []
+            attendance = attendance_by_profile_id.get(row.id)
 
-        otjh_completed = base['otjhCompleted'] or 0
-        otjh_target = base['otjhTarget'] or 1
-        otjh_progress = min(100, round(otjh_completed / otjh_target * 100)) if otjh_target else None
-        ksb_progress = base['ksbProgress'] if base['ksbProgressAvailable'] else None
-        attendance_rate = attendance['attendanceRate'] if attendance else None
-        quiz_average = _quiz_average(progress_entries)
+            otjh_completed = base['otjhCompleted'] or 0
+            otjh_target = base['otjhTarget'] or 1
+            otjh_progress = min(100, round(otjh_completed / otjh_target * 100)) if otjh_target else None
+            ksb_progress = base['ksbProgress'] if base['ksbProgressAvailable'] else None
+            attendance_rate = attendance['attendanceRate'] if attendance else None
+            quiz_average = _quiz_average(progress_entries)
 
-        score = compute_engagement_score(attendance_rate, ksb_progress, otjh_progress, quiz_average)
-        intervention = open_interventions.get(engagement_id)
+            score = compute_engagement_score(attendance_rate, ksb_progress, otjh_progress, quiz_average)
+            intervention = open_interventions.get(engagement_id)
 
-        learners.append({
-            'id': engagement_id,
-            'name': base['name'],
-            'programme': row.programme or '',
-            'cohort': base['cohortName'],
-            'coach': base['coachName'],
-            'engagementScore': score,
-            'riskLevel': _risk_level(score),
-            'overallStatus': base['status'],
-            'flags': base['riskFlags'],
-            'attendanceRate': attendance_rate,
-            'sessionsAttended': attendance['present'] if attendance else None,
-            'totalSessions': attendance['sessions'] if attendance else None,
-            'sessionsMissed': attendance['absent'] if attendance else None,
-            'consecutiveMissed': attendance['consecutiveMissed'] if attendance else None,
-            'lastAttendance': attendance['lastSessionDate'] if attendance else None,
-            'otjhHours': otjh_completed,
-            'otjhTarget': otjh_target,
-            'ksbProgress': ksb_progress,
-            'evidenceSubmitted': base['evidenceCompletedCount'],
-            'evidenceTarget': base['evidenceCount'],
-            'quizAverage': quiz_average,
-            # Retain the response field for existing consumers; the retired
-            # legacy chat subsystem no longer supplies this optional metric.
-            'messageResponse': None,
-            'clubActivity': club_counts.get(engagement_id, 0),
-            'lastActive': _last_active(progress_entries, attendance),
-            'points': points_all_time.get(engagement_id, 0),
-            'pointsThisMonth': points_this_month.get(engagement_id, 0),
-            'attendanceAction': intervention.action if intervention else None,
-            'employerNotified': intervention.employer_notified if intervention else False,
-            'interventionDate': intervention.intervention_date.isoformat() if intervention and intervention.intervention_date else None,
-        })
-
-    cache.set(cache_key, learners, CACHE_TTL_SECONDS)
-    return JsonResponse({'learners': learners})
+            learners.append({
+                'id': engagement_id,
+                'name': base['name'],
+                'programme': row.programme or '',
+                'cohort': base['cohortName'],
+                'coach': base['coachName'],
+                'engagementScore': score,
+                'riskLevel': _risk_level(score),
+                'overallStatus': base['status'],
+                'flags': base['riskFlags'],
+                'attendanceRate': attendance_rate,
+                'sessionsAttended': attendance['present'] if attendance else None,
+                'totalSessions': attendance['sessions'] if attendance else None,
+                'sessionsMissed': attendance['absent'] if attendance else None,
+                'consecutiveMissed': attendance['consecutiveMissed'] if attendance else None,
+                'lastAttendance': attendance['lastSessionDate'] if attendance else None,
+                'otjhHours': otjh_completed,
+                'otjhTarget': otjh_target,
+                'ksbProgress': ksb_progress,
+                'evidenceSubmitted': base['evidenceCompletedCount'],
+                'evidenceTarget': base['evidenceCount'],
+                'quizAverage': quiz_average,
+                # The retired chat subsystem does not supply this optional metric.
+                'messageResponse': None,
+                'clubActivity': club_counts.get(engagement_id, 0),
+                'lastActive': _last_active(progress_entries, attendance),
+                'points': points_all_time.get(engagement_id, 0),
+                'pointsThisMonth': points_this_month.get(engagement_id, 0),
+                'attendanceAction': intervention.action if intervention else None,
+                'employerNotified': intervention.employer_notified if intervention else False,
+                'interventionDate': intervention.intervention_date.isoformat() if intervention and intervention.intervention_date else None,
+            })
+        del profiles  # free this batch's prefetched history before the next one
+    return learners
 
 
 def intervention_to_dict(intervention):

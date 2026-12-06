@@ -65,9 +65,22 @@ def _grouped_rows(table, fields, active, ids):
         can_select=ksb_mapping_placement.can_select,
         fetch_all=database_reads.fetch_all,
         quote_ident=database_reads.quote_ident,
-        read_source=ksb_mapping_placement.read_source,
+        read_source=_stats_read_source,
         uses_status=archive_state.uses_status,
     )
+
+
+def _stats_read_source(table):
+    """Mappings on live placements only, without the description text.
+
+    A mapping left active on an archived component or week is not part of the
+    programme any more, so it must not add weight to the denominator learners
+    are measured against (1,286 such rows on 2026-12-01, almost all PCP-L6).
+    The stats never show the description, so it is not read.
+    """
+    if table == database_reads.AUTHORING_KSB_MAPPINGS_TABLE:
+        return ksb_mapping_placement.relation(include_description=False, live_placement=True)
+    return ksb_mapping_placement.read_source(table)
 
 
 def progress_totals(learner_ids, codes):

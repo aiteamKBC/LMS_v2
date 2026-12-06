@@ -120,7 +120,7 @@ class OtjhParityTests(SimpleTestCase):
         sql = [call.args[0] for call in query.call_args_list]
         self.assertIn("deleted_at IS NULL", sql[3])
         self.assertIn("accepted IS TRUE", sql[3])
-        self.assertIn("GROUP BY learner_id", sql[3])
+        self.assertIn("GROUP BY p.learner_id", sql[3])
         self.assertIn("GREATEST(COALESCE(actual_seconds,0),0)", sql[3])
         self.assertIn("NaN", sql[3])
         self.assertNotIn("source_payload", sql[3])

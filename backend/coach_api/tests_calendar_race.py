@@ -11,7 +11,8 @@ from typing import ClassVar
 from unittest.mock import patch
 
 from django.db import DatabaseError, IntegrityError, close_old_connections, connections
-from django.test import Client, TransactionTestCase
+from django.test import Client
+from .tests_support.transaction_cases import CoachTransactionTestCase
 from learner_api.models import LearnerProfile, PlacementCoach, StaffUser
 from login.identity import ensure_account
 from login.models import LoginAccount, LoginSession
@@ -20,14 +21,17 @@ from login.sessions import COOKIE_NAME, issue_session
 from .models import CoachCalendarEvent, CoachCalendarSequence
 
 
-class CoachCalendarRaceTests(TransactionTestCase):
+class CoachCalendarRaceTests(CoachTransactionTestCase):
     databases: ClassVar[set[str]] = {"default", "enrolment"}
-    # Avoid Django's PostgreSQL TRUNCATE list pulling in the unrelated legacy
-    # chat -> auth_user FK. This suite cleans its unmanaged login/staff rows.
-    available_apps: ClassVar[list[str]] = ["coach_api"]
+    # The shared fixture restricts only cleanup, retaining auth models while
+    # real HTTP middleware handles the requests.
     reset_sequences = True
 
     def setUp(self):
+        # These tests exercise local reservation races, never live Outlook.
+        availability_patcher = patch("coach_api.booking_availability.ensure_coach_support_slot_available")
+        availability_patcher.start()
+        self.addCleanup(availability_patcher.stop)
         self.coach_email = f"coach-{uuid.uuid4().hex[:8]}@kbc.invalid"
         # The canonical StaffUser schema requires an explicit UUID for raw inserts.
         with connections["enrolment"].cursor() as cursor:

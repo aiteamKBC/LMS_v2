@@ -8,6 +8,13 @@ from pptx.oxml.ns import qn
 from pptx.shapes.autoshape import Shape as _AutoShape
 import copy
 import hashlib
+import os
+import tempfile
+from pathlib import Path
+from zipfile import ZipFile
+from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+from .presentation_values import VIDEO_EXTENSIONS, VIDEO_MAX_BYTES
+from .presentation_style import _style_family
 from .presentation_geometry import (
     Frame,
     _custom_path,
@@ -80,7 +87,7 @@ def _image_source(image, context):
     return assets[digest]
 
 
-def _table_model(shape, box, theme, scale):
+def _table_model(shape, box, theme, scale, master_styles=None):
     table = shape.table
     total_width = sum(column.width or 0 for column in table.columns) or 1
     total_height = sum(row.height or 0 for row in table.rows) or 1
@@ -94,7 +101,7 @@ def _table_model(shape, box, theme, scale):
                 'colSpan': int(getattr(cell, 'span_width', 1) or 1),
                 'rowSpan': int(getattr(cell, 'span_height', 1) or 1),
                 'fill': _fill_hex(cell.fill, theme),
-                **_text_model(cell.text_frame, theme, 12.0, False, scale),
+                **_text_model(cell.text_frame, theme, 12.0, False, scale, master_styles),
             })
         rows.append(cells)
     return {
@@ -200,6 +207,16 @@ def _shape_models(shape, frame, context):
     box = frame.px(shape.left, shape.top, shape.width, shape.height)
     shape_type = getattr(shape, 'shape_type', None)
 
+    if shape_type == MSO_SHAPE_TYPE.MEDIA:
+        source = _video_source(shape, context)
+        if source:
+            return [{
+                'kind': 'video', **box, 'src': source,
+                'poster': _video_poster(shape, context),
+                'label': shape.name or 'Slide video', 'rotation': _rotation(shape),
+            }]
+        return [{'kind': 'note', **box, 'label': 'Media clip'}]
+
     if shape_type == MSO_SHAPE_TYPE.GROUP:
         nested = frame.nested(shape)
         models = []
@@ -217,7 +234,7 @@ def _shape_models(shape, frame, context):
         }]
 
     if getattr(shape, 'has_table', False):
-        return [_table_model(shape, box, theme, frame.text_scale)]
+        return [_table_model(shape, box, theme, frame.text_scale, context.get('list_styles'))]
 
     if _is_smartart(shape):
         drawn = _smartart_models(shape, frame, context)
@@ -287,6 +304,8 @@ def _shape_models(shape, frame, context):
             PLACEHOLDER_SIZE_PT.get(placeholder, FALLBACK_SIZE_PT),
             placeholder in BULLETED_PLACEHOLDERS,
             frame.text_scale,
+            context.get('list_styles'),
+            _style_family(placeholder),
         ))
         if not model['paragraphs'] and not fill and not line:
             # Empty text frame — but if the shape is picture-filled, the picture
@@ -341,3 +360,69 @@ def _inherited_shapes(slide, context):
         if not shape.is_placeholder:
             models.extend(_shape_models(shape, Frame(), context))
     return models
+
+
+def _video_source(shape, context):
+    """Extract a movie's embedded bytes; never fetch a linked external video."""
+    video = shape._element.find('.//' + qn('a:videoFile'))
+    candidates = []
+    if video is not None:
+        candidates.extend((video.get(qn('r:link')), video.get(qn('r:embed'))))
+    # Some Office decks put the media relationship only in the 2010 extension.
+    media = shape._element.find('.//{http://schemas.microsoft.com/office/powerpoint/2010/main}media')
+    if media is not None:
+        candidates.append(media.get(qn('r:embed')))
+    for rel_id in filter(None, candidates):
+        try:
+            relation = shape.part.rels[rel_id]
+            if relation.is_external or relation.reltype not in (RT.VIDEO, RT.MEDIA):
+                continue
+            part_name = str(relation.target_part.partname).lstrip('/')
+            extension = Path(part_name).suffix.lower()
+            if extension not in VIDEO_EXTENSIONS:
+                continue
+            asset_key = 'video:' + part_name
+            if asset_key in context['assets']:
+                return context['assets'][asset_key]
+            name = 'video-%s%s' % (hashlib.sha1(part_name.encode()).hexdigest()[:16], extension)
+            target = context['asset_dir'] / name
+            if not target.exists():
+                with ZipFile(context['source']) as archive:
+                    info = archive.getinfo(part_name)
+                    if not 0 < info.file_size <= VIDEO_MAX_BYTES:
+                        continue
+                    staged_name = None
+                    try:
+                        with archive.open(info) as source, tempfile.NamedTemporaryFile(
+                                dir=context['asset_dir'], delete=False) as staged:
+                            staged_name = staged.name
+                            copied = 0
+                            while chunk := source.read(1024 * 1024):
+                                copied += len(chunk)
+                                if copied > VIDEO_MAX_BYTES:
+                                    raise ValueError('Embedded video exceeds the upload limit')
+                                staged.write(chunk)
+                        os.replace(staged_name, target)
+                    finally:
+                        if staged_name:
+                            Path(staged_name).unlink(missing_ok=True)
+            url = '%s/%s' % (context['url_prefix'], name)
+            context['assets'][asset_key] = url
+            return url
+        except (KeyError, OSError, ValueError):
+            continue
+    return None
+
+
+def _video_poster(shape, context):
+    blip = shape._element.find('.//' + qn('a:blip'))
+    rel_id = blip.get(qn('r:embed')) if blip is not None else None
+    if not rel_id:
+        return None
+    try:
+        relation = shape.part.rels[rel_id]
+        if relation.is_external or relation.reltype != RT.IMAGE:
+            return None
+        return _image_source(relation.target_part, context)
+    except (KeyError, AttributeError):
+        return None

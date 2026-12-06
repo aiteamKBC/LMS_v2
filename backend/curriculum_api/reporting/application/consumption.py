@@ -60,8 +60,11 @@ def learner_progress_ksb_consumption(learner_ids, programme_ksb_codes, component
     empty ``code`` and zero weight: it contributes nothing to ``totals``, and
     everything to OTJH.
     """
-    if not learner_ids or not progress_source_available():
+    if not learner_ids:
         return {}, [], []
+    if not progress_source_available():
+        from ...progress_errors import LearnerProgressUnavailable
+        raise LearnerProgressUnavailable('The learner progress source is unavailable.')
     code_filter = {coverage_normalise_code(code) for code in programme_ksb_codes if coverage_normalise_code(code)}
     scope_filter = {clean_str(value) for value in (component_ids or []) if clean_str(value)}
     totals = defaultdict(lambda: defaultdict(float))
@@ -247,7 +250,8 @@ def reflection_submission_ksb_consumption(learners, programme_ksb_codes, compone
     """
     columns = reflection_columns()
     if columns is None:
-        return {}, [], [], []
+        from ...progress_errors import LearnerProgressUnavailable
+        raise LearnerProgressUnavailable('Learning reflections are unavailable, so actual hours cannot be verified.')
     learners_by_profile_id = {}
     for row in learners:
         for value in (row.get('id'), row.get('sourceId') if row.get('sourceKind') == 'learner' else None):
@@ -260,7 +264,8 @@ def reflection_submission_ksb_consumption(learners, programme_ksb_codes, compone
         return {}, [], [], []
     rows = reflection_rows(profile_ids, scoped_component_ids, columns)
     if rows is None:
-        return {}, [], [], []
+        from ...progress_errors import LearnerProgressUnavailable
+        raise LearnerProgressUnavailable('Learning reflections could not be read, so actual hours are not shown.')
     code_filter = {coverage_normalise_code(code) for code in programme_ksb_codes if coverage_normalise_code(code)}
     declared = defaultdict(lambda: defaultdict(float))
     rows_out = []

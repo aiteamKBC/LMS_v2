@@ -1,3 +1,4 @@
+import { reviewDisplayTitle, reviewDisplayTopic } from '@/lib/reviewDisplay';
 import type { CaseFileProfile } from '@/features/coach/case-file/api/contracts';
 import { subjectRefs } from '@/pages/learner/my-learning/learningSummary';
 import { useCallback, useEffect, useState } from 'react';
@@ -540,7 +541,7 @@ export function buildReviewMeetingItems(
       reviewTypeCode: String(event.reviewTypeCode || '').trim() || null,
       occurrenceNumber: event.occurrenceNumber ?? event.sequence ?? null,
       reviewTypeName,
-      title: event.title || reviewTypeName,
+      title: reviewDisplayTitle(event, reviewTypeName, false),
       date: formatCalendarDateLabel(displayDate),
       plannedDate: formatCalendarDateLabel(event.targetDate || event.scheduledDate),
       scheduledDate: event.scheduledDate ? formatCalendarDateLabel(event.scheduledDate) : '--',
@@ -550,6 +551,7 @@ export function buildReviewMeetingItems(
         : '--',
       time: formatCalendarTimeLabel(event),
       detail: [
+        reviewDisplayTopic(event),
         event.sequence ? (source === 'mcr' ? `Meeting ${event.sequence}` : `Review ${event.sequence}`) : 'Additional review',
         event.meetingProvider || '',
         event.targetDate && event.scheduledDate && event.scheduledDate !== event.targetDate
@@ -670,12 +672,12 @@ export function buildUpcomingSchedule(
         status: event.status,
         statusLabel: calendarStatusLabel(event.status),
         day,
-        title: event.title || (review ? reviewTypeLabel(event) : event.module || 'Live session'),
+        title: review ? reviewDisplayTitle(event, reviewTypeLabel(event), false) : event.title || event.module || 'Live session',
         date,
         time,
         summary: `${dayShort} ${dateShort} · ${time}`,
         detail: [
-          review ? reviewTypeLabel(event) : event.tutor ? `Tutor: ${event.tutor}` : '',
+          review ? reviewDisplayTopic(event) || reviewTypeLabel(event) : event.tutor ? `Tutor: ${event.tutor}` : '',
           event.group ? `Group: ${event.group}` : '',
         ].filter(Boolean).join(' - ') || (review ? 'Review from the coach schedule.' : 'Live session from the learner delivery plan.'),
       };

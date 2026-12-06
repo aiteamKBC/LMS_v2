@@ -55,12 +55,13 @@ class BulkOverviewTests(SimpleTestCase):
                 self.assertEqual(payload['sessions'], [] if compact else [{'id': 'lecture-1'}])
         self.legacy.assert_not_called()
 
-    def test_ordinary_curriculum_callers_keep_their_existing_count_source(self):
+    def test_ordinary_curriculum_callers_also_use_canonical_membership(self):
         self.legacy.side_effect = None
         self.legacy.return_value = {'M1': 9, 'M2': 8}
         payload = views.build_curriculum_payload('all', compact=True)
-        self.assertEqual([m['assignments'] for m in payload['modules']], [9, 8])
-        self.facts.assert_not_called()
+        self.assertEqual([m['assignments'] for m in payload['modules']], [2, 1])
+        self.facts.assert_called()
+        self.legacy.assert_not_called()
 
     def test_profile_requests_cannot_reuse_or_refresh_the_legacy_shared_read_model(self):
         saved = {}
@@ -76,7 +77,7 @@ class BulkOverviewTests(SimpleTestCase):
              composition_patch('curriculum_api.read_model.enqueue_curriculum_home_refresh') as refresh:
             factory = RequestFactory()
             old = views.curriculum_overview(factory.get('/overview/?visibility=all&compact=true'))
-            self.assertEqual(json.loads(old.content)['modules'][0]['assignments'], 9)
+            self.assertEqual(json.loads(old.content)['modules'][0]['assignments'], 2)
             shared.reset_mock()
             refresh.reset_mock()
             for compact in ('true', 'false'):

@@ -99,8 +99,9 @@ def read_catalogue_facts():
     where, params = live_authoring_rows_sql(AUTHORING_MODULES_TABLE)
     modules = authoring_fetch_all(AUTHORING_MODULES_TABLE, where, params,
         ensure_tables=False, columns=['module_catalogue_id', 'start_date', 'source_type', 'status', 'teams_shared_source_module_id'])
-    modules = [row for row in modules if not programme_deleted_row(row)
-               and str(row.get('status') or '').lower() != 'archived']
+    # live_authoring_rows_sql already keeps only active rows (status); the
+    # Python check is the same rule for a store without the status column.
+    modules = [row for row in modules if not programme_deleted_row(row)]
     series = []
     # Bound SQL parameters even for a large catalogue; never a read per card.
     ids = [str(row['module_catalogue_id']) for row in modules]

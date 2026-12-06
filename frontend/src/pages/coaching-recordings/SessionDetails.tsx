@@ -1,3 +1,4 @@
+import { RecordingButton, RecordingAnchor } from '@/components/feature/RecordingControls';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useRef, useState } from 'react';
 import { coachingRecordingUrl, coachingEvidenceUrl, invalidateCoachingPdfs, invalidateCoachingDetails, loadCoachingSession, type CoachingMeeting, type CoachingSessionDetails } from '@/api/coachingRecordings';
@@ -98,9 +99,9 @@ export default function SessionDetails({ eventKey, analysisContext, analysisEven
 
   return <section aria-label="Recordings and attendance" className={section ? '' : 'mt-4 border-t border-background-200 pt-4'}>
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-bold">{section === 'attendance' ? 'Attendance' : section === 'transcript' || section === 'analysis' ? 'Transcript & AI analysis' : 'Recordings'}</h3>
-      <button onClick={refresh} className="inline-flex items-center gap-1 text-xs font-semibold text-primary-700"><RefreshCw size={12} />Refresh details</button></div>
+      <RecordingButton onClick={refresh} className="inline-flex items-center gap-1 text-xs font-semibold text-primary-700"><RefreshCw size={12} />Refresh details</RecordingButton></div>
     {!data && !error && <p  className="mt-3 text-sm"><LoadingSkeleton label="Loading saved recordings and attendance…" variant="rows" /></p>}
-    {error && <p role="alert" className="mt-3 text-sm text-rose-800">{error} <button onClick={refresh} className="font-semibold underline">Retry details</button></p>}
+    {error && <p role="alert" className="mt-3 text-sm text-rose-800">{error} <RecordingButton onClick={refresh} className="font-semibold underline">Retry details</RecordingButton></p>}
     {data && <>
       {evidencePending && attendancePaused && <p className="mt-2 text-xs text-foreground-500">Automatic checks have stopped. Use Refresh details to check again.</p>}
       {data.partial && data.media.check?.state !== 'failed' && <p role="alert" className="mt-3 text-sm text-amber-900">Some saved evidence could not be checked. Refresh details to try again.</p>}
@@ -117,8 +118,8 @@ export default function SessionDetails({ eventKey, analysisContext, analysisEven
             {file.source === 'microsoft' && <span>SharePoint recording</span>}</div>
           {file.startsAt && file.endsAt && duration !== null && duration > 0 && <p className="mt-2 break-words text-[11px] leading-5 text-foreground-600">Microsoft recording times: {stamp(file.startsAt)} – {stamp(file.endsAt)}</p>}
           {file.state === 'ready' && <div className="mt-3 flex flex-wrap gap-2">
-            <button aria-label={`Play recording ${index + 1}`} aria-pressed={playing === file.id} disabled={preparing && playing === file.id} className={`${detailsStyles.secondary} inline-flex items-center gap-1.5 rounded-lg border border-primary-200 px-3 py-2 text-xs font-semibold text-primary-700 hover:bg-primary-50 disabled:opacity-50`} onClick={() => void play(file.id)}><Play size={13} />Play</button>
-            <a aria-label={`Download recording ${index + 1}`} className={`${detailsStyles.primary} inline-flex items-center gap-1.5 rounded-lg bg-primary-600 px-3 py-2 text-xs font-semibold text-white hover:bg-primary-700`} href={coachingRecordingUrl(data.eventKey, file.id, false, playback?.reference ?? reference)} target="_blank" rel="noopener noreferrer"><Download size={13} />Download</a>
+            <RecordingButton aria-label={`Play recording ${index + 1}`} aria-pressed={playing === file.id} disabled={preparing && playing === file.id} className={`${detailsStyles.secondary} inline-flex items-center gap-1.5 rounded-lg border border-primary-200 px-3 py-2 text-xs font-semibold text-primary-700 hover:bg-primary-50 disabled:opacity-50`} onClick={() => void play(file.id)}><Play size={13} />Play</RecordingButton>
+            <RecordingAnchor variant="primary" aria-label={`Download recording ${index + 1}`} className={`${detailsStyles.primary} inline-flex items-center gap-1.5 rounded-lg bg-primary-600 px-3 py-2 text-xs font-semibold text-white hover:bg-primary-700`} href={coachingRecordingUrl(data.eventKey, file.id, false, playback?.reference ?? reference)} target="_blank" rel="noopener noreferrer"><Download size={13} />Download</RecordingAnchor>
           </div>}
         </li>;
       })}</ul>
@@ -137,16 +138,16 @@ export default function SessionDetails({ eventKey, analysisContext, analysisEven
         </video>}
         {playback && captionError && <p role="status" className="mt-2 text-sm leading-relaxed text-foreground-600">
           English captions are not available yet. You can continue watching.{' '}
-          <button type="button" className="min-h-11 rounded-md px-2 font-semibold text-primary-700 underline focus-visible:outline focus-visible:outline-2"
-            onClick={() => { setCaptionError(false); setCaptionRetry(value => value + 1); }}>Retry captions</button>
+          <RecordingButton type="button" className="min-h-11 rounded-md px-2 font-semibold text-primary-700 underline focus-visible:outline focus-visible:outline-2"
+            onClick={() => { setCaptionError(false); setCaptionRetry(value => value + 1); }}>Retry captions</RecordingButton>
         </p>}
-        {playError && <p role="alert" className="mt-2 text-sm text-rose-800">{playError} <button className="font-semibold underline" onClick={() => void play(playing)}>Retry playback</button></p>}
+        {playError && <p role="alert" className="mt-2 text-sm text-rose-800">{playError} <RecordingButton className="font-semibold underline" onClick={() => void play(playing)}>Retry playback</RecordingButton></p>}
       </div>}
       </div>
       <div hidden={Boolean(section && section !== 'attendance')}>
       {!section && <h3 className="mt-6 border-t border-background-200 pt-4 text-sm font-bold">Attendance</h3>}
       {data.attendance.source === 'coaching-session' && <p className="mt-1 text-xs text-foreground-500">From the saved Coaching Session attendance report.</p>}
-      {data.attendance.state === 'available' && reference && <a className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-primary-700" href={coachingEvidenceUrl(data.eventKey, 'attendance', reference)}><Download size={12} />Download attendance</a>}
+      {data.attendance.state === 'available' && reference && <RecordingAnchor className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-primary-700" href={coachingEvidenceUrl(data.eventKey, 'attendance', reference)}><Download size={12} />Download attendance</RecordingAnchor>}
       {data.attendance.state === 'pending' && <p className="mt-2 text-sm text-foreground-600">The attendance report is not available yet. Attendance remains pending.</p>}
       {data.attendance.state === 'unavailable' && <p role="alert" className="mt-2 text-sm text-amber-900">Saved attendance could not be loaded. No absence is inferred.</p>}
       {data.attendance.state === 'available' && <div className="mt-2 overflow-x-auto">
@@ -167,7 +168,7 @@ export default function SessionDetails({ eventKey, analysisContext, analysisEven
       <div hidden={Boolean(section && section !== 'transcript' && section !== 'analysis')}>
       <SavedMeetingEvidence key={`${data.eventKey}:${reference ?? ''}:${revision}`} evidence={data.evidence} eventKey={data.eventKey} reference={reference} category={category} onPreviewChange={onPreviewChange} activeTab={activeTab} onTabChange={onTabChange} />
       {analysisContext && <div className="mt-5 border-t border-background-200 pt-4">
-        <button className="text-xs font-semibold text-primary-700 underline" aria-expanded={showTypeReview} onClick={() => setShowTypeReview(value => !value)}>{showTypeReview ? 'Close optional meeting type check' : 'Optional meeting type check'}</button>
+        <RecordingButton className="text-xs font-semibold text-primary-700 underline" aria-expanded={showTypeReview} onClick={() => setShowTypeReview(value => !value)}>{showTypeReview ? 'Close optional meeting type check' : 'Optional meeting type check'}</RecordingButton>
         {showTypeReview && <QualitySuggestion key={`${eventKey}:${analysisContext}`} eventKey={analysisEventKey || eventKey} context={analysisContext} />}
       </div>}
       </div>

@@ -242,3 +242,22 @@ class StaffDirectoryFailureContracts(SimpleTestCase):
         self.assertEqual(params, ['tutor'])
         self.assertIn('" Status"', sql)
         self.assertIn('order by lower(trim(coalesce("Username", \'\'))), id', sql)
+
+
+class TutorModuleMatchingTests(SimpleTestCase):
+    """A tutor's modules are matched by the person, not a shared display name."""
+
+    def setUp(self):
+        from curriculum_api.catalogue.application.staff_profiles import assigned_modules_for_staff
+        self.assigned = lambda modules, **kw: [m['id'] for m in assigned_modules_for_staff(
+            'Sam Lee', 'tutor', modules, profile_module_summary=lambda m: m, **kw)]
+
+    def test_same_name_other_tutor_is_not_matched_when_emails_are_known(self):
+        modules = [{'id': 'MINE', 'tutor': 'Sam Lee', 'tutorEmail': 'sam.lee@kbc.test'},
+                   {'id': 'OTHER', 'tutor': 'Sam Lee', 'tutorEmail': 'sam.lee2@kbc.test'}]
+        self.assertEqual(self.assigned(modules, email='Sam.Lee@kbc.test'), ['MINE'])
+
+    def test_name_is_used_only_when_an_email_is_missing(self):
+        modules = [{'id': 'NO-EMAIL', 'tutor': 'Sam Lee', 'tutorEmail': ''}]
+        self.assertEqual(self.assigned(modules, email='sam.lee@kbc.test'), ['NO-EMAIL'])
+        self.assertEqual(self.assigned([{'id': 'M', 'tutor': 'Sam Lee', 'tutorEmail': 'x@kbc.test'}]), ['M'])

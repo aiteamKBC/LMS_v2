@@ -204,7 +204,7 @@ export function EnrolledLearnersPanel({
               </span>
             </>
           ) : (
-            <span className="block text-right text-[10px] font-semibold text-foreground-400">No OTJH target set</span>
+            <span className="block text-right text-[10px] font-semibold text-foreground-400">{learner.targetHours == null ? 'OTJH target unavailable' : learner.targetHours <= 0 ? 'No OTJH target set' : 'Completed OTJH unavailable'}</span>
           )}
         </span>
 

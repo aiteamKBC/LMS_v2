@@ -138,6 +138,8 @@ class MediaBoundaryParity(SimpleTestCase):
 
 
 class RendererParity(SimpleTestCase):
+    maxDiff = None
+
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -149,6 +151,21 @@ class RendererParity(SimpleTestCase):
         left, right = self.root / 'before', self.root / 'after'
         expected = self.original[function](source, left, '/assets')
         actual = getattr(pptx_slides, function)(source, right, '/assets')
+        if function == '_deck_model':
+            # Main exposes PowerPoint's native text-box/cell padding and
+            # paragraph spacing. This fixture uses Office's default margins;
+            # retain the complete historical geometry, colour and asset oracle.
+            for slide in expected['slides']:
+                for shape in slide['shapes']:
+                    containers = ([shape] if shape['kind'] == 'text' else
+                                  [cell for row in shape['rows'] for cell in row]
+                                  if shape['kind'] == 'table' else [])
+                    for container in containers:
+                        container.update(padBottomPx=4.8, padLeftPx=9.6,
+                                         padRightPx=9.6, padTopPx=4.8)
+                        for paragraph in container['paragraphs']:
+                            paragraph.update(indentPx=None, marginLeftPx=0.0,
+                                             spaceAfterPx=None, spaceBeforePx=None)
         self.assertEqual(actual, expected)
         assets = lambda p: {str(f.relative_to(p)): f.read_bytes() for f in p.rglob('*') if f.is_file()}
         self.assertEqual(assets(left), assets(right))

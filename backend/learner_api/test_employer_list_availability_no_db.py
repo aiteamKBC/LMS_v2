@@ -1,11 +1,11 @@
 """Employer list values survive a missing bulk projection without legacy reads."""
 from contextlib import ExitStack, contextmanager
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase
 
-from learner_api import canonical_learning, employer_portal
+from learner_api import canonical_learning, employer_portal, training_plan_dashboard as schedule
 from old_otjh.service import ServiceError
 
 
@@ -102,3 +102,54 @@ class EmployerListAvailabilityTests(SimpleTestCase):
         self.assertEqual(cards[1]['otjhRisk'], 'unavailable')
         self.assertIsNone(cards[1]['otjhProgress'])
         fallback.assert_called_once_with(learner)
+
+    def test_list_plan_fallback_keeps_the_programme_weekly_coefficient(self):
+        read_plan = schedule.plan_planned_hours
+        for programme, expected in (('PCP', 90), ('Marketing', 80)):
+            with self.subTest(programme=programme), self.fixture() as (learner, fallback, plan):
+                owner = {'id': 55, 'enrolment_id': learner.pk, 'email': learner.email, 'aptem_id': 42,
+                         'start_date': '2026-02-01', 'end_date': None, 'programme': programme, 'otjh_status': ''}
+                # Model values() must actually project the requested columns.
+                with patch.object(employer_portal.LearnerProfile.objects, 'filter') as profiles, \
+                     patch.object(schedule, 'connections', {'enrolment': MagicMock()}), \
+                     patch.object(schedule, 'plan_module_ids', return_value=(['M1'], {})), \
+                     patch.object(schedule, 'rows', return_value=[{
+                         'id': 'M1', 'total_otjh': 160.4, 'weeks_number': 10, 'source_type': 'mba-legacy'}]):
+                    profiles.return_value.values.side_effect = lambda *fields: [{key: owner[key] for key in fields}]
+                    fallback.return_value = {'otjh': {'actual': 12.5, 'planned': None}}
+                    plan.side_effect = read_plan
+                    progress = self.attach(learner)['otjhProgress']
+                self.assertEqual(progress['planned'], expected)
+                self.assertEqual(progress['actual'], 12.5)
+
+    def test_summary_plan_fallback_keeps_the_start_date_and_programme(self):
+        from django.test import RequestFactory
+        import json
+
+        for start, programme, expected in (('2026-01-31', 'PCP', 60),
+                                           ('2026-02-01', 'PCP', 90),
+                                           ('2026-02-01', 'Marketing', 80)):
+            learner = SimpleNamespace(pk=101, email='learner@example.test', aptem_id='42')
+            owner = {'id': 55, 'enrolment_id': 101, 'email': learner.email, 'aptem_id': 42,
+                     'start_date': start, 'programme': programme, 'otjh_status': ''}
+            with self.subTest(start=start, programme=programme), ExitStack() as stack:
+                stack.enter_context(patch('login.permissions.authenticate_request',
+                    return_value=SimpleNamespace(role='employer', subject_id=9)))
+                stack.enter_context(patch.object(employer_portal, '_employer_or_404',
+                    return_value=(SimpleNamespace(pk=9), None)))
+                models = stack.enter_context(patch.object(employer_portal, 'SOURCE_MODELS'))
+                models.__getitem__.return_value.all_learners.filter.return_value.only.return_value = [learner]
+                profiles = stack.enter_context(patch.object(employer_portal.LearnerProfile.objects, 'filter'))
+                profiles.return_value.values.side_effect = lambda *fields: [{key: owner[key] for key in fields}]
+                stack.enter_context(patch.object(canonical_learning, 'metrics_bulk',
+                    return_value={101: {'otjh': {'actual': 12.5, 'planned': None}}}))
+                stack.enter_context(patch.object(schedule, 'connections', {'enrolment': MagicMock()}))
+                stack.enter_context(patch.object(schedule, 'plan_module_ids', return_value=(['M1'], {})))
+                stack.enter_context(patch.object(schedule, 'rows', return_value=[{
+                    'id': 'M1', 'total_otjh': 160.4, 'weeks_number': 10, 'source_type': 'mba-legacy'}]))
+                request = RequestFactory().get('/employer/9/dashboard/?section=summary')
+                response = employer_portal.employer_dashboard_metrics(request, employer_id=9)
+            self.assertEqual(response.status_code, 200)
+            progress = json.loads(response.content)['learners']['101']['otjh']
+            self.assertEqual(progress['planned'], expected)
+            self.assertEqual(progress['actual'], 12.5)

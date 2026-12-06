@@ -8,7 +8,7 @@ from collections import defaultdict
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from django.conf import settings
 from django.http import JsonResponse
 from .assignment_attempts import HISTORY_KEY, attempt_document, preserve_attempts, submission_attempts
@@ -72,7 +72,9 @@ class AttemptHistoryTests(unittest.TestCase):
             ('assignment', 'accepted', 'accepted', [{'status': 'rejected'}]),
             ('reading', 'reading-1', 'accepted', None),
         ]
-        scope = dict(json=json, JsonResponse=JsonResponse, VALID_KINDS={'commercial', 'apprenticeship'},
+        identity = MagicMock(return_value=['profile-90'])
+        scope = dict(__package__='learner_api', json=json, JsonResponse=JsonResponse,
+                     _learner_profile_ids_for_source=identity, VALID_KINDS={'commercial', 'apprenticeship'},
                      connections={'enrolment': connection}, DatabaseError=RuntimeError)
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), scope)
         for kind in ('commercial', 'apprenticeship'):
@@ -83,7 +85,8 @@ class AttemptHistoryTests(unittest.TestCase):
                 rows = json.loads(response.content)['statuses']
                 self.assertEqual([row['submissionCount'] for row in rows[:5]], [0, 1, 1, 2, 2])
                 self.assertNotIn('submissionCount', rows[5])
-                self.assertEqual(cursor.execute.call_args.args[1], [kind, 'learner-1'])
+                identity.assert_called_with(cursor, 'learner-1', kind)
+                self.assertEqual(cursor.execute.call_args.args[1], [kind, 'profile-90'])
 
     def test_rejected_then_pending_then_accepted_keep_two_distinct_answers(self):
         old = {'assignmentAnswer': 'Original answer'}
@@ -133,21 +136,28 @@ class SaveBoundaryTests(unittest.TestCase):
     def test_actual_draft_handler_archives_review_before_overwriting_row(self):
         # Compile the real handler without importing its auth/database modules.
         source = Path(__file__).with_name('reflection_submissions.py')
-        wanted = {'_submit_reflection', '_error', '_text', '_dict', '_list'}
+        wanted = {'_submit_reflection', '_error', '_text', '_dict', '_list', '_activity_title'}
         nodes = [n for n in ast.parse(source.read_text(encoding='utf-8')).body if isinstance(n, ast.FunctionDef) and n.name in wanted]
         for node in nodes:
             node.decorator_list = []
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
         old = {'assignmentAnswer': 'Rejected answer'}
-        cursor.fetchone.side_effect = [('rejected', old, 'Please revise', 'Coach', None, None), ('submission-1',)]
-        scope = dict(json=json, uuid=uuid, date=date, JsonResponse=JsonResponse,
+        from .submission_audit import SUBMISSION_AUDIT_SQL, SUBMISSION_AUDIT_COLUMNS
+        audited_row = ('submission-1',) + (None,) * (len(SUBMISSION_AUDIT_COLUMNS) - 1)
+        cursor.fetchone.side_effect = [('rejected', old, 'Please revise', 'Coach', None, None, 'submission-1'), audited_row]
+        audit = MagicMock()
+        scope = dict(__package__='learner_api', json=json, uuid=uuid, date=date, JsonResponse=JsonResponse,
+                     SUBMISSION_AUDIT_SQL=SUBMISSION_AUDIT_SQL, record_submission_row=audit,
                      VALID_KINDS={'commercial', 'apprenticeship'}, connections={'enrolment': connection},
                      transaction=SimpleNamespace(atomic=lambda **_: nullcontext()), DatabaseError=RuntimeError,
                      _reflection_lineage=lambda *_: {}, preserve_attempts=preserve_attempts, submission_attempts=submission_attempts)
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), scope)
         request = SimpleNamespace(method='POST', body=json.dumps({'learnerKind': 'commercial', 'learnerId': '1', 'activityType': 'assignment', 'activityId': 'A1', 'submissionMode': 'draft', 'assignmentAnswer': 'New answer', HISTORY_KEY: []}).encode())
-        response = scope['_submit_reflection'](request)
+        with patch('learner_api.live_session_access.access_refusal', return_value=None) as access:
+            response = scope['_submit_reflection'](request)
+        access.assert_called_once_with('commercial', '1', 'A1')
+        audit.assert_called_once_with(audited_row)
         self.assertEqual(response.status_code, 201)
         attempts = json.loads(response.content)['submissionAttempts']
         self.assertEqual(len(attempts), 1)
@@ -196,7 +206,9 @@ class AttemptReportTests(unittest.TestCase):
         stored = {'assignmentAnswer': 'Current draft'}
         preserve_attempts(stored, {'assignmentAnswer': 'Archived answer'}, 'rejected', '2026-09-01', 'Archived feedback')
         cursor.fetchone.return_value = ('record-1', 'draft', json.dumps(stored), None, None, None, None)
+        identity = MagicMock(return_value=['profile-90'])
         scope = dict(__package__='learner_api', json=json, JsonResponse=JsonResponse,
+                     _learner_profile_ids_for_source=identity,
                      VALID_KINDS={'commercial', 'apprenticeship'}, connections={'enrolment': connection}, DatabaseError=RuntimeError)
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), scope)
         for kind in ('commercial', 'apprenticeship'):
@@ -206,7 +218,15 @@ class AttemptReportTests(unittest.TestCase):
             result = json.loads(response.content)['submission']
             self.assertEqual(result['assignmentAnswer'], 'Archived answer')
             self.assertEqual(result['coachFeedback'], 'Archived feedback')
-            self.assertEqual(cursor.execute.call_args.args[1], [kind, '101', 'assignment', 'A1'])
+            identity.assert_called_with(cursor, '101', kind)
+            self.assertEqual(cursor.execute.call_args.args[1], [kind, 'profile-90', 'assignment', 'A1', None, ''])
             for attempt in ('0', '2', '-1', 'invalid'):
                 response = scope['get_reflection_submission'](SimpleNamespace(GET={**query, 'attempt': attempt}))
                 self.assertEqual(response.status_code, 404)
+            # Ambiguous identity must stop before querying another learner's work.
+            identity.return_value = ['profile-90', 'profile-91']
+            cursor.reset_mock()
+            response = scope['get_reflection_submission'](SimpleNamespace(GET=query))
+            self.assertEqual(response.status_code, 409)
+            cursor.execute.assert_not_called()
+            identity.return_value = ['profile-90']

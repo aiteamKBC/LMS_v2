@@ -2,6 +2,8 @@
 
 Run inside the deployment concurrency lock, before any AWS/live mutation.
 Only an explicit workflow_dispatch ref may intentionally roll back an app.
+The weekly scheduled rebuild is held to the same rule as a push: it may only
+deploy the current head of main.
 Remote Git history is read-only; no AWS calls or extra token permissions are needed.
 """
 import argparse
@@ -53,8 +55,8 @@ def latest_main():
 
 def check_release(candidate, event, manual_ref):
     candidate = commit_sha(candidate)
-    if event not in {'push', 'workflow_dispatch'}:
-        raise FreshnessError('Only automatic main pushes or manual workflow dispatches may deploy.')
+    if event not in {'push', 'schedule', 'workflow_dispatch'}:
+        raise FreshnessError('Only main pushes, the weekly rebuild or manual workflow dispatches may deploy.')
     main_head = latest_main()
     if not is_ancestor(candidate, main_head):
         raise FreshnessError('The release commit is not merged into main.')

@@ -1053,6 +1053,28 @@ def _canonical_tree_for_modules(module_ids):
     ]
 
 
+def _editor_authorization(request, profile, enrolment_id):
+    account = getattr(request, "login_account", None)
+    role = _s(getattr(account, "role", "")).casefold()
+    if role == "learner":
+        try:
+            owns_source = int(getattr(account, "subject_id", 0)) == int(enrolment_id)
+        except (TypeError, ValueError):
+            owns_source = False
+        if not owns_source:
+            raise TrainingPlanAuthorizationError(
+                "learner_access_denied",
+                "The caller is not authorized to modify this learner's Training Plan.",
+            )
+        return TrainingPlanAuthorization.for_learner(profile.id)
+    if role in {"staff", "admin"}:
+        return TrainingPlanAuthorization.for_staff()
+    raise TrainingPlanAuthorizationError(
+        "authorization_required",
+        "An authenticated learner owner or staff member is required.",
+    )
+
+
 def _compatibility_projection(canonical_plan):
     """Derive legacy JSON and title summaries from canonical assignments only."""
     module_ids = [row["moduleId"] for row in canonical_plan]
@@ -1108,28 +1130,6 @@ def _compatibility_projection(canonical_plan):
             "weeks": projected_weeks,
         })
     return projection
-
-
-def _editor_authorization(request, profile, enrolment_id):
-    account = getattr(request, "login_account", None)
-    role = _s(getattr(account, "role", "")).casefold()
-    if role == "learner":
-        try:
-            owns_source = int(getattr(account, "subject_id", 0)) == int(enrolment_id)
-        except (TypeError, ValueError):
-            owns_source = False
-        if not owns_source:
-            raise TrainingPlanAuthorizationError(
-                "learner_access_denied",
-                "The caller is not authorized to modify this learner's Training Plan.",
-            )
-        return TrainingPlanAuthorization.for_learner(profile.id)
-    if role in {"staff", "admin"}:
-        return TrainingPlanAuthorization.for_staff()
-    raise TrainingPlanAuthorizationError(
-        "authorization_required",
-        "An authenticated learner owner or staff member is required.",
-    )
 
 
 def _write_compatibility_projection(learner, projection):

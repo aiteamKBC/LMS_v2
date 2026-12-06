@@ -75,10 +75,12 @@ class FakeCursor:
 
     def execute(self, sql, params=None):
         self.statements.append((sql, params))
-        if 'FROM curriculum.weeks w' in sql:
-            columns, found = WEEK_COLUMNS, self.weeks
-        elif 'FROM curriculum.modules m LEFT JOIN curriculum.groups g' in sql:
+        # Canonical module totals contain a weeks subquery. Select the outer
+        # statement first so it cannot be mistaken for the weekly result set.
+        if 'FROM curriculum.modules m LEFT JOIN curriculum.groups g' in sql:
             columns, found = MODULE_COLUMNS, self.modules
+        elif 'FROM curriculum.weeks w' in sql:
+            columns, found = WEEK_COLUMNS, self.weeks
         else:
             raise AssertionError(f'unexpected statement: {sql[:80]}')
         self.description = [(name,) for name in columns]
@@ -120,16 +122,19 @@ class ScheduleFixture:
         stack = self.stack
         stack.enter_context(patch.object(tpd, 'connections', {'enrolment': connection}))
         stack.enter_context(patch.object(tpd, 'plan_module_ids', return_value=(self.ids, {'current:M1': {'id': 'M1', 'title': 'Alpha'}})))
-        stack.enter_context(patch('curriculum_api.views.cohort_selected_holidays_by_cohort', return_value={}))
-        stack.enter_context(patch('curriculum_api.views.module_stored_session_count', side_effect=lambda row, count: count))
-        stack.enter_context(patch('curriculum_api.views.module_session_plan_for_count', side_effect=fake_plan))
+        stack.enter_context(patch.object(tpd.canonical_learning, 'entries_for', return_value=[]))
+        stack.enter_context(patch.object(tpd.canonical_learning, 'targets_for', return_value={}))
+        stack.enter_context(patch('curriculum_api.delivery_calendar.module_stored_session_count', side_effect=lambda row, count: count))
+        stack.enter_context(patch('curriculum_api.delivery_calendar.module_session_plan_for_count', side_effect=fake_plan))
+        stack.enter_context(patch('curriculum_api.delivery_calendar.module_session_plan_for_weeks', side_effect=fake_plan))
+        stack.enter_context(patch('learner_api.weekly_calendar.prepare_weekly_calendars', side_effect=lambda rows: rows))
         return self
 
     def __exit__(self, *exc):
         return self.stack.__exit__(*exc)
 
     def weeks_statement(self):
-        found = [item for item in self.cursor.statements if 'FROM curriculum.weeks w' in item[0]]
+        found = [item for item in self.cursor.statements if item[0].lstrip().startswith('SELECT w.id,')]
         assert len(found) == 1, found
         return found[0]
 
@@ -137,7 +142,8 @@ class ScheduleFixture:
 def learner_source():
     # A profile already on the source, as the Case File supplies it, so no
     # section looks one up in the database.
-    return SimpleNamespace(pk=125, id=125, email='learner@example.test', _canonical_profile=None,
+    return SimpleNamespace(pk=125, id=125, email='learner@example.test',
+                           _canonical_profile={'id': 90, 'enrolment_id': 125}, _canonical_training_plan=[],
                            _case_file_profile=SimpleNamespace(lifecycle_status='active'))
 
 
@@ -295,7 +301,7 @@ class ResponseCacheTests(SimpleTestCase):
         FakeModel.all_learners = MagicMock()
         FakeModel.all_learners.only.return_value.get.side_effect = lambda pk: learner_source()
         self.env.enter_context(patch.dict(tpd.SOURCE_MODELS, {'commercial': FakeModel}))
-        self.env.enter_context(patch.object(tpd.canonical_learning, 'require_profile', return_value=None))
+        self.env.enter_context(patch.object(tpd.canonical_learning, 'require_profile', return_value={'id': 90, 'enrolment_id': 125}))
         self.epoch = self.env.enter_context(patch('curriculum_api.views.shared_curriculum_epoch', return_value=41))
         self.builds = []
 
@@ -313,7 +319,7 @@ class ResponseCacheTests(SimpleTestCase):
     def test_access_checks_run_before_the_cache(self):
         files, func = [], tpd.training_plan_dashboard
         while func is not None:
-            files.append(func.__code__.co_filename.rsplit('/', 2)[-2:])
+            files.append(func.__code__.co_filename.replace('\\', '/').rsplit('/', 2)[-2:])
             func = getattr(func, '__wrapped__', None)
         order = [name for _, name in files]
         self.assertLess(order.index('permissions.py'), order.index('response_cache.py'))

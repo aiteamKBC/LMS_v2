@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { lazy, Suspense, useMemo, useState } from 'react';
 import type { FeedbackQualityTicket } from '@/api/feedback';
 import { qualityTicketBucket, type QualityReviewTicket, type QualityTicketBucket } from '@/api/coachingQualityReviews';
@@ -47,12 +48,12 @@ export default function CompletedAuditRecords({ records, tickets, ticketUnavaila
       </label>
     </div>
     <div className="flex flex-wrap gap-2" role="group" aria-label="Quality ticket filters">
-      {filters.map(value => <button key={value} type="button" aria-pressed={filter === value}
+      {filters.map(value => <RecordingButton key={value} type="button" aria-pressed={filter === value}
         disabled={!tickets && value !== 'all'} onClick={() => setFilter(value)}
         className={`${styles.chip} ${filter === value ? 'bg-primary-800 text-white' : ''}`}>
         {FILTER_LABELS[value]}
         <small>{tickets || value === 'all' ? counts[value] : '—'}</small>
-      </button>)}
+      </RecordingButton>)}
     </div>
     <div role="region" aria-label="Completed quality audits table" tabIndex={0} className={styles.tableWrap}>
       <table className={styles.table}><thead><tr>
@@ -71,12 +72,12 @@ export default function CompletedAuditRecords({ records, tickets, ticketUnavaila
           <td>{!tickets ? ticketUnavailable ? 'Unavailable' : 'Loading…' : !ticket ? 'No ticket'
             : bucket === 'unavailable' ? <span title={ticket.error}>Ticket unavailable</span>
             : <><span className={styles.badge}>{ticket.status}</span><small>{ticket.publicId || 'Sync pending'}</small>
-              {ticket.redCleared && <small>Audit no longer has a Red rating</small>}</>}</td>
+              {ticket.concernCleared && <small>Audit no longer has a Red or Amber rating</small>}</>}</td>
           <td><FeedbackAssignmentCell key={record.id} reviewId={record.id} ticket={ticket} available={Boolean(tickets) && bucket !== 'unavailable'}
             onSaved={saved => onTicketSaved(record.id, saved)} /></td>
           <td>{tickets && bucket !== 'unavailable' ? ticket?.notesCount ?? 0 : '—'}</td>
-          <td className="whitespace-nowrap"><button type="button" className={styles.view} onClick={() => setSelectedReview(record.id)}>View audit</button>
-            {ticket && <button type="button" className={`${styles.button} ml-2`} onClick={() => { setTicketDirty(false); setSelectedTicket(record.id); }}>Manage ticket</button>}
+          <td className="whitespace-nowrap"><RecordingButton type="button" className={styles.view} onClick={() => setSelectedReview(record.id)}>View audit</RecordingButton>
+            {ticket && <RecordingButton type="button" className={`${styles.button} ml-2`} onClick={() => { setTicketDirty(false); setSelectedTicket(record.id); }}>Manage ticket</RecordingButton>}
           </td>
         </tr>;
       })}</tbody></table>
@@ -86,8 +87,8 @@ export default function CompletedAuditRecords({ records, tickets, ticketUnavaila
     {selectedTicket && <QualityModal title="Quality ticket" onClose={() => {
       if (!ticketBusy && (!ticketDirty || window.confirm('Discard unsaved ticket changes?'))) setSelectedTicket(null);
     }}>
-      {tickets?.[selectedTicket]?.redCleared && <p role="note" className="mb-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
-        Audit no longer has a Red rating. Quality tickets are never closed automatically; close it here once reviewed.</p>}
+      {tickets?.[selectedTicket]?.concernCleared && <p role="note" className="mb-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
+        Audit no longer has a Red or Amber rating. Quality tickets are never closed automatically; close it here once reviewed.</p>}
       <FeedbackTicketPanel key={selectedTicket} reviewId={selectedTicket} onDirtyChange={setTicketDirty} onBusyChange={setTicketBusy}
         onSaved={ticket => onTicketSaved(selectedTicket, ticket)} />
     </QualityModal>}

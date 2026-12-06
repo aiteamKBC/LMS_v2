@@ -33,6 +33,11 @@ CONTEXT = dict(learner_name="Sample learner", learner_email="learner@example.inv
 
 class FrozenReview(SimpleNamespace):
     @property
+    def learner_id(self):
+        # Match the model compatibility property without duplicating identity.
+        return self.learner_profile_id
+
+    @property
     def migrated_template(self):
         raise AssertionError("PDF read the mutable master template")
 
@@ -51,7 +56,7 @@ def sample_review(family="MCM"):
     relation = Mock()
     relation.all.return_value = signatures
     return FrozenReview(pk=42, event_key="imported-review:SAMPLE", owner_email="coach@example.invalid",
-                        learner_id=17, source_review_id=83, status="completed", completed_at=AT,
+                        learner_profile_id=17, source_review_id=83, status="completed", completed_at=AT,
                         template_snapshot=fixture["snapshot"], answers=fixture["answers"],
                         progress_snapshot=fixture["progress"], signature_requirements=rules,
                         migrated_signatures=relation)

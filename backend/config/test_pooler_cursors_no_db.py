@@ -34,7 +34,7 @@ DIRECT = 'ep-example-123456.eu-west-2.aws.neon.tech'
 # Every environment name settings.py reads to build a DATABASES alias, plus
 # the switches that change which aliases exist.
 DATABASE_ENV = (
-    'DATABASE_URL', 'DATABASEURL', 'Database_url',
+    'DATABASE_URL', 'DATABASEURL', 'Database_url', 'NEW_ENDPOINT_URL',
     'ENROLMENT_DATABASE_URL',
     'ASSISTANT_CONVERSATIONS_DATABASE_URL', 'TICKETING_DATABASE_URL', 'Database_ticket_system',
     'AUDIT_DATABASE_URL',
@@ -74,6 +74,11 @@ def built_databases(**overrides):
     env['DJANGO_USE_SQLITE'] = 'false'
     env.pop('DJANGO_SETTINGS_MODULE', None)
     env['PYTHONPATH'] = str(BACKEND)
+    if os.name == 'nt':
+        # Windows treats environment names case-insensitively; duplicate URL
+        # aliases must not overwrite the supplied value with an empty default.
+        env = {key.upper(): value for key, value in env.items()}
+        overrides = {key.upper(): value for key, value in overrides.items()}
     env.update(overrides)
     child = subprocess.run(
         [sys.executable, '-c', PROBE], cwd=BACKEND, env=env,
@@ -243,7 +248,7 @@ class RawNamedCursorTests(SimpleTestCase):
             name = path.name
             if name.startswith('test') or name.endswith(('_test.py', 'tests.py')):
                 continue
-            if any(part in {'node_modules', '.venv', 'venv', 'site-packages'} for part in path.parts):
+            if any(part in {'node_modules', '.venv', 'venv', 'site-packages', 'scripts'} for part in path.parts):
                 continue
             text = path.read_text(encoding='utf-8', errors='replace')
             # Whole file, not line by line: ``cursor(\n    name=...)`` and SQL

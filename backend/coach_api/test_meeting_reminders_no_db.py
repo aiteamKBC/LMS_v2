@@ -97,6 +97,7 @@ class ReminderTests(unittest.TestCase):
             _VIEW_AS_KEYS=('viewAsCoach', 'view_as_coach'), _LEGACY_OWNER_KEYS=('owner_email', 'ownerEmail'),
             normalize_email=lambda value: str(value or '').strip().lower(), _staff_access=lambda staff: staff.access,
             StaffUser=SimpleNamespace(objects=Query([self.staff])),
+            _find_canonical_coach=lambda email: SimpleNamespace(pk='synthetic-coach', email=email),
             CoachCalendarEvent=SimpleNamespace(objects=Query([self.record])),
             LearnerProfile=SimpleNamespace(objects=Query([self.learner])),
             cache=self.cache, email_azure=self.mail,
@@ -111,7 +112,7 @@ class ReminderTests(unittest.TestCase):
         }))
         root = Path(__file__).parent
         load_functions(root / 'auth.py', self.ns, {'_invalidate_dashboard_after_mutation', '_forbidden', '_json_payload', '_request_values', '_legacy_owner_mismatch', '_legacy_owner_values',
-            '_requested_view_as_email', 'coach_access_required', 'authenticated_coach_email'})
+            '_requested_view_as_email', '_install_coach_identity', 'coach_access_required', 'authenticated_coach_email'})
         load_functions(root / 'meeting_reminders.py', self.ns)
         self.request = SimpleNamespace(method='POST', login_account=SimpleNamespace(subject_type='staff', subject_id=1),
             content_type='application/json', body=b'{}', GET=QueryParams(), path='/reminder')

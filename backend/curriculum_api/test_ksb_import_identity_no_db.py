@@ -10,6 +10,7 @@ import sqlite3
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
+from types import SimpleNamespace
 
 
 class KsbImportIdentityTests(unittest.TestCase):
@@ -20,7 +21,11 @@ class KsbImportIdentityTests(unittest.TestCase):
             'normalise_component_ksb_mappings', 'authoring_mapping_payload',
             'component_ksb_mapping_json_item', 'component_mapping_identity',
         }
-        tree = ast.parse(Path(__file__).with_name('views.py').read_text(encoding='utf-8-sig'))
+        from curriculum_api.catalogue.tests.parity.current_entry_source import current_entry_tree
+        tree = current_entry_tree()
+        helper_tree = ast.parse((Path(__file__).parent / 'catalogue/infrastructure/component_composition.py').read_text(encoding='utf-8'))
+        tree.body.extend(node for node in helper_tree.body if isinstance(node, ast.FunctionDef) and node.name == '_read_component_mapping_ids')
+        wanted.add('_read_component_mapping_ids')
         nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in wanted]
         assert {node.name for node in nodes} == wanted
         cls.production_code = compile(ast.Module(body=nodes, type_ignores=[]), str(Path(__file__)), 'exec')
@@ -45,6 +50,10 @@ class KsbImportIdentityTests(unittest.TestCase):
         sequence = itertools.count()
         self.fetch = Mock(side_effect=self.fetch_rows)
         self.namespace = {
+            '__package__': 'curriculum_api', '__name__': 'curriculum_api.ksb_test_fixture',
+            'archive_state': SimpleNamespace(ACTIVE='active'),
+            'ensure_authoring_mapping_unique': Mock(side_effect=AssertionError('Unexpected uniqueness query')),
+            'infer_mapping_source_for_code': Mock(side_effect=AssertionError('Module source is supplied')),
             'AUTHORING_KSB_MAPPINGS_TABLE': 'mappings',
             'authoring_fetch_all': self.fetch,
             'clean_str': lambda value: str(value or '').strip(),

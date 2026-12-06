@@ -84,7 +84,7 @@ def upload_to_quarantine(file_obj, blob_name, content_type):
 def upload_blob(
     file_obj, container, blob_name, content_type, overwrite=True,
     upload_block_bytes=None, max_concurrency=2, retry_total=None, progress_hook=None,
-    read_timeout=None,
+    read_timeout=None, cache_control=None,
 ):
     """Write directly to `container`, bypassing the quarantine lifecycle.
 
@@ -99,7 +99,10 @@ def upload_blob(
     client.upload_blob(
         file_obj,
         overwrite=overwrite,
-        content_settings=ContentSettings(content_type=content_type or "application/octet-stream"),
+        content_settings=ContentSettings(
+            content_type=content_type or "application/octet-stream",
+            **({"cache_control": cache_control} if cache_control else {}),
+        ),
         max_concurrency=max_concurrency,
         connection_timeout=AZURE_UPLOAD_CONNECTION_TIMEOUT_SECONDS,
         read_timeout=read_timeout or AZURE_UPLOAD_READ_TIMEOUT_SECONDS,

@@ -188,6 +188,7 @@ export function ModuleFormDrawer({
   onSaved,
   onSavingChange,
   storedStructure,
+  scopeWarning,
 }: {
   open: boolean;
   /** Present when editing; absent when creating. */
@@ -213,6 +214,12 @@ export function ModuleFormDrawer({
    * Module Builder). With it, a save that resizes the weeks says so first.
    */
   storedStructure?: () => StoredWeekStructure | null;
+  /**
+   * Set by a caller whose cohort, group or holiday read failed: the lists above
+   * are then incomplete, not empty, and the form says so instead of passing
+   * silence off as "no holidays" or "no cohorts".
+   */
+  scopeWarning?: string;
 }) {
   const isFreeCourse = freeCourse || module?.isFreeCourse === true;
   const [pricing, setPricing] = useState({ isForSale: false, price: '' });
@@ -241,8 +248,11 @@ export function ModuleFormDrawer({
   const [startDate, setStartDate] = useState('');
   const [targetEndDate, setTargetEndDate] = useState('');
   const [tutor, setTutor] = useState('');
-  const [notificationTutors, setNotificationTutors] = useState<{ id: string; name: string }[]>([]);
+  const [notificationTutors, setNotificationTutors] = useState<{ id: string; name: string; email?: string | null }[]>([]);
   const [notificationTutorId, setNotificationTutorId] = useState('');
+  const [notificationError, setNotificationError] = useState('');
+  const [notificationRevision, setNotificationRevision] = useState(0);
+  const [notificationLoading, setNotificationLoading] = useState(false);
   const notificationTutorEdited = useRef(false);
   const pickNotificationTutor = (id: string) => {
     notificationTutorEdited.current = true;
@@ -255,6 +265,8 @@ export function ModuleFormDrawer({
     notificationTutorEdited.current = false;
     setNotificationTutorId('');
     setNotificationTutors([]);
+    setNotificationError('');
+    setNotificationLoading(true);
     const controller = new AbortController();
     const moduleId = cleanText(module?.id);
     fetchTutorNotificationOptions(moduleId ? [moduleId] : [], controller.signal)
@@ -265,9 +277,10 @@ export function ModuleFormDrawer({
           setNotificationTutorId(options.assignments.find(item => item.moduleId === moduleId)?.tutorId ?? '');
         }
       })
-      .catch(() => { if (!controller.signal.aborted) setNotificationTutors([]); });
+      .catch(error => { if (!controller.signal.aborted) setNotificationError(error instanceof Error ? error.message : 'Could not load the tutor directory.'); })
+      .finally(() => { if (!controller.signal.aborted) setNotificationLoading(false); });
     return () => controller.abort();
-  }, [open, module?.id]);
+  }, [open, module?.id, notificationRevision]);
   // Whether this save should tell the tutor. This is intent, not memory: the
   // record of who has actually been written to lives in the assignment ledger
   // and is read back below, so nothing here has to be remembered between opens.
@@ -275,6 +288,9 @@ export function ModuleFormDrawer({
   // What the ledger says about the selected tutor and this module's deliveries.
   // null while it is being read, or when there is nothing to ask about yet.
   const [tutorEmailStatus, setTutorEmailStatus] = useState<TutorAssignmentEmailStatus | null>(null);
+  const [tutorEmailStatusKey, setTutorEmailStatusKey] = useState('');
+  const [tutorEmailError, setTutorEmailError] = useState('');
+  const [tutorEmailRevision, setTutorEmailRevision] = useState(0);
   const [status, setStatus] = useState('draft');
   const [description, setDescription] = useState('');
   const [color, setColor] = useState('#2563eb');
@@ -507,7 +523,7 @@ export function ModuleFormDrawer({
       // A new module inside a cohort starts when the cohort does â€” the same
       // default the backend falls back to when no start date is sent.
       tutor: normaliseKey(storedTutor) === UNASSIGNED ? '' : storedTutor,
-      status: cleanText(record?.status) || 'draft',
+      status: cleanText(record?.status) || 'active',
       description: visibleNotes(record?.notes),
       color: record?.color || parentGroup?.color || '#2563eb',
       coverImage: cleanText(record?.coverImage),
@@ -946,6 +962,13 @@ export function ModuleFormDrawer({
   // drawer would be wrong the moment anyone saved from anywhere else, and gone
   // the moment the drawer closed.
   const selectedTutorName = cleanText(tutor);
+  // What the save sends for the tutor: the chosen person's email, so two
+  // tutors who share a display name cannot be confused. The name stands only
+  // when the picker has no email for that person.
+  const selectedTutorRecord = notificationTutors.find(item => item.id === notificationTutorId);
+  const tutorIdentity = selectedTutorRecord && cleanText(selectedTutorRecord.name) === selectedTutorName
+    ? cleanText(selectedTutorRecord.email) || tutor
+    : tutor;
   // Deliveries that already exist and could therefore already have been
   // emailed: the one this drawer edits, plus the module's other deliveries (one
   // row per group it runs for).
@@ -962,22 +985,26 @@ export function ModuleFormDrawer({
   // Compared by value, not identity: the parent rebuilds `deliveryUsages` on
   // every refresh, and an identity-keyed effect would re-ask on each one.
   const deliveryIdsKey = existingDeliveryIds.join(',');
+  const emailStatusKey = `${notificationTutorId}:${deliveryIdsKey}`;
+  const emailLedgerReady = !notificationLoading && !notificationError && Boolean(notificationTutorId)
+    && (!existingDeliveryIds.length || (tutorEmailStatusKey === emailStatusKey && tutorEmailStatus !== null));
 
   useEffect(() => {
     const ids = deliveryIdsKey ? deliveryIdsKey.split(',') : [];
+    setTutorEmailStatus(null);
+    setTutorEmailStatusKey('');
+    setTutorEmailError('');
+    setNotifyTutor(false);
     if (!open || !notificationTutorId || !ids.length) {
-      setTutorEmailStatus(null);
       return;
     }
     const controller = new AbortController();
     let cancelled = false;
     fetchTutorAssignmentEmailStatus(ids, notificationTutorId, controller.signal)
-      .then(status => { if (!cancelled) setTutorEmailStatus(status); })
-      // The tick falls back to "not emailed", which is the safe way to be
-      // wrong: it offers to send rather than claiming somebody was told.
-      .catch(() => { if (!cancelled) setTutorEmailStatus(null); });
+      .then(status => { if (!cancelled) { setTutorEmailStatus(status); setTutorEmailStatusKey(emailStatusKey); } })
+      .catch(error => { if (!cancelled) setTutorEmailError(error instanceof Error ? error.message : 'Could not check tutor email history.'); });
     return () => { cancelled = true; controller.abort(); };
-  }, [open, notificationTutorId, deliveryIdsKey]);
+  }, [open, notificationTutorId, deliveryIdsKey, emailStatusKey, tutorEmailRevision]);
 
   // Deliveries this save would create, which cannot have been emailed yet.
   // Counting them is what makes a fully-notified module go back to "2 of 3"
@@ -995,15 +1022,9 @@ export function ModuleFormDrawer({
   const totalDeliveries = (tutorEmailStatus?.total ?? 0) + pendingDeliveryCount;
   // Every delivery this tutor could be told about has been. Nothing to send, so
   // the tick stops being a control and simply says so.
-  const tutorFullyEmailed = totalDeliveries > 0 && emailedDeliveries === totalDeliveries;
+  const tutorFullyEmailed = emailLedgerReady && totalDeliveries > 0 && emailedDeliveries === totalDeliveries;
   // Some told, some not -- the drawer must not claim either.
-  const tutorPartlyEmailed = emailedDeliveries > 0 && emailedDeliveries < totalDeliveries;
-  const tutorEmailBoxRef = useRef<HTMLInputElement | null>(null);
-  useEffect(() => {
-    if (tutorEmailBoxRef.current) {
-      tutorEmailBoxRef.current.indeterminate = tutorPartlyEmailed && !notifyTutor;
-    }
-  }, [tutorPartlyEmailed, notifyTutor, selectedTutorName]);
+  const tutorPartlyEmailed = emailLedgerReady && emailedDeliveries > 0 && emailedDeliveries < totalDeliveries;
   const groupDeliveryDayMessage = groupDeliveryDayMissing
     ? `${cleanText(selectedGroup?.name) || 'This module’s group'} has no delivery day, so this module has no sessions to place a tutor on. Set the delivery day on the group, then come back and choose the tutor.`
     : '';
@@ -1251,7 +1272,7 @@ export function ModuleFormDrawer({
     const notifyTutorIfAsked = async () => {
       // `tutorFullyEmailed` can only have been true while the box was ticked if
       // the ledger answered after the tick -- there is nothing left to send.
-      if (!notifyTutor || tutorFullyEmailed || !notifyModuleIds.length) return '';
+      if (!notifyTutor || !emailLedgerReady || tutorFullyEmailed || !notifyModuleIds.length) return '';
       try {
         const result = await sendTutorAssignmentEmail(notifyModuleIds);
         if (!result?.sent) return '';
@@ -1319,7 +1340,7 @@ export function ModuleFormDrawer({
         allowTutorConflict: overrideGroupIds.current.has(group.id)
           || (sameIdentifier(group.id, primaryGroupId) && Boolean(tutorClash) && !checkingTutors)
           || undefined,
-        tutor: tutor || undefined,
+        tutor: tutorIdentity || undefined,
         weeklySchedule: groupSchedule,
         scheduleMode: custom ? 'custom' : 'group',
         weekStartsOn: usesCalendarWeeks ? weekStartsOn : custom && weekStartsOn ? weekStartsOn : null,
@@ -1341,7 +1362,7 @@ export function ModuleFormDrawer({
         if (startDate && totalSessions > 0 && weeklySchedule.length) {
           const review = await previewModuleSessionPlan({ moduleCatalogueId: canonicalModuleId, cohortId, ...(holidayDecisionChange || {}), startDate, endDate, numberOfSessions: totalSessions,
             ...((scheduleMode === 'custom' || usesCalendarWeeks) ? { scheduleMode, weeksNumber: weeksEntered, weekStartsOn, weekBoundaryMode } : {}),
-            weeklySchedule, holidays: cohortHolidays, calendarPolicy });
+            weeklySchedule, holidays: cohortHolidays, calendarPolicy: effectiveCalendarPolicy });
           dates = review.sessions.map(session => session.date);
         }
       } catch (reason) {
@@ -1396,7 +1417,7 @@ export function ModuleFormDrawer({
           // silently rewrite this module's own calendar window.
           startDate: startDate || undefined,
           endDate: endDate || undefined,
-          tutor,
+          tutor: tutorIdentity,
           allowTutorConflict: overrideGroupIds.current.has(primaryGroupId || module.id)
             || (Boolean(tutorClash) && !checkingTutors) || undefined,
           programmeId: programme ? programmeIdentity(programme) : programmeId || undefined,
@@ -1570,7 +1591,7 @@ export function ModuleFormDrawer({
         sessionsNumber: sessions,
         startDate: startDate || '',
         endDate: endDate || '',
-        status: 'draft',
+        status: 'active',
         coverImage,
       });
       if (!chained) onClose();
@@ -1640,6 +1661,12 @@ export function ModuleFormDrawer({
       dirty={dirty || moduleHours.dirty}
     >
       <CoEditNotice notices={coEdit.notices} onDismiss={coEdit.dismiss} />
+      {scopeWarning && (
+        <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] font-semibold text-amber-800">
+          <AppIcon className="ri-alert-line mt-0.5 shrink-0 text-sm"></AppIcon>
+          <span>{scopeWarning}</span>
+        </div>
+      )}
       {!isFreeCourse && !module && !lockGroup && !chained && (
         <FormField as="group" label="When to assign" hint={
           assignMode === 'later'
@@ -1923,6 +1950,7 @@ export function ModuleFormDrawer({
               options={tutorOptions}
               placeholder="Select a tutor"
             />
+            {notificationError && <span role="alert" className="mt-1 block text-[11px] text-amber-700">{notificationError}<button type="button" onClick={() => setNotificationRevision(value => value + 1)} className="ml-2 underline">Retry tutor directory</button></span>}
           </FormField>
           {/*
             Shown whenever the module has a tutor, not only while one is being
@@ -1941,25 +1969,25 @@ export function ModuleFormDrawer({
               }`}
             >
               <input
-                ref={tutorEmailBoxRef}
+                ref={node => { if (node) node.indeterminate = tutorPartlyEmailed && !notifyTutor; }}
                 type="checkbox"
                 checked={tutorFullyEmailed || notifyTutor}
                 onChange={event => setNotifyTutor(event.target.checked)}
                 // Already told about every delivery: there is nothing left to
                 // send, and unticking cannot unsend. Re-sending stays where it
                 // has always been, on the module's own workspace.
-                disabled={saving || tutorFullyEmailed}
+                disabled={saving || tutorFullyEmailed || !emailLedgerReady}
                 aria-describedby="tutor-email-detail"
                 className={`mt-0.5 h-4 w-4 shrink-0 accent-primary-600 ${tutorFullyEmailed ? '' : 'cursor-pointer'}`}
               />
               <span className="min-w-0">
                 <span className="block text-[12px] font-bold text-foreground-800">
-                  {tutorFullyEmailed
+                  {!emailLedgerReady ? (notificationError || tutorEmailError || (!notificationLoading && !notificationTutorId) ? 'Tutor email history unavailable' : 'Checking tutor email history...') : tutorFullyEmailed
                     ? `${selectedTutorName} has been emailed about this module`
                     : `Email ${selectedTutorName} about this module`}
                 </span>
                 <span id="tutor-email-detail" className="mt-0.5 block text-[11px] leading-4 text-foreground-500">
-                  {tutorFullyEmailed
+                  {!emailLedgerReady ? 'Email history must be checked before choosing to send another notification.' : tutorFullyEmailed
                     ? tutorEmailStatus?.lastSentAt
                       ? `Last emailed ${formatSystemTimestamp(tutorEmailStatus.lastSentAt, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}. Send it again from the module's workspace.`
                       : "Send it again from the module's workspace."
@@ -1967,6 +1995,7 @@ export function ModuleFormDrawer({
                       ? `One message covering all ${totalDeliveries} deliveries, with each group's dates and schedule. Nothing is sent unless you tick this.`
                       : 'They get the module name, its dates and its schedule. Nothing is sent unless you tick this.'}
                 </span>
+                {!emailLedgerReady && tutorEmailError && <span role="alert" className="mt-1 block text-[11px] text-amber-700">{tutorEmailError}<button type="button" onClick={() => setTutorEmailRevision(value => value + 1)} className="ml-2 underline">Retry email history</button></span>}
                 {tutorPartlyEmailed && (
                   <span role="status" className="mt-1 block text-[11px] font-semibold leading-4 text-amber-700">
                     {emailedDeliveries} of {totalDeliveries} deliveries emailed

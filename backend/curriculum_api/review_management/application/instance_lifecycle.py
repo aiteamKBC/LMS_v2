@@ -1,5 +1,7 @@
 """Guarded scheduling, manual-start and submission transactions."""
 from __future__ import annotations
+from curriculum_api import mcm_planning
+from .instance_planning import _is_native_mcm_instance
 
 from curriculum_api.review_management.domain.instance_rules import MANUAL_OVERRIDE_REASON_CODES
 from curriculum_api.review_management.infrastructure.instance_relations import REVIEW_INSTANCES_TABLE
@@ -291,7 +293,10 @@ def complete_review_instance(instance_row, *, actor='system', answers=None):
         if calendar is not None and calendar.status not in editable_statuses:
             return False, {'status': ['The linked Calendar status changed. Reload this review.']}
         if answers is not None:
-            locked = _save_review_instance_answers_locked(locked, answers, actor=actor)
+            try:
+                locked = _save_review_instance_answers_locked(locked, answers, actor=actor)
+            except ValueError as exc:
+                return False, {"status": [str(exc)]}
         else:
             locked = _refresh_locked_editable_definition_snapshot(locked, actor=actor)
 
@@ -301,6 +306,17 @@ def complete_review_instance(instance_row, *, actor='system', answers=None):
         missing_fields = _visible_required_unanswered_fields(snapshot.get('sections', []), answers_by_field)
         if missing_fields:
             return False, {'fields': missing_fields}
+
+        if _is_native_mcm_instance(locked, snapshot):
+            saved_targets = answers_by_field.get(mcm_planning.TARGETS_KEY)
+            if saved_targets:
+                try:
+                    mcm_planning.validate_targets(
+                        as_json_value(saved_targets.get('answer'), []),
+                        require_complete=True,
+                    )
+                except ValueError as exc:
+                    return False, {'status': [str(exc)]}
 
         if requires_signature:
             updated = update_rows(

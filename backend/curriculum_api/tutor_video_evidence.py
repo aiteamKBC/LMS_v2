@@ -23,6 +23,41 @@ CURRENT_RECORDING_SQL = f'''SELECT a.*,o.scheduled_start,o.join_url AS occurrenc
       AND o.status NOT IN ('deleted','cancelled','superseded')'''
 
 APPROVAL_KIND = 'tutor_guest_ok'
+PART_KIND = 'tutor_part_ok'
+
+
+def prelecture_review_id(asset):
+    return uuid.uuid5(uuid.NAMESPACE_URL, 'lms:tutor-prelecture-review:v1:' + str(asset.pk))
+
+
+def prelecture_exclusion(asset):
+    """Read a source-bound opening review; never infer exclusion from a failure."""
+    from .models import CurriculumVideoImport
+    from .tutor_video_rebuild import processed_source
+    journal = CurriculumVideoImport.objects.filter(pk=prelecture_review_id(asset)).first()
+    if (journal is None or journal.target_kind != PART_KIND or journal.status != 'reserved'
+            or journal.target_id != str(asset.pk) or journal.component_id != asset.component_id):
+        return None
+    value = journal.scope
+    if (not isinstance(value, dict) or value.get('version') != 1 or value.get('revoked_at')
+            or value.get('binding') != binding(asset) or asset.source_url != asset.source_at_start
+            or not asset.source_at_start or value.get('reason') != 'before_verified_teaching'
+            or value.get('source_reviewed') is not True or instant(value.get('approved_at')) is None
+            or not re.fullmatch('[a-f0-9]{64}', str(value.get('source_sha256', '')))):
+        return None
+    try:
+        following_id = uuid.UUID(str(value.get('following_import_id', '')))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    following = CurriculumVideoImport.objects.filter(pk=following_id, target_kind='live_session').first()
+    if (following is None or not processed_source(following)
+            or following.video_id != value.get('following_video_id')
+            or binding(following) != value.get('following_binding')
+            or following.target_id != asset.target_id
+            or any(following.scope.get(key) != asset.scope.get(key) for key in
+                   ('occurrence_id','module_id','programme_id','cohort_id','group_id'))):
+        return None
+    return value
 
 
 def guest_approval_id(owner):
@@ -77,6 +112,10 @@ def approved_guest_ids(asset, people, addresses):
             approval = journal.scope
             if not isinstance(approval, dict):
                 return set()
+            if approval.get('version') == 2:
+                from .tutor_video_guests import confirmed_guest_group, guest_approver
+                staff, accounts = guest_approver(approval.get('approved_by_staff_id'))
+                return confirmed_guest_group(owner, people, staff, accounts, approval)
             identifier = approval.get('staff_id')
             if type(identifier) is not int or identifier <= 0:
                 return set()
@@ -99,7 +138,11 @@ def has_new_guest_confirmation(asset):
     # evidence() revalidates the immutable journal, source, current staff grant
     # and exact unsigned participant. An inherited grant alone is not new work.
     people = evidence(asset, current_recording(asset))['people']
-    return any(person.get('id') == journal.scope.get('participant_id')
+    confirmed = journal.scope.get('participants')
+    ids = ({row.get('id') for row in confirmed if isinstance(row, dict)}
+           if journal.scope.get('version') == 2 and isinstance(confirmed, list)
+           else {journal.scope.get('participant_id')})
+    return any(person.get('id') in ids
                and not person.get('email') and person.get('trusted_staff') is True for person in people)
 
 
@@ -197,5 +240,7 @@ def evidence(asset, recording):
     approved = approved_guest_ids(asset, roster, addresses) if not staff_reason else set()
     for person in roster:
         person['trusted_staff'] = bool(person.get('email') and person['email'] in addresses) or person['id'] in approved
+        if person['id'] in approved:
+            person['recording_guest_binding'] = binding(asset)
     return {'people': roster, 'cues': cues, 'reason': reason or staff_reason,
             'staff_verified': not staff_reason}

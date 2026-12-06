@@ -1,3 +1,4 @@
+import { buildHeatmapModuleBindings, type CoverageProgrammeModule } from '@/features/curriculum/programme-detail/model/coverageBindings';
 import {
   type ComponentFiguresState,
   type Week,
@@ -22,7 +23,6 @@ import {
   findProgramme,
   belongsToProgramme,
   isArchivedCurriculumModule,
-  isProgrammeMatch,
   moduleStatus,
   cohortStatus,
   groupStatus,
@@ -55,7 +55,7 @@ import type { LearnerAssignmentTarget } from '@/api/curriculumLearnerAssignments
 import { useRefreshOnRemoteWrite, useRefreshOnReturn } from '@/hooks/useRefreshOnReturn';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { showCurriculumAlert } from '@/components/feature/CurriculumSweetAlert';
-import { findModule, formatProgrammeLevel, namedCurriculumWorkspacePath, programmeIdentity, visibleNotes } from '@/pages/curriculum/shared/entities/model';
+import { formatProgrammeLevel, namedCurriculumWorkspacePath, programmeIdentity, visibleNotes } from '@/pages/curriculum/shared/entities/model';
 // Editing the programme, or adding a cohort or group from this page,
 // opens the same drawer that record's own page opens. One form per record type in
 // the whole studio, so nothing behaves differently depending on the door taken.
@@ -102,6 +102,7 @@ import type {
   CurriculumProgrammeDetail,
   CurriculumProgrammeAssignedLearner,
   CurriculumProgrammeLearnerRosterResponse,
+  CurriculumProgrammeReadiness,
   CurriculumSession,
   CurriculumStaffProfile,
   CurriculumHoliday,
@@ -110,7 +111,7 @@ import type {
   CurriculumKsbSet,
   CurriculumStandard
 } from '@/lib/curriculumApi';
-import { fetchCurriculumComponents, fetchCurriculumComponentSummary, fetchCurriculumLiveSessionOccurrences, type CurriculumLiveSessionOccurrence, fetchCurriculumProgrammeDetailModules, fetchCurriculumProgrammeDetailShell, fetchProgrammeKsbStats, fetchCurriculumProgrammeKsbCoverage, fetchCurriculumProgrammeKsbCoverageSummary, fetchCurriculumScopeLearnerRoster, fetchCurriculumKsbSets, fetchCurriculumKsbFrameworks, fetchCurriculumCoaches, fetchCurriculumHolidays, fetchCurriculumStandards, fetchCurriculumTutors, curriculumErrorMessage, tutorConflictMessage, updateCurriculumGroup } from '@/lib/curriculumApi';
+import { fetchCurriculumProgrammeReadiness, fetchCurriculumComponents, fetchCurriculumComponentSummary, fetchCurriculumLiveSessionOccurrences, type CurriculumLiveSessionOccurrence, fetchCurriculumProgrammeDetailModules, fetchCurriculumProgrammeDetailShell, fetchProgrammeKsbStats, fetchCurriculumProgrammeKsbCoverage, fetchCurriculumProgrammeKsbCoverageSummary, fetchCurriculumScopeLearnerRoster, fetchCurriculumKsbSets, fetchCurriculumKsbFrameworks, fetchCurriculumCoaches, fetchCurriculumHolidays, fetchCurriculumStandards, fetchCurriculumTutors, curriculumErrorMessage, tutorConflictMessage, updateCurriculumGroup } from '@/lib/curriculumApi';
 import { SlideDeckViewer } from '@/components/feature/SlideDeckViewer';
 import { VideoPlayer, parseVideoUrl } from '@/components/feature/VideoPlayer';
 import { resolveDocEmbed } from '@/lib/docEmbed';
@@ -136,10 +137,6 @@ type ProgrammeDetailData = CurriculumOverview & {
 /** How many components a week holds, whichever of the list or the summary it was built from. */
 function weekComponentCount(week: Pick<Week, 'components' | 'componentCount'>) {
   return week.componentCount ?? (week.components?.length || 0);
-}
-
-function weekPublishedCount(week: Pick<Week, 'components' | 'publishedComponentCount'>) {
-  return week.publishedComponentCount ?? (week.components || []).filter(component => component.status === 'published').length;
 }
 
 // A delivery session shown on the Sessions tab, derived from real week-builder
@@ -215,6 +212,9 @@ function sessionWeekLabel(session: DeliverySession) {
 // "Self-study" — so `type` alone can't isolate video. We match on the tolerant
 // type string first, then fall back to the component's own authoring settings
 // keys (which stay type-specific), so this works whichever endpoint fed us.
+// Stored component types the Sessions tab lists (see deliveryKindForComponent).
+const SESSION_COMPONENT_TYPES = ['live_session', 'video'];
+
 function deliveryKindForComponent(component: { type?: string; settings?: Record<string, unknown> }): DeliverySessionKind | null {
   const settings = (component.settings || {}) as Record<string, unknown>;
   const key = normalise(component.type);
@@ -361,7 +361,7 @@ function normaliseKsbSourceType(sourceType?: string, sourceId?: string) {
 }
 
 function normaliseKsbSourceId(sourceId?: string) {
-  return normalise(clean(sourceId).replace(/^(profile|framework|standard):/i, ''));
+  return clean(sourceId).replace(/^(profile|framework|standard):/i, '').trim();
 }
 
 function ksbRollupIdentity(value: { code?: string; ksb?: string; sourceType?: string; sourceId?: string }) {
@@ -397,42 +397,23 @@ function splitProgrammeKsbSource(value?: string): KsbCoverageSourceRequest {
 }
 
 function programmeKsbCoverageSource(programme: Pick<Programme, 'ksbProfileSourceId' | 'standard'>): KsbCoverageSourceRequest {
-  const explicit = splitProgrammeKsbSource(programme.ksbProfileSourceId);
-  if (explicit.sourceId) return explicit;
-  const standardId = rawSkillsStandardIdentifier(programme as Programme);
-  return standardId ? { sourceType: 'standard', sourceId: standardId } : {};
+  return splitProgrammeKsbSource(programme.ksbProfileSourceId);
 }
 
 function inferProgrammeKsbCoverageSource(
   programme: Pick<Programme, 'id' | 'sourceId' | 'name' | 'standard' | 'ksbProfileSourceId'>,
-  ksbSets: CurriculumKsbSet[],
-  standards: CurriculumStandard[],
+  _ksbSets: CurriculumKsbSet[],
+  _standards: CurriculumStandard[],
 ): KsbCoverageSourceRequest {
-  const explicit = programmeKsbCoverageSource(programme as Programme);
-  if (explicit.sourceId) return explicit;
-
-  const programmeIds = uniqueCleanValues([programme.sourceId, programme.id, programme.name]);
-  const linkedProfile = ksbSets.find(set => {
-    const linkedProgrammeIds = uniqueCleanValues([set.programmeId, ...(set.programmeIds || [])]);
-    return programmeIds.some(id => linkedProgrammeIds.some(linkedId => normalise(id) === normalise(linkedId)));
-  });
-  if (linkedProfile) {
-    const sourceId = ksbSetSourceIdForProgrammeDetail(linkedProfile);
-    if (sourceId) return { sourceType: 'framework', sourceId };
-  }
-
-  const linkedStandard = standards.find(standard => (
-    normalise(standard.id) === normalise(programme.standard)
-    || normalise(standard.name) === normalise(programme.standard)
-    || normalise(standard.standardRef) === normalise(programme.standard)
-  ));
-  return linkedStandard ? { sourceType: 'standard', sourceId: linkedStandard.id } : {};
+  // Only the saved source identifies a standard and version. Names and K1-like
+  // codes are shared across standards and must never select another source.
+  return programmeKsbCoverageSource(programme);
 }
 
 function sourceMatchesProgrammeSource(row: Pick<KsbHeatmapRow, 'sourceType' | 'sourceId'>, source: KsbCoverageSourceRequest) {
   if (!source.sourceId) return true;
   const rowSourceId = normaliseKsbSourceId(row.sourceId);
-  if (!rowSourceId) return true;
+  if (!rowSourceId) return false;
   const rowSourceType = normaliseKsbSourceType(row.sourceType, row.sourceId);
   const requiredType = normaliseKsbSourceType(source.sourceType, source.sourceId);
   return rowSourceId === normaliseKsbSourceId(source.sourceId) && (!requiredType || !rowSourceType || rowSourceType === requiredType);
@@ -444,14 +425,10 @@ function filterHeatmapRowsByProgrammeSource(rows: KsbHeatmapRow[], source: KsbCo
 
 function ksbDescriptionKeys(code: string, sourceType?: string, sourceId?: string) {
   const formatted = formatKsbCode(code);
-  const compact = formatted.replace('.', '');
-  const codes = uniqueCleanValues([formatted, compact, clean(code).toUpperCase()]);
+  const codes = uniqueCleanValues([formatted, clean(code).toUpperCase()]);
   const type = normaliseKsbSourceType(sourceType, sourceId);
   const source = normaliseKsbSourceId(sourceId);
-  return codes.flatMap(item => [
-    type || source ? `${type}|${source}|${item}` : '',
-    `||${item}`,
-  ]).filter(Boolean);
+  return source ? codes.map(item => `${type}|${source}|${item}`) : [];
 }
 
 function addKsbDescription(lookup: Map<string, string>, code: string, description: string, sourceType?: string, sourceId?: string) {
@@ -477,14 +454,12 @@ function buildKsbDescriptionLookup(ksbSets: CurriculumKsbSet[], standards: Curri
       set.profileId ? String(set.profileId) : '',
       set.profileId ? `KSBP-${set.profileId}` : '',
       set.programmeId,
-      set.programmeName,
-      set.standard,
     ]);
     set.ksbs.forEach(entry => sourceIds.forEach(sourceId => visitEntry(entry as CurriculumKsbEntry & { children?: CurriculumKsbEntry[] }, 'framework', sourceId)));
     set.ksbs.forEach(entry => visitEntry(entry as CurriculumKsbEntry & { children?: CurriculumKsbEntry[] }, '', ''));
   });
   standards.forEach(standard => {
-    const sourceIds = uniqueCleanValues([standard.id, standard.code, standard.standardRef, standard.name]);
+    const sourceIds = uniqueCleanValues([standard.id, standard.code, standard.standardRef]);
     (standard.ksbs || standard.sampleKsbs || []).forEach(entry => {
       sourceIds.forEach(sourceId => addKsbDescription(lookup, entry.code, entry.description, 'standard', sourceId));
       addKsbDescription(lookup, entry.code, entry.description);
@@ -539,6 +514,9 @@ function collectComponentKsbRollup(components: CurriculumComponent[], moduleName
     ]);
     (component.ksbMappings || []).forEach(mapping => addKsbRollupMapping(rollup, mapping, {
       module: moduleName,
+      moduleId: component.moduleCatalogueId || component.moduleId,
+      weekId: component.weekId,
+      componentId: component.id,
       scope: 'component',
       week: component.week,
       component: component.title,
@@ -615,7 +593,7 @@ function programmeDetailToOverview(
   const sessions = detail.flat.sessions ?? [];
   const components = detail.flat.components ?? [];
   const programmeCandidates = [detail.programme, ...(supplemental.programmes || [])];
-  const programme = programmeCandidates.find(item => clean(item.ksbProfileSourceId) && programmeReferenceMatches(item, detail.programme.sourceId || detail.programme.id || detail.programme.name))
+  const programme = programmeCandidates.find(item => clean(item.ksbProfileSourceId) && programmeReferenceMatches(item, detail.programme.sourceId || detail.programme.id))
     || detail.programme;
 
   return {
@@ -690,6 +668,7 @@ function useProgrammeDetailData(programmeId: string) {
   // A silent reload is in flight behind a page that is still showing real data.
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ksbStatsState, setKsbStatsState] = useState<ComponentFiguresState>('pending');
   const [readRevision, setReadRevision] = useState(0);
   const receiveReference = useCallback((key: ProgrammeReference, rows: CurriculumOverview[ProgrammeReference]) => {
     setData(current => current ? { ...current, [key]: rows } : current);
@@ -735,6 +714,7 @@ function useProgrammeDetailData(programmeId: string) {
         setLoading(true);
         setModulesLoading(true);
       }
+      setKsbStatsState('pending');
       // The detail document comes in two parts, requested side by side: the
       // shell (programme, cohorts, groups) draws the header and the Cohorts and
       // Groups tabs while the modules -- the slow part of the build -- are still
@@ -781,8 +761,11 @@ function useProgrammeDetailData(programmeId: string) {
               );
               return { ...current, programmes };
             });
+            setKsbStatsState('ready');
           })
-          .catch(() => undefined);
+          .catch(() => {
+            if (!signal?.aborted && !superseded()) setKsbStatsState('failed');
+          });
 
         const { flat: { modules, sessions } } = await modulesRequest;
         if (signal?.aborted) return null;
@@ -854,6 +837,7 @@ function useProgrammeDetailData(programmeId: string) {
     data,
     loading,
     modulesLoading,
+    ksbStatsState,
     refreshing,
     error,
     readRevision,
@@ -875,28 +859,6 @@ function rawSkillsStandardIdentifier(programme: Programme) {
   return '';
 }
 
-function moduleDeliverySignature(module: Pick<CurriculumModule, 'programme' | 'name' | 'cohort' | 'group' | 'cohortId' | 'groupId'>) {
-  return [
-    module.programme,
-    module.name,
-    module.cohortId || module.cohort,
-    module.groupId || module.group,
-  ].map(normalise).join('|');
-}
-
-function removeAuthoringDuplicates(modules: CurriculumModule[]) {
-  const deliverySignatures = new Set(
-    modules
-      .filter(module => normalise(module.sourceType) !== 'authoring')
-      .map(moduleDeliverySignature)
-      .filter(Boolean),
-  );
-
-  return modules.filter(module => (
-    normalise(module.sourceType) !== 'authoring' ||
-    !deliverySignatures.has(moduleDeliverySignature(module))
-  ));
-}
 
 function componentWeekNumber(component: Pick<CurriculumComponent, 'week'>) {
   const label = clean(component.week);
@@ -913,13 +875,11 @@ function isComponentForModule(component: Pick<CurriculumComponent, 'moduleCatalo
   if (moduleIdentifierKeys.length) {
     return false;
   }
-  const componentModuleKeys = [component.module].map(normalise);
-  const moduleKeys = [liveModule.name].map(normalise);
-  return moduleKeys.some(key => key && componentModuleKeys.includes(key));
+  return false;
 }
 
 function buildModuleWeeks(
-  moduleId: string,
+  _moduleId: string,
   moduleName: string,
   sessions: CurriculumSession[],
   components: CurriculumComponent[] = [],
@@ -929,38 +889,46 @@ function buildModuleWeeks(
   // same count, published count and OTJH either way.
   componentSummary: CurriculumComponentSummaryRow[] = [],
 ): Week[] {
-  const byWeek = new Map<number, CurriculumSession[]>();
-  sessions.forEach(session => {
-    const weekNumber = Number(session.week || 1);
-    byWeek.set(weekNumber, [...(byWeek.get(weekNumber) ?? []), session]);
-  });
-
-  const authoredWeekByNumber = new Map<number, { id?: string; weekNumber?: number; number?: number; title?: string; displayOrder?: number }>();
+  type WeekRecord = { id?: string; weekNumber?: number; number?: number; title?: string; displayOrder?: number };
+  const weeks = new Map<string, WeekRecord>();
+  const numberOf = (week: WeekRecord, index = 0) => Number(week.weekNumber ?? week.number ?? index + 1);
   authoredWeeks.forEach((week, index) => {
-    const weekNumber = Number(week.weekNumber || week.number || index + 1);
-    if (weekNumber > 0) authoredWeekByNumber.set(weekNumber, week);
+    const key = clean(week.id) || `unlinked-outline:${index}`;
+    weeks.set(key, { ...week, number: numberOf(week, index) });
   });
-
-  const componentsByWeek = new Map<number, CurriculumComponent[]>();
+  const componentWeekKey = (row: Pick<CurriculumComponent, 'weekId' | 'week' | 'weekTitle'>) => {
+    const id = clean(row.weekId);
+    if (id) {
+      if (!weeks.has(id)) weeks.set(id, { id, number: componentWeekNumber(row), title: row.weekTitle });
+      return id;
+    }
+    // Older payloads without an ID cannot be joined to an authored week by its
+    // title. Keep their content visibly unlinked, without a fabricated deep link.
+    const key = `unlinked-content:${clean(row.week)}`;
+    if (!weeks.has(key)) weeks.set(key, { number: componentWeekNumber(row), title: row.weekTitle });
+    return key;
+  };
+  const componentsByWeek = new Map<string, CurriculumComponent[]>();
   components.forEach(component => {
-    const authoredWeek = authoredWeeks.find(week => clean(week.id) && clean(week.id) === clean(component.weekId));
-    const weekNumber = Number(authoredWeek?.weekNumber || authoredWeek?.number || componentWeekNumber(component));
-    componentsByWeek.set(weekNumber, [...(componentsByWeek.get(weekNumber) ?? []), component]);
+    const key = componentWeekKey(component);
+    componentsByWeek.set(key, [...(componentsByWeek.get(key) ?? []), component]);
   });
-
-  const summaryByWeek = new Map<number, CurriculumComponentSummaryRow[]>();
+  const summaryByWeek = new Map<string, CurriculumComponentSummaryRow[]>();
   componentSummary.forEach(row => {
-    const authoredWeek = authoredWeeks.find(week => clean(week.id) && clean(week.id) === clean(row.weekId));
-    const weekNumber = Number(authoredWeek?.weekNumber || authoredWeek?.number || componentWeekNumber(row));
-    summaryByWeek.set(weekNumber, [...(summaryByWeek.get(weekNumber) ?? []), row]);
+    const key = componentWeekKey(row);
+    summaryByWeek.set(key, [...(summaryByWeek.get(key) ?? []), row]);
   });
-
-  const weekNumbers = [...new Set([...authoredWeekByNumber.keys(), ...byWeek.keys(), ...componentsByWeek.keys(), ...summaryByWeek.keys()])].sort((a, b) => a - b);
-
-  return weekNumbers.map((weekNumber) => {
-    const authoredWeek = authoredWeekByNumber.get(weekNumber);
-    const weekSessions = byWeek.get(weekNumber) ?? [];
-    const weekComponents = [...(componentsByWeek.get(weekNumber) ?? [])].sort((a, b) => {
+  const byWeek = new Map<string, CurriculumSession[]>();
+  sessions.forEach(session => {
+    const sessionWeekId = clean((session as CurriculumSession & { weekId?: string }).weekId);
+    const matches = [...weeks].filter(([, week]) => numberOf(week) === Number(session.week));
+    const key = sessionWeekId && weeks.has(sessionWeekId) ? sessionWeekId : matches.length === 1 ? matches[0][0] : '';
+    if (key) byWeek.set(key, [...(byWeek.get(key) ?? []), session]);
+  });
+  return [...weeks].sort(([, a], [, b]) => Number(a.displayOrder ?? numberOf(a)) - Number(b.displayOrder ?? numberOf(b))).map(([weekKey, authoredWeek]) => {
+    const weekNumber = numberOf(authoredWeek);
+    const weekSessions = byWeek.get(weekKey) ?? [];
+    const weekComponents = [...(componentsByWeek.get(weekKey) ?? [])].sort((a, b) => {
       const orderDelta = Number(a.displayOrder ?? 9999) - Number(b.displayOrder ?? 9999);
       if (orderDelta !== 0) return orderDelta;
       return clean(a.title).localeCompare(clean(b.title));
@@ -973,7 +941,7 @@ function buildModuleWeeks(
     // reads as 1h here exactly as it does in the builder.
     // The summary's buckets in the same order the components are sorted in, so
     // the fallback title comes from the same first component.
-    const weekSummary = [...(summaryByWeek.get(weekNumber) ?? [])].sort((a, b) => {
+    const weekSummary = [...(summaryByWeek.get(weekKey) ?? [])].sort((a, b) => {
       const orderDelta = Number(a.displayOrder ?? 9999) - Number(b.displayOrder ?? 9999);
       if (orderDelta !== 0) return orderDelta;
       return clean(a.title).localeCompare(clean(b.title));
@@ -990,7 +958,7 @@ function buildModuleWeeks(
       || clean(weekSummary.find(row => clean(row.weekTitle))?.weekTitle);
 
     return {
-      id: clean(authoredWeek?.id) || `${moduleId}-week-${weekNumber}`,
+      id: clean(authoredWeek?.id),
       number: weekNumber,
       // Deliberately no `first?.title` fallback: naming an untitled week after
       // its first live session made a week wear a session's name.
@@ -1035,91 +1003,10 @@ function buildLiveProgramme(data: ProgrammeDetailData | null, routeId: string): 
   const programmeSessions = data.sessions.filter(session => belongsToProgramme(source, session));
   const programmeGroups = data.groups.filter(group => belongsToProgramme(source, group));
   const programmeCohorts = data.cohorts.filter(cohort => belongsToProgramme(source, cohort));
-  const moduleNamesFromStructure = new Set([
-    ...programmeSessions.map(session => session.module),
-    ...programmeGroups.flatMap(group => group.modules),
-    ...programmeCohorts.flatMap(cohort => cohort.modules),
-  ].filter(Boolean).map(name => clean(name)));
-  // An archived programme keeps its modules on show: everything beneath it was
-  // archived with it, so a page (and a card) reading "no modules" would say that
-  // deleting it removes nothing. A live programme drops the ones archived on
-  // their own — this is the same rule the programme card counts by, in
-  // enrich_programmes_with_module_counts.
-  const programmeIsArchived = normalise(source.status) === 'archived' || Boolean(source.isArchived);
-  const programmeModules = data.modules.filter(module => (
-    belongsToProgramme(source, module) && (programmeIsArchived || !isArchivedCurriculumModule(module))
-  ));
-  const relatedAuthoringModulesBySignature = new Map<string, CurriculumModule[]>();
-  programmeModules.forEach(module => {
-    if (normalise(module.sourceType) !== 'authoring') return;
-    const signature = moduleDeliverySignature(module);
-    relatedAuthoringModulesBySignature.set(signature, [...(relatedAuthoringModulesBySignature.get(signature) ?? []), module]);
-  });
-  const liveModules = removeAuthoringDuplicates(programmeModules);
-  const moduleSource: Array<{
-    id: string;
-    sourceId: number | string;
-    sourceType?: string;
-    catalogueId?: string;
-    moduleId?: string;
-    moduleCatalogueId?: string;
-    structureId?: string;
-    name: string;
-    programmeId?: string;
-    programme: string;
-    cohortId?: string;
-    cohort?: string;
-    groupId?: string;
-    group?: string;
-    coach?: string;
-    tutor?: string;
-    weeks: number;
-    ksbCount: number;
-    lessons: number;
-    quizzes: number;
-    /** Absent from a compact module list; see CurriculumModule. Unread here. */
-    assignments?: number;
-    status: string;
-    /** Absent from a compact module list; see CurriculumModule. Unread here. */
-    author?: string;
-    lastUpdated: string;
-    color: string;
-    notes: string;
-    /** Absent from a compact module list; see CurriculumModule. Unread here. */
-    sessionNames?: string[];
-    ksbCodes: string[];
-    weekStructure?: Array<{ id?: string; weekNumber?: number; number?: number; title?: string; displayOrder?: number }>;
-    startDate?: string;
-    endDate?: string;
-    /** Carried through from CurriculumModule: a module whose programme was
-     *  deleted, or whose delivery was retired, reads as archived below. */
-    isProgrammeDeleted?: boolean;
-    deliveryStatus?: string;
-  }> = liveModules.length > 0
-    ? liveModules
-    : [...moduleNamesFromStructure].map((name, index) => ({
-        id: `module-${normalise(name) || index}`,
-        sourceId: index,
-        name,
-        programme: source.name,
-        cohort: '',
-        group: '',
-        weeks: 0,
-        ksbCount: 0,
-        lessons: 0,
-        quizzes: 0,
-        assignments: 0,
-        status: 'published',
-        author: '',
-        lastUpdated: '',
-        color: source.color,
-        notes: '',
-        sessionNames: [],
-        ksbCodes: [],
-      }));
-
-  const modules = moduleSource.map((liveModule) => {
-    const relatedAuthoringModules = relatedAuthoringModulesBySignature.get(moduleDeliverySignature(liveModule as CurriculumModule)) ?? [];
+  // Keep persisted archived rows for the status filter; active rollups filter
+  // them separately. Identical titles never collapse different module IDs.
+  const programmeModules = data.modules.filter(module => belongsToProgramme(source, module));
+  const modules = programmeModules.map((liveModule) => {
     const moduleIdentityKeys = uniqueCleanValues([
       liveModule.sourceId,
       liveModule.id,
@@ -1137,20 +1024,10 @@ function buildLiveProgramme(data: ProgrammeDetailData | null, routeId: string): 
         session.deliveryModuleId,
       ]).map(normalise).filter(Boolean);
       const identifierMatch = sessionIdentityKeys.some(key => moduleIdentityKeys.includes(key));
-      const contextualNameMatch = normalise(session.module) === normalise(liveModule.name)
-        && (!liveModule.cohortId || normalise(session.cohortId || session.cohort) === normalise(liveModule.cohortId || liveModule.cohort))
-        && (!liveModule.groupId || normalise(session.groupId || session.group) === normalise(liveModule.groupId || liveModule.group));
-      return identifierMatch || contextualNameMatch;
+      return identifierMatch;
     });
-    const moduleComponents = (data.components ?? []).filter(component => (
-      (isComponentForModule(component, liveModule) || relatedAuthoringModules.some(relatedModule => isComponentForModule(component, relatedModule))) &&
-      (!component.programme || isProgrammeMatch(source, component.programme))
-    ));
-    // The same membership test as moduleComponents, on the summary's buckets.
-    const moduleComponentSummary = (data.componentSummary ?? []).filter(row => (
-      (isComponentForModule(row, liveModule) || relatedAuthoringModules.some(relatedModule => isComponentForModule(row, relatedModule))) &&
-      (!row.programme || isProgrammeMatch(source, row.programme))
-    ));
+    const moduleComponents = (data.components ?? []).filter(component => isComponentForModule(component, liveModule));
+    const moduleComponentSummary = (data.componentSummary ?? []).filter(row => isComponentForModule(row, liveModule));
     const weeksData = buildModuleWeeks(liveModule.id, liveModule.name, moduleSessions, moduleComponents, liveModule.weekStructure || [], moduleComponentSummary);
     const componentRollup = collectComponentKsbRollup(moduleComponents, liveModule.name);
     // The summary is canonical and carries persisted component mappings. Do
@@ -1173,9 +1050,7 @@ function buildLiveProgramme(data: ProgrammeDetailData | null, routeId: string): 
       (sum, week) => sum + hoursToRoundedMinutes(Number(week.otjh || 0)),
       0,
     ));
-    const archived = Boolean(liveModule.isProgrammeDeleted)
-      || normalise(liveModule.status) === 'archived'
-      || normalise(liveModule.deliveryStatus) === 'archived';
+    const archived = isArchivedCurriculumModule(liveModule);
 
     return {
       id: liveModule.id,
@@ -1219,15 +1094,9 @@ function buildLiveProgramme(data: ProgrammeDetailData | null, routeId: string): 
   });
   const holidayById = new Map((data.holidays || []).map(holiday => [String(holiday.id), holiday]));
 
-  const moduleMatchesGroup = (module: Module, cohortName: string, group: CurriculumGroup | { id: string; name: string; moduleIds?: string[]; modules?: string[] }) => {
+  const moduleMatchesGroup = (module: Module, group: CurriculumGroup | { id: string; name: string; moduleIds?: string[]; modules?: string[] }) => {
     const moduleGroupId = normalise(module.groupId);
     if (moduleGroupId) return moduleGroupId === normalise(group.id);
-
-    const moduleGroupName = normalise(module.group);
-    if (moduleGroupName) {
-      const sameCohort = !module.cohort || normalise(module.cohort) === normalise(cohortName);
-      return moduleGroupName === normalise(group.name) && sameCohort;
-    }
 
     const moduleIdentityKeys = uniqueCleanValues([
       module.moduleCatalogueId,
@@ -1247,7 +1116,7 @@ function buildLiveProgramme(data: ProgrammeDetailData | null, routeId: string): 
   };
 
   const cohorts = programmeCohorts.map(cohort => {
-    const archived = normalise(cohort.status) === 'archived';
+    const archived = ['archived', 'inactive'].includes(normalise(cohort.status));
     return {
       id: cohort.id,
       name: cohort.name,
@@ -1262,7 +1131,7 @@ function buildLiveProgramme(data: ProgrammeDetailData | null, routeId: string): 
       holidayIds: (cohort.holidayIds || []).map(String),
       holidays: (cohort.holidayIds || []).map(id => holidayById.get(String(id))).filter((holiday): holiday is CurriculumHoliday => Boolean(holiday)),
       groups: (groupsByCohort.get(cohort.id) ?? []).map(group => {
-        const groupArchived = normalise(group.status) === 'archived';
+        const groupArchived = ['archived', 'inactive'].includes(normalise(group.status));
         return {
           id: group.id,
           name: group.name,
@@ -1275,7 +1144,7 @@ function buildLiveProgramme(data: ProgrammeDetailData | null, routeId: string): 
           archived: groupArchived,
           schedule: group.schedule || 'TBD',
           mode: group.mode || 'Live',
-          modules: modules.filter(module => moduleMatchesGroup(module, cohort.name, group)),
+          modules: modules.filter(module => moduleMatchesGroup(module, group)),
         };
       }),
     };
@@ -1302,77 +1171,7 @@ function buildLiveProgramme(data: ProgrammeDetailData | null, routeId: string): 
   const apprenticeshipWindow = dateWindow(deliveryStart, apprenticeshipEnd);
   const deliveryWindow = practicalWindow;
 
-  const programmeSourceIds = [source.id, source.sourceId, source.name].map(normalise).filter(Boolean);
-  const ksbSet = data.ksbSets.find(set => {
-    const linkedProgrammeIds = [set.programmeId, ...(set.programmeIds || [])].map(normalise).filter(Boolean);
-    return programmeSourceIds.some(id => linkedProgrammeIds.includes(id));
-  }) || data.ksbSets.find(set => isProgrammeMatch(source, set.standard));
-  const ksbEntries: CurriculumKsbEntry[] = ksbSet?.ksbs ?? [];
-  const moduleNames = modules.map((module, index) => `M${index + 1}`);
-  const moduleLabelByName = new Map(modules.map((module, index) => [normalise(module.name), moduleNames[index]]));
-  const emptyCoverage = moduleNames.reduce<Record<string, number | null>>((coverage, label) => ({ ...coverage, [label]: null }), {});
-  const emptyCounts = moduleNames.reduce<Record<string, number>>((counts, label) => ({ ...counts, [label]: 0 }), {});
-  const emptyEvidence = moduleNames.reduce<Record<string, KsbEvidenceItem[]>>((evidence, label) => ({ ...evidence, [label]: [] }), {});
-  const ksbSetSourceId = ksbSetSourceIdForProgrammeDetail(ksbSet);
-  const ksbDefinitions = new Map<string, { code: string; title: string; description: string; modules: string[]; sourceType?: string; sourceId?: string }>();
-  ksbEntries.forEach(entry => {
-    const code = ksbKey(entry.code);
-    if (!code) return;
-    const sourceType = ksbSetSourceId ? 'framework' : '';
-    const sourceId = ksbSetSourceId;
-    const key = ksbRollupIdentity({ code, sourceType, sourceId });
-    ksbDefinitions.set(key, {
-      code,
-      title: entry.title || code,
-      description: entry.description || entry.title || '',
-      modules: entry.modules || [],
-      sourceType,
-      sourceId,
-    });
-  });
-  modules.forEach(module => {
-    module.ksbMapping.forEach(mapping => {
-      const code = ksbKey(mapping.ksb);
-      const key = ksbRollupIdentity(mapping);
-      if (!code || ksbDefinitions.has(key)) return;
-      ksbDefinitions.set(key, { code, title: code, description: '', modules: [], sourceType: mapping.sourceType, sourceId: mapping.sourceId });
-    });
-  });
-  const ksbHeatmap = [...ksbDefinitions.values()].sort((left, right) => sortKsbCodes(left.code, right.code)).map(definition => {
-    const definitionKey = ksbRollupIdentity({ ksb: definition.code, sourceType: definition.sourceType, sourceId: definition.sourceId });
-    const coverage = definition.modules.reduce<Record<string, number | null>>((currentCoverage, moduleName) => {
-      const label = moduleLabelByName.get(normalise(moduleName));
-      return label ? { ...currentCoverage, [label]: 100 } : currentCoverage;
-    }, { ...emptyCoverage });
-    const counts = { ...emptyCounts };
-    const evidence = { ...emptyEvidence };
-    modules.forEach((module, index) => {
-      const label = moduleNames[index];
-      const mapped = module.ksbMapping.find(item => ksbRollupIdentity(item) === definitionKey);
-      if (!mapped) return;
-      if (mapped.source !== 'fallback') {
-        coverage[label] = Math.max(Number(coverage[label] || 0), clampCoverageWeight(mapped.weight));
-      }
-      counts[label] = mapped.count || 1;
-      evidence[label] = mapped.evidence || [];
-    });
-    const totalOccurrences = Object.values(counts).reduce((total, count) => total + count, 0);
-    const totalWeight = Object.values(coverage).reduce((total, value) => total + Number(value || 0), 0);
-    return {
-      id: definition.code,
-      ksb: definition.code,
-      title: definition.title,
-      description: definition.description,
-      coverage,
-      counts,
-      evidence,
-      totalOccurrences,
-      totalWeight,
-      sourceType: definition.sourceType,
-      sourceId: definition.sourceId,
-      missing: totalOccurrences === 0,
-    };
-  });
+  const moduleNames = buildHeatmapModuleBindings([], modules.filter(module => !module.archived)).map(binding => binding.label);
   return {
     found: true,
     programme: {
@@ -1392,7 +1191,7 @@ function buildLiveProgramme(data: ProgrammeDetailData | null, routeId: string): 
       earliestCohortStartDate: deliveryStart,
       cohorts,
       modules,
-      ksbHeatmap,
+      ksbHeatmap: [],
       moduleNames,
       requiredOtjh: Number.isFinite(Number(source.requiredOtjh)) && source.requiredOtjh !== null ? Number(source.requiredOtjh) : null,
       learnerKsbProgressPercentage: Number(source.learnerKsbProgressPercentage || 0),
@@ -1528,7 +1327,7 @@ export default function ProgrammeDetailPage() {
 function ProgrammeDetailContent() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { data, loading, modulesLoading, refreshing, error, reload, reloadAfterSave, readRevision, receiveReference } = useProgrammeDetailData(id || '');
+  const { data, loading, modulesLoading, ksbStatsState, refreshing, error, reload, reloadAfterSave, readRevision, receiveReference } = useProgrammeDetailData(id || '');
   // null until loaded: an empty list is a programme with no components, and
   // only a loaded list may take over from the summary.
   const [detailComponents, setDetailComponents] = useState<CurriculumComponent[] | null>(null);
@@ -1536,6 +1335,11 @@ function ProgrammeDetailContent() {
   // Both component reads failed for the current scope: figures read "—", not 0.
   const [componentSummaryFailed, setComponentSummaryFailed] = useState(false);
   const [detailComponentsFailed, setDetailComponentsFailed] = useState(false);
+  // The Sessions tab's own read while nothing else wants the full list: only
+  // the live-session and video components (~6k of ~21k rows on the largest
+  // programme). It feeds the session rows only, never the page's figures.
+  const [sessionComponents, setSessionComponents] = useState<CurriculumComponent[] | null>(null);
+  const [sessionComponentsFailed, setSessionComponentsFailed] = useState(false);
   const componentFigures: ComponentFiguresState = detailComponents || componentSummary
     ? 'ready'
     : componentSummaryFailed && detailComponentsFailed ? 'failed' : 'pending';
@@ -1583,22 +1387,24 @@ function ProgrammeDetailContent() {
   const [standardsSettled, setStandardsSettled] = useState(false);
   // Completed hours come from learner records. Their comparison value is kept
   // separate: planned OTJH is authored by curriculum components.
-  const [learnerOtjh, setLearnerOtjh] = useState<{ completed: number; learners: number } | null>(null);
+  const [readiness, setReadiness] = useState<CurriculumProgrammeReadiness | null>(null);
+  const [readinessError, setReadinessError] = useState<string | null>(null);
   const [learnerOtjhLoading, setLearnerOtjhLoading] = useState(false);
   const coverageRequestKeyRef = useRef('');
   const learnerOtjhRequestKeyRef = useRef('');
   const componentsRequestKeyRef = useRef('');
   const componentSummaryRequestKeyRef = useRef('');
+  const sessionComponentsRequestKeyRef = useRef('');
   const PROGRAMME = useMemo(() => {
     const sourceLabels = buildKsbSourceLabelMap(data);
     const ksbDescriptions = buildKsbDescriptionLookup(programmeKsbSets, skillsStandards);
-    const heatmapRows = backendCoverageToProgrammeHeatmap(backendCoverage, sourceLabels, liveProgramme.modules, ksbDescriptions);
+    const heatmapRows = backendCoverageToProgrammeHeatmap(backendCoverage, sourceLabels, liveProgramme.modules.filter(module => !module.archived), ksbDescriptions);
     const effectiveSource = inferProgrammeKsbCoverageSource(liveProgramme, programmeKsbSets, skillsStandards);
     const scopedRows = heatmapRows ? filterHeatmapRowsByProgrammeSource(heatmapRows.rows, effectiveSource) : null;
     return {
       ...liveProgramme,
       moduleNames: heatmapRows?.moduleNames || liveProgramme.moduleNames,
-      ksbHeatmap: scopedRows || filterHeatmapRowsByProgrammeSource(liveProgramme.ksbHeatmap, effectiveSource),
+      ksbHeatmap: scopedRows ?? [],
     };
   }, [backendCoverage, data, liveProgramme, programmeKsbSets, skillsStandards]);
 
@@ -1652,6 +1458,9 @@ function ProgrammeDetailContent() {
   // decides scheduled/completed from a date itself.
   const [liveOccurrences, setLiveOccurrences] = useState<Map<string, CurriculumLiveSessionOccurrence>>(() => new Map());
   const [occurrencesLoading, setOccurrencesLoading] = useState(false);
+  const [occurrencesError, setOccurrencesError] = useState<string | null>(null);
+  const [occurrencesLoaded, setOccurrencesLoaded] = useState(false);
+  const occurrenceReadRevision = useRef(0);
   const occurrencesRequestKeyRef = useRef('');
   const [ksbSearch, setKsbSearch] = useState('');
   // Which class the KSB coverage tab is reporting on. A module belongs to one
@@ -1719,22 +1528,11 @@ function ProgrammeDetailContent() {
   const programmeLoaded = Boolean(data);
   const coverageProgrammeIds = useMemo(() => {
     if (!programmeLoaded) return [] as string[];
-    const withoutRoutePrefix = clean(id || '').replace(/^program-/i, '');
-    const candidates = [
-      liveProgramme.sourceId,
-      liveProgramme.id,
-      withoutRoutePrefix,
-      id || '',
-      liveProgramme.name,
-    ].map(value => clean(value)).filter(Boolean);
-    const seen = new Set<string>();
-    return candidates.filter(candidate => {
-      const key = normalise(candidate);
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }, [id, programmeLoaded, liveProgramme.id, liveProgramme.name, liveProgramme.sourceId]);
+    // The resolved programme owns the read. A failed request is not a reason
+    // to try another programme's name or an old route alias.
+    const programmeId = clean(liveProgramme.sourceId || liveProgramme.id);
+    return programmeId ? [programmeId] : [];
+  }, [programmeLoaded, liveProgramme.id, liveProgramme.sourceId]);
   const inferredKsbSource = useMemo(
     () => inferProgrammeKsbCoverageSource(liveProgramme, programmeKsbSets, skillsStandards),
     [liveProgramme, programmeKsbSets, skillsStandards],
@@ -1747,9 +1545,7 @@ function ProgrammeDetailContent() {
     () => (inferredKsbSource.sourceId ? { sourceType: inferredKsbSource.sourceType, sourceId: inferredKsbSource.sourceId } : {}),
     [inferredKsbSource.sourceId, inferredKsbSource.sourceType],
   );
-  // A source saved on the programme needs no lookup. Without one, the source is
-  // inferred from the KSB profiles and standards, so coverage waits for both
-  // rather than reading once with no source and again when they land.
+  // The saved source is authoritative; reference lists only provide its label.
   const explicitKsbSourceId = programmeKsbCoverageSource(liveProgramme).sourceId;
   const standardSource = normaliseKsbSourceType(coverageKsbSource.sourceType, coverageKsbSource.sourceId) === 'standard';
   const needsCoverage = tab === 'overview' || tab === 'coverage' || tab === 'achievement' || tab === 'quality';
@@ -1770,9 +1566,7 @@ function ProgrammeDetailContent() {
     () => ksbCoverageSourceDetail(coverageKsbSource, data, programmeKsbSets, skillsStandards),
     [coverageKsbSource, data, programmeKsbSets, skillsStandards],
   );
-  // An applied source is the one saved on the programme. Anything else on this
-  // row was matched from the programme's standard text, and says so rather than
-  // reading as a deliberate assignment.
+  // Missing saved sources stay missing rather than matching a standard by name.
   const coverageKsbSourceApplied = Boolean(splitProgrammeKsbSource(liveProgramme.ksbProfileSourceId).sourceId);
 
   const summaryCoverageOnly = tab === 'overview' || tab === 'achievement';
@@ -1812,46 +1606,28 @@ function ProgrammeDetailContent() {
       });
   }, [coverageKsbSource, coverageProgrammeIds, readRevision, summaryCoverageOnly]);
 
-  // Sum completed hours across every placement; the readiness calculation later
-  // compares that aggregate with planned curriculum hours per placed learner.
-  const loadLearnerOtjh = useCallback((signal?: AbortSignal) => {
-    if (!coverageProgrammeIds.length) return Promise.resolve();
+  const loadLearnerOtjh = useCallback(async (signal?: AbortSignal) => {
+    const programmeId = coverageProgrammeIds[0];
+    if (!programmeId) return;
     setLearnerOtjhLoading(true);
-    return (async () => {
-      let lastError: unknown = null;
-      for (const programmeId of coverageProgrammeIds) {
-        try {
-          // 'all': a paused or completed placement is still a learner whose
-          // hours count towards the programme.
-          return await fetchCurriculumScopeLearnerRoster('programme', programmeId, { learnerStatus: 'all', revalidate: readRevision > 0 }, signal);
-        } catch (error) {
-          if (signal?.aborted) throw error;
-          lastError = error;
-        }
+    setReadinessError(null);
+    setReadiness(null);
+    try {
+      const result = await fetchCurriculumProgrammeReadiness(programmeId, signal);
+      if (!signal?.aborted) setReadiness(result);
+    } catch (error) {
+      if (!signal?.aborted) {
+        setReadiness(null);
+        setReadinessError(error instanceof Error ? error.message : 'Learner progress could not be loaded.');
       }
-      throw lastError || new Error('Unable to load the programme learner roster.');
-    })()
-      .then(result => {
-        if (signal?.aborted) return;
-        const rows = result?.assignedLearners || [];
-        setLearnerOtjh({
-          completed: rows.reduce((total, row) => total + Number(row.completedHours || 0), 0),
-          learners: rows.length,
-        });
-      })
-      .catch(error => {
-        if (signal?.aborted) return;
-        console.warn('Unable to load learner off-the-job hours for this programme.', error);
-        setLearnerOtjh(null);
-      })
-      .finally(() => {
-        if (!signal?.aborted) setLearnerOtjhLoading(false);
-      });
-  }, [coverageProgrammeIds, readRevision]);
+    } finally {
+      if (!signal?.aborted) setLearnerOtjhLoading(false);
+    }
+  }, [coverageProgrammeIds]);
 
   useEffect(() => {
     if (tab !== 'overview' || !coverageProgrammeIds.length) return;
-    const otjhKey = `programme-otjh:${coverageProgrammeIds.join('|')}`;
+    const otjhKey = `programme-otjh:${coverageProgrammeIds.join('|')}:${readRevision}`;
     if (learnerOtjhRequestKeyRef.current === otjhKey) return;
     learnerOtjhRequestKeyRef.current = otjhKey;
     const controller = new AbortController();
@@ -1860,7 +1636,7 @@ function ProgrammeDetailContent() {
       controller.abort();
       if (learnerOtjhRequestKeyRef.current === otjhKey) learnerOtjhRequestKeyRef.current = '';
     };
-  }, [coverageProgrammeIds, loadLearnerOtjh, tab]);
+  }, [coverageProgrammeIds, loadLearnerOtjh, readRevision, tab]);
 
   // Overview reads per-KSB counts/weights; the detailed tabs request the evidence
   // matrix only when opened. Both use the same source/scope and mapping rules.
@@ -1910,13 +1686,21 @@ function ProgrammeDetailContent() {
     setComponentSummary(null);
     setComponentSummaryFailed(false);
     setDetailComponentsFailed(false);
+    setSessionComponents(null);
+    setSessionComponentsFailed(false);
     componentsRequestKeyRef.current = '';
+    sessionComponentsRequestKeyRef.current = '';
     componentSummaryRequestKeyRef.current = '';
     coverageRequestKeyRef.current = '';
     learnerOtjhRequestKeyRef.current = '';
-    setLearnerOtjh(null);
+    setReadiness(null);
+    setBackendCoverage(null);
+    setBackendCoverageError(null);
     occurrencesRequestKeyRef.current = '';
     setLiveOccurrences(new Map());
+    setOccurrencesLoaded(false);
+    setOccurrencesError(null);
+    occurrenceReadRevision.current += 1;
     setProgrammeLearnerRoster(null);
     setProgrammeLearnerRosterError(null);
     setSelectedProgrammeLearner(null);
@@ -1936,19 +1720,16 @@ function ProgrammeDetailContent() {
   // each module's KSBs -- from the summary below. The full component list --
   // every component of the programme, ~20k on the largest -- is requested only
   // by a tab that reads components one by one:
-  //   * Sessions, which lists the live and recorded components;
+  //   (Sessions lists only live and recorded components, and reads just those
+  //   with `types`; see sessionComponents. It uses the full list once loaded.)
   //   * KSB coverage, whose placement preview finds a component by its title;
-  //   * Quality, only when the server's coverage could not be read and the
-  //     heatmap falls back to the components' own mappings;
   //   * any tab, when the summary cannot answer: it failed, or it could not
   //     name the KSB codes (an older schema) and the Modules tab needs them.
   // Sticky: going back keeps what was loaded, and does not abort a read that is
   // already on its way. Achievement owns a paged server projection; it does
   // not consume this list.
   const summaryLacksKsbCodes = Boolean(componentSummary?.some(row => !Array.isArray(row.ksbCodes)));
-  const componentListNeeded = tab === 'sessions'
-    || tab === 'coverage'
-    || (tab === 'quality' && Boolean(backendCoverageError))
+  const componentListNeeded = tab === 'coverage'
     || (tab === 'modules' && summaryLacksKsbCodes)
     || (componentSummaryFailed && tab !== 'achievement');
   const [fullComponentsWanted, setFullComponentsWanted] = useState(componentListNeeded);
@@ -2017,6 +1798,57 @@ function ProgrammeDetailContent() {
     };
   }, [componentsScopeKey, readRevision, loadFullComponents]);
 
+  useEffect(() => {
+    if (tab !== 'sessions' || loadFullComponents || detailComponents !== null) return;
+    const moduleCatalogueIds: string[] = JSON.parse(componentsScopeKey);
+    if (!moduleCatalogueIds.length) return;
+    const requestKey = `${moduleCatalogueIds.join('|')}#${readRevision}`;
+    if (sessionComponentsRequestKeyRef.current === requestKey) return;
+    sessionComponentsRequestKeyRef.current = requestKey;
+    const controller = new AbortController();
+    fetchCurriculumComponents(controller.signal, {
+      moduleCatalogueIds, programmeView: true, types: SESSION_COMPONENT_TYPES, revalidate: readRevision > 0,
+    })
+      .then(rows => {
+        if (controller.signal.aborted) return;
+        // A component with no week cannot be placed by week id here; the full
+        // list places it in its own unlinked week, so read that instead.
+        if (rows.some(row => !clean(row.weekId))) {
+          setFullComponentsWanted(true);
+          return;
+        }
+        setSessionComponents(rows);
+        setSessionComponentsFailed(false);
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) {
+          sessionComponentsRequestKeyRef.current = '';
+          setSessionComponentsFailed(true);
+          console.warn('Unable to load programme sessions.', error);
+        }
+      });
+    return () => {
+      controller.abort();
+      if (sessionComponentsRequestKeyRef.current === requestKey) sessionComponentsRequestKeyRef.current = '';
+    };
+  }, [tab, componentsScopeKey, readRevision, loadFullComponents, detailComponents]);
+
+  // Session-type components by week id, standing in for each week's
+  // `components` until (unless) the full list is loaded.
+  const sessionComponentsByWeek = useMemo(() => {
+    if (detailComponents !== null || !sessionComponents) return null;
+    const byWeek = new Map<string, CurriculumComponent[]>();
+    sessionComponents.forEach(component => {
+      const key = clean(component.weekId);
+      byWeek.set(key, [...(byWeek.get(key) ?? []), component]);
+    });
+    byWeek.forEach(rows => rows.sort((a, b) => {
+      const orderDelta = Number(a.displayOrder ?? 9999) - Number(b.displayOrder ?? 9999);
+      return orderDelta !== 0 ? orderDelta : clean(a.title).localeCompare(clean(b.title));
+    }));
+    return byWeek;
+  }, [detailComponents, sessionComponents]);
+
   const programmeModuleCatalogueIds = useMemo(() => {
     if (!data) return [] as string[];
     return [...new Set(data.modules.flatMap(module => [
@@ -2029,8 +1861,12 @@ function ProgrammeDetailContent() {
   }, [data]);
 
   const loadLiveOccurrences = useCallback(async (options: { skipCache?: boolean } = {}) => {
+    const revision = ++occurrenceReadRevision.current;
+    setOccurrencesError(null);
     if (!programmeModuleCatalogueIds.length) {
       setLiveOccurrences(new Map());
+      setOccurrencesLoaded(true);
+      setOccurrencesLoading(false);
       return;
     }
     setOccurrencesLoading(true);
@@ -2054,11 +1890,16 @@ function ProgrammeDetailContent() {
           next.set(`${occurrence.liveSessionId}::inst:${instant}`, occurrence);
         }
       }
+      if (revision !== occurrenceReadRevision.current) return;
       setLiveOccurrences(next);
+      setOccurrencesLoaded(true);
     } catch (error) {
-      console.warn('Unable to load live-session occurrences.', error);
+      if (revision !== occurrenceReadRevision.current) return;
+      setOccurrencesError(error instanceof Error ? error.message : 'Session status could not be loaded.');
+      setOccurrencesLoaded(false);
+      setLiveOccurrences(new Map());
     } finally {
-      setOccurrencesLoading(false);
+      if (revision === occurrenceReadRevision.current) setOccurrencesLoading(false);
     }
   }, [programmeModuleCatalogueIds]);
 
@@ -2183,12 +2024,12 @@ function ProgrammeDetailContent() {
   // ----------------------------------------------------------------- modules
 
   const moduleCohorts = useMemo(
-    () => [...new Set(PROGRAMME.modules.map(mod => clean(mod.cohort)).filter(Boolean))].sort(),
+    () => [...new Map(PROGRAMME.modules.filter(mod => mod.cohortId).map(mod => [mod.cohortId!, { value: mod.cohortId!, label: mod.cohort || mod.cohortId! }])).values()].sort((a, b) => a.label.localeCompare(b.label)),
     [PROGRAMME.modules],
   );
   const moduleGroups = useMemo(
-    () => [...new Set(PROGRAMME.modules.map(mod => clean(mod.group)).filter(Boolean))].sort(),
-    [PROGRAMME.modules],
+    () => [...new Map(PROGRAMME.modules.filter(mod => mod.groupId && (!moduleCohortFilter || mod.cohortId === moduleCohortFilter)).map(mod => [mod.groupId!, { value: mod.groupId!, label: [mod.group || mod.groupId, mod.cohort].filter(Boolean).join(' \u00b7 ') }])).values()].sort((a, b) => a.label.localeCompare(b.label)),
+    [PROGRAMME.modules, moduleCohortFilter],
   );
   const filteredModules = useMemo(() => {
     const query = normalise(moduleSearch);
@@ -2196,8 +2037,8 @@ function ProgrammeDetailContent() {
       if (!matchesRecordStatus(mod.archived, moduleStatusFilter)) return false;
       const matchesQuery = !query || [mod.name, mod.description, mod.cohort, mod.group, mod.tutor, ...mod.ksbTags]
         .some(value => normalise(value).includes(query));
-      const matchesCohort = !moduleCohortFilter || clean(mod.cohort) === moduleCohortFilter;
-      const matchesGroup = !moduleGroupFilter || clean(mod.group) === moduleGroupFilter;
+      const matchesCohort = !moduleCohortFilter || mod.cohortId === moduleCohortFilter;
+      const matchesGroup = !moduleGroupFilter || mod.groupId === moduleGroupFilter;
       // Archived from the row action a moment ago, and still in the payload the
       // reload behind it has not replaced yet — same rule as the cohort rows.
       if (archivedModuleIds.has(mod.id)) return false;
@@ -2209,10 +2050,12 @@ function ProgrammeDetailContent() {
 
   const deliverySessions = useMemo<DeliverySession[]>(() => {
     const rows: DeliverySession[] = [];
-    PROGRAMME.modules.forEach(mod => {
+    PROGRAMME.modules.filter(mod => !mod.archived).forEach(mod => {
       const moduleCatalogueId = clean(mod.moduleCatalogueId || mod.catalogueId);
-      mod.weeksData.forEach(wk => {
-        const weekComponents = wk.components || [];
+      mod.weeksData.forEach((wk, weekIndex) => {
+        const weekComponents = sessionComponentsByWeek
+          ? sessionComponentsByWeek.get(clean(wk.id)) ?? []
+          : wk.components || [];
         let weekHasLiveComponent = false;
         weekComponents.forEach(component => {
           const kind = deliveryKindForComponent(component);
@@ -2256,7 +2099,7 @@ function ProgrammeDetailContent() {
 
           const authoredDate = clean(settings.sessionDate);
           // Only positive, finite minutes are a duration; anything else is "—".
-          const rawDuration = Number(settings.durationMinutes) || Number(component.duration) || 0;
+          const rawDuration = Number(settings.durationMinutes) || 0;
           const safeDuration = Number.isFinite(rawDuration) && rawDuration > 0 ? Math.round(rawDuration) : 0;
 
           // Real status wins. Without a tracked occurrence, fall back to a plain
@@ -2268,9 +2111,10 @@ function ProgrammeDetailContent() {
           // nobody has created. It reports the same gap a week with no live component
           // reports, and offers the same way to close it.
           const liveMeetingExists = Boolean(liveSessionId || sessionUrl || occurrence);
-          const status = occurrence?.status
-            || (kind === 'live' && !liveMeetingExists ? 'not-created' : null)
-            || (kind === 'live' && (sessionUrl || authoredDate) ? 'scheduled' : component.status || 'draft');
+          const status = kind === 'recorded' ? 'Recorded content'
+            : occurrencesError ? 'Status unavailable'
+              : !occurrencesLoaded || occurrencesLoading ? 'Checking status'
+                : occurrence?.status || (liveMeetingExists ? 'Status unavailable' : 'not-created');
 
           rows.push({
             id: component.id,
@@ -2312,9 +2156,9 @@ function ProgrammeDetailContent() {
         if (!weekHasLiveComponent) {
           const weekTitle = clean(wk.title);
           rows.push({
-            id: `${moduleCatalogueId || mod.id}-week-${wk.number}-no-meeting`,
+            id: `${moduleCatalogueId || mod.id}-week-${wk.id || `unlinked-${weekIndex}`}-no-meeting`,
             kind: 'live',
-            title: 'Live session',
+            title: 'Planned live session',
             module: mod.name,
             moduleCatalogueId,
             week: wk.number,
@@ -2331,7 +2175,7 @@ function ProgrammeDetailContent() {
             attendanceRequired: false,
             recordingExpected: false,
             ksbRefs: [],
-            status: 'not-created',
+            status: occurrencesError ? 'Status unavailable' : !occurrencesLoaded || occurrencesLoading ? 'Checking status' : 'not-created',
             liveSessionId: '',
             occurrenceId: '',
             sessionNumber: 0,
@@ -2344,7 +2188,7 @@ function ProgrammeDetailContent() {
       });
     });
     return rows;
-  }, [PROGRAMME.modules, liveOccurrences]);
+  }, [PROGRAMME.modules, sessionComponentsByWeek, liveOccurrences, occurrencesError, occurrencesLoaded, occurrencesLoading]);
   const liveSessions = useMemo(() => deliverySessions.filter(session => session.kind === 'live'), [deliverySessions]);
   const recordedSessions = useMemo(() => deliverySessions.filter(session => session.kind === 'recorded'), [deliverySessions]);
   const missingMeetingCount = useMemo(
@@ -2359,14 +2203,12 @@ function ProgrammeDetailContent() {
   // whether to review that week or to create the meeting it hasn't got yet.
   const sessionModuleHref = useMemo(() => {
     const byId = new Map<string, Module>();
-    const byName = new Map<string, Module>();
     for (const mod of PROGRAMME.modules) {
       const catalogueId = clean(mod.moduleCatalogueId || mod.catalogueId);
       if (catalogueId) byId.set(catalogueId, mod);
-      if (mod.name) byName.set(mod.name, mod);
     }
     return (session: DeliverySession) => {
-      const mod = (session.moduleCatalogueId && byId.get(session.moduleCatalogueId)) || byName.get(session.module);
+      const mod = session.moduleCatalogueId ? byId.get(session.moduleCatalogueId) : undefined;
       if (!mod) return '';
       return moduleBuilderUrl(mod, PROGRAMME, session.weekId ? { weekId: session.weekId } : undefined);
     };
@@ -2411,7 +2253,7 @@ function ProgrammeDetailContent() {
    */
   const moduleScopeByLabel = useMemo(() => {
     const map = new Map<string, ModuleDeliveryScope>();
-    liveProgramme.modules.forEach((module, index) => {
+    liveProgramme.modules.filter(module => !module.archived).forEach((module, index) => {
       const label = PROGRAMME.moduleNames[index];
       if (!label) return;
       const identity = moduleWorkspaceIdentity(module);
@@ -2451,20 +2293,21 @@ function ProgrammeDetailContent() {
   const sessionScopedSessions = useMemo(() => {
     if (!sessionCohortId && !sessionGroupId) return activeSessions;
     return activeSessions.filter(session => {
-      const meta = moduleScopeByLabel.get(session.module);
+      const owner = PROGRAMME.modules.find(mod => clean(mod.moduleCatalogueId || mod.catalogueId) === session.moduleCatalogueId);
+      const meta = owner ? { cohortId: owner.cohortId, groupId: owner.groupId } : undefined;
       if (!meta) return false;
       if (sessionGroupId) return meta.groupId === sessionGroupId;
       return meta.cohortId === sessionCohortId;
     });
-  }, [activeSessions, sessionCohortId, sessionGroupId, moduleScopeByLabel]);
+  }, [activeSessions, sessionCohortId, sessionGroupId, PROGRAMME.modules]);
   const sessionModules = useMemo(
-    () => [...new Set(sessionScopedSessions.map(session => session.module).filter(Boolean))].sort(),
+    () => [...new Map(sessionScopedSessions.map(session => [session.moduleCatalogueId, { value: session.moduleCatalogueId, label: session.module }])).values()].sort((a, b) => a.label.localeCompare(b.label)),
     [sessionScopedSessions],
   );
   const filteredSessions = useMemo(() => {
     const query = normalise(sessionSearch);
     return sessionScopedSessions.filter(session => {
-      const matchesModule = !sessionModuleFilter || session.module === sessionModuleFilter;
+      const matchesModule = !sessionModuleFilter || session.moduleCatalogueId === sessionModuleFilter;
       const matchesQuery = !query || [session.title, session.module, sessionWeekLabel(session), session.provider, session.date, session.time, session.weekStartDate, ...session.groups, ...session.ksbRefs]
         .some(value => normalise(value).includes(query));
       return matchesModule && matchesQuery;
@@ -2479,7 +2322,7 @@ function ProgrammeDetailContent() {
    */
   const moduleByLabel = useMemo(() => {
     const map = new Map<string, Module>();
-    liveProgramme.modules.forEach((module, index) => {
+    liveProgramme.modules.filter(module => !module.archived).forEach((module, index) => {
       const label = PROGRAMME.moduleNames[index];
       if (label) map.set(label, module);
     });
@@ -2580,8 +2423,9 @@ function ProgrammeDetailContent() {
   // read". The programme record carries its own source id either way, which is
   // what lets the header pill tell those two apart: deep-linking to ?tab=sessions
   // used to report "No KSB source" for a programme that has one applied.
-  const hasKsbSource = Boolean(clean(PROGRAMME.ksbProfileSourceId)) || PROGRAMME.ksbHeatmap.length > 0;
-  const ksbCoverageRead = PROGRAMME.ksbHeatmap.length > 0;
+  const hasKsbSource = Boolean(clean(PROGRAMME.ksbProfileSourceId));
+  const coverageFigures: ComponentFiguresState = backendCoverageError || (backendCoverage && (!hasKsbSource || !PROGRAMME.ksbHeatmap.length)) ? 'failed' : backendCoverage ? 'ready' : 'pending';
+  const ksbCoverageRead = coverageFigures === 'ready';
 
   // ---------------------------------------------------------------- readiness
 
@@ -2591,25 +2435,33 @@ function ProgrammeDetailContent() {
     () => activeModules.reduce((total, mod) => total + mod.weeksData.reduce((sum, wk) => sum + weekComponentCount(wk), 0), 0),
     [activeModules],
   );
-  const publishedComponents = useMemo(
-    () => activeModules.reduce((total, mod) => total + mod.weeksData.reduce((sum, wk) => sum + weekPublishedCount(wk), 0), 0),
-    [activeModules],
-  );
-  const contentReadiness = componentTotal ? Math.round((publishedComponents / componentTotal) * 100) : 0;
   const totalOtjh = roundedMinutesToHours(activeModules.reduce((total, mod) => (
     total + hoursToRoundedMinutes(mod.otjh)
   ), 0));
-  // Programme OTJH is the component plan. Since completed hours below
-  // are aggregated across learners, multiply the per-learner plan by the number
-  // of placed learners before calculating progress.
-  const learnerOtjhCompleted = Math.max(0, Number(learnerOtjh?.completed || 0));
-  const learnerOtjhLearners = Math.max(0, Number(learnerOtjh?.learners || 0));
-  const otjhDenominator = totalOtjh > 0 && learnerOtjhLearners > 0
-    ? totalOtjh * learnerOtjhLearners
-    : 0;
-  const otjhProgress = otjhDenominator > 0
-    ? Math.min(100, Math.max(0, Math.round((learnerOtjhCompleted / otjhDenominator) * 100)))
-    : 0;
+  const otjhReadiness = readiness?.otjhReadiness;
+  const ksbReadiness = readiness?.ksbReadiness;
+  const readinessExplanation = (kind: 'otjh' | 'ksb') => {
+    if (learnerOtjhLoading) return 'Loading learner progress...';
+    if (readinessError || !readiness) return readinessError || 'Learner progress is unavailable.';
+    const metric = kind === 'otjh' ? readiness.otjhReadiness : readiness.ksbReadiness;
+    switch (metric.reason) {
+      case 'no_learners': return 'No learners are on record for this programme.';
+      case 'unassigned_learners': return [
+        `${metric.unassignedLearnerCount} learners have no resolved assigned plan. Progress cannot be measured for the whole programme.`,
+        kind === 'otjh' && readiness.otjhReadiness.missingHoursLearnerCount
+          ? `${readiness.otjhReadiness.missingHoursLearnerCount} learners also have no completed-hours record.` : '',
+      ].filter(Boolean).join(' ');
+      case 'missing_completed_hours': return `${readiness.otjhReadiness.missingHoursLearnerCount} learners have no completed-hours record. Progress is unavailable until those hours are recorded.`;
+      case 'missing_planned_hours': return 'Expected hours are missing from the assigned content.';
+      case 'missing_ksb_source': return 'A KSB standard with defined outcomes is required to measure progress.';
+      case 'no_planned_hours': return 'The assigned plans contain no expected OTJH to measure against.';
+      case 'no_planned_ksbs': return 'The assigned plans contain no mapped KSB weights to measure against.';
+      default:
+        return kind === 'otjh'
+          ? `${formatHours(readiness.otjhReadiness.completedTotal ?? 0)}h completed against ${formatHours(readiness.otjhReadiness.plannedTotal ?? 0)}h across ${metric.learnerCount} learners' assigned plans. Completed hours come from each learner's record.`
+          : `${readiness.ksbReadiness.fullyAchievedKsbCount} of ${readiness.ksbReadiness.ksbCount} KSBs have reached their assigned weight for every learner who is assigned that KSB. The percentage compares credited KSB weight, including eligible historical work, with individual assigned targets.`;
+    }
+  };
   const totalLearners = PROGRAMME.cohorts.filter(cohortItem => !cohortItem.archived).reduce((total, cohortItem) => total + cohortItem.learners, 0);
   // Counted exactly as the Modules table's own WEEKS column counts it, falling
   // back to the module's stored week count when no week has been opened in the
@@ -2630,6 +2482,8 @@ function ProgrammeDetailContent() {
     ? 'ready'
     : componentFigures;
   const componentFiguresKnown = overviewComponentFigures === 'ready';
+  const sessionsReady = !modulesLoading && (detailComponents !== null || sessionComponents !== null || componentsScopeKey === '[]');
+  const sessionsFailed = detailComponentsFailed || sessionComponentsFailed;
   const componentFigureText = (value: string | number) => (
     overviewComponentFigures === 'pending' ? '…' : overviewComponentFigures === 'failed' ? '—' : value
   );
@@ -2643,9 +2497,9 @@ function ProgrammeDetailContent() {
   // could disagree with the Cohorts page; now it reports them as the data problem
   // they are and leaves the count honest.
   const unlinkedModules = useMemo(() => {
-    const cohortKeys = new Set(PROGRAMME.cohorts.flatMap(cohortItem => [normalise(cohortItem.id), normalise(cohortItem.name)]).filter(Boolean));
+    const cohortKeys = new Set(PROGRAMME.cohorts.filter(cohortItem => !cohortItem.archived).map(cohortItem => clean(cohortItem.id)));
     return activeModules.filter(mod => {
-      const key = normalise(mod.cohortId || mod.cohort);
+      const key = clean(mod.cohortId);
       return !key || !cohortKeys.has(key);
     });
   }, [PROGRAMME.cohorts, activeModules]);
@@ -2759,29 +2613,22 @@ function ProgrammeDetailContent() {
     });
   };
 
-  /**
-   * Opens the module drawer against an existing record, the same way the Cohorts
-   * and Groups rows above open theirs. The full `CurriculumModule` from the
-   * detail payload is preferred; the row itself stands in when the payload has
-   * no record for it, so an unattached module is still editable from here.
-   */
+  // Edit the canonical record; a display row cannot reconstruct missing fields.
   const openEditModule = (mod: Module) => {
-    const detailModule = findModule(data?.modules || [], moduleBuilderIdentifier(mod));
-    setEditingModule(moduleFormTarget(detailModule) || {
-      id: moduleBuilderIdentifier(mod),
-      name: mod.name,
-      programmeId: drawerProgrammeId,
-      programme: PROGRAMME.name,
-      cohortId: mod.cohortId,
-      groupId: mod.groupId,
-      weeks: mod.weeksData.length || mod.weeks,
-      // The record's dates when it has them; the authored week span only for a
-      // module with none, so the form never opens on a recalculated end date.
-      startDate: clean(mod.startDate) || mod.weeksData[0]?.startDate,
-      endDate: clean(mod.endDate) || mod.weeksData.at(-1)?.endDate || mod.weeksData.at(-1)?.startDate,
-      tutor: mod.tutor,
-      status: mod.status,
-    });
+    const identifier = moduleBuilderIdentifier(mod);
+    const detailModule = (data?.modules || []).find(candidate => (
+      [candidate.moduleCatalogueId, candidate.catalogueId, candidate.moduleId, candidate.id]
+        .some(value => clean(value) === identifier)
+    ));
+    const target = moduleFormTarget(detailModule);
+    if (!target) {
+      void showCurriculumAlert({
+        icon: 'error', title: 'Module unavailable',
+        text: 'The module record could not be found. Refresh the programme before editing.',
+      });
+      return;
+    }
+    setEditingModule(target);
   };
 
   /**
@@ -2830,7 +2677,7 @@ function ProgrammeDetailContent() {
 
   if (loading && !found) {
     return (
-      <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio" pageTitle="Programme loading" pageSubtitle="Preparing live curriculum data from the database" userName="Rachel Myers" userRole="Curriculum Designer">
+      <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio" pageTitle="Programme loading" pageSubtitle="Preparing live curriculum data from the database" userRole="Curriculum Designer">
         <div className="min-h-full space-y-4 bg-background-50 p-4 sm:p-5 lg:p-6">
           <div className="h-40 animate-pulse rounded-2xl border border-foreground-200/70 bg-background-100" />
           <div className="flex items-center gap-2 rounded-2xl border border-foreground-200/70 bg-background-50 p-1.5">
@@ -2846,7 +2693,7 @@ function ProgrammeDetailContent() {
 
   if (error || !found) {
     return (
-      <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio" pageTitle="Programme unavailable" pageSubtitle="The requested curriculum programme could not be opened" userName="Rachel Myers" userRole="Curriculum Designer">
+      <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio" pageTitle="Programme unavailable" pageSubtitle="The requested curriculum programme could not be opened" userRole="Curriculum Designer">
         <div className="min-h-full bg-background-50 p-4 sm:p-6">
           <EntityEmptyState
             icon={error ? 'ri-wifi-off-line' : 'ri-folder-warning-line'}
@@ -2873,8 +2720,8 @@ function ProgrammeDetailContent() {
     { key: 'cohorts', label: TAB_LABELS.cohorts, icon: 'ri-group-line', count: liveCohortCount },
     { key: 'groups', label: TAB_LABELS.groups, icon: 'ri-team-line', count: totalGroups },
     { key: 'modules', label: TAB_LABELS.modules, icon: 'ri-stack-line', count: activeModules.length, countLoading: modulesLoading },
-    { key: 'sessions', label: TAB_LABELS.sessions, icon: 'ri-time-line', count: deliverySessions.length || undefined, countLoading: modulesLoading },
-    { key: 'coverage', label: TAB_LABELS.coverage, icon: 'ri-node-tree', count: missingKsbCount || undefined, countLoading: backendCoverageLoading && !backendCoverage },
+    { key: 'sessions', label: TAB_LABELS.sessions, icon: 'ri-time-line', count: sessionsReady ? deliverySessions.length : undefined, countLoading: !sessionsReady && !sessionsFailed },
+    { key: 'coverage', label: TAB_LABELS.coverage, icon: 'ri-node-tree', count: ksbCoverageRead ? missingKsbCount || undefined : undefined, countLoading: coverageFigures === 'pending' && needsCoverage },
     { key: 'achievement', label: TAB_LABELS.achievement, icon: 'ri-medal-line' },
     { key: 'quality', label: TAB_LABELS.quality, icon: 'ri-shield-check-line' },
     { key: 'reviews', label: TAB_LABELS.reviews, icon: 'ri-clipboard-line' },
@@ -2888,7 +2735,7 @@ function ProgrammeDetailContent() {
       workspaceLabel="Curriculum Studio"
       pageTitle={PROGRAMME.name}
       pageSubtitle={`${PROGRAMME.duration} · ${liveCohortCount} cohorts · ${modulesLoading ? 'loading modules' : `${activeModules.length} modules`}`}
-      userName="Rachel Myers"
+
       userRole="Curriculum Designer"
     >
       <div className="min-h-full space-y-4 bg-background-50 p-4 sm:p-5 lg:p-6">
@@ -2926,11 +2773,13 @@ function ProgrammeDetailContent() {
             {
               icon: 'ri-node-tree',
               label: 'KSB coverage',
-              value: ksbCoverageRead ? `${ksbCoverage}%` : '—',
-              detail: ksbCoverageRead
-                ? `${mappedKsbCount}/${PROGRAMME.ksbHeatmap.length} mapped`
+              value: ksbCoverageRead && hasKsbSource ? `${ksbCoverage}%` : '—',
+              detail: backendCoverageError
+                ? 'Coverage unavailable'
                 : !hasKsbSource
                   ? 'No KSB source'
+                : ksbCoverageRead
+                ? `${mappedKsbCount}/${PROGRAMME.ksbHeatmap.length} mapped`
                   : backendCoverageLoading
                     ? 'Reading coverage…'
                     : 'Open KSB Coverage to read',
@@ -3041,7 +2890,7 @@ function ProgrammeDetailContent() {
 
               <WorkspacePanel
                 title="Readiness"
-                description="Both figures are what the learners on this programme have actually done, read from their own records rather than from the plan."
+                description="Cumulative credited achievement, including eligible historical work, compared with each learner's current assigned plan. Missing hours or unresolved plans are shown as unavailable."
                 actions={(
                   <button
                     type="button"
@@ -3056,38 +2905,28 @@ function ProgrammeDetailContent() {
                 <div className="space-y-4">
                   <ReadinessBar
                     label="KSB progress"
-                    value={PROGRAMME.learnerKsbProgressPercentage}
+                    value={ksbReadiness?.progressPercentage ?? 0}
+                    valueText={learnerOtjhLoading ? '...' : ksbReadiness?.state === 'ready' ? undefined : '\u2014'}
                     color="bg-primary-600"
-                    detail={!PROGRAMME.learnerKsbLearnerCount
-                      ? 'No learners are placed on this programme yet, so no KSB has been evidenced.'
-                      : PROGRAMME.learnerKsbCodesTotal
-                        ? `${PROGRAMME.learnerKsbCodesComplete} of ${PROGRAMME.learnerKsbCodesTotal} mapped KSBs are fully evidenced, across ${PROGRAMME.learnerKsbLearnerCount} ${PROGRAMME.learnerKsbLearnerCount === 1 ? 'learner' : 'learners'}.`
-                        : 'No component maps a KSB yet, so these learners have nothing to evidence against.'}
+                    detail={readinessExplanation('ksb')}
                   />
                   <ReadinessBar
                     label="OTJH progress"
-                    value={otjhProgress}
+                    value={otjhReadiness?.progressPercentage ?? 0}
+                    valueText={learnerOtjhLoading ? '...' : otjhReadiness?.state === 'ready' ? undefined : '\u2014'}
                     color="bg-emerald-500"
-                    valueText={componentFiguresKnown ? undefined : String(componentFigureText(''))}
-                    detail={learnerOtjhLoading && !learnerOtjh
-                      ? 'Loading learner hours…'
-                      : overviewComponentFigures === 'pending'
-                        ? 'Loading the planned OTJH from authored components…'
-                      : overviewComponentFigures === 'failed'
-                        ? 'The planned OTJH could not be loaded, so progress cannot be measured. Refresh the page to try again.'
-                      : !learnerOtjh
-                        ? 'Learner hours could not be read for this programme.'
-                        : !learnerOtjhLearners
-                          ? 'No learners are placed on this programme yet, so no hours have been completed.'
-                          : otjhDenominator
-                            ? `${formatHours(learnerOtjhCompleted)}h of ${formatHours(otjhDenominator)}h completed across ${learnerOtjhLearners} ${learnerOtjhLearners === 1 ? 'learner' : 'learners'}, based on ${formatHours(totalOtjh)}h planned per learner from authored components.`
-                            : `${formatHours(learnerOtjhCompleted)}h completed across ${learnerOtjhLearners} ${learnerOtjhLearners === 1 ? 'learner' : 'learners'}. No authored components carry planned OTJH yet, so there is nothing to measure against.`}
+                    detail={readinessExplanation('otjh')}
                   />
+                  {readinessError && (
+                    <button type="button" onClick={() => void loadLearnerOtjh()} className="text-[12px] font-bold text-primary-700 underline">
+                      Retry learner progress
+                    </button>
+                  )}
                   <div className="grid grid-cols-2 gap-2 border-t border-background-200 pt-4 sm:grid-cols-4">
                     {[
-                      { label: 'Weeks', value: totalWeeks },
+                      { label: 'Weeks', value: modulesLoading ? '…' : totalWeeks },
                       { label: 'Components', value: componentFigureText(componentTotal) },
-                      { label: 'KSBs unmapped', value: missingKsbCount },
+                      { label: 'KSBs unmapped', value: ksbCoverageRead ? missingKsbCount : coverageFigures === 'pending' ? '…' : '—' },
                       { label: 'Authored OTJH', value: componentFigureText(formatHoursMinutes(totalOtjh)) },
                     ].map(stat => (
                       <div key={stat.label} className="rounded-xl border border-background-200 bg-background-100/60 px-3 py-2">
@@ -3157,7 +2996,7 @@ function ProgrammeDetailContent() {
             >
               {modulesLoading ? (
                 <p role="status" className="text-[12px] text-foreground-500">Checking the programme's modules...</p>
-              ) : unstaffedGroupCount || untutoredModules.length || unlinkedModules.length || knownEmptyWeekCount || missingKsbCount || !componentFiguresKnown ? (
+              ) : unstaffedGroupCount || untutoredModules.length || unlinkedModules.length || knownEmptyWeekCount || missingKsbCount || !componentFiguresKnown || !ksbCoverageRead ? (
                 <ul className="space-y-2">
                   {unstaffedGroupCount > 0 && (
                     <AttentionRow
@@ -3202,7 +3041,13 @@ function ProgrammeDetailContent() {
                       action={{ label: 'Open Module Builder', onClick: () => navigate(moduleBuilderProgrammeUrl) }}
                     />
                   )}
-                  {missingKsbCount > 0 && (
+                  {!ksbCoverageRead && (
+                    <li role="status" className="rounded-xl border border-background-200 bg-background-50 px-4 py-3 text-[12px] text-foreground-500">
+                      {coverageFigures === 'pending' ? 'Checking KSB coverage…' : 'KSB coverage could not be checked.'}
+                      {coverageFigures === 'failed' && <button type="button" onClick={() => void loadBackendCoverage()} className="ml-2 font-bold text-primary-700 underline">Retry coverage</button>}
+                    </li>
+                  )}
+                  {ksbCoverageRead && missingKsbCount > 0 && (
                     <AttentionRow
                       icon="ri-node-tree"
                       tone="sky"
@@ -3505,16 +3350,16 @@ function ProgrammeDetailContent() {
                           ? [group.schedule, group.mode].map(value => clean(value)).filter(Boolean).join(' · ')
                           : 'Not scheduled'}
                       </PlainCell>
-                      <PlainCell align="center">{group.modules.length}</PlainCell>
+                      <PlainCell align="center">{modulesLoading ? '…' : group.modules.length}</PlainCell>
                       <PlainCell align="center"><LearnerStatusCounts target={{ scope: 'group', id: group.id, name: group.name }} refreshKey={readRevision} /></PlainCell>
                       <span className="flex items-center justify-end gap-1.5">
                         <NamedActions
                           actions={[
                             {
                               icon: 'ri-add-line',
-                              label: group.modules.length ? 'Add module' : 'Add first module',
+                              label: modulesLoading || group.modules.length ? 'Add module' : 'Add first module',
                               title: `Create a module for ${group.name}`,
-                              primary: group.modules.length === 0,
+                              primary: !modulesLoading && group.modules.length === 0,
                               disabled: group.archived || Boolean(activeCohort?.archived),
                               onClick: () => navigate(moduleBuilderGroupUrl(activeCohort?.id || '', group.id)),
                             },
@@ -3558,14 +3403,14 @@ function ProgrammeDetailContent() {
                 {
                   label: 'Cohort',
                   value: moduleCohortFilter,
-                  onChange: setModuleCohortFilter,
-                  options: [{ value: '', label: 'All cohorts' }, ...moduleCohorts.map(name => ({ value: name, label: name }))],
+                  onChange: value => { setModuleCohortFilter(value); setModuleGroupFilter(''); },
+                  options: [{ value: '', label: 'All cohorts' }, ...moduleCohorts],
                 },
                 {
                   label: 'Group',
                   value: moduleGroupFilter,
                   onChange: setModuleGroupFilter,
-                  options: [{ value: '', label: 'All groups' }, ...moduleGroups.map(name => ({ value: name, label: name }))],
+                  options: [{ value: '', label: 'All groups' }, ...moduleGroups],
                 },
               ]}
               onReset={() => { setModuleSearch(''); setModuleCohortFilter(''); setModuleGroupFilter(''); setModuleStatusFilter('active'); }}
@@ -3695,7 +3540,12 @@ function ProgrammeDetailContent() {
         {/* ═══════════════════════════════════════════════════════════════════
             Sessions — every live session and recording across every module
         ═══════════════════════════════════════════════════════════════════ */}
-        {tab === 'sessions' && !modulesLoading && (
+        {tab === 'sessions' && !modulesLoading && !sessionsReady && (
+          sessionsFailed
+            ? <InlineError message="Programme sessions could not be loaded." onRetry={() => void reload({ silent: true })} />
+            : <LoadingSkeleton label="Loading programme sessions…" variant="rows" />
+        )}
+        {tab === 'sessions' && sessionsReady && (
           <div className="space-y-5">
             <div className="flex flex-col gap-3 rounded-2xl border border-foreground-200/60 bg-background-50 p-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="inline-flex rounded-xl border border-background-200 bg-background-100 p-1">
@@ -3733,11 +3583,14 @@ function ProgrammeDetailContent() {
               </div>
               <p className="text-[12px] leading-5 text-foreground-500 sm:max-w-md sm:text-right">
                 {sessionKind === 'live'
-                  ? 'Microsoft Teams sessions across every module on this programme. Attendance and recordings are fetched in the module that owns the meeting.'
+                  ? 'Live components and planned weekly sessions. Meeting status, attendance and recordings come from the last saved Teams sync.'
                   : 'Recorded learning across every module on this programme, with its provider and watch requirements.'}
               </p>
             </div>
 
+            {sessionKind === 'live' && occurrencesError && (
+              <InlineError message={occurrencesError} onRetry={() => void loadLiveOccurrences({ skipCache: true })} />
+            )}
             {sessionKind === 'live' && missingMeetingCount > 0 && (
               // Every authored week plans its own live session, so a week with no
               // Teams meeting is a real gap rather than a row that doesn't exist.
@@ -3756,17 +3609,17 @@ function ProgrammeDetailContent() {
               cohorts={PROGRAMME.cohorts}
               cohortId={sessionCohortId}
               groupId={sessionGroupId}
-              summary={`${filteredSessions.length} ${sessionKind === 'live' ? 'live session' : 'recording'}${filteredSessions.length === 1 ? '' : 's'} across ${new Set(filteredSessions.map(session => session.module)).size} module${new Set(filteredSessions.map(session => session.module)).size === 1 ? '' : 's'}`}
+              summary={`${filteredSessions.length} ${sessionKind === 'live' ? 'live session' : 'recording'}${filteredSessions.length === 1 ? '' : 's'} across ${new Set(filteredSessions.map(session => session.moduleCatalogueId)).size} module${new Set(filteredSessions.map(session => session.moduleCatalogueId)).size === 1 ? '' : 's'}`}
               onChange={next => {
                 setSessionCohortId(next.cohortId);
                 setSessionGroupId(next.groupId);
-                setSessionModuleFilter(current => (sessionModules.includes(current) ? current : ''));
+                setSessionModuleFilter(current => (sessionModules.some(option => option.value === current) ? current : ''));
               }}
               selects={[{
                 label: 'Module',
                 value: sessionModuleFilter,
                 onChange: setSessionModuleFilter,
-                options: [{ value: '', label: 'All modules' }, ...sessionModules.map(name => ({ value: name, label: name }))],
+                options: [{ value: '', label: 'All modules' }, ...sessionModules],
               }]}
               search={{
                 value: sessionSearch,
@@ -3877,24 +3730,24 @@ function ProgrammeDetailContent() {
               <div className="rounded-xl border border-background-200 bg-background-100 px-4 py-8 text-center text-[12px] font-semibold text-foreground-600"><LoadingSkeleton label="Loading KSB coverage…" variant="rows" /></div>
             ) : backendCoverageError ? (
               <InlineError
-                message={`Unable to load actual backend KSB coverage. No fallback or sample KSB data is being shown. ${backendCoverageError}`}
+                message={`KSB coverage could not be loaded. ${backendCoverageError}`}
                 onRetry={() => { void loadBackendCoverage(); }}
               />
             ) : PROGRAMME.ksbHeatmap.length === 0 ? (
               <EntityEmptyState
                 icon="ri-node-tree"
                 title="No KSB coverage data returned"
-                message="The backend did not return any heatmap rows for this programme, so no fallback or sample KSB data is being shown."
+                message="Coverage cannot be measured until the programme has a KSB standard with defined outcomes."
                 action={{ label: 'Retry', onClick: () => { void loadBackendCoverage(); } }}
               />
             ) : (
               <>
                 <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
                   {[
-                    { label: 'Taught', value: coverageTaughtCount, note: 'placed on at least one component', tone: 'border-emerald-100 bg-emerald-50 text-emerald-700' },
+                    { label: 'Mapped', value: coverageTaughtCount, note: 'placed on at least one component', tone: 'border-emerald-100 bg-emerald-50 text-emerald-700' },
                     { label: 'Missing', value: coverageMissingCount, note: 'nowhere to be taught here', tone: 'border-amber-100 bg-amber-50 text-amber-700' },
                     { label: 'Total weight', value: `${formatHours(coverageWeightTotal)}%`, note: 'summed across every placement', tone: 'border-sky-100 bg-sky-50 text-sky-700' },
-                    { label: 'Placements', value: coveragePlacementTotal, note: 'components carrying a KSB', tone: 'border-primary-100 bg-primary-50 text-primary-700' },
+                    { label: 'Placements', value: coveragePlacementTotal, note: 'KSB-to-component links', tone: 'border-primary-100 bg-primary-50 text-primary-700' },
                   ].map(stat => (
                     <div key={stat.label} className={`rounded-xl border px-4 py-3 ${stat.tone}`}>
                       <p className="text-[10px] font-bold uppercase tracking-wider">{stat.label}</p>
@@ -3912,7 +3765,7 @@ function ProgrammeDetailContent() {
                   <div className="flex items-center gap-1 rounded-xl border border-background-200 bg-background-100/70 p-1">
                     {([
                       { key: 'all', label: 'All KSBs', count: coverageScopedRows.length },
-                      { key: 'taught', label: 'Taught', count: coverageTaughtCount },
+                      { key: 'taught', label: 'Mapped', count: coverageTaughtCount },
                       { key: 'missing', label: 'Missing', count: coverageMissingCount },
                     ] as Array<{ key: 'all' | 'taught' | 'missing'; label: string; count: number }>).map(item => (
                       <button
@@ -4110,22 +3963,25 @@ function ProgrammeDetailContent() {
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                 <QualityCheckCard
                   title="KSB mapping"
+                  state={coverageFigures}
                   count={missingKsbCount}
                   clearText="Every KSB is mapped"
                   issueText={`${missingKsbCount} ${missingKsbCount === 1 ? 'KSB has' : 'KSBs have'} nowhere to be taught`}
                   icon="ri-node-tree"
-                  onClick={() => goToTab('coverage')}
+                  onClick={() => coverageFigures === 'failed' ? void loadBackendCoverage() : goToTab('coverage')}
                 />
                 <QualityCheckCard
                   title="Week content"
+                  state={overviewComponentFigures}
                   count={emptyWeekCount}
                   clearText="Every week has content"
                   issueText={`${emptyWeekCount} ${emptyWeekCount === 1 ? 'week is' : 'weeks are'} empty`}
                   icon="ri-calendar-close-line"
-                  onClick={() => navigate(moduleBuilderProgrammeUrl)}
+                  onClick={() => overviewComponentFigures === 'failed' ? void reload({ silent: true }) : navigate(moduleBuilderProgrammeUrl)}
                 />
                 <QualityCheckCard
                   title="Tutor assignment"
+                  state={modulesLoading ? 'pending' : 'ready'}
                   count={untutoredModules.length}
                   clearText="Every module has a tutor"
                   issueText={`${untutoredModules.length} ${untutoredModules.length === 1 ? 'module needs' : 'modules need'} a tutor`}
@@ -4142,19 +3998,12 @@ function ProgrammeDetailContent() {
                 />
                 <QualityCheckCard
                   title="Delivery links"
+                  state={modulesLoading ? 'pending' : 'ready'}
                   count={unlinkedModules.length}
                   clearText="Every module is linked to delivery"
                   issueText={`${unlinkedModules.length} ${unlinkedModules.length === 1 ? 'module is' : 'modules are'} not linked to a live cohort`}
                   icon="ri-link-unlink"
                   onClick={() => goToTab('modules')}
-                />
-                <QualityCheckCard
-                  title="Published content"
-                  count={Math.max(0, componentTotal - publishedComponents)}
-                  clearText="Every component is published"
-                  issueText={`${Math.max(0, componentTotal - publishedComponents)} components are not published`}
-                  icon="ri-draft-line"
-                  onClick={() => navigate(moduleBuilderProgrammeUrl)}
                 />
               </div>
             </WorkspacePanel>
@@ -4569,7 +4418,7 @@ function ksbCoverageSourceLabel(
 
   const sourceKey = normaliseKsbSourceId(sourceId);
   if (normaliseKsbSourceType(sourceType, sourceId) === 'standard') {
-    const standard = standards.find(item => [item.id, item.code, item.standardRef, item.name, item.larsCode].some(value => normaliseKsbSourceId(String(value || '')) === sourceKey));
+    const standard = standards.find(item => [item.id, item.code, item.standardRef, item.larsCode].some(value => normaliseKsbSourceId(String(value || '')) === sourceKey));
     return clean(standard?.name || standard?.standardRef || standard?.code || sourceId);
   }
 
@@ -4614,7 +4463,7 @@ function ksbCoverageSourceDetail(
   };
 
   if (kind === 'standard') {
-    const standard = standards.find(item => [item.id, item.code, item.standardRef, item.name, item.larsCode]
+    const standard = standards.find(item => [item.id, item.code, item.standardRef, item.larsCode]
       .some(value => normaliseKsbSourceId(String(value || '')) === sourceKey));
     return settle({
       kindLabel: 'KSB standard',
@@ -4653,67 +4502,10 @@ function ksbCoverageSourceDetail(
   return settle({ ...empty, kindLabel: kind === 'standard' ? 'KSB standard' : 'KSB framework' });
 }
 
-type HeatmapModuleBinding = { label: string; backendIndex?: number };
-
-function uniqueModuleLabel(baseLabel: string, labelCounts: Map<string, number>) {
-  const baseName = clean(baseLabel, 'Module');
-  const key = normalise(baseName);
-  const seen = labelCounts.get(key) || 0;
-  labelCounts.set(key, seen + 1);
-  return seen ? `${baseName} (${seen + 1})` : baseName;
-}
-
-function buildHeatmapModuleBindings(
-  coverageModules: CurriculumKsbCoverageResponse['heatmap']['modules'],
-  programmeModules: Array<Pick<Module, 'id' | 'name'>> = [],
-): HeatmapModuleBinding[] {
-  const labelCounts = new Map<string, number>();
-  const backendModules = coverageModules.map((module, index) => ({
-    index,
-    label: clean(module.module_name || module.moduleName, `Module ${index + 1}`),
-    keys: uniqueCleanValues([
-      module.module_id,
-      module.moduleId,
-      module.module_name,
-      module.moduleName,
-    ]).map(normalise).filter(Boolean),
-  }));
-  const usedBackendIndexes = new Set<number>();
-
-  if (!programmeModules.length) {
-    return backendModules.map(module => ({
-      label: uniqueModuleLabel(module.label, labelCounts),
-      backendIndex: module.index,
-    }));
-  }
-
-  const bindings = programmeModules.map((programmeModule, index) => {
-    const programmeKeys = uniqueCleanValues([programmeModule.id, programmeModule.name]).map(normalise).filter(Boolean);
-    const backendModule = backendModules.find(module => (
-      !usedBackendIndexes.has(module.index) &&
-      module.keys.some(key => programmeKeys.includes(key))
-    ));
-    if (backendModule) usedBackendIndexes.add(backendModule.index);
-    return {
-      label: uniqueModuleLabel(programmeModule.name || backendModule?.label || `Module ${index + 1}`, labelCounts),
-      backendIndex: backendModule?.index,
-    };
-  });
-
-  backendModules.forEach(module => {
-    if (usedBackendIndexes.has(module.index)) return;
-    bindings.push({
-      label: uniqueModuleLabel(module.label, labelCounts),
-      backendIndex: module.index,
-    });
-  });
-  return bindings;
-}
-
 function backendCoverageToProgrammeHeatmap(
   coverage: CurriculumKsbCoverageResponse | CurriculumKsbCoverageSummaryResponse | null,
   sourceLabels = new Map<string, string>(),
-  programmeModules: Array<Pick<Module, 'id' | 'name'>> = [],
+  programmeModules: CoverageProgrammeModule[] = [],
   ksbDescriptions = new Map<string, string>(),
 ): { moduleNames: string[]; rows: KsbHeatmapRow[] } | null {
   if (coverage && 'view' in coverage && coverage.view === 'summary') {
@@ -4729,7 +4521,6 @@ function backendCoverageToProgrammeHeatmap(
     };
   }
   if (!coverage || !('heatmap' in coverage)) return null;
-  if (!coverage?.heatmap?.modules?.length) return null;
   const moduleBindings = buildHeatmapModuleBindings(coverage.heatmap.modules, programmeModules);
   const moduleNames = moduleBindings.map(module => module.label);
   const rows = coverage.heatmap.rows.map(row => {
@@ -4747,6 +4538,9 @@ function backendCoverageToProgrammeHeatmap(
       counts[moduleName] = mappings.length || 0;
       evidence[moduleName] = mappings.map(mapping => ({
         module: mapping.module_name || mapping.moduleName || moduleName,
+        moduleId: mapping.module_id || mapping.moduleId,
+        weekId: mapping.week_id || mapping.weekId,
+        componentId: mapping.component_id || mapping.componentId,
         scope: (mapping.mapping_level || mapping.mappingLevel || 'component') as KsbEvidenceItem['scope'],
         week: mapping.week_name || mapping.weekName,
         component: mapping.component_name || mapping.componentName,
@@ -4878,8 +4672,8 @@ const COVERAGE_GRID = 'grid grid-cols-[minmax(320px,4fr)_104px_120px_100px]';
 const COVERAGE_COLUMNS: Array<{ label: string; hint: string; align?: 'center' }> = [
   { label: 'KSB', hint: 'The outcome as the standard words it, and which of Knowledge / Skills / Behaviours it belongs to.' },
   { label: 'Total weight', hint: 'Every weight placed on this KSB across the modules currently in view, added up. Open the row to see which placement contributes what.', align: 'center' },
-  { label: 'Times applied', hint: 'How many components carry this KSB in the modules currently in view. Open the row to see exactly where — module, week and component, with each one’s weight, type and delivery group.', align: 'center' },
-  { label: 'Status', hint: 'Taught means at least one component in view carries it. Missing means none does.', align: 'center' },
+  { label: 'Times applied', hint: 'How many mapping records link this KSB to components in the modules currently in view. Open the row to see exactly where — module, week and component, with each one’s weight, type and delivery group.', align: 'center' },
+  { label: 'Status', hint: 'Mapped means a component in view references this KSB. It does not measure learner achievement.', align: 'center' },
 ];
 
 /**
@@ -5185,14 +4979,14 @@ function KsbPlacementPreviewModal({
 
   const title = clean(component?.title, clean(placement.component, 'This placement'));
   const type = clean(component?.type, clean(placement.componentType));
-  const status = clean(component?.status);
+  const status = ''; // No publication lifecycle is owned by this page.
   const weekLabel = clean(week?.title, clean(placement.week));
   const mappings = component?.ksbMappings || [];
   const codes = mappings.length
     ? mappings.map(mapping => ({ code: clean(mapping.code), weight: Number(mapping.weight || 0) }))
     : (component?.ksbRefs || []).map(code => ({ code: clean(code), weight: 0 }));
 
-  const authoredMinutes = Number(component?.duration || 0);
+  const authoredMinutes = Number(component?.settings?.durationMinutes || 0);
   const facts: Array<{ label: string; value: string; note?: string; hint?: string }> = [];
   if (component) {
     if (measuredSeconds > 0) {
@@ -5411,15 +5205,10 @@ function KsbPlacementPreviewModal({
 }
 
 function findPlacementComponent(module: Module | undefined, placement: KsbPlacement) {
-  if (!module) return null;
-  const componentKey = normalise(placement.component);
-  if (!componentKey) return null;
-  const weekKey = normalise(placement.week);
-  const weeks = module.weeksData || [];
-  const inWeek = weeks.filter(week => !weekKey || [week.title, `week ${week.number}`, String(week.number), week.id]
-    .some(candidate => normalise(candidate) === weekKey));
-  for (const week of (inWeek.length ? inWeek : weeks)) {
-    const component = (week.components || []).find(item => normalise(item.title) === componentKey);
+  if (!module || !placement.componentId) return null;
+  const weeks = (module.weeksData || []).filter(week => !placement.weekId || week.id === placement.weekId);
+  for (const week of weeks) {
+    const component = (week.components || []).find(item => item.id === placement.componentId);
     if (component) return { component, week };
   }
   return null;
@@ -5458,8 +5247,7 @@ function componentPlacementGroups(
   const map = new Map<string, ComponentPlacementGroup>();
   rows.forEach(row => {
     ksbPlacements(row, moduleNames, scopeByLabel).forEach(placement => {
-      const id = [placement.moduleLabel, placement.week, placement.component || placement.scope]
-        .map(normalise).join('|');
+      const id = [placement.moduleId || placement.moduleLabel, placement.weekId || '', placement.componentId || `${row.id}:${map.size}`].join('|');
       const group = map.get(id) || {
         id,
         component: clean(placement.component, clean(placement.week, 'Module level')),
@@ -5778,7 +5566,7 @@ function KsbCoverageTable({
                       ? 'At least one component in view carries this KSB.'
                       : 'No component in view carries this KSB, so nobody here can evidence it.'}
                   >
-                    {mapped ? 'Taught' : 'Missing'}
+                    {mapped ? 'Mapped' : 'Missing'}
                   </span>
                 </button>
 

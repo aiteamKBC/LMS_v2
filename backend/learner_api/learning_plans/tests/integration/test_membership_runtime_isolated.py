@@ -60,6 +60,10 @@ def audit(event, args):
 sys.addaudithook(audit)
 PROJECT_ROOTS = {p.name for p in BACKEND.iterdir() if p.is_dir() and (p / '__init__.py').exists()}
 ALLOWED = {'learner_api.learning_plans.tests',
+           'curriculum_api.directory.domain.membership_values',
+           'curriculum_api.directory.infrastructure.membership_runtime',
+           'curriculum_api.catalogue', 'curriculum_api.catalogue.domain',
+           'curriculum_api.catalogue.domain.values', 'curriculum_api.catalogue.infrastructure',
            'learner_api.learning_plans.tests.parity',
            'curriculum_api.directory', 'curriculum_api.directory.domain',
            'curriculum_api.directory.domain.placement',
@@ -109,8 +113,8 @@ def pure_source_helpers(relative, names, env=None):
     return env
 
 
-strings = pure_source_helpers('learner_api/mappers.py', ['_s'])
-view_strings = pure_source_helpers('curriculum_api/views.py', ['clean_str'])
+strings = pure_source_helpers('learner_api/learning_plans/domain/stored_plan.py', ['_s'])
+view_strings = pure_source_helpers('curriculum_api/catalogue/domain/values.py', ['clean_str'])
 from curriculum_api.directory.domain.placement import scope_programme_identifier
 view_strings['scope_programme_identifier'] = lambda lineage: scope_programme_identifier(
     lineage, clean_str=view_strings['clean_str'])
@@ -123,14 +127,31 @@ stub('learner_api.placement_links', with_placements=lambda rows: rows, placement
 stub('learner_api.active_users', hydrate_training_plan=deny)
 stub('learner_api.mappers', get_training_plan=deny, stored_training_plan=deny, training_plan_field=deny)
 models = stub('learner_api.models', EnrolmentUser=SimpleNamespace(), LearnerProfile=SimpleNamespace())
+stub('learner_api.training_plan_writes', TrainingPlanAuthorization=SimpleNamespace(for_staff=deny),
+     training_plan_snapshot=deny)
 plan_rows = stub('curriculum_api.module_plan_rows', profile_for=deny)
 stub('curriculum_api.curriculum_names', NAME_FIELDS={})
+stub('curriculum_api.learner_assignment_counts_sql', bulk_assigned_learner_counts=deny)
 views = stub('curriculum_api.views', clean_str=view_strings['clean_str'],
              curriculum_read_scope=lambda **kw: nullcontext(),
              scope_programme_identifier=view_strings['scope_programme_identifier'],
              programme_identity_candidates=lambda p: [p], AUTHORING_MODULES_TABLE='modules',
              curriculum_row_effectively_deleted=lambda row: row.get('status') in ('inactive', 'archived'),
              invalidate_curriculum_cache=deny)
+
+# Actual membership composition now imports concrete read owners, rather than
+# resolving their ports through views. Keep the real composition and policy;
+# replace only its SQL/schema/cache boundaries before importing Django modules.
+stub('curriculum_api.catalogue.infrastructure.database_reads', AUTHORING_MODULES_TABLE='modules',
+     column_names=deny, learner_schema_columns=deny, learner_schema_table_exists=deny)
+stub('curriculum_api.catalogue.infrastructure.authoring_schema_runtime',
+     COHORT_AUTHORING_DETAILS_TABLE='cohorts', GROUPS_TABLE='groups')
+stub('curriculum_api.catalogue.infrastructure.authoring_runtime', authoring_fetch_all=deny)
+stub('curriculum_api.catalogue.infrastructure.cache_runtime', curriculum_read_scope=lambda **kw: nullcontext())
+stub('curriculum_api.catalogue.infrastructure.catalogue_resolution',
+     programme_identity_candidates=lambda p: [p], scope_placement_lineage=deny)
+stub('curriculum_api.catalogue.infrastructure.placement_runtime',
+     scope_programme_identifier=view_strings['scope_programme_identifier'])
 
 from django.conf import settings
 settings.configure(SECRET_KEY='synthetic-only', INSTALLED_APPS=[], MIDDLEWARE=[], DATABASE_ROUTERS=[],
@@ -149,6 +170,7 @@ import django
 django.setup()
 from django.http import HttpRequest, QueryDict
 from curriculum_api import learner_status_counts as counts
+from curriculum_api.directory.infrastructure import membership_runtime
 from curriculum_api import learner_assignments as assignments
 from learner_api.learning_plans.domain import membership_policy
 from learner_api.learning_plans.tests.parity import test_membership_integration_standalone as oracle
@@ -185,8 +207,8 @@ class RuntimeTests(unittest.TestCase):
         views.resolve_stored_module_catalogue_id = lambda identifier: 'M' if identifier in ('M', 'legacy') else None
         views.authoring_fetch_all = lambda table, where, params: ([dict(module_catalogue_id='M', title='Synthetic',
             status='active', programme_name='P', programme_id='P')] if self.present and params == ['M'] else [])
-        counts.placement_lineages = lambda scope, ids: {key: deepcopy(self.target) if self.present else {} for key in ids}
-        counts.learner_facts = lambda ids: deepcopy(self.facts)
+        membership_runtime.placement_lineages = lambda scope, ids: {key: deepcopy(self.target) if self.present else {} for key in ids}
+        membership_runtime.learner_facts = lambda ids: deepcopy(self.facts)
         assignments._plan_row_counts = lambda: {'101': 1}
         self.assertIs(counts.module_member_enrolment_ids, ACTUAL_READER)
 
@@ -211,7 +233,7 @@ class RuntimeTests(unittest.TestCase):
         return actual
 
     def test_real_import_invocation(self):
-        self.assertEqual(ACTUAL_READER.__module__, 'curriculum_api.learner_status_counts')
+        self.assertEqual(ACTUAL_READER.__module__, 'curriculum_api.directory.infrastructure.membership_runtime')
         with patch.object(membership_policy, 'members_for_lineages', wraps=membership_policy.members_for_lineages) as spy:
             self.assertEqual(ACTUAL_READER('M'), {'101', '103'})
             spy.assert_called_once()
@@ -276,7 +298,7 @@ class RuntimeTests(unittest.TestCase):
                     if name == '_assign_module':
                         args.append({})
                     args.append({})
-                    with patch.object(plan_rows, 'profile_for', stop):
+                    with patch.object(assignments, '_canonical_plan_ids', stop):
                         try:
                             value = getattr(assignments, name)(*args)
                         except oracle.Proceed:

@@ -1,14 +1,12 @@
-import { type CurriculumStandard, type CurriculumKsbSet } from '@/lib/curriculumApi';
+import { type CurriculumStandard } from '@/lib/curriculumApi';
 import {
   type KsbOption,
   type KsbWeightClass,
-  flattenKsbEntries,
 } from '@/pages/curriculum/module-builder/moduleAuthoringData';
 import { useState, useMemo, useEffect } from 'react';
 import {
   ksbStandardSourceId,
   standardToKsbOptions,
-  ksbSetSourceId,
   ksbSourceIdsMatch,
   ksbSourceIdAliases,
 } from '@/features/curriculum/module-authoring/model/ksbSources';
@@ -28,11 +26,9 @@ import { EmptyState } from '@/features/curriculum/module-authoring/components/Ed
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 
 
-export function KsbSelectorModal({ standards, standardsLoading, ksbSets, ksbSetsLoading, initialSourceId, lockedSourceId, onClose, onAddMany }: {
+export function KsbSelectorModal({ standards, standardsLoading, initialSourceId, lockedSourceId, onClose, onAddMany }: {
   standards: CurriculumStandard[];
   standardsLoading: boolean;
-  ksbSets: CurriculumKsbSet[];
-  ksbSetsLoading: boolean;
   initialSourceId: string;
   lockedSourceId?: string;
   onClose: () => void;
@@ -42,7 +38,6 @@ export function KsbSelectorModal({ standards, standardsLoading, ksbSets, ksbSets
   const [weightClassesByKsbId, setWeightClassesByKsbId] = useState<Record<string, KsbWeightClass>>({});
   const [selectedKsbIds, setSelectedKsbIds] = useState<Set<string>>(new Set());
   const [selectedSourceId, setSelectedSourceId] = useState(initialSourceId);
-  const [sourceMode, setSourceMode] = useState<'standard' | 'profile'>('profile');
   const [addingKsbs, setAddingKsbs] = useState(false);
   const [ksbSearch, setKsbSearch] = useState('');
   const [ksbTypeFilter, setKsbTypeFilter] = useState<'all' | 'knowledge' | 'skill' | 'behaviour'>('all');
@@ -52,20 +47,10 @@ export function KsbSelectorModal({ standards, standardsLoading, ksbSets, ksbSets
       label: `${standard.code} - ${standard.name} (${standard.total} KSBs)`,
       options: standardToKsbOptions(standard),
     })), [standards]);
-  const profileSourceOptions = useMemo(() => ksbSets.map(set => {
-    const sourceId = ksbSetSourceId(set);
-    const options = flattenKsbEntries(set.ksbs).map(option => ({ ...option, sourceType: 'framework', sourceId }));
-    return {
-      id: sourceId,
-      label: `${set.programmeName || set.standard || 'Profile'}${set.standard ? ` (${set.standard})` : ''} (${options.length} KSBs)`,
-      options,
-    };
-  }), [ksbSets]);
-  const sourceOptions = [...profileSourceOptions, ...standardSourceOptions];
+  const sourceOptions = standardSourceOptions;
   useEffect(() => {
     const preferredSourceId = lockedSourceId;
     if (sourceLocked && preferredSourceId) {
-      setSourceMode(preferredSourceId.startsWith('standard:') ? 'standard' : 'profile');
       setSelectedSourceId(preferredSourceId);
     }
   }, [lockedSourceId, sourceLocked]);
@@ -77,7 +62,7 @@ export function KsbSelectorModal({ standards, standardsLoading, ksbSets, ksbSets
   const sourceLabels = Object.fromEntries([
     [
       '',
-      ksbSetsLoading || standardsLoading ? 'Loading KSB sources...' : 'No source selected',
+      standardsLoading ? 'Loading KSB sources...' : 'No source selected',
     ],
     ...sourceOptions.flatMap(source => ksbSourceIdAliases(source.id).map(alias => [alias, source.label])),
   ]);
@@ -255,8 +240,8 @@ export function KsbSelectorModal({ standards, standardsLoading, ksbSets, ksbSets
               </div>
               );
             })}
-            {!sourceLocked && !resolvedSelectedSource && <EmptyState text="Choose a KSB Source from the module-level dropdown first." />}
-            {sourceLocked && !resolvedSelectedSource && (ksbSetsLoading || standardsLoading
+            {!sourceLocked && !resolvedSelectedSource && <EmptyState text="This module's programme has no apprenticeship standard set, so there are no KSBs to choose from. Set the standard on the programme." />}
+            {sourceLocked && !resolvedSelectedSource && (standardsLoading
               ? <LoadingSkeleton label="Loading the selected KSB Source" variant="rows" />
               : <EmptyState text="The selected KSB Source is no longer available." />)}
             {resolvedSelectedSource && !sourceKsbOptions.length && <EmptyState text="No KSBs are available for this selection." />}

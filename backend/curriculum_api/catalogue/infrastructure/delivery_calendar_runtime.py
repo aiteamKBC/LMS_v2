@@ -22,7 +22,7 @@ from curriculum_api.catalogue.domain.values import parse_int
 
 def policy_holidays(policy, start, end, legacy_rows):
     if policy is None:
-        return list(legacy_rows or [])
+        return apply_holiday_choices(None, legacy_rows)
     if policy['country'] == 'GB':
         rows = england_calendar_rows(legacy_rows)
     elif policy['observePublicHolidays']:
@@ -59,18 +59,15 @@ def module_holidays(module, inherited):
     if module.get('source_type') != 'free_course' and (
             module.get('module_catalogue_id') or module.get('catalogueId') or module.get('holidayCalendar')):
         from .module_calendar import effective_module_calendar
-        # A prepared calendar already carries validated reference settings.
-        # Only legacy/draft private closures need compatibility normalization.
-        value = module.get('calendarPolicy', module.get('calendar_policy'))
-        policy = read_policy(module) if value else {}
-        return [*effective_module_calendar(module)['effectiveHolidays'], *(policy.get('manualHolidays') or [])]
+        calendar = effective_module_calendar(module)
+        return apply_holiday_choices(calendar['effectivePolicy'], calendar['effectiveHolidays'])
     policy = module_policy(module)
     if policy is None:
-        return list(inherited or [])
+        return apply_holiday_choices(None, inherited)
     own = read_policy(module) if not any(key in module for key in FIELDS) or has_explicit_configuration(module) else None
     # A cohort policy's selections already apply to the supplied slice.
     if own is None and inherited is not None:
-        return list(inherited)
+        return apply_holiday_choices(policy, inherited)
     start = module.get('start_date') or module.get('startDate')
     end = module.get('end_date') or module.get('endDate') or start
     return policy_holidays(policy, start, end, get_holiday_rows_safe())

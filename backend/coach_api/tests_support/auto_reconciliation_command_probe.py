@@ -83,8 +83,18 @@ def main():
         phase = "fixtures"
         from django.db import connection
         from coach_api.models import CoachCalendarEvent, MigratedReviewTemplate, ImportedReviewInstance, ReviewSourceReconciliation
+        from learner_api.models import LearnerProfile, PlacementCoach
+        # SQLite cannot reference a schema-qualified FK parent. Keep the real
+        # coach model and constraints in this disposable process, with a local
+        # table name, and create it before its dependent calendar/review rows.
+        stack.enter_context(patch.object(PlacementCoach._meta, 'db_table', 'probe_canonical_coaches'))
+        stack.enter_context(patch.object(LearnerProfile._meta, 'db_table', 'probe_canonical_learners'))
+        # The empty calendar still compiles its canonical identity subqueries.
+        # Only their three selected columns are needed in this cold read probe.
+        with connection.cursor() as cursor:
+            cursor.execute('CREATE TABLE probe_canonical_learners (id INTEGER PRIMARY KEY, full_name TEXT, email TEXT)')
         with connection.schema_editor() as editor:
-            for model in (CoachCalendarEvent, MigratedReviewTemplate, ImportedReviewInstance):
+            for model in (PlacementCoach, CoachCalendarEvent, MigratedReviewTemplate, ImportedReviewInstance):
                 editor.create_model(model)
             if mode == "new":
                 editor.create_model(ReviewSourceReconciliation)

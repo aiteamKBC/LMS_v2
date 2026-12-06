@@ -1394,6 +1394,8 @@ def curriculum(request):
     facts and the console should show both — an authored programme with no
     learners is exactly the thing worth noticing.
     """
+    # Learners link to a programme by programme_id; Created_users no longer
+    # carries the "Programme" name column.
     error, programmes = _optional_rows(
         '''SELECT p.name AS name,
                   (SELECT count(*) FROM curriculum.cohorts c

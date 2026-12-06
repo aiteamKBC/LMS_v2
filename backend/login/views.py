@@ -280,7 +280,8 @@ def me(request):
     account = authenticate_request(request)
     if account is None:
         return _error("Not authenticated.", 401, code="unauthenticated")
-    return JsonResponse({"user": identity.account_payload(account)})
+    return JsonResponse({"user": identity.account_payload(
+        account, subject=getattr(request, "login_staff_subject", None))})
 
 
 @require_GET

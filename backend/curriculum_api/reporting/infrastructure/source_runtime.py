@@ -30,22 +30,6 @@ from learner_api.progress_rules import progress_counts_as_achieved
 import contextlib
 
 
-def programme_applied_ksb_profile(config, ksb_profiles, *programme_names):
-    """Compatibility composition for programme statistics and KSB sources."""
-    from curriculum_api.reporting.application.source_catalogue import programme_applied_ksb_profile as read
-    return read(
-        config,
-        ksb_profiles,
-        *programme_names,
-        active_ksb_profiles=active_ksb_profiles,
-        clean_str=clean_str,
-        get_ksb_profile_for_program=get_ksb_profile_for_program,
-        ksb_profile_source_id=ksb_profile_source_id,
-        normalise=normalise,
-        programme_config_ksb_source=programme_config_ksb_source,
-    )
-
-
 @contextlib.contextmanager
 def forced_programme_ksb_design(force):
     """Compatibility composition for programme statistics and KSB sources."""
@@ -149,7 +133,7 @@ def learner_progress_ksb_totals(learner_ids, programme_ksb_codes, *, compact=Fal
     )
 
 
-def learner_declared_ksb_codes(learner_ids, programme_ksb_codes):
+def learner_declared_ksb_codes(learner_ids, programme_ksb_codes, *, strict=False):
     """Compatibility entry point for the reporting query boundary."""
     from curriculum_api.reporting.application.supplementary import learner_declared_ksb_codes as read
     from functools import partial
@@ -163,4 +147,5 @@ def learner_declared_ksb_codes(learner_ids, programme_ksb_codes):
         declaration_source_available=partial(declaration_source_available, connection=connection, learner_schema_columns=learner_schema_columns, learner_schema_table_exists=learner_schema_table_exists),
         logger=logger,
         parse_json_value=parse_json_value,
+        strict=strict,
     )

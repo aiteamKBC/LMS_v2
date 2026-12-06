@@ -51,7 +51,7 @@ def stub_require_role(*roles):
 def install_stubs():
     package = types.ModuleType('curriculum_api')
     package.__path__ = [str(ROOT)]
-    sys.modules['curriculum_api'] = package
+    sys.modules.setdefault('curriculum_api', package)
     original = types.ModuleType('curriculum_api.teams_original_calendar')
     original.original_calendar_read = lambda view: view
     sys.modules[original.__name__] = original

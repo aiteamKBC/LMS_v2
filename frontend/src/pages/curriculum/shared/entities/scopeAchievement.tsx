@@ -63,16 +63,17 @@ const SCOPE_NOUN: Record<string, string> = {
 // ---------------------------------------------------------------- formatting
 
 function hours(value: number | null | undefined) {
-  return formatHoursMinutes(Number(value || 0));
+  return value == null ? 'Unavailable' : formatHoursMinutes(Number(value));
 }
 
 function weight(value: number | null | undefined) {
+  if (value == null) return 'Unavailable';
   const number = Number(value || 0);
   return Number.isInteger(number) ? String(number) : number.toFixed(1);
 }
 
 function percent(value: number | null | undefined) {
-  return `${Math.round(Number(value || 0))}%`;
+  return value == null ? 'Progress unavailable' : `${Math.round(Number(value))}%`;
 }
 
 function normaliseText(value: unknown) {
@@ -89,7 +90,8 @@ function normaliseText(value: unknown) {
  * programme, and by whom. Partial credit still shows as its own tone, because a
  * KSB one learner has half-earned is not the same as one nobody has started.
  */
-function achievedTone(earned: number, expected: number) {
+function achievedTone(earned: number, expected: number | null) {
+  if (expected == null) return 'bg-background-100 text-foreground-500';
   if (earned <= 0) return 'bg-background-200 text-foreground-500';
   if (!expected || earned >= expected) return 'bg-emerald-600 text-white';
   return 'bg-emerald-100 text-emerald-800';
@@ -119,11 +121,19 @@ type KsbCellState = {
 };
 
 function ksbCellState(
-  item: Pick<CurriculumLearnerKsbConsumptionItem, 'expectedWeight' | 'cappedConsumedWeight' | 'progressPercentage'> | null | undefined,
+  item: Pick<CurriculumLearnerKsbConsumptionItem, 'expectedWeight' | 'consumedWeight' | 'cappedConsumedWeight' | 'progressPercentage'> | null | undefined,
   context: string,
+  planUnavailable = false,
 ): KsbCellState {
   const expected = Number(item?.expectedWeight || 0);
-  const earned = Number(item?.cappedConsumedWeight || 0);
+  const earned = Number(expected > 0 ? item?.cappedConsumedWeight ?? item?.consumedWeight ?? 0 : item?.consumedWeight ?? 0);
+  if (planUnavailable || (item && item.expectedWeight == null)) return {
+    text: 'Target unavailable',
+    amount: `${weight(earned)} earned`,
+    short: '?',
+    className: 'bg-background-100 text-foreground-500',
+    title: `${context}: ${weight(earned)} KSB weight recorded. The assigned learning plan is unavailable, so expected weight and progress cannot be calculated.`,
+  };
   const notExpected = {
     text: '—',
     amount: 'not expected here',
@@ -232,7 +242,7 @@ type KsbAchiever = {
   cohort: string;
   group: string;
   earned: number;
-  expected: number;
+  expected: number | null;
 };
 
 /** One completed activity that credited one KSB. */
@@ -257,7 +267,7 @@ type KsbFamily = {
   missing: number;
   required: number;
   earnedWeight: number;
-  expectedWeight: number;
+  expectedWeight: number | null;
 };
 
 function ksbFamilies(rows: CurriculumScopeKsbAchievementRow[]): KsbFamily[] {
@@ -272,8 +282,8 @@ function ksbFamilies(rows: CurriculumScopeKsbAchievementRow[]): KsbFamily[] {
       achieved: own.filter(row => row.learnersAchievedCount > 0).length,
       missing: own.filter(row => !row.learnersAchievedCount).length,
       required: own.length,
-      earnedWeight: family.reduce((total, row) => total + Number(row.cappedAchievedWeightTotal || 0), 0),
-      expectedWeight: own.reduce((total, row) => total + Number(row.expectedWeightTotal || 0), 0),
+      earnedWeight: family.reduce((total, row) => total + Number(row.planState === 'unavailable' ? row.achievedWeightTotal : row.cappedAchievedWeightTotal || 0), 0),
+      expectedWeight: own.some(row => row.expectedWeightTotal == null) ? null : own.reduce((total, row) => total + Number(row.expectedWeightTotal), 0),
     };
   });
 }
@@ -293,7 +303,7 @@ function AchievementMeter({
   label: string;
   achievedLabel: string;
   plannedLabel: string;
-  percentage: number;
+  percentage: number | null | undefined;
   tone?: 'primary' | 'emerald' | 'amber';
   note?: string;
   hint?: string;
@@ -311,11 +321,11 @@ function AchievementMeter({
       </p>
       <p className="mt-1 flex items-baseline gap-1.5">
         <span className="text-lg font-heading font-bold text-foreground-950">{achievedLabel}</span>
-        <span className="text-[12px] text-foreground-400">of {plannedLabel}</span>
+        <span className="text-[12px] text-foreground-400">{plannedLabel === 'Unavailable' ? 'Target unavailable' : `of ${plannedLabel}`}</span>
       </p>
-      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-background-200">
+      {percentage != null && <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-background-200">
         <div className={`h-full rounded-full ${barColor}`} style={{ width: `${Math.min(Math.max(percentage, 0), 100)}%` }} />
-      </div>
+      </div>}
       {note && <p className="mt-1 text-[11px] text-foreground-500">{note}</p>}
     </div>
   );
@@ -410,7 +420,7 @@ function ksbDescription(row: CurriculumScopeKsbAchievementRow) {
  */
 function achieverRoll(achievers: KsbAchiever[]) {
   return achievers
-    .map(person => `${person.name} — ${person.expected
+    .map(person => `${person.name} — ${person.expected == null ? `${weight(person.earned)} earned; target unavailable` : person.expected
       ? `${weight(person.earned)} of ${weight(person.expected)}`
       : `${weight(person.earned)} extra`}`)
     .join('\n');
@@ -527,7 +537,7 @@ function KsbAchievementTable({
                       </span>
                     )}
                     <span className="block truncate text-[10px] text-foreground-400">
-                      {weight(row.cappedAchievedWeightTotal)} of {weight(row.expectedWeightTotal)} weight earned
+                      {weight(row.planState === 'unavailable' ? row.achievedWeightTotal : row.cappedAchievedWeightTotal)} of {weight(row.expectedWeightTotal)} weight earned
                     </span>
                   </span>
                   <span className={`self-start rounded-md px-1.5 py-1 text-center text-[11px] font-bold ${badge.className}`} title={badge.title}>
@@ -854,7 +864,7 @@ function KsbAchievementMatrix({
                   {learners.map(learner => {
                     const learnerKey = String(learner.learnerId);
                     const item = itemsByLearner.get(learnerKey)?.get(code);
-                    const state = ksbCellState(item, `${row.code} \u00b7 ${learner.learnerName || learnerKey}`);
+                    const state = ksbCellState(item, `${row.code} \u00b7 ${learner.learnerName || learnerKey}`, consumptionByLearner.get(learnerKey)?.planState === 'unavailable');
                     return (
                       <span
                         key={`${row.code}-${learnerKey}`}
@@ -898,7 +908,7 @@ function LearnerKsbBreakdown({
   learner,
 }: {
   ksbRows: CurriculumLearnerKsbConsumptionItem[];
-  learner: Pick<CurriculumScopeOtjhLearner, 'achievedOtjh' | 'declaredOtjh'>;
+  learner: Pick<CurriculumScopeOtjhLearner, 'achievedOtjh' | 'declaredOtjh'> | null;
 }) {
   const [showOutstanding, setShowOutstanding] = useState(false);
   /** Three piles: earned something, owes something, or was never asked. */
@@ -907,9 +917,9 @@ function LearnerKsbBreakdown({
     const outstanding: CurriculumLearnerKsbConsumptionItem[] = [];
     let notAsked = 0;
     for (const row of ksbRows) {
-      if (Number(row.cappedConsumedWeight || 0) > 0) earned.push(row);
+      if (Number(row.consumedWeight || 0) > 0) earned.push(row);
       else if (Number(row.expectedWeight || 0) > 0) outstanding.push(row);
-      else notAsked += 1;
+      else if (row.expectedWeight != null) notAsked += 1;
     }
     return { earnedRows: earned, outstandingRows: outstanding, notAskedCount: notAsked };
   }, [ksbRows]);
@@ -931,11 +941,11 @@ function LearnerKsbBreakdown({
               first thing a reader meets after expanding a learner,
               and "50/0 — 100%" is where they stopped. */}
           <p className="mb-1.5 text-[10px] leading-snug text-foreground-500">
-            Each tile is one KSB this learner has earned weight for here: its code, the{' '}
+            {ksbRows.some(row => row.expectedWeight == null) ? 'Assigned learning plan unavailable. Tiles show recorded weight; expected weight and progress are unavailable.' : <>Each tile is one KSB this learner has earned weight for here: its code, the{' '}
             <span className="font-semibold text-foreground-700">weight earned of the weight expected</span>{' '}
             of them here, then how complete that is.{' '}
             <span className="font-semibold text-sky-700">Extra</span> means they earned it somewhere this
-            scope never asked them for it, so it is not counted as progress here.
+            scope never asked them for it, so it is not counted as progress here.</>}
             {notAskedCount > 0 && (
               <>
                 {' '}The {notAskedCount} KSB{notAskedCount === 1 ? '' : 's'} this scope never asks of them
@@ -987,7 +997,7 @@ function LearnerKsbBreakdown({
       )}
       {/* The learner's own declared hours, next to the credited
           figure rather than inside it. */}
-      <p className="mt-2 text-[11px] leading-relaxed text-foreground-500">
+      {learner && <p className="mt-2 text-[11px] leading-relaxed text-foreground-500">
         Where their {hours(learner.achievedOtjh)} of credited hours came from:{' '}
         <span className="font-semibold text-foreground-700">{hours(learner.declaredOtjh)}</span> the learner
         wrote in their own reflections, and{' '}
@@ -995,7 +1005,7 @@ function LearnerKsbBreakdown({
           {hours(Number(learner.achievedOtjh || 0) - Number(learner.declaredOtjh || 0))}
         </span>{' '}
         credited at the component’s planned hours, where they finished the work without writing one.
-      </p>
+      </p>}
     </>
   );
 }
@@ -1040,7 +1050,7 @@ function LearnerAchievementTable({
           {learners.map(learner => {
             const key = String(learner.learnerId);
             const consumption = consumptionByLearner.get(key);
-            const ksbPercentage = consumption?.progressPercentage || 0;
+            const ksbPercentage = consumption?.progressPercentage;
             const expanded = key === expandedLearner;
             const ksbRows = (consumption?.ksbs || []).filter(row => (
               !selectedCode || normaliseText(row.code) === normaliseText(selectedCode)
@@ -1064,7 +1074,7 @@ function LearnerAchievementTable({
                   <span className="min-w-0">
                     <span className="flex items-center gap-1 truncate text-[12px] text-foreground-600">
                       {learner.group || '—'}
-                      {learner.plannedBasis === 'none' && (
+                      {learner.plannedBasis === 'none' && learner.planState !== 'unavailable' && (
                         <span
                           className="shrink-0 text-[10px] font-bold uppercase text-amber-600"
                           title="No module in this scope is delivered to this learner's group"
@@ -1078,9 +1088,9 @@ function LearnerAchievementTable({
                     </span>
                   </span>
                   <span className="flex items-center gap-2">
-                    <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-background-200">
+                    {learner.progressPercentage != null && <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-background-200">
                       <span className="block h-full rounded-full bg-primary-600" style={{ width: `${Math.min(learner.progressPercentage, 100)}%` }} />
-                    </span>
+                    </span>}
                     {/* "6h/38h" was read as a date, a ratio and a range in
                         turn. The word is three characters and settles it. */}
                     <span
@@ -1091,14 +1101,14 @@ function LearnerAchievementTable({
                     </span>
                   </span>
                   <span className="flex items-center gap-2">
-                    <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-background-200">
+                    {ksbPercentage != null && <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-background-200">
                       <span className="block h-full rounded-full bg-emerald-500" style={{ width: `${Math.min(ksbPercentage, 100)}%` }} />
-                    </span>
+                    </span>}
                     <span
                       className="shrink-0 text-[11px] tabular-nums text-foreground-500"
-                      title={`${weight(consumption?.cappedConsumedWeightTotal)} of the ${weight(consumption?.expectedWeightTotal)} KSB weight expected of this learner here has been earned (${percent(ksbPercentage)}).`}
+                      title={`${weight(consumption?.cappedConsumedWeightTotal ?? consumption?.consumedWeightTotal)} of the ${weight(consumption?.expectedWeightTotal)} KSB weight expected of this learner here has been earned (${percent(ksbPercentage)}).`}
                     >
-                      {weight(consumption?.cappedConsumedWeightTotal)} of {weight(consumption?.expectedWeightTotal)}
+                      {weight(consumption?.cappedConsumedWeightTotal ?? consumption?.consumedWeightTotal)} of {weight(consumption?.expectedWeightTotal)}
                     </span>
                   </span>
                 </button>
@@ -1550,6 +1560,7 @@ export function ScopeAchievementPanel({
   useEffect(() => {
     if (!active || !readIdentifier) return;
     const controller = new AbortController();
+    setData(null);
     load(controller.signal);
     return () => controller.abort();
   }, [active, load, readIdentifier]);
@@ -1625,7 +1636,7 @@ export function ScopeAchievementPanel({
           cohort: learner.cohort || '',
           group: learner.group || '',
           earned,
-          expected: Number(item.expectedWeight || 0),
+          expected: item.expectedWeight == null ? null : Number(item.expectedWeight),
         });
         map.set(key, list);
       }
@@ -1882,9 +1893,9 @@ export function ScopeAchievementPanel({
               />
               <AchievementMeter
                 label="KSB weight earned"
-                achievedLabel={weight(ksb?.cappedAchievedWeightTotal)}
+                achievedLabel={weight(ksb?.planState === 'unavailable' ? ksb.achievedWeightTotal : ksb?.cappedAchievedWeightTotal)}
                 plannedLabel={weight(ksb?.expectedWeightTotal)}
-                percentage={ksb?.progressPercentage || 0}
+                percentage={ksb?.progressPercentage}
                 tone="emerald"
                 hint={`KSB weight earned across every learner here, out of the weight expected of them. Weight is how much of a KSB this ${noun}'s components carry — not a mark.`}
                 note={`${weight(ksb?.plannedWeightTotal)} authored across this ${noun}`}
@@ -1893,7 +1904,7 @@ export function ScopeAchievementPanel({
                 label="OTJH achieved"
                 achievedLabel={hours(otjh?.achievedTotal)}
                 plannedLabel={hours(otjh?.plannedTotal)}
-                percentage={otjh?.progressPercentage || 0}
+                percentage={otjh?.progressPercentage}
                 hint={`Off-the-job hours credited across every learner here, out of the hours assigned to them. Not the hours authored in the ${noun} — that figure is on the second line.`}
                 note={`${hours(otjh?.plannedPerLearner)} per learner · ${hours(otjh?.authoredTotal)} authored here`}
               />
@@ -1908,6 +1919,7 @@ export function ScopeAchievementPanel({
             {/* One line of method, and only the caveats that apply to the scope
                 being read. The five-paragraph explainer that used to sit here
                 was read as decoration and skipped. */}
+            {otjh?.planState === 'unavailable' && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-700">Assigned learning plans are unavailable for {otjh.unassignedLearnerCount} learners. Recorded achievement is retained; complete targets and progress cannot be calculated.</p>}
             {(outOfScopeCount > 0 || (data.structure?.groupCount || 0) > 1) && (
               <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-900">
                 {(data.structure?.groupCount || 0) > 1 && (
@@ -2279,6 +2291,7 @@ export function ScopeLearnerAchievementDetail({
   useEffect(() => {
     if (!identifier || !learnerId) return;
     const controller = new AbortController();
+    setData(null);
     load(controller.signal);
     return () => controller.abort();
   }, [identifier, learnerId, load]);
@@ -2327,16 +2340,16 @@ export function ScopeLearnerAchievementDetail({
     // Earned first, then the rest: the reader is here to see what was achieved,
     // and a KSB with weight against it is the answer to that.
     rows.sort((left, right) => {
-      const earned = Number(right.cappedConsumedWeight || 0) - Number(left.cappedConsumedWeight || 0);
+      const earned = Number(right.consumedWeight || 0) - Number(left.consumedWeight || 0);
       if (earned) return earned;
       return String(left.code).localeCompare(String(right.code), undefined, { numeric: true });
     });
     return rows;
   }, [consumption]);
 
-  const otjhPercentage = otjhRow?.progressPercentage || 0;
-  const ksbPercentage = consumption?.progressPercentage || 0;
-  const earnedKsbCount = ksbRows.filter(row => Number(row.cappedConsumedWeight || 0) > 0).length;
+  const otjhPercentage = otjhRow?.progressPercentage;
+  const ksbPercentage = consumption?.progressPercentage;
+  const earnedKsbCount = ksbRows.filter(row => Number(row.consumedWeight || 0) > 0).length;
   const found = Boolean(otjhRow || consumption || rosterRow);
 
   return (
@@ -2385,7 +2398,7 @@ export function ScopeLearnerAchievementDetail({
           />
         )}
 
-        {data && found && (
+        {!error && data && found && (
           <>
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
               <AchievementMeter
@@ -2398,7 +2411,7 @@ export function ScopeLearnerAchievementDetail({
               />
               <AchievementMeter
                 label="KSB weight earned here"
-                achievedLabel={weight(consumption?.cappedConsumedWeightTotal)}
+                achievedLabel={weight(consumption?.cappedConsumedWeightTotal ?? consumption?.consumedWeightTotal)}
                 plannedLabel={weight(consumption?.expectedWeightTotal)}
                 percentage={ksbPercentage}
                 tone="emerald"
@@ -2407,13 +2420,13 @@ export function ScopeLearnerAchievementDetail({
               />
               <CountStat
                 label="Components done"
-                value={otjhRow?.completedActivityCount ?? 0}
-                note={`${otjhRow?.reflectionCount ?? 0} reflection${(otjhRow?.reflectionCount ?? 0) === 1 ? '' : 's'} logged`}
+                value={otjhRow?.completedActivityCount ?? 'Unavailable'}
+                note={otjhRow ? `${otjhRow.reflectionCount} reflection${otjhRow.reflectionCount === 1 ? '' : 's'} logged` : undefined}
                 hint="How many components this learner has completed here, and how many of them they wrote a reflection for."
               />
               <CountStat
                 label="KSBs with weight"
-                value={`${earnedKsbCount} of ${ksbRows.length}`}
+                value={consumption ? `${earnedKsbCount} of ${ksbRows.length}` : 'Unavailable'}
                 note={consumption?.declaredReflectionWeightTotal
                   ? `${weight(consumption.declaredReflectionWeightTotal)} declared in reflections`
                   : undefined}
@@ -2421,7 +2434,8 @@ export function ScopeLearnerAchievementDetail({
               />
             </div>
 
-            {otjhRow?.plannedBasis === 'none' && (
+            {(otjhRow?.planState === 'unavailable' || consumption?.planState === 'unavailable') && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-700">Assigned learning plan unavailable. Recorded achievement is retained; targets and progress cannot be calculated until the assignment is available.</p>}
+            {otjhRow?.plannedBasis === 'none' && otjhRow.planState !== 'unavailable' && (
               <p className="rounded-lg border border-amber-200/60 bg-amber-50 px-3 py-2 text-[11px] text-amber-700">
                 No module in {where} is delivered to this learner’s group, so there are no assigned hours to measure
                 them against here.
@@ -2432,13 +2446,10 @@ export function ScopeLearnerAchievementDetail({
               <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-foreground-400">
                 KSBs achieved in {where}
               </p>
-              <LearnerKsbBreakdown
+              {consumption ? <LearnerKsbBreakdown
                 ksbRows={ksbRows}
-                learner={{
-                  achievedOtjh: otjhRow?.achievedOtjh || 0,
-                  declaredOtjh: otjhRow?.declaredOtjh || 0,
-                }}
-              />
+                learner={otjhRow}
+              /> : <p className="text-[11px] text-foreground-500">KSB achievement unavailable for this learner.</p>}
             </div>
 
             <div>

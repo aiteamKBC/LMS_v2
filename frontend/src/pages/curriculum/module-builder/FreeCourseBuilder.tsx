@@ -15,6 +15,7 @@ import type { ModuleComponent } from './moduleAuthoringData';
 import { freeCourseComponentChange, freeCourseEditorComponent, freeCourseReturnTo, freeCourseSaveInput, newFreeCourseWeek } from './freeCourseBuilderData';
 import { WeekTemplateImportModal } from './WeekTemplateImportModal';
 import { FreeCourseVideoScopeContext, PendingVideoFilesContext, usePendingVideoFiles } from '../shared/pendingVideoFiles';
+import { COVER_IMAGE_ACCEPT, coverSrcSet } from '../../../lib/coverImage';
 
 const QuizEditor = lazy(() => import('../quiz-xml/edit/QuizEditorPanel').then(module => ({ default: module.QuizEditorPanel })));
 const inputClass = 'w-full rounded-lg border border-background-200 bg-white px-3 py-2 text-sm outline-none focus:border-primary-400';
@@ -345,10 +346,10 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
             <div className="min-w-0">
               <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-foreground-400">Cover image</span>
               <div className="flex items-center gap-2">
-                {draft.course.coverImageUrl && <img src={draft.course.coverImageUrl} alt="Course cover" className="h-9 w-14 shrink-0 rounded object-cover" />}
+                {draft.course.coverImageUrl && <img src={draft.course.coverImageUrl} srcSet={coverSrcSet(draft.course.coverImageUrl)} sizes="56px" alt="Course cover" className="h-9 w-14 shrink-0 rounded object-cover" />}
                 <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-primary-200 bg-primary-50 px-3 text-[11px] font-bold text-primary-700 hover:bg-primary-100">
                   <AppIcon className="ri-upload-2-line" />{draft.course.coverImageUrl ? 'Change image' : 'Upload image'}
-                  <input type="file" accept="image/*" className="sr-only" onChange={event => { void uploadCover(event.target.files?.[0]); event.target.value = ''; }} />
+                  <input type="file" accept={COVER_IMAGE_ACCEPT} className="sr-only" onChange={event => { void uploadCover(event.target.files?.[0]); event.target.value = ''; }} />
                 </label>
                 {draft.course.coverImageUrl && <button type="button" onClick={() => changeCourse({ coverImageUrl: '' })} className="text-[11px] font-semibold text-red-700 underline">Remove</button>}
               </div>

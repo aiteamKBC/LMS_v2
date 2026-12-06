@@ -54,17 +54,34 @@ def delivery_timeline(enrolment_id, *, learner_id=None, relations=None, state=_U
     return initial, [(at, mode) for _, mode, at in events]
 
 
+def delivery_mode_for_session(row, timeline):
+    """Resolve the delivery period at the existing attendance due-time boundary."""
+    initial, changes = timeline
+
+    def aware(value):
+        return timezone.make_aware(value, utc.utc) if timezone.is_naive(value) else value
+
+    due = row.get('scheduled_end') or row.get('scheduled_start')
+    if due:
+        due = aware(due)
+    elif row.get('session_date'):
+        due = timezone.make_aware(datetime.combine(
+            row['session_date'], row.get('session_start_time') or time.min))
+    mode = initial
+    for at, changed_mode in changes:
+        if due is None or aware(at) > due:
+            break
+        mode = changed_mode
+    return mode
+
+
 def project_live_attendance(rows, timeline, *, now=None):
     """Keep historical live obligations; recorded periods add only actual visits.
 
     Excluded rows remain in the register so live/KBC overlap precedence is
     preserved. Recording completion never substitutes for a live visit.
     """
-    initial, changes = timeline
     now = now or timezone.now()
-
-    def aware(value):
-        return timezone.make_aware(value, utc.utc) if timezone.is_naive(value) else value
 
     result = []
     for original in rows:
@@ -77,18 +94,7 @@ def project_live_attendance(rows, timeline, *, now=None):
                 row.pop(key, None)
             row['attendance_status'] = (original.get('raw_attendance_status')
                                         or original.get('teams_attendance_status') or 'unmarked')
-        due = row.get('scheduled_end') or row.get('scheduled_start')
-        if due:
-            due = aware(due)
-        elif row.get('session_date'):
-            due = timezone.make_aware(datetime.combine(
-                row['session_date'], row.get('session_start_time') or time.min))
-        mode = initial
-        for at, changed_mode in changes:
-            if due is None or aware(at) > due:
-                break
-            mode = changed_mode
-        if mode == 'lazy' and attendance_outcome(row, now)[0] != 'present':
+        if delivery_mode_for_session(row, timeline) == 'lazy' and attendance_outcome(row, now)[0] != 'present':
             row['effective_attendance_status'] = 'unmarked'
         result.append(row)
     return result

@@ -24,6 +24,40 @@ def function(path, name):
     return next(n for n in tree(path).body if isinstance(n, ast.FunctionDef) and n.name == name)
 
 
+def without_type_filter(new, old):
+    """The reader minus its opt-in ``types`` filter (Sessions tab, 2026-12-01).
+
+    With ``types`` empty the statements and parameters are the original ones;
+    removing the filter's own lines must give back the frozen body exactly.
+    """
+    new.args.args = [a for a in new.args.args if a.arg != 'types']
+    new.args.defaults = old.args.defaults
+    new.body[0] = old.body[0]
+
+    class Strip(ast.NodeTransformer):
+        def visit_If(self, n):
+            if isinstance(n.test, ast.Name) and n.test.id == 'types':
+                return None
+            return self.generic_visit(n)
+
+        def visit_Assign(self, n):
+            if any(isinstance(t, ast.Name) and t.id == 'where_params' for t in n.targets):
+                return None
+            return self.generic_visit(n)
+
+        def visit_Starred(self, n):
+            if isinstance(n.value, ast.Name) and n.value.id == 'where_params':
+                return ast.Starred(value=ast.Name(id='ids', ctx=ast.Load()), ctx=ast.Load())
+            return self.generic_visit(n)
+
+        def visit_Name(self, n):
+            if n.id == 'where_params':
+                return ast.parse('list(ids)', mode='eval').body
+            return n
+
+    return ast.fix_missing_locations(Strip().visit(new))
+
+
 class StructureReadContracts(unittest.TestCase):
     def test_five_bodies_preserve_original_sql_and_payloads(self):
         self.assertEqual(len(SNAPSHOT), 5)
@@ -46,6 +80,8 @@ class StructureReadContracts(unittest.TestCase):
                     def visit_ImportFrom(self, n):
                         return None
                 new = Restore().visit(new)
+                if key == 'live_component_rows_without_content':
+                    new = without_type_filter(new, old)
                 old = RemoveLocalImport().visit(old)
                 self.assertEqual([ast.dump(n) for n in old.body], [ast.dump(n) for n in new.body])
 

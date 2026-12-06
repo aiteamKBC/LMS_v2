@@ -8,7 +8,7 @@ from unittest.mock import Mock
 ROOT = Path(__file__).parents[2]
 package = types.ModuleType('curriculum_api')
 package.__path__ = [str(ROOT)]
-sys.modules['curriculum_api'] = package
+sys.modules.setdefault('curriculum_api', package)
 # The access module only needs ``read`` from session_results; stand it in.
 session_results = types.ModuleType('curriculum_api.session_results')
 session_results.read = Mock()

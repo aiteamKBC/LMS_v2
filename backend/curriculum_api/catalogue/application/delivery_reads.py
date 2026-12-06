@@ -83,15 +83,13 @@ def build_cohorts_and_groups(
     cohorts = []
     cohort_details = cohort_authoring_detail_rows() if source is None else source['cohorts']
     for detail in cohort_details:
-        if programme_deleted_row(detail):
-            continue
-        if not include_archived and detail_is_archived(detail, clean_str=clean_str):
+        if not include_archived and (programme_deleted_row(detail)
+                                     or detail_is_archived(detail, clean_str=clean_str)):
             continue
         cohort_id = clean_str(detail.get('cohortId'))
         if not cohort_id:
             continue
         cohort_modules = modules_by_cohort.get(cohort_id, [])
-        stored_module_ids = [module_id for module_id in (detail.get('moduleCatalogueIds') or []) if clean_str(module_id)]
         cohorts.append({
             'id': cohort_id,
             'name': clean_str(detail.get('cohortName')),
@@ -112,8 +110,8 @@ def build_cohorts_and_groups(
                 normalise(detail.get('programmeName')),
                 normalise(detail.get('cohortName')),
             ), clean_str=clean_str),
-            'groups': [clean_str(value) for value in (detail.get('groupIds') or []) if clean_str(value)],
-            'moduleIds': module_ids(cohort_modules) or stored_module_ids,
+            'groups': [],
+            'moduleIds': module_ids(cohort_modules),
             'modules': module_names(cohort_modules),
             'sessions': session_total(cohort_modules),
             'color': detail.get('color') or '#6941c6',
@@ -128,20 +126,15 @@ def build_cohorts_and_groups(
         })
 
     groups = []
-    seen_group_ids = set()
     group_details = group_authoring_detail_rows() if source is None else source['groups']
     for detail in group_details:
-        if programme_deleted_row(detail):
-            continue
-        if not include_archived and detail_is_archived(detail, clean_str=clean_str):
+        if not include_archived and (programme_deleted_row(detail)
+                                     or detail_is_archived(detail, clean_str=clean_str)):
             continue
         group_id = clean_str(detail.get('id'))
         if not group_id:
             continue
-        seen_group_ids.add(group_id)
         group_modules = modules_by_group.get(group_id, [])
-        stored_module_ids = [module_id for module_id in (detail.get('moduleIds') or []) if clean_str(module_id)]
-        stored_module_names = [name for name in (detail.get('modules') or []) if clean_str(name)]
         groups.append({
             'id': group_id,
             'name': clean_str(detail.get('name')),
@@ -170,62 +163,22 @@ def build_cohorts_and_groups(
             'schedule': detail.get('schedule') or '',
             'color': detail.get('color') or '',
             'mode': detail.get('mode') or 'Live',
-            'moduleIds': module_ids(group_modules) or stored_module_ids,
-            'modules': module_names(group_modules) or stored_module_names,
+            'moduleIds': module_ids(group_modules),
+            'modules': module_names(group_modules),
             'sessions': session_total(group_modules),
             'createdAt': clean_str(detail.get('createdAt')),
             'updatedAt': clean_str(detail.get('updatedAt')),
             'isProgrammeDeleted': programme_deleted_row(detail),
         })
 
-    for group_id, group_modules in modules_by_group.items():
-        if not group_id or group_id in seen_group_ids:
-            continue
-        first_module = group_modules[0] if group_modules else {}
-        groups.append({
-            'id': group_id,
-            'name': clean_str(first_module.get('group_name')) or group_id,
-            'cohortId': clean_str(first_module.get('cohort_id')),
-            'cohort': clean_str(first_module.get('cohort_name')),
-            'programmeId': clean_str(first_module.get('programme_id')),
-            'programme': clean_str(first_module.get('programme_name')),
-            'learners': delivery_learner_count(group_learner_counts, group_id, (
-                normalise(first_module.get('programme_name')),
-                normalise(first_module.get('cohort_name')),
-                normalise(first_module.get('group_name')),
-            ), clean_str=clean_str),
-            'coach': 'Unassigned',
-            'tutor': clean_str(first_module.get('tutor_name')) or 'Unassigned',
-            'startDate': format_date(first_module.get('start_date')),
-            'endDate': format_date(first_module.get('end_date')),
-            'status': 'planned' if clean_str(first_module.get('status')).lower() == 'archived' else (clean_str(first_module.get('status')) or 'planned'),
-            # Same delivery pattern, read off the module rows this group was
-            # reconstructed from.
-            'weekDays': clean_str(first_module.get('session_week_day')),
-            'startTime': clean_str(first_module.get('session_start_time')),
-            'endTime': clean_str(first_module.get('session_end_time')),
-            'schedule': '',
-            'color': clean_str(first_module.get('color')),
-            'mode': 'Live',
-            'moduleIds': module_ids(group_modules),
-            'modules': module_names(group_modules),
-            'sessions': session_total(group_modules),
-            # Reconstructed from module rows, so the earliest module's creation is
-            # the closest thing this group has to one of its own.
-            'createdAt': min([format_created_at(row.get('created_at')) for row in group_modules if row.get('created_at')] or ['']),
-            'updatedAt': max([format_created_at(row.get('updated_at')) for row in group_modules if row.get('updated_at')] or ['']),
-            'isProgrammeDeleted': programme_deleted_row(first_module),
-        })
-
-    # Ensure every cohort exposes the ids of its normalized child groups, even
-    # when the stored ``group_ids`` array is stale.
+    # Only stored canonical groups are children; module pointers cannot create groups.
     groups_by_cohort = defaultdict(list)
     for group in groups:
         if group['cohortId']:
             groups_by_cohort[group['cohortId']].append(group['id'])
     for cohort in cohorts:
         derived = groups_by_cohort.get(cohort['id'], [])
-        cohort['groups'] = unique([*cohort['groups'], *derived]) if cohort['groups'] else derived
+        cohort['groups'] = derived
 
     return cohorts, groups
 

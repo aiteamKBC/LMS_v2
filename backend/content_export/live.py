@@ -161,7 +161,6 @@ def catalogue(config):
             row.pop("module_inactive") or row.pop("programme_inactive")
         )
         row["description"] = str(row.get("description") or "")[:20000]
-        row["module_overview"] = str(row.get("module_overview") or "")[:20000]
         row["cover_image_url"] = canonical_url(row.get("cover_image_url"))
         result.append(_json(row))
     result.extend(legacy_rows)

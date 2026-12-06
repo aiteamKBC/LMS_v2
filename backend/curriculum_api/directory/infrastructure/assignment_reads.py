@@ -42,7 +42,7 @@ def _profile_payload(profile):
         'group': profile.group_name or '', 'groupId': profile.group_id or '',
         'lifecycleStatus': profile.lifecycle_status or '',
         'coachName': profile.coach_name or '', 'coachEmail': profile.coach_email or '',
-        **{out: float(getattr(profile, field, 0) or 0) for out, field in (
+        **{out: float(getattr(profile, field)) if getattr(profile, field, None) is not None else None for out, field in (
             ('completedHours', 'completed_hours'), ('plannedHours', 'planned_hours'),
             ('targetHours', 'target_hours'), ('progressHours', 'progress_hours'),
         )},

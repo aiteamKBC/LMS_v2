@@ -112,6 +112,8 @@ export function SessionRecordingPlayer({ seriesId, file, transcripts, learner, l
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const [videoRetry, setVideoRetry] = useState(0);
   const kind = learner?.kind, learnerId = learner?.id;
   const linksKey = JSON.stringify((file.transcriptLinks || []).filter(link => transcripts.some(item => item.id === link.id)));
   const linked = transcripts.filter(item => (file.transcriptLinks || []).some(link => link.id === item.id));
@@ -172,16 +174,22 @@ export function SessionRecordingPlayer({ seriesId, file, transcripts, learner, l
       ? <BunnyRecordingVideo seriesId={seriesId} file={file} learner={learner} label={label} sourceUrl={sourceUrl} mediaRef={video}
         onTimeUpdate={() => { readTime(); watch.onPlayedTime(); }} onSeeked={() => { readTime(); watch.onSeeked(); }}
         onPause={() => { readTime(); watch.onStop(); }} onEnded={watch.onStop} onPlayingChange={onPlayingChange} />
-      : <video ref={element => { video.current = element; }} controls playsInline preload="none" className="aspect-video w-full rounded-xl bg-black"
+      : <video key={`${file.id}:${sourceUrl || ''}:${videoRetry}`} ref={element => { video.current = element; }} controls playsInline preload="none" className="aspect-video w-full rounded-xl bg-black"
       src={sourceUrl || sessionFileUrl(seriesId, file, learner)} aria-label={label}
-      onPlaying={() => onPlayingChange?.(true)}
+      onPlaying={() => { setVideoFailed(false); onPlayingChange?.(true); }}
       onWaiting={() => onPlayingChange?.(false)}
       onSeeking={() => onPlayingChange?.(false)}
+      onError={() => { setVideoFailed(true); onPlayingChange?.(false); }}
       onTimeUpdate={() => { readTime(); watch.onPlayedTime(); }} onSeeked={() => { readTime(); watch.onSeeked(); }}
       onLoadedMetadata={readTime} onPause={() => { readTime(); watch.onStop(); onPlayingChange?.(false); }}
       onEnded={() => { watch.onStop(); onPlayingChange?.(false); }}>
         {captionSource && <track kind="captions" label="English" srcLang="en" src={captionSource} default />}
       </video>}
+    {videoFailed && file.playbackProvider !== 'bunny' && !isBunnyEmbed(sourceUrl) && (
+      <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+        This recording could not be loaded. <button type="button" className="font-semibold underline" onClick={() => { setVideoFailed(false); setVideoRetry(value => value + 1); }}>Retry video</button>
+      </p>
+    )}
     {trackWatch && (watch.saveError
       ? <p role="status" className="text-xs text-amber-800">{watch.saveError}</p>
       : watch.saved && <p role="status" className="text-xs font-semibold text-primary-700">{watchedText(watch.saved)}</p>)}

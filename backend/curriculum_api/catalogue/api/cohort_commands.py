@@ -107,107 +107,25 @@ def create_curriculum_cohort(
         payload.get('excludedHolidayIds') if 'excludedHolidayIds' in payload else payload.get('excluded_holiday_ids')
     ) if excluded_holiday_ids_sent else []
 
-    # A cohort with the same canonical id, or the same name within the same
-    # programme, is treated as the same cohort. Rather than failing the save,
-    # update it in place and report created=False — mirroring the idempotent
-    # programme create handler. This keeps wizard re-saves and retries safe:
-    # a POST that repeats an already-persisted cohort (e.g. because the freshly
-    # minted id was not written back into the client draft) updates the stored
-    # row instead of forking a duplicate or dying with a user-facing 409.
-    # An archived cohort is a soft-deleted row, not a missing one. It must not
-    # answer the duplicate question, or recreating a cohort under a name that
-    # was archived earlier would silently update the tombstone. Same rule, and
-    # same reason, as create_curriculum_group.
+    # A create never mutates a namesake or restores archived content implicitly.
     archived_cohort_ids = archived_authoring_ids(COHORT_AUTHORING_DETAILS_TABLE, 'cohort_id')
     if clean_str(cohort_id) in archived_cohort_ids:
-        update_authoring_rows(
-            COHORT_AUTHORING_DETAILS_TABLE,
-            'cohort_id = %s',
-            [clean_str(cohort_id)],
-            restore_soft_delete_payload(COHORT_AUTHORING_DETAILS_TABLE),
-        )
-        archived_cohort_ids.discard(clean_str(cohort_id))
-        log_curriculum_decision(
-            'cohort.create', outcome='revived_archived', entity_id=cohort_id,
-            parent_id=programme_id, reason='explicit-id-names-archived-row',
-        )
-
+        return json_error('This cohort is archived. Restore it explicitly before editing.', status=409)
     duplicate = next((
         detail for detail in cohort_authoring_detail_rows()
         if clean_str(detail.get('cohortId')) not in archived_cohort_ids
-        and (
-            clean_str(detail.get('cohortId')) == clean_str(cohort_id)
-            or (
-                normalise(detail.get('programmeId') or detail.get('programmeName')) in {normalise(programme_id), normalise(programme)}
-                and normalise(detail.get('cohortName')) == normalise(name)
-            )
-        )
+        and (clean_str(detail.get('cohortId')) == clean_str(cohort_id)
+             or (clean_str(detail.get('programmeId')) == programme_id
+                 and normalise(detail.get('cohortName')) == normalise(name)))
     ), None)
     if duplicate:
-        existing_id = clean_str(duplicate.get('cohortId')) or cohort_id
-        updates = {
-            'cohort_name': name,
-            'programme_id': programme_id or None,
-            'start_date': payload.get('startDate') or None,
-            'end_date': end_date or None,
-            'duration_months': parse_int(duration_months, duplicate.get('durationMonths') or 0),
-            'epa_months': epa_months if epa_months is not None else parse_epa_months(duplicate.get('epaMonths')),
-            # An unsent apprenticeship end date leaves the stored override alone;
-            # an explicit blank clears it and restores the calculated date.
-            'apprenticeship_end_override': (
-                apprenticeship_end_override or None
-                if apprenticeship_end_override_sent(payload)
-                else format_date(duplicate.get('apprenticeshipEndOverride')) or None
-            ),
-            'color': payload.get('color') or None,
-            'status': title_case_status(
-                normalise(duplicate.get('status')) == 'archived',
-                payload.get('startDate'),
-                end_date,
-            ),
-        }
-        # Recomputed from the end date being written, not from the payload, so a
-        # POST that only moves the end date still lands a matching EPA window --
-        # unless an authored apprenticeship end date stands, which wins outright.
-        updates['apprenticeship_end_date'] = format_date(
-            cohort_apprenticeship_end_date(
-                end_date,
-                updates['epa_months'],
-                updates['apprenticeship_end_override'],
-            )
-        ) or None
-        if 'holidayIds' in payload or 'holiday_ids' in payload:
-            updates['holiday_ids'] = json_db_value(holiday_ids)
-        if excluded_holiday_ids_sent:
-            updates['excluded_holiday_ids'] = json_db_value(excluded_holiday_ids)
-        nullable = ['apprenticeship_end_date', 'apprenticeship_end_override']
-        if 'epaMonths' in payload or 'epa_months' in payload:
-            nullable.append('epa_months')
-        log_curriculum_decision(
-            'cohort.create', outcome='matched_existing', entity_id=existing_id,
-            parent_id=programme_id, matched_id=existing_id,
-            reason='live-namesake-in-same-programme' if existing_id != clean_str(cohort_id) else 'same-id',
-        )
-        updates.update(calendar_update)
-        nullable.extend(('calendar_country_code', 'observe_public_holidays'))
-        update_cohort_fields(existing_id, updates, allow_null_columns=tuple(nullable))
-        transaction.on_commit(invalidate_curriculum_cache, using=connection_alias)
-        return JsonResponse({'created': False, 'cohort': curriculum_cohort_from_authoring_detail({
-            'cohortId': existing_id,
-            'cohortName': name,
-            'programmeId': programme_id,
-            'programmeName': programme,
-            'startDate': payload.get('startDate'),
-            'endDate': end_date,
-            'epaMonths': updates['epa_months'],
-            'apprenticeshipEndDate': updates['apprenticeship_end_date'] or '',
-            'apprenticeshipEndOverride': updates['apprenticeship_end_override'] or '',
-            'durationMonths': duration_months,
-            'color': payload.get('color') or '',
-            'holidayIds': holiday_ids,
-            'excludedHolidayIds': excluded_holiday_ids if excluded_holiday_ids_sent else (duplicate.get('excludedHolidayIds') or []),
-            'status': updates['status'],
-        })})
+        existing_id = clean_str(duplicate.get('cohortId'))
+        if existing_id != clean_str(cohort_id):
+            return JsonResponse({'error': 'A cohort with this name already exists in this programme. Open it to edit.',
+                                 'created': False, 'existingId': existing_id}, status=409)
+        if clean_str(duplicate.get('programmeId')) != programme_id:
+            return json_error('This cohort ID belongs to another programme.', status=409)
+        return JsonResponse({'created': False, 'cohort': curriculum_cohort_from_authoring_detail(duplicate)})
 
     cohort = {
         'id': cohort_id,

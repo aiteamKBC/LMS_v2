@@ -550,7 +550,8 @@ class CancelPathAuditTests(unittest.TestCase):
         for path in BACKEND.rglob('*.py'):
             relative = path.relative_to(BACKEND).as_posix()
             name = path.name
-            if '/migrations/' in relative or name.startswith('test') or name.startswith('tests'):
+            if (any(part in {'.venv', 'venv', 'tests', 'phase1f_tests', 'migrations'} for part in path.relative_to(BACKEND).parts)
+                    or name.startswith('test')):
                 continue
             try:
                 tree = ast.parse(path.read_text(encoding='utf-8-sig'))
@@ -566,8 +567,13 @@ class CancelPathAuditTests(unittest.TestCase):
                     graphish = 'graph' in callee.lower() or callee in ('request', 'delete', 'post')
                     literal = [arg.value for arg in node.args if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
                     text = ast.unparse(node)
+                    # QuerySet deletion in the MCP self-check has no Graph transport.
+                    # Keep detecting HTTP client.delete calls, including keyword URLs.
+                    orm_delete = (relative == 'mcp_api/management/commands/mcp_selfcheck.py'
+                                  and function.name == '_delete_clients'
+                                  and callee == 'delete' and '.objects.filter(' in text)
                     if graphish and ('DELETE' in literal or "'/cancel'" in text or '"/cancel"' in text
-                                     or (callee == 'delete' and 'client' in text)):
+                                     or (callee == 'delete' and 'client' in text and not orm_delete)):
                         found.add((relative, function.name))
         return found
 
@@ -594,7 +600,8 @@ class CancelPathAuditTests(unittest.TestCase):
                     callers.add(path.relative_to(ROOT).as_posix())
                     if path.name == 'scheduling.py':
                         self.assertEqual({k.arg: ast.unparse(k.value) for k in node.keywords},
-                                         {'allow_delete': 'not people_only'})
+                                         {'allow_delete': 'not people_only and notify_attendees',
+                                          'allow_uninvited_delete': 'not people_only'})
         self.assertEqual(callers, {'meetings/api/creation.py', 'meetings/api/scheduling.py'})
 
     def test_send_cancellation_is_only_reached_from_a_confirmed_action(self):

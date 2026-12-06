@@ -11,7 +11,7 @@ vi.mock('@/api/coachingQualityReviews', () => ({
   overviewQualityForms: mocks.forms, overviewQualityReviews: mocks.reviews, qualityDefinition: mocks.definition,
 }));
 vi.mock('@/api/feedback', () => ({
-  feedbackApi: { listForms: mocks.feedbackForms, responses: mocks.feedbackResponses, getForm: mocks.getForm, insightsDashboard: mocks.insights },
+  feedbackApi: { listForms: mocks.feedbackForms, responses: mocks.feedbackResponses, getForm: mocks.getForm, scoreClassifications: mocks.insights },
 }));
 
 const card: QualityFormCard = { reviewType: 'MCM', title: 'Synthetic MCM', group: 'Coaching', published: true, revision: 1, legacy: false };
@@ -117,12 +117,12 @@ describe('executive overview live data', () => {
       startedAt: '2026-10-20T09:00:00Z', updatedAt: '2026-10-20T10:00:00Z', submittedAt: '2026-10-20T10:00:00Z' };
     mocks.feedbackForms.mockResolvedValue({ forms: [form] });
     mocks.feedbackResponses.mockResolvedValue({ responses: [response, { ...response, id: 2, submittedAt: '2024-10-20T10:00:00Z' }] });
-    mocks.insights.mockResolvedValue({ analytics: { insights: { classification: { responses: [
+    mocks.insights.mockResolvedValue({ responses: [
       { responseId: 1, classification: 'negative' },
-    ] } } } });
+    ] });
     const data = await loadLiveQmsData(new AbortController().signal);
-    expect(mocks.feedbackResponses).toHaveBeenCalledWith({ status: 'completed', submittedFrom: '2025-11-15', submittedTo: '2026-11-15' });
-    expect(mocks.insights).toHaveBeenCalledWith({ submittedFrom: '2025-11-15', submittedTo: '2026-11-15' });
+    expect(mocks.feedbackResponses).toHaveBeenCalledWith({ status: 'completed', submittedFrom: '2025-11-15', submittedTo: '2026-11-15' }, expect.any(AbortSignal));
+    expect(mocks.insights).toHaveBeenCalledWith({ submittedFrom: '2025-11-15', submittedTo: '2026-11-15' }, expect.any(AbortSignal));
     expect(data.records.map(record => record.id)).toEqual([summary.id, 'feedback-response-1']);
     expect(data.records[1].feedbackClassification).toBe('negative');
     expect(data.availability.feedbackScores).toBe(true);
@@ -183,7 +183,7 @@ describe('executive overview live data', () => {
 
     const data = await loadLiveQmsData(new AbortController().signal);
     expect(mocks.getForm).toHaveBeenCalledOnce();
-    expect(mocks.getForm).toHaveBeenCalledWith(47);
+    expect(mocks.getForm).toHaveBeenCalledWith(47, expect.any(AbortSignal));
     expect(data.records.map(record => record.id)).toEqual([summary.id, 'feedback-response-12', 'feedback-response-10', 'feedback-response-11']);
     expect(data.records.find(record => record.id === 'feedback-response-10')).toMatchObject({ formId: 'feedback-47', totalQuestions: 2, reviewStatus: 'completed' });
     expect(data.forms.find(form => form.id === 'feedback-47')).toMatchObject({ version: '1', submissions: 2 });

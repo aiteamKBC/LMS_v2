@@ -18,11 +18,28 @@ from django.test import SimpleTestCase
 from curriculum_api import views
 
 SNAPSHOT = json.loads((Path(__file__).parents[2] / 'catalogue/tests/fixtures/legacy_snapshots/module_reads_snapshot.json').read_text(encoding='utf-8'))
+# Approved change: the legacy build_modules hard-coded status/authoringStatus
+# 'published' and a blank lastUpdated for every module. They are now the module
+# row's own lifecycle status and updated_at, asserted by
+# test_status_and_last_save_come_from_the_module_row; parity covers the rest.
+# tutorId/tutorEmail: the module's tutor by modules.tutor_id, which a tutor's
+# profile matches on (two tutors may share a display name).
+ROW_FACTS = ('status', 'authoringStatus', 'lastUpdated', 'tutorId', 'tutorEmail')
+
+
+def without_row_facts(modules):
+    return [{key: value for key, value in module.items() if key not in ROW_FACTS} for module in modules]
 
 
 @contextmanager
 def original_module_reads():
     with ExitStack() as stack:
+        dependencies = json.loads((Path(__file__).parents[2] /
+            'catalogue/tests/fixtures/legacy_snapshots/read_dependencies_snapshot.json').read_text())
+        for helper in ('module_delivery_signature', 'authoring_summary_delivery_signature'):
+            namespace = dict(vars(views))
+            exec(compile(dependencies['functions'][helper]['source'], '<historical-identity>', 'exec'), namespace)
+            stack.enter_context(patch.object(views, helper, namespace[helper], create=True))
         for name, entry in SNAPSHOT.items():
             if isinstance(getattr(views, name), Mock):
                 continue
@@ -57,7 +74,10 @@ class ModuleReadBoundaryParity(SimpleTestCase):
         owner = importlib.import_module(SNAPSHOT[name]['module'])
         with observe_export(views, owner, name, wraps=getattr(owner, name)) as called:
             actual = getattr(views, name)(*args, **kwargs)
-        self.assertEqual(actual, expected)
+        if name == 'build_modules':
+            self.assertEqual(without_row_facts(actual), without_row_facts(expected))
+        else:
+            self.assertEqual(actual, expected)
         self.assertEqual((args, kwargs), before, 'shared input records must remain unchanged')
         called.assert_called_once()
         return actual
@@ -125,6 +145,24 @@ class ModuleReadBoundaryParity(SimpleTestCase):
                 if unused:
                     self.assertEqual(result[-1]['weeks'], 3)
 
+    def test_status_and_last_save_come_from_the_module_row(self):
+        # The curriculum tables keep one lifecycle status (active/inactive) and
+        # no draft/published step; a card never claims 'published' on its own.
+        catalogue = [{'Module ID': 'MOD-UNUSED', 'Module_name': 'Unused', 'Number of sessions': 3,
+                      'status': 'Inactive', 'updated_at': '2026-11-20T10:00:00'}]
+        training = [
+            {'id': 'MOD-ONE', 'module_name': 'One', 'module_catalogue_id': 'MOD-ONE', 'status': 'active',
+             'updated_at': '2026-11-21T09:30:00', '_meta': {'cohort_id': 'C1', 'group_id': 'G1'}},
+            {'id': 'MOD-TWO', 'module_name': 'Two', 'module_catalogue_id': 'MOD-TWO'},
+        ]
+        result = views.build_modules(catalogue, training, [], include_unused=True)
+        self.assertEqual(
+            [(row['catalogueId'], row['status'], row['authoringStatus'], row['lastUpdated']) for row in result],
+            [('MOD-ONE', 'active', 'active', '2026-11-21'), ('MOD-TWO', '', '', ''),
+             ('MOD-UNUSED', 'inactive', 'inactive', '2026-11-20')],
+        )
+        self.assertNotIn('published', {row['status'] for row in result})
+
     def test_programme_authoring_ownership_and_archive_selection(self):
         rows = [
             {'module_catalogue_id': 'MOD-ONE', 'programme_id': 'PROG-ONE', 'status': 'active'},
@@ -191,7 +229,17 @@ class ModuleReadBoundaryParity(SimpleTestCase):
             for modules in cases:
                 for list_only in (False, True):
                     reads.reset_mock()
-                    self.compare('enrich_modules_with_authoring', modules, True, False, list_only=list_only)
+                    if any(row.get('moduleCatalogueId') for row in modules):
+                        self.compare('enrich_modules_with_authoring', modules, True, False, list_only=list_only)
+                    else:
+                        # Canonical Dev identity no longer joins unrelated
+                        # deliveries by title or collapses their distinct IDs.
+                        before = deepcopy(modules)
+                        with original_module_reads():
+                            catalogue = views.enrich_modules_with_authoring([], True, False, list_only=list_only)
+                        actual = views.enrich_modules_with_authoring(modules, True, False, list_only=list_only)
+                        self.assertEqual(actual, [*before, *catalogue])
+                        self.assertEqual(modules, before)
                     self.assertEqual(reads.call_count, 2)
                     self.assertEqual(reads.call_args_list[0], reads.call_args_list[1])
             errors.assert_not_called()

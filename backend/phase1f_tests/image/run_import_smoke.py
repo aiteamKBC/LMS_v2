@@ -261,7 +261,7 @@ TARGETS += ['curriculum_api.catalogue.api.media_delivery',
             'curriculum_api.catalogue.infrastructure.presentation_sources']
 
 TARGETS += ['curriculum_api.catalogue.infrastructure.' + name for name in (
-    'schema_relations', 'schema_projection', 'sql_compatibility', 'ksb_placement_reads',
+    'schema_relations', 'schema_projection', 'ksb_placement_reads',
 )]
 TARGETS += ['curriculum_api.catalogue.tests.test_schema_read_boundary_no_db']
 

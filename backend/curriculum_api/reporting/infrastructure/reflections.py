@@ -82,7 +82,7 @@ def reflection_rows(profile_ids, scoped_component_ids, columns, *, connection, l
         )
         params.append(list(scoped_component_ids))
     if not where_parts:
-        return None
+        return []
     order_column = 'submitted_at' if 'submitted_at' in columns else ('id' if 'id' in columns else '')
     order_sql = f' order by r.{quote_ident(order_column)} desc' if order_column else ''
     try:

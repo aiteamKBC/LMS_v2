@@ -4,9 +4,16 @@ import userEvent from '@testing-library/user-event';
 import { StrictMode, useState } from 'react';
 import type { CoachCalendarEvent } from './calendarEvents';
 
-const { fetchCoachCalendarEvents, scheduleCoachCalendarEvent } = vi.hoisted(() => ({
+const { fetchCoachCalendarEvents, scheduleCoachCalendarEvent, openReviewInstanceForEvent, startMigratedReview, navigate } = vi.hoisted(() => ({
   fetchCoachCalendarEvents: vi.fn(), scheduleCoachCalendarEvent: vi.fn(),
+  openReviewInstanceForEvent: vi.fn(), startMigratedReview: vi.fn(), navigate: vi.fn(),
 }));
+vi.mock('react-router-dom', async importOriginal => ({
+  ...(await importOriginal<typeof import('react-router-dom')>()),
+  useNavigate: () => navigate,
+  useLocation: () => ({ pathname: '/coach/progress-reviews', search: '?filter=all' }),
+}));
+vi.mock('@/api/reviewInstances', () => ({ openReviewInstanceForEvent, startMigratedReview }));
 vi.mock('./calendarEvents', async importOriginal => ({
   ...(await importOriginal<typeof import('./calendarEvents')>()),
   fetchCoachCalendarEvents,
@@ -48,6 +55,10 @@ describe('coach review timeline dialog', () => {
   beforeEach(() => {
     fetchCoachCalendarEvents.mockReset();
     scheduleCoachCalendarEvent.mockReset();
+    openReviewInstanceForEvent.mockReset();
+    startMigratedReview.mockReset();
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    navigate.mockReset();
     vi.stubGlobal('ResizeObserver', undefined);
     Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } });
     Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function (this: HTMLDialogElement) {
@@ -222,5 +233,151 @@ describe('coach review timeline dialog', () => {
       initialCategory="review" initialEventId="support-plan" viewingAsCoach={true}
       onEventUpdated={() => undefined} onClose={() => undefined} />);
     expect(screen.queryByRole('button', { name: 'Book review' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['mcr', 'mcr'],
+    ['progress-review', 'progress-review'],
+    ['review', 'review'],
+  ] as const)('opens details and an existing form from the %s timeline', async (category, source) => {
+    const selected = { ...event('awaiting-signature'), id: 'selected-review', eventKey: 'selected-review',
+      source, type: 'review', reviewInstanceId: 'saved-instance' };
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [selected] });
+    render(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
+      initialCategory={category} initialEventId="selected-review" viewingAsCoach={false}
+      onEventUpdated={() => undefined} onClose={() => undefined} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'View details' }));
+    expect(navigate).toHaveBeenCalledWith('/coach/meetings/selected-review', {
+      state: { returnTo: '/coach/progress-reviews?filter=all' },
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'View form' }));
+    expect(navigate).toHaveBeenCalledWith('/coach/review-instances/saved-instance', {
+      state: { event: { learner: null, programme: null }, returnTo: '/coach/progress-reviews?filter=all' },
+    });
+    expect(openReviewInstanceForEvent).not.toHaveBeenCalled();
+  });
+
+  it('opens the selected imported review form even while awaiting signatures', async () => {
+    const imported = { ...event('awaiting-signature'), id: 'imported-review:source-2',
+      eventKey: 'imported-review:source-2', formEventKey: 'imported-review:source-2',
+      reviewSource: 'aptem' as const, aptemReviewId: 'source-2', source: 'progress-review' as const,
+      reviewInstanceId: undefined, title: 'Progress Review' };
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [imported] });
+    render(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
+      initialCategory="progress-review" initialEventId="imported-review:source-2" viewingAsCoach={false}
+      onEventUpdated={() => undefined} onClose={() => undefined} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'View form' }));
+    expect(navigate).toHaveBeenCalledWith('/coach/review-instances/imported-review%3Asource-2', expect.any(Object));
+    expect(openReviewInstanceForEvent).not.toHaveBeenCalled();
+  });
+
+  it('resolves an eligible native form and reports a failure without leaving the timeline', async () => {
+    const native = { ...event('scheduled'), id: 'native-pr', eventKey: 'native-pr',
+      source: 'progress-review' as const, reviewTemplateId: 'template-1' };
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [native] });
+    openReviewInstanceForEvent.mockRejectedValueOnce(new Error('Form temporarily unavailable'))
+      .mockResolvedValueOnce({ instanceId: 'new-instance' });
+    render(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
+      initialCategory="progress-review" initialEventId="native-pr" viewingAsCoach={false}
+      onEventUpdated={() => undefined} onClose={() => undefined} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'View form' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Form temporarily unavailable');
+    expect(navigate).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'View form' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/coach/review-instances/new-instance', expect.any(Object)));
+    expect(openReviewInstanceForEvent).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['mcr', 'progress-review', 'review'] as const)('joins the selected booked %s directly, including future bookings', async category => {
+    const booked = { ...event('scheduled'), source: category, meetingLink: 'https://teams.microsoft.com/l/meetup-join/example',
+      scheduledDate: '2099-01-07' };
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [booked] });
+    render(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
+      initialCategory={category} initialEventId={booked.id} viewingAsCoach={false}
+      onEventUpdated={() => undefined} onClose={() => undefined} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Join Teams' }));
+    expect(window.open).toHaveBeenCalledWith(booked.meetingLink, '_blank', 'noopener,noreferrer');
+    expect(startMigratedReview).not.toHaveBeenCalled();
+    expect(openReviewInstanceForEvent).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Review timeline for Example Learner' })).toBeInTheDocument();
+  });
+
+  it.each(['not-scheduled', 'completed', 'cancelled', 'awaiting-signature', 'missing-link'] as const)(
+    'does not offer Join Teams for %s reviews', async state => {
+      const review = { ...event(state === 'missing-link' ? 'scheduled' : state),
+        meetingLink: state === 'missing-link' ? undefined : 'https://teams.microsoft.com/l/meetup-join/example' };
+      fetchCoachCalendarEvents.mockResolvedValue({ events: [review] });
+      render(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
+        initialCategory="mcr" initialEventId={review.id} viewingAsCoach={false}
+        onEventUpdated={() => undefined} onClose={() => undefined} />);
+
+      await screen.findByRole('region', { name: 'Selected review details' });
+      expect(screen.queryByRole('button', { name: 'Join Teams' })).not.toBeInTheDocument();
+      expect(window.open).not.toHaveBeenCalled();
+    },
+  );
+
+  it('opens Teams immediately, reports a failed review start, and updates only the joined review on retry', async () => {
+    const imported = { ...event('scheduled'), id: 'imported-review:example', eventKey: 'imported-review:example',
+      calendarEventKey: 'calendar-example', reviewSource: 'aptem',
+      meetingLink: 'https://teams.microsoft.com/l/meetup-join/example' };
+    const other = { ...event('scheduled'), id: 'other-review', eventKey: 'other-review', title: 'Other meeting' };
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [imported, other] });
+    let rejectStart!: (error: Error) => void;
+    startMigratedReview.mockImplementationOnce(() => new Promise((_, reject) => { rejectStart = reject; }))
+      .mockResolvedValueOnce({ localStatus: 'in-progress', instance: { status: 'in-progress' } });
+    const onEventUpdated = vi.fn();
+    render(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
+      initialCategory="mcr" initialEventId={imported.id} viewingAsCoach={false}
+      onEventUpdated={onEventUpdated} onClose={() => undefined} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Join Teams' }));
+    expect(window.open).toHaveBeenCalledWith(imported.meetingLink, '_blank', 'noopener,noreferrer');
+    expect(startMigratedReview).toHaveBeenCalledWith(imported.eventKey, {
+      calendarEventKey: imported.calendarEventKey, meetingLink: imported.meetingLink,
+      scheduledDate: imported.scheduledDate, scheduledTime: imported.scheduledTime,
+    });
+    expect(onEventUpdated).not.toHaveBeenCalled();
+    rejectStart(new Error('Connection unavailable'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Teams opened, but the Review could not be started. Connection unavailable');
+    await userEvent.click(screen.getByRole('button', { name: 'Join Teams' }));
+    await waitFor(() => expect(onEventUpdated).toHaveBeenCalledWith({ ...imported, status: 'in-progress' }));
+    expect(screen.getByRole('region', { name: 'Selected review details' })).toHaveTextContent('In Progress');
+    // The public family is the title; the genuine topic still identifies this other meeting.
+    expect(screen.getByRole('button', { name: 'Monthly Coaching Meeting, Other meeting, 7 Jan 2027, Scheduled' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('opens the existing link in admin view-as without starting the imported review', async () => {
+    const imported = { ...event('scheduled'), id: 'imported-review:example', eventKey: 'imported-review:example',
+      calendarEventKey: 'calendar-example', reviewSource: 'aptem',
+      graphWebLink: 'https://teams.microsoft.com/l/meetup-join/example' };
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [imported] });
+    const onEventUpdated = vi.fn();
+    render(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
+      initialCategory="mcr" initialEventId={imported.id} viewingAsCoach
+      onEventUpdated={onEventUpdated} onClose={() => undefined} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Join Teams' }));
+    expect(window.open).toHaveBeenCalledWith(imported.graphWebLink, '_blank', 'noopener,noreferrer');
+    expect(startMigratedReview).not.toHaveBeenCalled();
+    expect(onEventUpdated).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('cannot be started while viewing as another Coach');
+  });
+
+  it('shows details but does not create a form during admin view-as', async () => {
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [event('scheduled')] });
+    render(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
+      initialCategory="mcr" initialEventId="mcm-10" viewingAsCoach
+      onEventUpdated={() => undefined} onClose={() => undefined} />);
+
+    expect(await screen.findByRole('button', { name: 'View details' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'View form' })).not.toBeInTheDocument();
+    expect(openReviewInstanceForEvent).not.toHaveBeenCalled();
   });
 });

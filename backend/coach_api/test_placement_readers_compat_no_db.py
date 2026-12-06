@@ -68,7 +68,7 @@ class CoachProfileProjectionTests(SimpleTestCase):
                 patch.object(views, '_review_learner_identity', return_value={}) as identity, \
                 patch.object(views, '_review_instance_meeting_summary_source', return_value=None):
             recorder, _ = run_recorded(lambda: views._coach_review_instance_definition({'learner_id': 5}))
-        self.assertEqual(set(recorder.calls[0]), {'full_name', 'email', 'programme_id'})
+        self.assertEqual(set(recorder.calls[0]), {'full_name', 'email', 'programme_id', 'enrolment_id'})
         self.assertEqual(recorder.errors, [])
         identity.assert_called_once_with(None)
 
@@ -82,7 +82,6 @@ class CoachProfileProjectionTests(SimpleTestCase):
 class FetchAllLearnerProfilesTests(SimpleTestCase):
     def call(self, programme=None, cohort=None, ids=None):
         with patch('coach_api.caseload_placement.placement_ids_named', side_effect=lambda field, name, using: ids[field]) as named, \
-                patch.object(views, 'learner_ksbs_relation_exists', return_value=False), \
                 patch.object(views, 'learner_activity_events_relation_exists', return_value=False):
             captured = []
             from django.db.models.query import QuerySet
@@ -132,9 +131,16 @@ class OtherReaderProjectionTests(SimpleTestCase):
         for model, fields, names in ((LearnerProfile, PROFILE_FIELDS, PROFILE_NAMES),
                                      (EnrolmentUser, ATTENDANCE_SOURCE_FIELDS, SOURCE_NAMES)):
             with self.subTest(fields=fields):
-                self.assertEqual(set(fields) - concrete(model), set())
+                aliases = model.objects.all().COACH_ALIASES if model is LearnerProfile else set()
+                self.assertEqual(set(fields) - concrete(model) - aliases, set())
                 self.assertTrue(names.isdisjoint(fields))
-                str(model.objects.only(*fields).query)
+                queryset = model.objects.only(*fields)
+                with patch('learner_api.learner_coach_columns.learner_coach_keyed', return_value=True):
+                    sql = str(queryset.query)
+                if model is LearnerProfile:
+                    self.assertIn('coach_id', sql)
+                    self.assertIn('coaches', sql)
+                    self.assertNotIn('"learners"."coach_email"', sql)
         self.assertTrue({'programme_id', 'cohort_id', 'group_id'} <= set(ATTENDANCE_SOURCE_FIELDS))
         self.assertIn('cohort_id', PROFILE_FIELDS)
 
@@ -177,10 +183,12 @@ class AssignmentCountRelationTests(SimpleTestCase):
         for fragment in ('placement.programme AS "Programme"', 'placement.group_name AS "Group"',
                          'FROM enrolment."Created_users" cu', 'WHERE l.enrolment_id = cu.id',
                          'LEFT JOIN curriculum.programmes p ON p.programme_id = l.programme_id',
-                         'LEFT JOIN curriculum.groups g ON g.group_id = l.group_id', 'LIMIT 1', ') u'):
+                         'LEFT JOIN curriculum.groups g ON g.group_id = l.group_id',
+                         'linked.enrolment_id = cu.id) = 1', ') u'):
             self.assertIn(fragment, relation)
-        sql = counts.PLAN_FACTS_SQL.format(source=counts.LEARNER_RELATION)
-        self.assertIn('u."Programme"     AS programme', sql)                     # CTE unchanged
+        sql = counts.PLAN_FACTS_SQL.format(source=counts.LEARNER_RELATION,
+                                          placement=counts._placement_select('enrolment'))
+        self.assertIn('COALESCE(u."Programme", \'\') AS programme', sql)
         connection, cursor = fake_connection([], description=[])
         with patch.object(counts, 'connections', {'enrolment': connection}):
             self.assertEqual(counts.fetch_plan_facts({'M1'}, using='enrolment'), [])
@@ -215,14 +223,14 @@ class LeaderboardTests(SimpleTestCase):
 
 class LearnerStatusCountsTests(SimpleTestCase):
     def facts(self, columns):
-        from curriculum_api import learner_status_counts as counts, views as curriculum_views
+        from curriculum_api.directory.infrastructure import membership_runtime as counts
         description = [(name,) for name in ('id', 'programme', 'cohort', 'group_name', 'programme_id', 'cohort_id',
                                             'group_id', 'status', 'explicit', 'module_ids', 'ambiguous')]
         connection, cursor = fake_connection([(1, 'Prog', 'Coh', 'Grp', 'P1', 'C1', 'G1', 'active', False, [], False)],
                                              description=description)
-        with patch.object(curriculum_views, 'connection', connection), \
-                patch.object(curriculum_views, 'learner_schema_table_exists', return_value=True), \
-                patch.object(curriculum_views, 'learner_schema_columns', return_value=columns):
+        with patch.object(counts, 'connection', connection), \
+                patch.object(counts, 'learner_schema_table_exists', return_value=True), \
+                patch.object(counts, 'learner_schema_columns', return_value=columns):
             rows = counts.learner_facts(set())
         return rows, cursor.execute.call_args.args[0]
 

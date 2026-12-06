@@ -646,7 +646,7 @@ from .reporting.infrastructure.progress_runtime import (
     learner_consumption_payload, _achievement_query, achievement_inputs_fingerprint,
 )
 from .reporting.infrastructure.source_runtime import (
-    programme_applied_ksb_profile, forced_programme_ksb_design, build_ksb_data,
+    forced_programme_ksb_design, build_ksb_data,
     normalise_ksb_classification, legacy_weight_class_from_classification, component_ksb_mapping_json_item,
     component_ksb_mapping_api_item, component_ksb_mappings_from_row, coverage_part_mapping,
     learner_progress_ksb_totals, learner_declared_ksb_codes,
@@ -686,7 +686,7 @@ from .catalogue.infrastructure.hierarchy_composition import (
     authoring_programme_structure_counts, programme_structure_counts, canonical_programme_id,
     group_authoring_payload, programme_config_by_identifier, programme_archived_for_authoring,
     module_recovered_by_move_to_live, authoring_programme_config_for_save, programme_record_revision,
-    programme_conflict_record, archived_programme_keys, programme_list_needs_module_enrichment,
+    programme_conflict_record, archived_programme_keys,
     programme_shell_learner_fingerprint, assigned_learners_for_programme, archived_cohort_learners,
     archived_group_learners, archived_group_payload,
 )

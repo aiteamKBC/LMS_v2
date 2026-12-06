@@ -497,6 +497,17 @@ describe('ReviewFormModal', () => {
     }));
   });
 
+  it('preserves a missing stored schedule anchor on an unrelated review edit', async () => {
+    api.fetchReviewDetail.mockResolvedValue({ ...detail, scheduleAnchorDate: null });
+    api.updateReviewTemplate.mockResolvedValue(detail);
+    render(<ReviewFormModal programmeId="PROG-DATA" review={summary} defaultStartDate="2026-01-01" onClose={vi.fn()} onSaved={vi.fn()} />);
+    await userEvent.type(await screen.findByDisplayValue('Progress Review'), ' renamed');
+    await userEvent.click(screen.getByRole('tab', { name: /Form Builder/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(api.updateReviewTemplate).toHaveBeenCalledWith(summary.id, expect.objectContaining({ name: 'Progress Review renamed' }));
+    expect(api.updateReviewTemplate.mock.calls[0][1]).not.toHaveProperty('scheduleAnchorDate');
+  });
+
   it('shows the API error when a save fails', async () => {
     api.createReviewTemplate.mockRejectedValue(new Error('Curriculum API returned 400 for /curriculum/programmes/PROG-DATA/reviews/'));
     const { showCurriculumAlert } = await import('@/components/feature/CurriculumSweetAlert');

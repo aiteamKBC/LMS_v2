@@ -101,10 +101,13 @@ def normalize_response(body, country, year):
         if not isinstance(source_key, str) or not source_key.strip():
             raise InvalidHolidayResponse('Holiday provider returned an invalid source identity.')
         # Occurrence numbers cannot prove continuity after reorder/date changes.
-        # Reject duplicate source keys rather than silently assigning identities.
-        if source_key in sources:
+        # The provider reuses one urlid for a holiday and its substitute/observed
+        # day ("Independence Day" + "Independence Day (substitute)"); the label is
+        # already part of the identity, so the pair is the unit. A repeated pair
+        # stays ambiguous and is rejected rather than silently numbered.
+        if (source_key, label) in sources:
             raise InvalidHolidayResponse('Holiday provider returned duplicate or ambiguous identities; no calendar was replaced.')
-        sources.add(source_key)
+        sources.add((source_key, label))
         identity = 'calendarific:' + hashlib.sha256(f'{country}:{year}:{source_key}:{label}:1'.encode()).hexdigest()[:24]
         if identity in identities:
             raise InvalidHolidayResponse('Holiday provider returned ambiguous identities.')

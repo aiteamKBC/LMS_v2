@@ -154,12 +154,15 @@ def local_path(relative_path) -> Path | None:
     return resolved if str(resolved).startswith(str(media_root)) else None
 
 
-def store(file_obj, relative_path, content_type='') -> str:
+def store(file_obj, relative_path, content_type='', cache_control='') -> str:
     """Save an upload and return the storage-relative path it was saved as.
 
     With Azure configured the bytes go to the container and nothing is written to
     local disk; otherwise this is ``default_storage.save``, so a machine without
     credentials behaves exactly as it did before.
+
+    ``cache_control`` is stored on the object (S3/Azure) and sent back by
+    whatever serves it directly, e.g. CloudFront for immutable covers.
     """
     if not azure_enabled():
         return default_storage.save(relative_path, file_obj)
@@ -180,6 +183,7 @@ def store(file_obj, relative_path, content_type='') -> str:
                 upload_block_bytes=CURRICULUM_UPLOAD_BLOCK_BYTES,
                 max_concurrency=1,
                 retry_total=1,
+                **({'cache_control': cache_control} if cache_control else {}),
             )
             return relative_path
         except Exception as error:  # noqa: BLE001 - retried, then reported

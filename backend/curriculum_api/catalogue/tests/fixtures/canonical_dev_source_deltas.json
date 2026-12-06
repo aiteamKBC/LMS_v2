@@ -1,0 +1,1606 @@
+{
+  "reviewed_revision": "29eceeb61c5c5668c2f9727e1abf25aa8b67d4ed",
+  "purpose": "Explicitly reviewed normalized Dev deltas only; historical source checks, never runtime substitution.",
+  "files": {
+    "curriculum_api/schema_compat.py": {
+      "reason": "Canonical storage documentation and explicit pure SQL formatter imports; no function algorithm changes. Full diff reviewed from 2d06b0de0. Canonical physical relation runtime26 PASS.",
+      "original_git_blob": "bb61fd780837edd05c66dd50205a6d188d635bca",
+      "approved_local_merge_changes": [],
+      "current_sha256": "c2aed9b6f4d7f3ae02c1ba8c93f4785800d8a80b64ea2b6a6b5709ab52bcd73b",
+      "historical_sha256": "f8d2afff29518c190a8eb494b0b89b394ed25a426d8c3b4cb4e824cef709b6a6",
+      "edits": [
+        {
+          "start": 11,
+          "current": [
+            "* ``ksb_component_mappings`` keeps ``component_id`` and",
+            "  ``standard_ksb_id``; ``ksb_standard_definitions`` owns code/description and",
+            "  standard version, while module/week placement comes from the component;",
+            "  the old mapping relation and component JSON copy are gone;"
+          ],
+          "historical": [
+            "* ``ksb_mappings`` keeps ``component_id`` + ``ksb_id`` and points at",
+            "  ``standard_ksbs`` (``standard_ksb_id``) for the code and description; its",
+            "  module and week come from the component, and ``components.ksb_mappings``",
+            "  (the JSON copy) is gone;"
+          ]
+        },
+        {
+          "start": 43,
+          "current": [
+            "from .canonical_read_sql import ksb_physical_table, standard_ksb_compatibility_id_sql, standard_source_sql"
+          ],
+          "historical": []
+        }
+      ]
+    },
+    "curriculum_api/ksb_mapping_placement.py": {
+      "reason": "Exact standard version and destination ownership validation replace newest-version guessing; copied mapping IDs cannot move another component history. Full writer delta reviewed from 2d06b0de0. Canonical merge/write paths26 and PostgreSQL template tests required.",
+      "original_git_blob": "ba2eb1f3f0561a1f0734288d397320a872bdccd7",
+      "approved_local_merge_changes": [],
+      "current_sha256": "c4e0c1c48183551b9cc6c5e602da11390d5a8101f12d36a95f7b8a94c8036653",
+      "historical_sha256": "37f3034b991d3f8bade8de33364b2a825530656edfc3e2ff2979f36c06a665b4",
+      "edits": [
+        {
+          "start": 22,
+          "current": [
+            "def standard_ksb_id_for(ksb_id='', ksb_code='', programme_id='', module_catalogue_id='', source_type='', source_id='', standard_ksb_id=None, component_id=''):",
+            "    \"\"\"Resolve an exact version, never silently choosing a newer definition."
+          ],
+          "historical": [
+            "def standard_ksb_id_for(ksb_id='', ksb_code='', programme_id='', module_catalogue_id='', source_type='', source_id=''):",
+            "    \"\"\"``standard_ksbs.id`` for a mapping being written, or None when unknown."
+          ]
+        },
+        {
+          "start": 25,
+          "current": [
+            "    Explicit sources must match the destination programme. A component's actual",
+            "    module takes precedence over client-supplied placement information."
+          ],
+          "historical": [
+            "    The mapping's own standard decides first: a component in one programme may",
+            "    carry a KSB of another standard (ST0596 codes on a Marketing Manager",
+            "    module), and the module's profile would point that code at the wrong",
+            "    standard -- or at none, failing the NOT NULL. The profile is the fallback",
+            "    for a mapping that names no standard (a framework source, or none)."
+          ]
+        },
+        {
+          "start": 28,
+          "current": [
+            "    if source_type and source_type.strip().lower() != 'standard':",
+            "        return None"
+          ],
+          "historical": []
+        },
+        {
+          "start": 31,
+          "current": [
+            "        if component_id:",
+            "            cursor.execute(f\"SELECT module_catalogue_id FROM {_table('components')} WHERE id=%s\", [component_id])",
+            "            owner = cursor.fetchone()",
+            "            if not owner or not owner[0] or (module_catalogue_id and module_catalogue_id != owner[0]):",
+            "                return None",
+            "            module_catalogue_id = owner[0]",
+            "        reference, version = standard_reference(source_id) if (source_type or 'standard').strip().lower() == 'standard' else ('', '')",
+            "        if standard_ksb_id is not None:",
+            "            try:",
+            "                standard_ksb_id = int(str(standard_ksb_id))",
+            "            except (ValueError, TypeError):",
+            "                return None",
+            "            cursor.execute(f\"SELECT standard_ref,standard_version,ksb_code FROM {_table('ksb_standard_definitions')} WHERE id=%s\", [standard_ksb_id])",
+            "            definition = cursor.fetchone()",
+            "            if not definition:",
+            "                return None",
+            "            if source_id and (reference, version) != tuple(definition[:2]):",
+            "                return None",
+            "            if ksb_code and ksb_code.strip().upper() != definition[2].strip().upper():",
+            "                return None",
+            "            reference, version, ksb_code = definition",
+            "        if source_id and (source_type or 'standard').strip().lower() == 'standard' and (not (reference and version)):",
+            "            return None",
+            "        if not reference:",
+            "            profile = ''",
+            "            if module_catalogue_id:",
+            "                cursor.execute(f\"select {standard_source_sql('p')}\\n                    from {_table('modules')} m left join {_table('programmes')} p on p.programme_id=m.programme_id\\n                    where m.module_catalogue_id=%s\", [module_catalogue_id])",
+            "                found = cursor.fetchone()",
+            "                profile = found[0] if found else ''",
+            "            if not profile and programme_id:",
+            "                cursor.execute(f\"select {standard_source_sql('p')} from {_table('programmes')} p where programme_id=%s\", [programme_id])",
+            "                found = cursor.fetchone()",
+            "                profile = found[0] if found else ''",
+            "            reference, version = standard_reference(profile)",
+            "        if not reference or not version:",
+            "            return None",
+            "        if module_catalogue_id:",
+            "            cursor.execute(f\"select p.standard_ref,p.standard_version\\n                from {_table('modules')} m join {_table('programmes')} p on p.programme_id=m.programme_id\\n                where m.module_catalogue_id=%s\", [module_catalogue_id])",
+            "            destination = cursor.fetchone()",
+            "            if not destination or tuple(destination) != (reference, version):",
+            "                return None"
+          ],
+          "historical": [
+            "        if ksb_id:",
+            "            cursor.execute(f\"select standard_ksb_id from {_table('ksb_mappings')} where ksb_id = %s limit 1\", [ksb_id])",
+            "            found = cursor.fetchone()",
+            "            if found:",
+            "                return found[0]"
+          ]
+        },
+        {
+          "start": 73,
+          "current": [
+            "        if code:",
+            "            cursor.execute(f\"select id from {_table('ksb_standard_definitions')}\\n                where upper(standard_ref)=%s and standard_version=%s and upper(ksb_code)=upper(%s)\", [reference, version, code])",
+            "        elif ksb_id and module_catalogue_id:",
+            "            cursor.execute(f\"select distinct s.id from {_table('ksb_mappings')} k\\n                join {_table('ksb_standard_definitions')} s on s.id=k.standard_ksb_id\\n                join {_table('components')} c on c.id=k.component_id\\n                where ({standard_ksb_compatibility_id_sql('s')})=%s and c.module_catalogue_id=%s\\n                    and upper(s.standard_ref)=%s and s.standard_version=%s\", [ksb_id, module_catalogue_id, reference, version])",
+            "        else:"
+          ],
+          "historical": [
+            "        if not code and ksb_id:"
+          ]
+        },
+        {
+          "start": 79,
+          "current": [
+            "        found = cursor.fetchall()",
+            "        return found[0][0] if len(found) == 1 else None"
+          ],
+          "historical": [
+            "        reference, version = standard_reference(source_id) if (source_type or 'standard').strip().lower() == 'standard' else ('', '')",
+            "        if code and reference:",
+            "            cursor.execute(f\"select id from {_table('standard_ksbs')} where upper(standard_ref) = %s and upper(ksb_code) = upper(%s) order by (standard_version = %s) desc, date_updated desc nulls last, id desc limit 1\", [reference, code, version])",
+            "            found = cursor.fetchone()",
+            "            if found:",
+            "                return found[0]",
+            "        profile = ''",
+            "        if module_catalogue_id:",
+            "            cursor.execute(f\"\\n                select coalesce(nullif(m.ksb_profile_source_id, ''), p.ksb_profile_source_id), m.programme_id\\n                from {_table('modules')} m\\n                left join {_table('programmes')} p on p.programme_id = m.programme_id\\n                where m.module_catalogue_id = %s\\n                \", [module_catalogue_id])",
+            "            found = cursor.fetchone()",
+            "            if found:",
+            "                profile, programme_id = (found[0] or '', programme_id or found[1] or '')",
+            "        if not profile and programme_id:",
+            "            cursor.execute(f\"select ksb_profile_source_id from {_table('programmes')} where programme_id = %s\", [programme_id])",
+            "            found = cursor.fetchone()",
+            "            profile = (found[0] if found else '') or ''",
+            "        reference = profile.split(':', 1)[-1].split('-v', 1)[0].upper() if profile else ''",
+            "        if not reference:",
+            "            return None",
+            "        cursor.execute(f\"select id from {_table('standard_ksbs')} where upper(standard_ref) = %s and upper(ksb_code) = upper(%s) order by date_updated desc nulls last, id desc limit 1\", [reference, code])",
+            "        found = cursor.fetchone()",
+            "        return found[0] if found else None"
+          ]
+        },
+        {
+          "start": 103,
+          "current": [
+            "        supplied_ids = [str(payload['id']) for payload in keyed if payload.get('id')]",
+            "        cursor.execute(f\"select id, component_id from {_table('ksb_mappings')} where id = any(%s)\", [supplied_ids])",
+            "        owners = {str(row_id): str(component_id or '') for row_id, component_id in cursor.fetchall()}",
+            "    payloads = [{**payload, 'id': f'KSBMAP-{uuid.uuid4().hex.upper()}'} if str(payload.get('id')) in owners and owners[str(payload['id'])] != str(payload.get('component_id') or '') else payload for payload in payloads]"
+          ],
+          "historical": []
+        },
+        {
+          "start": 126,
+          "current": [
+            "from curriculum_api.canonical_read_sql import standard_ksb_compatibility_id_sql, standard_source_sql, ksb_physical_table"
+          ],
+          "historical": []
+        }
+      ]
+    },
+    "curriculum_api/catalogue/infrastructure/ksb_read_store.py": {
+      "reason": "Canonical definition table and derived compatibility KSB ID replace retired relation names; existing digest cache and source read behavior preserved. KSB count compatibility10 and canonical runtime26 PASS.",
+      "original_git_blob": "79a3cf7f9759ca8c0d3899802f5e3ccf375a106b",
+      "approved_local_merge_changes": [],
+      "current_sha256": "b68b19ce4827bb6c5dee111a43beadf247d2213b647e029f7a1c50469a3d2984",
+      "historical_sha256": "890c90e5753dea4aab7f05dfd96c841be632b3937424fe53e632842dfc6bb73b",
+      "edits": [
+        {
+          "start": 2,
+          "current": [
+            "``curriculum.ksb_component_mappings`` keeps ``component_id`` (foreign key,",
+            "RESTRICT) and ``standard_ksb_id``. Its module and week are its component's,",
+            "and its code and description belong to ``ksb_standard_definitions``. A write",
+            "that scopes mappings by module or week therefore scopes them through their",
+            "component. A read that wants placement or text joins those canonical owners."
+          ],
+          "historical": [
+            "``curriculum.ksb_mappings`` keeps ``component_id`` (foreign key, RESTRICT) and",
+            "``standard_ksb_id``. Its module and week are its component's, and its code and",
+            "description its standard KSB's. A write that scopes mappings by module or week",
+            "therefore scopes them through their component. A read that wants the",
+            "placement or the code joins them from there."
+          ]
+        },
+        {
+          "start": 15,
+          "current": [
+            "READ_FIELDS = ('module_catalogue_id', 'week_id', 'ksb_code', 'ksb_description', 'ksb_id')"
+          ],
+          "historical": [
+            "READ_FIELDS = ('module_catalogue_id', 'week_id', 'ksb_code', 'ksb_description')"
+          ]
+        },
+        {
+          "start": 96,
+          "current": [
+            "    if not database_reads.table_exists('ksb_standard_definitions'):"
+          ],
+          "historical": [
+            "    if not database_reads.table_exists('standard_ksbs'):"
+          ]
+        },
+        {
+          "start": 103,
+          "current": [
+            "    rows = database_reads.fetch_all(f\"\\n        select *\\n        from {database_reads.table_name('ksb_standard_definitions')}\\n        order by standard_ref, standard_version, ksb_type, ksb_code, id\\n    \")"
+          ],
+          "historical": [
+            "    rows = database_reads.fetch_all(f\"\\n        select *\\n        from {database_reads.table_name('standard_ksbs')}\\n        order by standard_ref, standard_version, ksb_type, ksb_code, id\\n    \")"
+          ]
+        }
+      ]
+    },
+    "curriculum_api/catalogue/api/authoring_composition.py": {
+      "reason": "Mixed calendar/structure writes may defer cache invalidation until successful transaction commit using the same database alias. Exact three-hunk delta from c7c816307 to 050c49e2b; default immediate invalidation retained. Calendar mixed-save rollback tests required.",
+      "original_git_blob": "e22ceda46a08d338032aac042ad9b052cbe4f3a4",
+      "approved_local_merge_changes": [],
+      "current_sha256": "6da46854987fb7033706ff5e921a058d44c0fda9bc64fe89ee92058075bac818",
+      "historical_sha256": "a504cd2d7bdfbfe54ff2a06f1580d9d8174dfe41e5451a1993511ea2c18c4431",
+      "edits": [
+        {
+          "start": 111,
+          "current": [
+            "from django.db import connection, transaction"
+          ],
+          "historical": [
+            "from django.db import transaction"
+          ]
+        },
+        {
+          "start": 124,
+          "current": [
+            "def save_module_authoring_structure(module_catalogue_id, payload, *, repair_links=True, write_changed_only=False, light=False, stored_rows=None, stored_structure=None, build_result=True, _legacy_live_ids=None, defer_invalidation=False):"
+          ],
+          "historical": [
+            "def save_module_authoring_structure(module_catalogue_id, payload, *, repair_links=True, write_changed_only=False, light=False, stored_rows=None, stored_structure=None, build_result=True, _legacy_live_ids=None):"
+          ]
+        },
+        {
+          "start": 147,
+          "current": [
+            "    return implementation(module_catalogue_id, payload, repair_links=repair_links, write_changed_only=write_changed_only, light=light, stored_rows=stored_rows, stored_structure=stored_structure, build_result=build_result, _legacy_live_ids=_legacy_live_ids, AUTHORING_ADVANCED_TABLE=AUTHORING_ADVANCED_TABLE, AUTHORING_COMPLETION_TABLE=AUTHORING_COMPLETION_TABLE, AUTHORING_COMPONENTS_TABLE=AUTHORING_COMPONENTS_TABLE, AUTHORING_KSB_MAPPINGS_TABLE=AUTHORING_KSB_MAPPINGS_TABLE, AUTHORING_MODULES_TABLE=AUTHORING_MODULES_TABLE, AUTHORING_WEEKS_TABLE=AUTHORING_WEEKS_TABLE, LEGACY_REFLECTION_QUESTION_SETTING=LEGACY_REFLECTION_QUESTION_SETTING, LIVE_SESSIONS_TABLE=LIVE_SESSIONS_TABLE, LIVE_SESSION_OCCURRENCES_TABLE=LIVE_SESSION_OCCURRENCES_TABLE, MODULE_ARCHIVED_SAVE_REFUSED=MODULE_ARCHIVED_SAVE_REFUSED, MODULE_TEAMS_SHARES_TABLE=MODULE_TEAMS_SHARES_TABLE, ModuleAuthoringValidationError=ModuleAuthoringValidationError, REFLECTION_QUESTION_COLUMN=REFLECTION_QUESTION_COLUMN, archive_state=archive_state, as_json_value=as_json_value, attach_teams_meeting_to_module_weeks=attach_teams_meeting_to_module_weeks, authoring_bulk_upsert=authoring_bulk_upsert, authoring_comparable=authoring_comparable, authoring_fetch_all=authoring_fetch_all, authoring_mapping_payload=authoring_mapping_payload, authoring_module_exists=authoring_module_exists, authoring_row_differs=authoring_row_differs, authoring_row_is_active=authoring_row_is_active, authoring_soft_delete=authoring_soft_delete, authoring_upsert=authoring_upsert, bool_payload=bool_payload, canonical_authoring_id=canonical_authoring_id, canonical_staff_assignment_name=canonical_staff_assignment_name, clean_str=clean_str, component_assurance_flag=component_assurance_flag, component_builder_settings=component_builder_settings, component_expected_otjh=component_expected_otjh, component_expected_otjh_minutes=component_expected_otjh_minutes, datetime=datetime, default_completion_payload=default_completion_payload, delete_rows=delete_rows, delivery_days_per_week=delivery_days_per_week, ensure_module_authoring_tables=ensure_module_authoring_tables, ensure_programme_config_for_authoring=ensure_programme_config_for_authoring, fetch_cohort_row=fetch_cohort_row, fetch_group_row=fetch_group_row, first_weekly_session_day=first_weekly_session_day, free_course_errors=free_course_errors, free_course_pricing=free_course_pricing, free_course_sale_values=free_course_sale_values, frontend_component_type=frontend_component_type, get_authoring_structure_payload=get_authoring_structure_payload, get_program_config_rows=get_program_config_rows, has_column=has_column, invalidate_curriculum_cache=(lambda: transaction.on_commit(invalidate_curriculum_cache, using=connection.alias)) if defer_invalidation else invalidate_curriculum_cache, json=json, json_db_value=json_db_value, ksb_mapping_placement=ksb_mapping_placement, link_live_session_series_to_module=link_live_session_series_to_module, live_session_row_to_component_settings=live_session_row_to_component_settings, manual_link_settings=manual_link_settings, merged_week_starts_on=merged_week_starts_on, merged_weekly_schedule=merged_weekly_schedule, module_authoring_quality_check=module_authoring_quality_check, module_live_sessions_affected=module_live_sessions_affected, module_recovered_by_move_to_live=module_recovered_by_move_to_live, module_stored_week_count=module_stored_week_count, module_structure_live_session_counts=module_structure_live_session_counts, module_withdrawn_on_its_own=module_withdrawn_on_its_own, normalise_component_ksb_mappings=normalise_component_ksb_mappings, normalise_component_type=normalise_component_type, normalise_ksb_profile_source_value=normalise_ksb_profile_source_value, otjh_hours_from_minutes=otjh_hours_from_minutes, parse_date=parse_date, parse_int=parse_int, parse_json_value=parse_json_value, payload_reflection_question=payload_reflection_question, persist_group_authoring_detail=persist_group_authoring_detail, persistable_programme_id=persistable_programme_id, policy_write=policy_write, preserve_additional_meeting_settings=preserve_additional_meeting_settings, programme_archived_for_authoring=programme_archived_for_authoring, programme_config_identity=programme_config_identity, refresh_totals=refresh_totals, repair_curriculum_parent_links=repair_curriculum_parent_links, resolve_staff_assignment_email=resolve_staff_assignment_email, retained_live_component_ids=retained_live_component_ids, row_has_deleted_at=row_has_deleted_at, stored_calendar_series=stored_calendar_series, stored_module_cover_image=stored_module_cover_image, strip_shared_teams_delivery_settings=strip_shared_teams_delivery_settings, sync_progress_ksbs=sync_progress_ksbs, transaction=transaction, truthy=truthy, unique_module_catalogue_id=unique_module_catalogue_id, validate_module_authoring_payload=validate_module_authoring_payload, without_retired_components=without_retired_components, write_changed_authoring_rows=write_changed_authoring_rows)"
+          ],
+          "historical": [
+            "    return implementation(module_catalogue_id, payload, repair_links=repair_links, write_changed_only=write_changed_only, light=light, stored_rows=stored_rows, stored_structure=stored_structure, build_result=build_result, _legacy_live_ids=_legacy_live_ids, AUTHORING_ADVANCED_TABLE=AUTHORING_ADVANCED_TABLE, AUTHORING_COMPLETION_TABLE=AUTHORING_COMPLETION_TABLE, AUTHORING_COMPONENTS_TABLE=AUTHORING_COMPONENTS_TABLE, AUTHORING_KSB_MAPPINGS_TABLE=AUTHORING_KSB_MAPPINGS_TABLE, AUTHORING_MODULES_TABLE=AUTHORING_MODULES_TABLE, AUTHORING_WEEKS_TABLE=AUTHORING_WEEKS_TABLE, LEGACY_REFLECTION_QUESTION_SETTING=LEGACY_REFLECTION_QUESTION_SETTING, LIVE_SESSIONS_TABLE=LIVE_SESSIONS_TABLE, LIVE_SESSION_OCCURRENCES_TABLE=LIVE_SESSION_OCCURRENCES_TABLE, MODULE_ARCHIVED_SAVE_REFUSED=MODULE_ARCHIVED_SAVE_REFUSED, MODULE_TEAMS_SHARES_TABLE=MODULE_TEAMS_SHARES_TABLE, ModuleAuthoringValidationError=ModuleAuthoringValidationError, REFLECTION_QUESTION_COLUMN=REFLECTION_QUESTION_COLUMN, archive_state=archive_state, as_json_value=as_json_value, attach_teams_meeting_to_module_weeks=attach_teams_meeting_to_module_weeks, authoring_bulk_upsert=authoring_bulk_upsert, authoring_comparable=authoring_comparable, authoring_fetch_all=authoring_fetch_all, authoring_mapping_payload=authoring_mapping_payload, authoring_module_exists=authoring_module_exists, authoring_row_differs=authoring_row_differs, authoring_row_is_active=authoring_row_is_active, authoring_soft_delete=authoring_soft_delete, authoring_upsert=authoring_upsert, bool_payload=bool_payload, canonical_authoring_id=canonical_authoring_id, canonical_staff_assignment_name=canonical_staff_assignment_name, clean_str=clean_str, component_assurance_flag=component_assurance_flag, component_builder_settings=component_builder_settings, component_expected_otjh=component_expected_otjh, component_expected_otjh_minutes=component_expected_otjh_minutes, datetime=datetime, default_completion_payload=default_completion_payload, delete_rows=delete_rows, delivery_days_per_week=delivery_days_per_week, ensure_module_authoring_tables=ensure_module_authoring_tables, ensure_programme_config_for_authoring=ensure_programme_config_for_authoring, fetch_cohort_row=fetch_cohort_row, fetch_group_row=fetch_group_row, first_weekly_session_day=first_weekly_session_day, free_course_errors=free_course_errors, free_course_pricing=free_course_pricing, free_course_sale_values=free_course_sale_values, frontend_component_type=frontend_component_type, get_authoring_structure_payload=get_authoring_structure_payload, get_program_config_rows=get_program_config_rows, has_column=has_column, invalidate_curriculum_cache=invalidate_curriculum_cache, json=json, json_db_value=json_db_value, ksb_mapping_placement=ksb_mapping_placement, link_live_session_series_to_module=link_live_session_series_to_module, live_session_row_to_component_settings=live_session_row_to_component_settings, manual_link_settings=manual_link_settings, merged_week_starts_on=merged_week_starts_on, merged_weekly_schedule=merged_weekly_schedule, module_authoring_quality_check=module_authoring_quality_check, module_live_sessions_affected=module_live_sessions_affected, module_recovered_by_move_to_live=module_recovered_by_move_to_live, module_stored_week_count=module_stored_week_count, module_structure_live_session_counts=module_structure_live_session_counts, module_withdrawn_on_its_own=module_withdrawn_on_its_own, normalise_component_ksb_mappings=normalise_component_ksb_mappings, normalise_component_type=normalise_component_type, normalise_ksb_profile_source_value=normalise_ksb_profile_source_value, otjh_hours_from_minutes=otjh_hours_from_minutes, parse_date=parse_date, parse_int=parse_int, parse_json_value=parse_json_value, payload_reflection_question=payload_reflection_question, persist_group_authoring_detail=persist_group_authoring_detail, persistable_programme_id=persistable_programme_id, policy_write=policy_write, preserve_additional_meeting_settings=preserve_additional_meeting_settings, programme_archived_for_authoring=programme_archived_for_authoring, programme_config_identity=programme_config_identity, refresh_totals=refresh_totals, repair_curriculum_parent_links=repair_curriculum_parent_links, resolve_staff_assignment_email=resolve_staff_assignment_email, retained_live_component_ids=retained_live_component_ids, row_has_deleted_at=row_has_deleted_at, stored_calendar_series=stored_calendar_series, stored_module_cover_image=stored_module_cover_image, strip_shared_teams_delivery_settings=strip_shared_teams_delivery_settings, sync_progress_ksbs=sync_progress_ksbs, transaction=transaction, truthy=truthy, unique_module_catalogue_id=unique_module_catalogue_id, validate_module_authoring_payload=validate_module_authoring_payload, without_retired_components=without_retired_components, write_changed_authoring_rows=write_changed_authoring_rows)"
+          ]
+        }
+      ]
+    },
+    "curriculum_api/catalogue/api/module_commands.py": {
+      "reason": "Canonical holiday-decision mutation validates revision and lease, preserves decision-only structure, scopes transaction alias and rolls back mixed saves on calendar errors. Snake-case placement inputs feed the same merged context. Module commands and calendar decision runtime suites remain required.",
+      "original_git_blob": "01ce55805ea0a1b34a05f94568e0533f39a8a050",
+      "approved_local_merge_changes": [],
+      "current_sha256": "845e62a6f87db095d63f33714c14d48b721970d266030b13bef937694b2723ee",
+      "historical_sha256": "7b5b54bbc995803b3a5441771a4c5a04407c52640323d9fe7466bf6f924ab2aa",
+      "edits": [
+        {
+          "start": 7,
+          "current": [
+            "from curriculum_api.catalogue.application.module_calendar import ModuleCalendarConflict",
+            "from curriculum_api.catalogue.domain.holiday_identity import AmbiguousHolidayIdentity",
+            "MODULE_DECISION_FIELDS = frozenset({'holidayDecisions', 'holidayDecisionScope', 'resetHolidayDecisions'})",
+            "",
+            "def calendar_lease_records(module_id, calendar, changes):",
+            "    \"\"\"Give the existing reservation guard full before/after values and owner.\"\"\"",
+            "    before = {'catalogueId': module_id, 'holidayDecisions': calendar['decisions']}",
+            "    decisions = {row['calendarHolidayId']: row['decision'] for row in calendar['decisions']}",
+            "    for identity in changes['remove']:",
+            "        decisions.pop(identity, None)",
+            "    decisions.update(changes['upsert'])",
+            "    after = {'catalogueId': module_id, 'holidayDecisions': [{'calendarHolidayId': identity, 'decision': decision} for identity, decision in sorted(decisions.items())]}",
+            "    return (before, after)",
+            "",
+            "def required_calendar_revision(module_id, read_revision):",
+            "    value = read_revision(module_id)",
+            "    if not value:",
+            "        from curriculum_api.catalogue.infrastructure.country_calendar_reads import CalendarUnavailable",
+            "        raise CalendarUnavailable('The saved Module revision could not be verified; no changes were saved.')",
+            "    return value",
+            "",
+            "def calendar_decision_error(error, json_error):",
+            "    from curriculum_api.catalogue.infrastructure.country_calendar_reads import CalendarUnavailable",
+            "    from curriculum_api.catalogue.domain.calendar_policy import CalendarReferenceUnavailable",
+            "    if isinstance(error, (CalendarUnavailable, CalendarReferenceUnavailable)):",
+            "        return json_error(str(error), status=503, code='calendar_unavailable')",
+            "    if isinstance(error, ModuleCalendarConflict):",
+            "        return json_error(str(error), status=409, code='stale_module_revision', currentRevision=error.current_revision)",
+            "    if isinstance(error, AmbiguousHolidayIdentity):",
+            "        return json_error(str(error), status=409, code='ambiguous_holiday_identity')",
+            "    return json_error(str(error), status=400, fields=['holidayDecisions'])"
+          ],
+          "historical": []
+        },
+        {
+          "start": 103,
+          "current": [
+            "def curriculum_module_detail(request, identifier, *, AUTHORING_MODULES_TABLE, COURSE_PRICING_FIELDS, JsonResponse, ModuleAuthoringValidationError, _update_module_cover, announce_saved, archived_programme_module_edit_error, authoring_module_exists, check_removal, check_structure_save, clean_str, collaboration_enabled, curriculum_module_from_authoring_payload, curriculum_name_only_patch, datetime, default_completion_payload, delete_module_authoring_structure, free_course_errors, free_course_sale_values, get_authoring_structure_payload, invalidate_curriculum_cache, json_body, json_error, lock_module_structure_row, log_curriculum_decision, merged_week_starts_on, merged_weekly_schedule, module_authoring_quality_check, module_cohort_date_error, module_parent_cohort, module_schedule_assignment_changed, module_schedule_view, module_structure_revision, module_teams_calendar_block_response, module_week_starts_on, module_weekly_schedule, normalise_ksb_profile_source_value, notify_staff_assignment_change, parse_int, permanent_module_delete_response, pricing_values, record_conflict_response, repair_curriculum_parent_links, request_wants_permanent_delete, requested_expected_revision, resize_authoring_week_structure_preserving_content, resolve_stored_module_catalogue_id, save_module_authoring_structure, stale_teams_calendar_modules, transaction, tutor_assignment_delivery_day_error, tutor_conflict_error, tutor_conflict_override_requested, tutor_schedule_conflicts_created, update_authoring_rows, parse_date, prepare_module_calendar=None, persist_module_calendar=None, read_module_calendar=None, connection_alias='default'):"
+          ],
+          "historical": [
+            "def curriculum_module_detail(request, identifier, *, AUTHORING_MODULES_TABLE, COURSE_PRICING_FIELDS, JsonResponse, ModuleAuthoringValidationError, _update_module_cover, announce_saved, archived_programme_module_edit_error, authoring_module_exists, check_removal, check_structure_save, clean_str, collaboration_enabled, curriculum_module_from_authoring_payload, curriculum_name_only_patch, datetime, default_completion_payload, delete_module_authoring_structure, free_course_errors, free_course_sale_values, get_authoring_structure_payload, invalidate_curriculum_cache, json_body, json_error, lock_module_structure_row, log_curriculum_decision, merged_week_starts_on, merged_weekly_schedule, module_authoring_quality_check, module_cohort_date_error, module_parent_cohort, module_schedule_assignment_changed, module_schedule_view, module_structure_revision, module_teams_calendar_block_response, module_week_starts_on, module_weekly_schedule, normalise_ksb_profile_source_value, notify_staff_assignment_change, parse_int, permanent_module_delete_response, pricing_values, record_conflict_response, repair_curriculum_parent_links, request_wants_permanent_delete, requested_expected_revision, resize_authoring_week_structure_preserving_content, resolve_stored_module_catalogue_id, save_module_authoring_structure, stale_teams_calendar_modules, transaction, tutor_assignment_delivery_day_error, tutor_conflict_error, tutor_conflict_override_requested, tutor_schedule_conflicts_created, update_authoring_rows, parse_date):"
+          ]
+        },
+        {
+          "start": 137,
+          "current": [
+            "        calendar_mutation = bool(MODULE_DECISION_FIELDS & payload.keys())",
+            "        if calendar_mutation:",
+            "            if existing_authoring.get('source_type') == 'free_course':",
+            "                return json_error('Module holiday decisions are not available for Free Courses.', status=400)",
+            "            expected = requested_expected_revision(request, payload)",
+            "            if not expected:",
+            "                return json_error('expectedRevision is required for Module holiday decisions.', status=400, fields=['expectedRevision'])",
+            "            if prepare_module_calendar is None:",
+            "                return json_error('Module holiday decisions are unavailable.', status=503)",
+            "            if set(payload) <= MODULE_DECISION_FIELDS | {'expectedRevision', 'collaboration'}:",
+            "                try:",
+            "                    with transaction.atomic(using=connection_alias):",
+            "                        owner, changes = prepare_module_calendar(module_catalogue_id, payload, expected)",
+            "                        blocked = archived_programme_module_edit_error(existing_authoring, title=existing_authoring.get('title'), programme_id=existing_authoring.get('programme_id'), programme_name=existing_authoring.get('programme_name'))",
+            "                        if blocked is not None:",
+            "                            return blocked",
+            "                        before = read_module_calendar(module_catalogue_id)",
+            "                        lease_before, lease_after = calendar_lease_records(module_catalogue_id, before['holidayCalendar'], changes)",
+            "                        lease_error = check_structure_save(request, module_catalogue_id, lease_before, lease_after, payload)",
+            "                        if lease_error is not None:",
+            "                            return lease_error",
+            "                        persist_module_calendar(module_catalogue_id, changes)",
+            "                        result = read_module_calendar(module_catalogue_id)",
+            "                        saved_calendar_revision = required_calendar_revision(module_catalogue_id, module_structure_revision)",
+            "                except ValueError as exc:",
+            "                    return calendar_decision_error(exc, json_error)",
+            "                return JsonResponse({'updated': True, 'module': result, 'revision': saved_calendar_revision, 'teamsCalendarsToUpdate': []})"
+          ],
+          "historical": []
+        },
+        {
+          "start": 198,
+          "current": [
+            "        structure_payload = {**current, **{key: payload[key] for key in COURSE_PRICING_FIELDS if key in payload}, 'catalogueId': module_catalogue_id, 'programmeId': payload.get('programmeId') or payload.get('programme_id') or current.get('programmeId'), 'programmeName': payload.get('programmeName') or payload.get('programme') or current.get('programmeName') or current.get('programme'), 'title': payload.get('title') or payload.get('name') or current.get('title') or current.get('name'), 'description': payload.get('description') if 'description' in payload else payload.get('notes') if 'notes' in payload else current.get('description'), 'color': payload.get('color') or current.get('color') or '', 'coverImage': payload.get('coverImage') if 'coverImage' in payload else current.get('coverImage') or '', 'status': payload.get('status') or current.get('status') or 'draft', 'sessionsNumber': payload.get('sessionsNumber') or current.get('sessionsNumber') or len(current_week_structure), 'weeksNumber': resolved_weeks_number, 'startDate': payload.get('startDate') or payload.get('start_date') or current.get('startDate') or '', 'endDate': payload.get('endDate') or payload.get('end_date') or current.get('endDate') or '', 'tutor': payload.get('tutor') or 'Unassigned' if 'tutor' in payload else current.get('tutor') or '', 'coach': payload.get('coach') if 'coach' in payload else current.get('coach') or '', 'cohortId': payload.get('cohortId') or payload.get('cohort_id') or current.get('cohortId') or '', 'cohortName': payload.get('cohortName') or payload.get('cohort') or current.get('cohortName') or current.get('cohort') or '', 'groupId': payload.get('groupId') or payload.get('group_id') or current.get('groupId') or '', 'groupName': payload.get('groupName') or payload.get('group') or current.get('groupName') or current.get('group') or '', 'weeklySchedule': merged_weekly_schedule(payload, current), 'scheduleMode': payload.get('scheduleMode', current.get('scheduleMode') or 'group'), 'weekStartsOn': merged_week_starts_on(payload, current), 'weekBoundaryMode': merged_week_boundary_mode(payload, current), **({'calendarPolicy': payload['calendarPolicy']} if 'calendarPolicy' in payload else {'calendarPolicy': payload['calendar_policy']} if 'calendar_policy' in payload else {'calendarPolicy': current.get('calendarPolicy')}), 'weekDays': payload.get('weekDays') or current.get('weekDays') or current_delivery_metadata.get('weekDays') or '', 'startTime': payload.get('startTime') or current.get('startTime') or current_delivery_metadata.get('startTime') or '', 'endTime': payload.get('endTime') or current.get('endTime') or current_delivery_metadata.get('endTime') or '', 'sourceType': payload.get('sourceType') or payload.get('source_type') or current.get('sourceType') or '', 'sourceId': payload.get('sourceId') or payload.get('source_id') or current.get('sourceId') or '', 'moduleKsbMappings': payload.get('ksbMappings') if 'ksbMappings' in payload else payload.get('moduleKsbMappings') or current.get('moduleKsbMappings') or [], 'ksbProfileSourceId': normalise_ksb_profile_source_value(payload.get('ksbProfileSourceId') if 'ksbProfileSourceId' in payload else payload.get('ksb_profile_source_id') if 'ksb_profile_source_id' in payload else current.get('ksbProfileSourceId') or ''), 'completionCriteria': payload.get('completionCriteria') or current.get('completionCriteria') or default_completion_payload(), 'advancedDetails': payload.get('advancedDetails') or current.get('advancedDetails') or {}, 'weekStructure': resolved_week_structure}"
+          ],
+          "historical": [
+            "        structure_payload = {**current, **{key: payload[key] for key in COURSE_PRICING_FIELDS if key in payload}, 'catalogueId': module_catalogue_id, 'programmeId': payload.get('programmeId') or current.get('programmeId'), 'programmeName': payload.get('programmeName') or payload.get('programme') or current.get('programmeName') or current.get('programme'), 'title': payload.get('title') or payload.get('name') or current.get('title') or current.get('name'), 'description': payload.get('description') if 'description' in payload else payload.get('notes') if 'notes' in payload else current.get('description'), 'color': payload.get('color') or current.get('color') or '', 'coverImage': payload.get('coverImage') if 'coverImage' in payload else current.get('coverImage') or '', 'status': payload.get('status') or current.get('status') or 'draft', 'sessionsNumber': payload.get('sessionsNumber') or current.get('sessionsNumber') or len(current_week_structure), 'weeksNumber': resolved_weeks_number, 'startDate': payload.get('startDate') or payload.get('start_date') or current.get('startDate') or '', 'endDate': payload.get('endDate') or payload.get('end_date') or current.get('endDate') or '', 'tutor': payload.get('tutor') or 'Unassigned' if 'tutor' in payload else current.get('tutor') or '', 'coach': payload.get('coach') if 'coach' in payload else current.get('coach') or '', 'cohortId': payload.get('cohortId') or current.get('cohortId') or '', 'cohortName': payload.get('cohortName') or payload.get('cohort') or current.get('cohortName') or current.get('cohort') or '', 'groupId': payload.get('groupId') or current.get('groupId') or '', 'groupName': payload.get('groupName') or payload.get('group') or current.get('groupName') or current.get('group') or '', 'weeklySchedule': merged_weekly_schedule(payload, current), 'scheduleMode': payload.get('scheduleMode', current.get('scheduleMode') or 'group'), 'weekStartsOn': merged_week_starts_on(payload, current), 'weekBoundaryMode': merged_week_boundary_mode(payload, current), **({'calendarPolicy': payload['calendarPolicy']} if 'calendarPolicy' in payload else {'calendarPolicy': current.get('calendarPolicy')}), 'weekDays': payload.get('weekDays') or current.get('weekDays') or current_delivery_metadata.get('weekDays') or '', 'startTime': payload.get('startTime') or current.get('startTime') or current_delivery_metadata.get('startTime') or '', 'endTime': payload.get('endTime') or current.get('endTime') or current_delivery_metadata.get('endTime') or '', 'sourceType': payload.get('sourceType') or payload.get('source_type') or current.get('sourceType') or '', 'sourceId': payload.get('sourceId') or payload.get('source_id') or current.get('sourceId') or '', 'moduleKsbMappings': payload.get('ksbMappings') if 'ksbMappings' in payload else payload.get('moduleKsbMappings') or current.get('moduleKsbMappings') or [], 'ksbProfileSourceId': normalise_ksb_profile_source_value(payload.get('ksbProfileSourceId') if 'ksbProfileSourceId' in payload else payload.get('ksb_profile_source_id') if 'ksb_profile_source_id' in payload else current.get('ksbProfileSourceId') or ''), 'completionCriteria': payload.get('completionCriteria') or current.get('completionCriteria') or default_completion_payload(), 'advancedDetails': payload.get('advancedDetails') or current.get('advancedDetails') or {}, 'weekStructure': resolved_week_structure}"
+          ]
+        },
+        {
+          "start": 226,
+          "current": [
+            "        with transaction.atomic(using=connection_alias):"
+          ],
+          "historical": [
+            "        with transaction.atomic():"
+          ]
+        },
+        {
+          "start": 232,
+          "current": [
+            "            calendar_changes = None",
+            "            lease_before, lease_after = (current, structure_payload)",
+            "            if calendar_mutation:",
+            "                try:",
+            "                    calendar_payload = {**payload, **{key: structure_payload[key] for key in ('programmeId', 'cohortId', 'groupId', 'startDate', 'endDate', 'calendarPolicy')}}",
+            "                    _, calendar_changes = prepare_module_calendar(module_catalogue_id, calendar_payload, expected_revision)",
+            "                    before = read_module_calendar(module_catalogue_id)",
+            "                    calendar_before, calendar_after = calendar_lease_records(module_catalogue_id, before['holidayCalendar'], calendar_changes)",
+            "                    lease_before, lease_after = ({**current, **calendar_before}, {**structure_payload, **calendar_after})",
+            "                except ValueError as exc:",
+            "                    return calendar_decision_error(exc, json_error)",
+            "            lease_error = check_structure_save(request, module_catalogue_id, lease_before, lease_after, payload)"
+          ],
+          "historical": [
+            "            lease_error = check_structure_save(request, module_catalogue_id, current, structure_payload, payload)"
+          ]
+        },
+        {
+          "start": 253,
+          "current": [
+            "                    result = save_module_authoring_structure(module_catalogue_id, structure_payload, **{'defer_invalidation': True} if calendar_mutation else {})"
+          ],
+          "historical": [
+            "                    result = save_module_authoring_structure(module_catalogue_id, structure_payload)"
+          ]
+        },
+        {
+          "start": 255,
+          "current": [
+            "                    if calendar_mutation:",
+            "                        transaction.set_rollback(True, using=connection_alias)"
+          ],
+          "historical": []
+        },
+        {
+          "start": 258,
+          "current": [
+            "            if calendar_changes is not None:",
+            "                try:",
+            "                    persist_module_calendar(module_catalogue_id, calendar_changes)",
+            "                    result = {**result, **read_module_calendar(module_catalogue_id)}",
+            "                    saved_calendar_revision = required_calendar_revision(module_catalogue_id, module_structure_revision)",
+            "                except ValueError as exc:",
+            "                    transaction.set_rollback(True, using=connection_alias)",
+            "                    return calendar_decision_error(exc, json_error)"
+          ],
+          "historical": []
+        },
+        {
+          "start": 270,
+          "current": [
+            "        return JsonResponse({'updated': True, 'module': result, 'revision': saved_calendar_revision if calendar_mutation else module_structure_revision(module_catalogue_id), 'teamsCalendarsToUpdate': stale_teams_calendar_modules([module_catalogue_id]) if schedule_changed else []})"
+          ],
+          "historical": [
+            "        return JsonResponse({'updated': True, 'module': result, 'revision': module_structure_revision(module_catalogue_id), 'teamsCalendarsToUpdate': stale_teams_calendar_modules([module_catalogue_id]) if schedule_changed else []})"
+          ]
+        }
+      ]
+    },
+    "curriculum_api/catalogue/application/hierarchy_commands.py": {
+      "reason": "Read canonical programme standard identity; only explicitly supplied KSB source changes write that field, preserving omitted versus cleared semantics. Hierarchy boundary67 receipt.",
+      "original_git_blob": "795502a3fc040592db71fe843ea6509a27bf52e7",
+      "approved_local_merge_changes": [],
+      "current_sha256": "f65fa94afe16718c28db81d95cccd5161f047c30c3c6a246e94a805b85479f4b",
+      "historical_sha256": "5e9f7e3e0b4878687aea8e3de785d4265b4a5dc8795d8ea63e744696640b7161",
+      "edits": [
+        {
+          "start": 5,
+          "current": [
+            "from curriculum_api.reporting.domain.source_values import programme_config_ksb_source"
+          ],
+          "historical": []
+        },
+        {
+          "start": 20,
+          "current": [
+            "    updates = {'name': name, 'level': payload.get('level') or '', 'color': payload.get('color') or '#6941c6', 'description': payload.get('description') or '', 'required_otjh': payload_required_otjh(payload, config), 'status': programme_status, 'updated_at': datetime.utcnow()}",
+            "    source_type, standard_id = programme_config_ksb_source(config)",
+            "    source_value = f'{source_type}:{standard_id}' if standard_id else ''",
+            "    if 'ksbProfileSourceId' in payload or 'ksb_profile_source_id' in payload:",
+            "        source_value = normalise_ksb_profile_source_value(payload.get('ksbProfileSourceId') if 'ksbProfileSourceId' in payload else payload.get('ksb_profile_source_id'))",
+            "        updates['ksb_profile_source_id'] = source_value"
+          ],
+          "historical": [
+            "    updates = {'name': name, 'level': payload.get('level') or '', 'color': payload.get('color') or '#6941c6', 'description': payload.get('description') or '', 'ksb_profile_source_id': normalise_ksb_profile_source_value(payload.get('ksbProfileSourceId') or payload.get('ksb_profile_source_id') or (config or {}).get('ksb_profile_source_id') or ''), 'required_otjh': payload_required_otjh(payload, config), 'status': programme_status, 'updated_at': datetime.utcnow()}"
+          ]
+        },
+        {
+          "start": 32,
+          "current": [
+            "        return {'id': source_id, 'sourceId': source_id, 'name': name, 'standard': standard, 'level': updates['level'], 'status': programme_status, 'color': updates['color'], 'description': updates['description'], 'structureType': structure_type, 'ksbProfileSourceId': source_value, 'requiredOtjh': updates.get('required_otjh')}"
+          ],
+          "historical": [
+            "        return {'id': source_id, 'sourceId': source_id, 'name': name, 'standard': standard, 'level': updates['level'], 'status': programme_status, 'color': updates['color'], 'description': updates['description'], 'structureType': structure_type, 'ksbProfileSourceId': normalise_ksb_profile_source_value(updates.get('ksb_profile_source_id') or ''), 'requiredOtjh': updates.get('required_otjh')}"
+          ]
+        },
+        {
+          "start": 36,
+          "current": [
+            "    return {'id': source_id, 'sourceId': source_id, 'name': row.get('name') or name, 'standard': standard, 'level': row.get('level') or updates['level'], 'status': programme_status, 'color': row.get('color') or updates['color'], 'description': row.get('description') or updates['description'], 'structureType': structure_type, 'ksbProfileSourceId': source_value, 'requiredOtjh': parse_required_otjh(row.get('required_otjh')) if row.get('required_otjh') is not None else updates.get('required_otjh')}"
+          ],
+          "historical": [
+            "    return {'id': source_id, 'sourceId': source_id, 'name': row.get('name') or name, 'standard': standard, 'level': row.get('level') or updates['level'], 'status': programme_status, 'color': row.get('color') or updates['color'], 'description': row.get('description') or updates['description'], 'structureType': structure_type, 'ksbProfileSourceId': normalise_ksb_profile_source_value(row.get('ksb_profile_source_id') or updates.get('ksb_profile_source_id') or ''), 'requiredOtjh': parse_required_otjh(row.get('required_otjh')) if row.get('required_otjh') is not None else updates.get('required_otjh')}"
+          ]
+        }
+      ]
+    },
+    "curriculum_api/catalogue/application/module_authoring.py": {
+      "reason": "Canonical cohort calendar fields, block newly introduced Live items in closed weeks while preserving saved identities, recompute checklist/hours from accepted weeks, and synchronize persisted canonical KSB mappings. Authoring persistence and holiday policy runtime suites required.",
+      "original_git_blob": "1fae5bb6d0e31cd7b277535ba03b40465ac033f7",
+      "approved_local_merge_changes": [],
+      "current_sha256": "fb6539b0a7c65dc13f5b2ad684d064414e774d4096614f54dfda10aec1532cff",
+      "historical_sha256": "d6ed2571c68baf0277c917c1e9f5cf734477e4163ba89a949edc1229dbb706da",
+      "edits": [
+        {
+          "start": 197,
+          "current": [
+            "            calendar_update = policy_write(payload, {**existing_module_row, 'cohort_id': cohort_id}, AUTHORING_MODULES_TABLE)"
+          ],
+          "historical": [
+            "            calendar_update = policy_write(payload, existing_module_row, AUTHORING_MODULES_TABLE)"
+          ]
+        },
+        {
+          "start": 200,
+          "current": [
+            "    from curriculum_api.live_holiday_policy import without_new_closed_live",
+            "    closure_module = {**existing_module_row, 'module_catalogue_id': module_catalogue_id, 'cohort_id': cohort_id, 'group_id': group_id, 'schedule_mode': schedule_mode, 'session_week_day': session_week_day, 'weekly_schedule': weekly_schedule, 'week_boundary_mode': week_boundary_mode, 'week_starts_on': week_starts_on, 'weeks_number': authored_week_count, 'sessions_number': stored_sessions_number, 'start_date': payload.get('startDate', payload.get('start_date', existing_module_row.get('start_date'))), 'end_date': payload.get('endDate', payload.get('end_date', existing_module_row.get('end_date'))), **calendar_update}",
+            "    stored_live_rows = list(stored_rows.get(AUTHORING_COMPONENTS_TABLE) or []) if light else authoring_fetch_all(AUTHORING_COMPONENTS_TABLE, 'module_catalogue_id = %s', [module_catalogue_id])",
+            "    weeks = without_new_closed_live(closure_module, weeks, stored_live_rows)",
+            "    checklist, quality_score = module_authoring_quality_check({**payload, 'weekStructure': weeks})",
+            "    declared_total = otjh_hours_from_minutes(sum((component_expected_otjh_minutes(component) for week in weeks for component in week.get('components') or [])))"
+          ],
+          "historical": []
+        },
+        {
+          "start": 208,
+          "current": [
+            "        saved_module_row = authoring_upsert(AUTHORING_MODULES_TABLE, ['module_catalogue_id'], {'module_catalogue_id': module_catalogue_id, 'programme_id': programme_id, 'status': archive_state.INACTIVE if is_programme_deleted else archive_state.ACTIVE, 'cohort_id': cohort_id, 'group_id': group_id, 'learner_roster_mode': learner_roster_mode, 'teams_shared_source_module_id': teams_shared_source_module_id or None, 'ksb_remap_report': json.dumps(ksb_remap_report or {}), 'title': payload.get('title') or payload.get('name') or existing_module_row.get('title') or f'Module {module_catalogue_id}', 'description': payload.get('description') if 'description' in payload else existing_module_row.get('description') or '', 'color': payload.get('color') if 'color' in payload else delivery_metadata.get('color') or existing_module_row.get('color') or '', 'cover_image_url': stored_module_cover_image(module_catalogue_id, clean_str(payload.get('coverImage') if 'coverImage' in payload else payload.get('cover_image_url') if 'cover_image_url' in payload else existing_module_row.get('cover_image_url'))), 'sessions_number': stored_sessions_number, 'start_date': parse_date(payload.get('startDate') if 'startDate' in payload else payload.get('start_date') if 'start_date' in payload else existing_module_row.get('start_date')), 'end_date': parse_date(payload.get('endDate') if 'endDate' in payload else payload.get('end_date') if 'end_date' in payload else existing_module_row.get('end_date')), 'quality_score': quality_score, 'source_type': payload.get('sourceType') or payload.get('source_type') or existing_module_row.get('source_type') or None, 'source_id': payload.get('sourceId') or payload.get('source_id') or existing_module_row.get('source_id') or None, 'ksb_profile_source_id': normalise_ksb_profile_source_value(payload.get('ksbProfileSourceId') if 'ksbProfileSourceId' in payload else payload.get('ksb_profile_source_id') if 'ksb_profile_source_id' in payload else existing_module_row.get('ksb_profile_source_id')), 'session_week_day': session_week_day or None, 'session_start_time': session_start_time or None, 'session_end_time': session_end_time or None, 'weekly_schedule': json_db_value(weekly_schedule), 'schedule_mode': schedule_mode, 'week_starts_on': week_starts_on, 'week_boundary_mode': week_boundary_mode, **calendar_update, 'tutor_name': tutor_name or None, 'tutor_email': tutor_email or None}, allow_null_columns={'price', 'week_starts_on', 'week_boundary_mode', 'calendar_country_code', 'observe_public_holidays'})"
+          ],
+          "historical": [
+            "        saved_module_row = authoring_upsert(AUTHORING_MODULES_TABLE, ['module_catalogue_id'], {'module_catalogue_id': module_catalogue_id, 'programme_id': programme_id, 'status': archive_state.INACTIVE if is_programme_deleted else archive_state.ACTIVE, 'cohort_id': cohort_id, 'group_id': group_id, 'learner_roster_mode': learner_roster_mode, 'teams_shared_source_module_id': teams_shared_source_module_id or None, 'ksb_remap_report': json.dumps(ksb_remap_report or {}), 'title': payload.get('title') or payload.get('name') or existing_module_row.get('title') or f'Module {module_catalogue_id}', 'description': payload.get('description') if 'description' in payload else existing_module_row.get('description') or '', 'color': payload.get('color') if 'color' in payload else delivery_metadata.get('color') or existing_module_row.get('color') or '', 'cover_image_url': stored_module_cover_image(module_catalogue_id, clean_str(payload.get('coverImage') if 'coverImage' in payload else payload.get('cover_image_url') if 'cover_image_url' in payload else existing_module_row.get('cover_image_url'))), 'sessions_number': stored_sessions_number, 'start_date': parse_date(payload.get('startDate') if 'startDate' in payload else payload.get('start_date') if 'start_date' in payload else existing_module_row.get('start_date')), 'end_date': parse_date(payload.get('endDate') if 'endDate' in payload else payload.get('end_date') if 'end_date' in payload else existing_module_row.get('end_date')), 'quality_score': quality_score, 'source_type': payload.get('sourceType') or payload.get('source_type') or existing_module_row.get('source_type') or None, 'source_id': payload.get('sourceId') or payload.get('source_id') or existing_module_row.get('source_id') or None, 'ksb_profile_source_id': normalise_ksb_profile_source_value(payload.get('ksbProfileSourceId') if 'ksbProfileSourceId' in payload else payload.get('ksb_profile_source_id') if 'ksb_profile_source_id' in payload else existing_module_row.get('ksb_profile_source_id')), 'session_week_day': session_week_day or None, 'session_start_time': session_start_time or None, 'session_end_time': session_end_time or None, 'weekly_schedule': json_db_value(weekly_schedule), 'schedule_mode': schedule_mode, 'week_starts_on': week_starts_on, 'week_boundary_mode': week_boundary_mode, **calendar_update, 'tutor_name': tutor_name or None, 'tutor_email': tutor_email or None}, allow_null_columns={'price', 'week_starts_on', 'week_boundary_mode', 'calendar_policy'})"
+          ]
+        },
+        {
+          "start": 256,
+          "current": [
+            "        changed_mapping_components = [component['id'] for component in component_payloads if not light or authoring_comparable('ksb_mappings', component.get('ksb_mappings')) != authoring_comparable('ksb_mappings', (stored_components_by_id.get(component['id']) or {}).get('ksb_mappings')) or (not authoring_row_is_active(stored_components_by_id.get(component['id']) or {}))]",
+            "        persisted_mappings = ksb_mapping_placement.component_items(changed_mapping_components)",
+            "        sync_progress_ksbs({component_id: persisted_mappings.get(component_id, []) for component_id in changed_mapping_components}, actor='curriculum-module-save')"
+          ],
+          "historical": [
+            "        sync_progress_ksbs({component['id']: as_json_value(component.get('ksb_mappings'), []) for component in component_payloads if not light or authoring_comparable('ksb_mappings', component.get('ksb_mappings')) != authoring_comparable('ksb_mappings', (stored_components_by_id.get(component['id']) or {}).get('ksb_mappings')) or (not authoring_row_is_active(stored_components_by_id.get(component['id']) or {}))}, actor='curriculum-module-save')"
+          ]
+        }
+      ]
+    },
+    "curriculum_api/meetings/api/artifact_composition.py": {
+      "reason": "Inject the concrete overlapping occurrence resolver into artifact synchronization; all other composition capabilities unchanged. Artifact placement and Teams backend runtime coverage required.",
+      "original_git_blob": "93c60b1b0f4f410e4314497704a4ba0b45060a98",
+      "approved_local_merge_changes": [],
+      "current_sha256": "b4d9a238e3e14b114d24b1fa57782b051b3506112071cb230384194bd35c58d7",
+      "historical_sha256": "2989110907ab941a4248d1890b25ba58c82a8f0130352d9ff5e15a6af00bbce8",
+      "edits": [
+        {
+          "start": 45,
+          "current": [
+            "from curriculum_api.session_artifact_placement import recording_matches_occurrence, overlapping_artifact_occurrence"
+          ],
+          "historical": [
+            "from curriculum_api.session_artifact_placement import recording_matches_occurrence"
+          ]
+        },
+        {
+          "start": 69,
+          "current": [
+            "    return implementation(request, live_session_id, JsonResponse=JsonResponse, LIVE_SESSIONS_TABLE=LIVE_SESSIONS_TABLE, LIVE_SESSION_ARTIFACTS_TABLE=LIVE_SESSION_ARTIFACTS_TABLE, LIVE_SESSION_ATTENDANCE_TABLE=LIVE_SESSION_ATTENDANCE_TABLE, LIVE_SESSION_JOIN_LAUNCHES_TABLE=LIVE_SESSION_JOIN_LAUNCHES_TABLE, LIVE_SESSION_OCCURRENCES_TABLE=LIVE_SESSION_OCCURRENCES_TABLE, apply_teams_meeting_options=apply_teams_meeting_options, attendance_display_name=attendance_display_name, attendance_identity=attendance_identity, attendance_interval_seconds=attendance_interval_seconds, attendance_report_rosters=attendance_report_rosters, authoring_delete=authoring_delete, authoring_fetch_all=authoring_fetch_all, authoring_upsert=authoring_upsert, clean_str=clean_str, collection=collection, completion_to_reopen=completion_to_reopen, datetime=datetime, defaultdict=defaultdict, get_graph_settings=get_graph_settings, graph_item_with_occurrence_link=graph_item_with_occurrence_link, graph_timezone_iana=graph_timezone_iana, has_graph_credentials=has_graph_credentials, json_db_value=json_db_value, json_error=json_error, keep_directory_lookup=keep_directory_lookup, launch_linked_live_occurrence=launch_linked_live_occurrence, live_session_join_launches=live_session_join_launches, live_session_meeting_groups=live_session_meeting_groups, logger=logger, merge_attendance_intervals=merge_attendance_intervals, microsoft_graph_request=microsoft_graph_request, note_completion=note_completion, note_premature_run=note_premature_run, note_reopened_by_sync=note_reopened_by_sync, off_schedule_runs=off_schedule_runs, parse_graph_datetime=parse_graph_datetime, parse_int=parse_int, parse_json_value=parse_json_value, queue_sync=queue_sync, read_events=read_events, recording_matches_occurrence=recording_matches_occurrence, overlapping_artifact_occurrence=overlapping_artifact_occurrence, remember_teams_dial_in=remember_teams_dial_in, remove_artifact_from_wrong_occurrences=remove_artifact_from_wrong_occurrences, resolve_directory_accounts=resolve_directory_accounts, run_not_delivery=run_not_delivery, run_replaces_stored=run_replaces_stored, schema_gate=schema_gate, stamp_live_session_instants=stamp_live_session_instants, stored_leftover_slots=stored_leftover_slots, stored_run_is_delivery=stored_run_is_delivery, sync_verified_teams_attendance_reporting=sync_verified_teams_attendance_reporting, teams_online_meeting_from_join_url=teams_online_meeting_from_join_url, teams_schedule_settings=teams_schedule_settings, teams_series_email_list=teams_series_email_list, transaction=transaction, update_authoring_rows=update_authoring_rows, upsert_live_session_artifact=upsert_live_session_artifact, urllib_parse=urllib_parse, uuid=uuid, teams_module_session_limit=teams_module_session_limit)"
+          ],
+          "historical": [
+            "    return implementation(request, live_session_id, JsonResponse=JsonResponse, LIVE_SESSIONS_TABLE=LIVE_SESSIONS_TABLE, LIVE_SESSION_ARTIFACTS_TABLE=LIVE_SESSION_ARTIFACTS_TABLE, LIVE_SESSION_ATTENDANCE_TABLE=LIVE_SESSION_ATTENDANCE_TABLE, LIVE_SESSION_JOIN_LAUNCHES_TABLE=LIVE_SESSION_JOIN_LAUNCHES_TABLE, LIVE_SESSION_OCCURRENCES_TABLE=LIVE_SESSION_OCCURRENCES_TABLE, apply_teams_meeting_options=apply_teams_meeting_options, attendance_display_name=attendance_display_name, attendance_identity=attendance_identity, attendance_interval_seconds=attendance_interval_seconds, attendance_report_rosters=attendance_report_rosters, authoring_delete=authoring_delete, authoring_fetch_all=authoring_fetch_all, authoring_upsert=authoring_upsert, clean_str=clean_str, collection=collection, completion_to_reopen=completion_to_reopen, datetime=datetime, defaultdict=defaultdict, get_graph_settings=get_graph_settings, graph_item_with_occurrence_link=graph_item_with_occurrence_link, graph_timezone_iana=graph_timezone_iana, has_graph_credentials=has_graph_credentials, json_db_value=json_db_value, json_error=json_error, keep_directory_lookup=keep_directory_lookup, launch_linked_live_occurrence=launch_linked_live_occurrence, live_session_join_launches=live_session_join_launches, live_session_meeting_groups=live_session_meeting_groups, logger=logger, merge_attendance_intervals=merge_attendance_intervals, microsoft_graph_request=microsoft_graph_request, note_completion=note_completion, note_premature_run=note_premature_run, note_reopened_by_sync=note_reopened_by_sync, off_schedule_runs=off_schedule_runs, parse_graph_datetime=parse_graph_datetime, parse_int=parse_int, parse_json_value=parse_json_value, queue_sync=queue_sync, read_events=read_events, recording_matches_occurrence=recording_matches_occurrence, remember_teams_dial_in=remember_teams_dial_in, remove_artifact_from_wrong_occurrences=remove_artifact_from_wrong_occurrences, resolve_directory_accounts=resolve_directory_accounts, run_not_delivery=run_not_delivery, run_replaces_stored=run_replaces_stored, schema_gate=schema_gate, stamp_live_session_instants=stamp_live_session_instants, stored_leftover_slots=stored_leftover_slots, stored_run_is_delivery=stored_run_is_delivery, sync_verified_teams_attendance_reporting=sync_verified_teams_attendance_reporting, teams_online_meeting_from_join_url=teams_online_meeting_from_join_url, teams_schedule_settings=teams_schedule_settings, teams_series_email_list=teams_series_email_list, transaction=transaction, update_authoring_rows=update_authoring_rows, upsert_live_session_artifact=upsert_live_session_artifact, urllib_parse=urllib_parse, uuid=uuid, teams_module_session_limit=teams_module_session_limit)"
+          ]
+        }
+      ]
+    },
+    "curriculum_api/module_progress_metrics.py": {
+      "reason": "Prefer canonical component FK; official scoped KSB relation excludes free/deleted/unverified links, with PostgreSQL materialized entry scope and SQLite official relation. Module metrics and official progress runtime coverage required.",
+      "original_git_blob": "34ba31e478ca2b7dadef850ae371715e6b6f5f11",
+      "approved_local_merge_changes": [],
+      "current_sha256": "b07f3b8c289eb64fdf3de3da968521766990e166f252276365ae47f9007af5f8",
+      "historical_sha256": "8cf011e842ef76d5cb051933f8127479662ef9dfd488b966a136b4cbee1cff54",
+      "edits": [
+        {
+          "start": 0,
+          "current": [
+            "from learner_api.ksb_domain import official_progress_relation",
+            "'Read-only module metrics from current activity identities and saved evidence.\\n\\nOnly the moduleProgress projection calls this module. It never syncs records,\\ncreates KSB evidence, or changes programme/cohort reporting policy.\\n'"
+          ],
+          "historical": [
+            "\"\"\"Read-only module metrics from current activity identities and saved evidence.",
+            "",
+            "Only the moduleProgress projection calls this module. It never syncs records,",
+            "creates KSB evidence, or changes programme/cohort reporting policy.",
+            "\"\"\""
+          ]
+        },
+        {
+          "start": 9,
+          "current": [
+            "    return str(row.get('curriculum_component_fk') or '').strip() or str(row.get('curriculum_component_ref') or '').strip() or str(row.get('component_ref') or '').strip()"
+          ],
+          "historical": [
+            "    return str(row.get('curriculum_component_ref') or '').strip() or str(row.get('component_ref') or '').strip()"
+          ]
+        },
+        {
+          "start": 85,
+          "current": [
+            "        if connection.vendor == 'postgresql':",
+            "            from curriculum_api.catalogue.domain.read_contracts import official_progress_link_ctes",
+            "            rows = read(f\"\"\"WITH entries AS MATERIALIZED (\\n                    SELECT p.* FROM \"Learner\".\"learner_progress_entries\" p WHERE p.id = ANY(%s)\\n                ), {official_progress_link_ctes('entries', filter_deleted=True)}\\n                SELECT k.progress_id,k.ksb_code,k.weight FROM official k\"\"\", [ids])",
+            "        else:",
+            "            slots = ','.join(['%s'] * len(ids))",
+            "            rows = read(f\"SELECT k.progress_id,k.ksb_code,k.weight FROM {official_progress_relation()} k\\n                WHERE k.progress_id IN ({slots}){and_not_excluded('k', connection)}\", ids)"
+          ],
+          "historical": [
+            "        slots = ','.join(['%s'] * len(ids))",
+            "        selection, params = ('k.progress_id = ANY(%s)', [ids]) if connection.vendor == 'postgresql' else (f'k.progress_id IN ({slots})', ids)",
+            "        rows = read(f\"SELECT k.progress_id,k.ksb_code,k.weight FROM {table('learner_progress_ksbs')} k\\n            WHERE {selection}{and_not_excluded('k', connection)}\", params)"
+          ]
+        }
+      ]
+    },
+    "learner_api/free_courses_view.py": {
+      "reason": "Concrete catalogue/grading owners, canonical KSB achievement read projection, status and expected hours fields, active component revalidation under learner write lock, and unambiguous quiz link recognition. Free course endpoint/progress runtime coverage required.",
+      "original_git_blob": "e5b92acc41aa7dcb0d426068ceb497f68dd30beb",
+      "approved_local_merge_changes": [],
+      "current_sha256": "17737710225f3357ac66f6703f67b8569a81ed4800eb3bf231366b13395e2887",
+      "historical_sha256": "b0529d3c7573be723540f7974fc5a5ad9e9c23e1be40ebca7376ffe8aa1dae80",
+      "edits": [
+        {
+          "start": 17,
+          "current": [
+            "from curriculum_api.catalogue.infrastructure import free_course_rows as free_course_catalogue"
+          ],
+          "historical": [
+            "from curriculum_api import free_course_catalogue"
+          ]
+        },
+        {
+          "start": 28,
+          "current": [
+            "from .free_course_ksbs import achievements_by_course, empty_achievement"
+          ],
+          "historical": []
+        },
+        {
+          "start": 31,
+          "current": [
+            "from .quizzes import _fetch_quiz, _scrub_answer_key",
+            "from quiz_api.grading import _grade_question"
+          ],
+          "historical": [
+            "from .quizzes import _fetch_quiz, _grade_question, _scrub_answer_key"
+          ]
+        },
+        {
+          "start": 36,
+          "current": [
+            "COURSE_COLUMNS = ['id', 'course_name', 'description', 'cover_image_url', 'display_order', 'week_count', 'component_count', 'status']"
+          ],
+          "historical": [
+            "COURSE_COLUMNS = ['id', 'course_name', 'description', 'cover_image_url', 'display_order', 'week_count', 'component_count']"
+          ]
+        },
+        {
+          "start": 39,
+          "current": [
+            "COMPONENT_DETAIL_COLUMNS = [*COMPONENT_SUMMARY_COLUMNS, 'title', 'description', 'expected_otjh', 'settings_json']"
+          ],
+          "historical": [
+            "COMPONENT_DETAIL_COLUMNS = [*COMPONENT_SUMMARY_COLUMNS, 'title', 'description', 'settings_json']"
+          ]
+        },
+        {
+          "start": 139,
+          "current": [
+            "def _course_detail(course_id, course_row, week_rows, component_rows, completed_refs, activity_states=None, accepted_seconds=None, activity_times=None, ksb_achievement=None):"
+          ],
+          "historical": [
+            "def _course_detail(course_id, course_row, week_rows, component_rows, completed_refs, activity_states=None, accepted_seconds=None, activity_times=None):"
+          ]
+        },
+        {
+          "start": 160,
+          "current": [
+            "    return {'freeCourseId': course_id, 'courseName': clean_str(course_row.get('course_name')), 'description': clean_str(course_row.get('description')), 'coverImageUrl': clean_str(course_row.get('cover_image_url')), 'weeks': weeks, 'ksbAchievement': ksb_achievement or empty_achievement(), **({'acceptedActualSeconds': sum((activity.get('acceptedActualSeconds', 0) for week in weeks for activity in week['activities']))} if accepted_seconds else {})}"
+          ],
+          "historical": [
+            "    return {'freeCourseId': course_id, 'courseName': clean_str(course_row.get('course_name')), 'description': clean_str(course_row.get('description')), 'coverImageUrl': clean_str(course_row.get('cover_image_url')), 'weeks': weeks, **({'acceptedActualSeconds': sum((activity.get('acceptedActualSeconds', 0) for week in weeks for activity in week['activities']))} if accepted_seconds else {})}"
+          ]
+        },
+        {
+          "start": 193,
+          "current": [
+            "        ksb_achievements = achievements_by_course(source.pk, assigned_ids)"
+          ],
+          "historical": []
+        },
+        {
+          "start": 225,
+          "current": [
+            "        result.append({'freeCourseId': course_id, 'courseName': clean_str(course.get('course_name')), 'description': clean_str(course.get('description')), 'coverImageUrl': clean_str(course.get('cover_image_url')), 'weekCount': week_totals.get(course_id, 0), 'activityCount': activity_count, 'completedActivities': completed_count, 'progressPercentage': round(completed_count / activity_count * 100) if activity_count else 0, 'ksbAchievement': ksb_achievements.get(course_id, empty_achievement()), **({'lastActivityAt': course_times[course_id]} if course_id in course_times else {}), **({'acceptedActualSeconds': accepted_totals[course_id]} if course_id in accepted_totals else {})})"
+          ],
+          "historical": [
+            "        result.append({'freeCourseId': course_id, 'courseName': clean_str(course.get('course_name')), 'description': clean_str(course.get('description')), 'coverImageUrl': clean_str(course.get('cover_image_url')), 'weekCount': week_totals.get(course_id, 0), 'activityCount': activity_count, 'completedActivities': completed_count, 'progressPercentage': round(completed_count / activity_count * 100) if activity_count else 0, **({'lastActivityAt': course_times[course_id]} if course_id in course_times else {}), **({'acceptedActualSeconds': accepted_totals[course_id]} if course_id in accepted_totals else {})})"
+          ]
+        },
+        {
+          "start": 259,
+          "current": [
+            "        ksb_achievements = achievements_by_course(source.pk, [course_id])"
+          ],
+          "historical": []
+        },
+        {
+          "start": 262,
+          "current": [
+            "    response = JsonResponse({'freeCourse': _course_detail(course_id, course, week_rows, component_rows, completed_refs, activity_states, accepted_seconds, saved_times, ksb_achievements.get(course_id, empty_achievement()))})"
+          ],
+          "historical": [
+            "    response = JsonResponse({'freeCourse': _course_detail(course_id, course, week_rows, component_rows, completed_refs, activity_states, accepted_seconds, saved_times)})"
+          ]
+        },
+        {
+          "start": 317,
+          "current": [
+            "        with free_course_attempts.active_learner_write(source.pk) as cursor:",
+            "            free_course_attempts.require_active_component(cursor, source.pk, free_course_ref, component_id)"
+          ],
+          "historical": [
+            "        with free_course_attempts.active_learner_write(source.pk):"
+          ]
+        },
+        {
+          "start": 371,
+          "current": [
+            "    if not canonical_week and exact_links == 1 and (canonical_links == 1):",
+            "        return True"
+          ],
+          "historical": []
+        }
+      ]
+    },
+    "curriculum_api/catalogue/application/session_plans.py": {
+      "reason": "Canonical hydration/error ordering, shared explicit closed weeks, calendar-sensitive memo keys and authored-week alignment. Approved LOCAL merge additionally excludes manual session holiday overrides from delivery without deleting history. Session plan17, calendar identity31 and Teams regression receipts.",
+      "original_git_blob": "37682475a0b2b21b433fedcac430f083777baded",
+      "approved_local_merge_changes": [
+        [
+          "from curriculum_api.weekly_schedule import module_week_boundary_mode",
+          "from curriculum_api.weekly_schedule import module_week_boundary_mode\nfrom curriculum_api.catalogue.domain.holiday_identity import holiday_row_source"
+        ],
+        [
+          "    applied_holidays = [*(holidays or []), *(own_holidays if isinstance(own_holidays, list) else [])]",
+          "    applied_holidays = [*(holidays or []), *(own_holidays if isinstance(own_holidays, list) else [])]\n    applied_holidays = [item for item in applied_holidays if isinstance(item, dict) and holiday_row_source(item) in {'gov.uk', 'calendarific'}]"
+        ]
+      ],
+      "current_sha256": "343533ebc9ac6820def5f5c8f75c1bc835cebd42a63e252730939c5a021a60ca",
+      "historical_sha256": "e172799a7b1770b54d445fa3c94e34c9a6718a3de2553ef3c76ddf4dd2172349",
+      "edits": [
+        {
+          "start": 14,
+          "current": [
+            "from curriculum_api.catalogue.domain.holiday_identity import holiday_row_source"
+          ],
+          "historical": []
+        },
+        {
+          "start": 42,
+          "current": [],
+          "historical": [
+            "    if any((item.get('_calendarError') for item in holidays or [])):",
+            "        raise_calendar_unavailable(next((item['_calendarError'] for item in holidays if item.get('_calendarError'))))"
+          ]
+        },
+        {
+          "start": 48,
+          "current": [
+            "    if module.get('calendar_policy') or module.get('calendarPolicy') or module.get('module_catalogue_id') or module.get('catalogueId') or ('holidayCalendar' in module):"
+          ],
+          "historical": [
+            "    if module.get('calendar_policy') or module.get('calendarPolicy'):"
+          ]
+        },
+        {
+          "start": 50,
+          "current": [
+            "    if any((item.get('_calendarError') for item in holidays or [])):",
+            "        raise_calendar_unavailable(next((item['_calendarError'] for item in holidays if item.get('_calendarError'))))"
+          ],
+          "historical": []
+        },
+        {
+          "start": 53,
+          "current": [
+            "    applied_holidays = [item for item in applied_holidays if isinstance(item, dict) and holiday_row_source(item) in {'gov.uk', 'calendarific'}]",
+            "    from curriculum_api.live_holiday_policy import with_closed_weeks",
+            "",
+            "    def finish_plan(plan):",
+            "        first_day = first_weekly_session_day(start, weekly) if clean_str(module.get('schedule_mode') or module.get('scheduleMode')) == 'custom' and len(weekly) > 1 and module_week_starts_on(module) else None",
+            "        weekday = WEEKDAY_INDEX[str(first_day).lower()] if first_day else 0 if delivery_days else start.weekday() if start else 0",
+            "        result = with_closed_weeks(plan, holiday_details_by_date(applied_holidays), start, module.get('end_date') or module.get('endDate'), weekday)",
+            "        return apply_session_overrides(result, module)"
+          ],
+          "historical": []
+        },
+        {
+          "start": 69,
+          "current": [
+            "        return finish_plan(plan)"
+          ],
+          "historical": [
+            "        return apply_session_overrides(plan, module)"
+          ]
+        },
+        {
+          "start": 82,
+          "current": [
+            "        return finish_plan(plan)"
+          ],
+          "historical": [
+            "        return apply_session_overrides(plan, module)"
+          ]
+        },
+        {
+          "start": 88,
+          "current": [
+            "    return finish_plan({'sessions': sessions, 'slots': [{'slotNumber': index + 1, 'weekNumber': session['weekNumber'], 'date': session['date'], 'day': session['day'], 'type': 'live-session', 'cause': '', 'sessionNumber': session['sessionNumber'], 'holidays': []} for index, session in enumerate(sessions)], 'skippedHolidays': [], 'finalEndDate': sessions[-1]['date'] if sessions else '', 'originalEndDate': sessions[-1]['date'] if sessions else '', 'warnings': warnings})"
+          ],
+          "historical": [
+            "    return apply_session_overrides({'sessions': sessions, 'slots': [{'slotNumber': index + 1, 'weekNumber': session['weekNumber'], 'date': session['date'], 'day': session['day'], 'type': 'live-session', 'cause': '', 'sessionNumber': session['sessionNumber'], 'holidays': []} for index, session in enumerate(sessions)], 'skippedHolidays': [], 'finalEndDate': sessions[-1]['date'] if sessions else '', 'originalEndDate': sessions[-1]['date'] if sessions else '', 'warnings': warnings}, module)"
+          ]
+        },
+        {
+          "start": 103,
+          "current": [
+            "    signature = (session_count, start, clean_str(module.get('schedule_mode')), module_week_starts_on(module), module_week_boundary_mode(module), parse_int(module.get('weeks_number'), 0), clean_str(module.get('end_date')), clean_str(module.get('session_week_day')), clean_str(module.get('cohort_id')), json.dumps(module.get('holidays'), sort_keys=True, default=str), json.dumps(module.get('calendar_policy') or module.get('calendarPolicy'), sort_keys=True, default=str), json.dumps(module.get('holidayCalendar'), sort_keys=True, default=str), json.dumps(session_overrides(module), sort_keys=True))"
+          ],
+          "historical": [
+            "    signature = (session_count, start, clean_str(module.get('schedule_mode')), module_week_starts_on(module), module_week_boundary_mode(module), parse_int(module.get('weeks_number'), 0), clean_str(module.get('end_date')), clean_str(module.get('session_week_day')), clean_str(module.get('cohort_id')), json.dumps(module.get('holidays') or [], sort_keys=True, default=str), json.dumps(module.get('calendar_policy') or module.get('calendarPolicy'), sort_keys=True, default=str), json.dumps(session_overrides(module), sort_keys=True))"
+          ]
+        },
+        {
+          "start": 128,
+          "current": [
+            "    applied_holidays = None if holidays is None and ('holidayCalendar' in module_row or (module_row.get('source_type') != 'free_course' and (module_row.get('module_catalogue_id') or module_row.get('catalogueId')))) else module_cohort_selected_holidays(module_row) if holidays is None else holidays"
+          ],
+          "historical": [
+            "    applied_holidays = module_cohort_selected_holidays(module_row) if holidays is None else holidays or []"
+          ]
+        },
+        {
+          "start": 141,
+          "current": [
+            "    applied_holidays = None if holidays is None and ('holidayCalendar' in module_row or (module_row.get('source_type') != 'free_course' and (module_row.get('module_catalogue_id') or module_row.get('catalogueId')))) else module_cohort_selected_holidays(module_row) if holidays is None else holidays"
+          ],
+          "historical": [
+            "    applied_holidays = module_cohort_selected_holidays(module_row) if holidays is None else holidays or []"
+          ]
+        },
+        {
+          "start": 143,
+          "current": [
+            "from curriculum_api.catalogue.domain.read_contracts import WEEKDAY_INDEX"
+          ],
+          "historical": []
+        }
+      ]
+    },
+    "curriculum_api/catalogue/application/session_plan_updates.py": {
+      "reason": "Pass authored weeks to the existing delivery-slot alignment port; no mutation-policy change. Week alignment and session plan tests.",
+      "original_git_blob": "0df1ddc13b8a3e8fbb49cf50ec4d1ef67e7f9ef2",
+      "approved_local_merge_changes": [],
+      "current_sha256": "ac4be8011f2c747841e5d024aa03aedee80b7064944d22e6d28dbbaa1bf15ace",
+      "historical_sha256": "477ac273b80cc259c3e45c9ce2f810b867757aae6add2d219270c4b58ea3831e",
+      "edits": [
+        {
+          "start": 39,
+          "current": [
+            "            slots_by_week, session_plan = module_week_delivery_slots(module, group_row, len(weeks), holidays=holidays, weeks=weeks)"
+          ],
+          "historical": [
+            "            slots_by_week, session_plan = module_week_delivery_slots(module, group_row, len(weeks), holidays=holidays)"
+          ]
+        }
+      ]
+    },
+    "curriculum_api/catalogue/infrastructure/write_notifications.py": {
+      "reason": "Queue existing Bunny module collection reconciliation after module writes; failures logged for scanner recovery, content invalidation preserved. Content-cache38 and module collection no_db coverage.",
+      "original_git_blob": "56a79ec9cf8a5fa50121cae92fb1538dd3b27760",
+      "approved_local_merge_changes": [],
+      "current_sha256": "09a452bb85cdb4ab1a4db7ba9fb8f7ef12da894588d87221339ec99d9f3c9c27",
+      "historical_sha256": "ab644094f64efacf7b3b66b999367fe43f3dcdaffd068c661b4a2321fc59af95",
+      "edits": [
+        {
+          "start": 16,
+          "current": [
+            "    if str(table or '').split('.')[-1].strip('\"') == 'modules':",
+            "        try:",
+            "            from curriculum_api.bunny_module_collections import queue_module",
+            "            for row in rows:",
+            "                queue_module(row)",
+            "        except Exception as failure:",
+            "            logger.warning('Module live collection queue needs recovery (%s).', type(failure).__name__)"
+          ],
+          "historical": []
+        }
+      ]
+    },
+    "curriculum_api/catalogue/infrastructure/structure_runtime.py": {
+      "reason": "Bind free course rows to their concrete infrastructure owner after retirement of the legacy facade; no algorithm change.",
+      "original_git_blob": "0dd37ecf5dc4559992a631624f839a85a46b154b",
+      "approved_local_merge_changes": [],
+      "current_sha256": "d5fb6e0bf9ddb6e9a4f89f501969cfaa79bba0858d2c940f7703a81a52052116",
+      "historical_sha256": "12df257bfe701f42f5121c6d090ae8588ce488019e55314114c7fbb0bbda06f1",
+      "edits": [
+        {
+          "start": 6,
+          "current": [
+            "from curriculum_api.catalogue.infrastructure import free_course_rows as free_course_catalogue"
+          ],
+          "historical": [
+            "from curriculum_api import free_course_catalogue"
+          ]
+        }
+      ]
+    },
+    "curriculum_api/catalogue/infrastructure/session_plan_composition.py": {
+      "reason": "Canonical module holiday reader and authored-week alignment offset outside calendar boundary mode. Schedule/session runtime and inherited-calendar16.",
+      "original_git_blob": "1fa20b4b50c5c2f0c7343584bf4c56cf9b5d6b5f",
+      "approved_local_merge_changes": [],
+      "current_sha256": "b087662f6dace928038ee54b781c91179500ebd9ac72c7822f3432306e6b3f53",
+      "historical_sha256": "f35326aaf599e4d9ea3fdf8f3f0cd3243b7d6cc665d72e4f711284d227c35a49",
+      "edits": [
+        {
+          "start": 38,
+          "current": [
+            "",
+            "    def calendar(row):",
+            "        from .delivery_calendar_runtime import module_holidays",
+            "        if row.get('module_catalogue_id'):",
+            "            return module_holidays(row, None)",
+            "        return module_cohort_selected_holidays(row)",
+            "    return query(schedule, cache, module_cohort_selected_holidays=calendar)"
+          ],
+          "historical": [
+            "    return query(schedule, cache, module_cohort_selected_holidays=module_cohort_selected_holidays)"
+          ]
+        },
+        {
+          "start": 67,
+          "current": [
+            "def module_week_delivery_slots(module_row, group_row, week_count, *, holidays=None, weeks=None):"
+          ],
+          "historical": [
+            "def module_week_delivery_slots(module_row, group_row, week_count, *, holidays=None):"
+          ]
+        },
+        {
+          "start": 100,
+          "current": [
+            "    from curriculum_api.week_plan_alignment import week_plan_offset",
+            "    offset = 0 if module_week_boundary_mode(delivery_module) == 'calendar' else week_plan_offset(weeks, session_plan)",
+            "    slots_by_week = [list(slots_by_week_number.get(index + 1 - offset) or []) for index in range(week_count)]"
+          ],
+          "historical": [
+            "    slots_by_week = [list(slots_by_week_number.get(index + 1) or []) for index in range(week_count)]"
+          ]
+        },
+        {
+          "start": 104,
+          "current": [
+            "from curriculum_api.weekly_schedule import module_week_boundary_mode"
+          ],
+          "historical": []
+        }
+      ]
+    },
+    "curriculum_api/catalogue/domain/week_session_dates.py": {
+      "reason": "Use the first main meeting, reject missing/ambiguous/unverified bindings, retain confirmed date only within delivery bounds; additional meetings do not choose the week heading. Session results172 and Teams135/170.",
+      "original_git_blob": "79c8d6488a421b9cb0d0c11ea09a84ce27347f1c",
+      "approved_local_merge_changes": [],
+      "current_sha256": "9fd76e8986fcfe7937041a2343e41edf334646ad501961ca3dd1c49048c25550",
+      "historical_sha256": "c77309e0a1f11234bc7cf60269ed20b70cd46de47e0484052d150fc6af91271f",
+      "edits": [
+        {
+          "start": 40,
+          "current": [
+            "            first_main = next((component for component in live_components if not clean_str((component.get('settings') or {}).get('extraTeamsMeetingUrl')) and clean_str((component.get('settings') or {}).get('teamsMeetingScope')).lower() != 'additional'), None)",
+            "            first_settings = (first_main or {}).get('settings')"
+          ],
+          "historical": [
+            "            first_settings = live_components[0].get('settings')"
+          ]
+        },
+        {
+          "start": 45,
+          "current": [
+            "            confirmed_date = format_date(first_settings.get('sessionDate')) if clean_str(first_settings.get('teamsLiveSessionId')) and first_number > 0 and (first_settings.get('teamsCalendarBinding') not in {'missing', 'ambiguous', 'unverified'}) else ''",
+            "            delivery_start = format_date(module.get('start_date') or module.get('startDate'))",
+            "            delivery_end = format_date(module.get('end_date') or module.get('endDate'))",
+            "            confirmed_in_delivery = confirmed_date and (not delivery_start or confirmed_date >= delivery_start) and (not delivery_end or confirmed_date <= delivery_end)",
+            "            if confirmed_in_delivery:",
+            "                first_planned = {'date': confirmed_date, 'day': parse_date(confirmed_date).strftime('%A'), 'rescheduled': bool(first_settings.get('sessionRescheduled'))}",
+            "            elif first_numbered:",
+            "                first_planned = first_numbered"
+          ],
+          "historical": [
+            "            if first_numbered:",
+            "                confirmed_date = format_date(first_settings.get('sessionDate')) if clean_str(first_settings.get('teamsLiveSessionId')) else ''",
+            "                first_planned = next((slot for slot in slots if slot.get('date') == confirmed_date), first_numbered)"
+          ]
+        },
+        {
+          "start": 62,
+          "current": [
+            "from curriculum_api.catalogue.domain.values import parse_date"
+          ],
+          "historical": []
+        }
+      ]
+    },
+    "curriculum_api/catalogue/api/module_reads.py": {
+      "reason": "Refresh current group FK/label after cached module content and before filtering. Scoped group projection behavior covered by module-read and group-delivery fixtures.",
+      "original_git_blob": "e57852acf1dc2f26663f8ea63bad89b97ae8f5c8",
+      "approved_local_merge_changes": [],
+      "current_sha256": "464c491d6b3b4591fb0073ddcbf7daf3bc0a313589f7a0e0910722338f01ec57",
+      "historical_sha256": "f3386557cc97f117ec3e48dc7d1ac5c5aa6afddf60239c2f5dbe8d7bc73d8654",
+      "edits": [
+        {
+          "start": 2,
+          "current": [
+            "from curriculum_api.catalogue.application.module_group_labels import refresh_module_groups"
+          ],
+          "historical": []
+        },
+        {
+          "start": 15,
+          "current": [
+            "def curriculum_modules(request, *, CURRICULUM_SCHEMA, build_curriculum_payload, build_curriculum_payload_from_rows, cached_curriculum_value, clean_str, compact_module_list_rows, curriculum_collection_response, curriculum_read_scope, curriculum_visibility, enrich_modules_with_authoring, get_cached_curriculum_rows, is_archived_module_summary, normalise, programme_deleted_row, request_bypasses_curriculum_cache, read_module_groups):"
+          ],
+          "historical": [
+            "def curriculum_modules(request, *, CURRICULUM_SCHEMA, build_curriculum_payload, build_curriculum_payload_from_rows, cached_curriculum_value, clean_str, compact_module_list_rows, curriculum_collection_response, curriculum_read_scope, curriculum_visibility, enrich_modules_with_authoring, get_cached_curriculum_rows, is_archived_module_summary, normalise, programme_deleted_row, request_bypasses_curriculum_cache):"
+          ]
+        },
+        {
+          "start": 37,
+          "current": [
+            "    modules = refresh_module_groups(modules, read_module_groups=read_module_groups)"
+          ],
+          "historical": []
+        }
+      ]
+    },
+    "curriculum_api/catalogue/application/module_assembly.py": {
+      "reason": "Remove title/cohort/group signature matching and deduplication; enrich only by explicit catalogue or training-plan source identity. Same-named unrelated modules remain distinct. Module-read10 and identity suites.",
+      "original_git_blob": "bfecac98e04ff02a296727b0873d879fb3021f6d",
+      "approved_local_merge_changes": [],
+      "current_sha256": "b4a3d088783660c502d5112ebb12a942e887c196159bd05f9314778780ebb812",
+      "historical_sha256": "76b74ba47d3d4514b55e63595198e09758cf6b5f17f6df2811e8b1fc23abf490",
+      "edits": [
+        {
+          "start": 9,
+          "current": [],
+          "historical": [
+            "from curriculum_api.catalogue.application.scope_identity import authoring_summary_delivery_signature as _default_authoring_summary_delivery_signature",
+            "from curriculum_api.catalogue.application.scope_identity import module_delivery_signature as _default_module_delivery_signature"
+          ]
+        },
+        {
+          "start": 99,
+          "current": [
+            "def enrich_modules_with_authoring(modules, include_programme_deleted=False, include_content=True, *, list_only=False, COURSE_PRICING_FIELDS, authoring_catalogue_summaries, authoring_summary_catalogue_item, best_authoring_summary=_default_best_authoring_summary, clean_str=_default_clean_str, is_canonical_module_catalogue_id, logger, parse_int=_default_parse_int, programme_deleted_row, unique=_default_unique):"
+          ],
+          "historical": [
+            "def enrich_modules_with_authoring(modules, include_programme_deleted=False, include_content=True, *, list_only=False, COURSE_PRICING_FIELDS, authoring_catalogue_summaries, authoring_summary_catalogue_item, authoring_summary_delivery_signature=_default_authoring_summary_delivery_signature, best_authoring_summary=_default_best_authoring_summary, clean_str=_default_clean_str, is_canonical_module_catalogue_id, logger, module_delivery_signature=_default_module_delivery_signature, parse_int=_default_parse_int, programme_deleted_row, unique=_default_unique):"
+          ]
+        },
+        {
+          "start": 103,
+          "current": [],
+          "historical": [
+            "        delivery_modules_by_signature = defaultdict(list)",
+            "        for module in modules:",
+            "            if clean_str(module.get('sourceType')) != 'authoring':",
+            "                delivery_modules_by_signature[module_delivery_signature(module)].append(module)",
+            "        authoring_by_delivery_signature = defaultdict(list)",
+            "        for summary in authoring_by_id.values():",
+            "            signature = authoring_summary_delivery_signature(summary)",
+            "            if signature:",
+            "                authoring_by_delivery_signature[signature].append(summary)"
+          ]
+        },
+        {
+          "start": 113,
+          "current": [
+            "            authoring_candidates = [authoring_by_id.get(explicit_catalogue_id), authoring_by_training_source.get(source_key) if not explicit_catalogue_id and (not invalid_explicit_id) else None]"
+          ],
+          "historical": [
+            "            signature = module_delivery_signature(module)",
+            "            signature_matches = authoring_by_delivery_signature.get(signature, []) if not explicit_catalogue_id and (not invalid_explicit_id) and (len(delivery_modules_by_signature.get(signature, [])) == 1) else []",
+            "            authoring_candidates = [authoring_by_id.get(explicit_catalogue_id), authoring_by_training_source.get(source_key) if not explicit_catalogue_id and (not invalid_explicit_id) else None, *signature_matches]"
+          ]
+        },
+        {
+          "start": 127,
+          "current": [],
+          "historical": [
+            "                seen.add(f'signature:{signature}')"
+          ]
+        },
+        {
+          "start": 132,
+          "current": [
+            "            if catalogue_id in existing_keys or catalogue_id in seen or (training_source_key and training_source_key in seen):"
+          ],
+          "historical": [
+            "            signature_key = f'signature:{authoring_summary_delivery_signature(saved)}'",
+            "            if catalogue_id in existing_keys or catalogue_id in seen or (training_source_key and training_source_key in seen) or (signature_key in seen):"
+          ]
+        }
+      ]
+    },
+    "curriculum_api/catalogue/application/structure_payloads.py": {
+      "reason": "Require calendar projection for single and bulk structure reads; return holidayCalendar without erasing calendarError. Overview/enrichment29 and inherited-calendar16.",
+      "original_git_blob": "cc1ac5a499e63b5fe1c13cb28bcd61c76b72cbdc",
+      "approved_local_merge_changes": [],
+      "current_sha256": "33590fb687f19fcd737fe98a65fc5ccce1a9712dad4aca44a6201cb7212af8b4",
+      "historical_sha256": "640b9de739fbbfb9af767caf6ebdc2f2ebd68ced396780fb6bc764e1da908a86",
+      "edits": [
+        {
+          "start": 6,
+          "current": [
+            "from curriculum_api.catalogue.application.calendar_reference import require_calendar_projection"
+          ],
+          "historical": []
+        },
+        {
+          "start": 36,
+          "current": [
+            "def get_authoring_structure_payload(module_catalogue_id, include_archived=False, *, source_rows=None, prepare_calendar_rows=require_calendar_projection, AUTHORING_ADVANCED_TABLE, AUTHORING_COMPLETION_TABLE, AUTHORING_COMPONENTS_TABLE, AUTHORING_KSB_MAPPINGS_TABLE, AUTHORING_MODULES_TABLE, AUTHORING_WEEKS_TABLE, GROUPS_TABLE, active_component_rows, active_mapping_rows, active_week_rows, advanced_response=_default_advanced_response, annotate_archive_state, apply_module_session_plan_to_weeks, apply_shared_teams_settings_to_weeks, as_json_value=_default_as_json_value, attach_curriculum_names, authoring_fetch_all, clean_str=_default_clean_str, completion_response=_default_completion_response, component_builder_settings, component_coach_validation=_default_component_coach_validation, component_ksb_mapping_api_item, component_ksb_mappings_from_row, component_reflection_question, delivery_status_for_training_row, format_date=_default_format_date, free_course_price_payload, frontend_component_type=_default_frontend_component_type, is_retired_component_type=_default_is_retired_component_type, lookup_free_course_prices, mapping_response, mappings_with_inferred_sources, module_archive_event_bounds, module_archive_parent_markers=_default_module_archive_parent_markers, module_authoring_quality_check, module_delivery_row, module_delivery_week_count, module_stored_week_count, module_week_starts_on, module_weekly_schedule, normalise_component_type=_default_normalise_component_type, normalise_ksb_profile_source_value, otjh_hours_from_minutes=_default_otjh_hours_from_minutes, otjh_rounded_minutes=_default_otjh_rounded_minutes, parse_int=_default_parse_int, parse_json_value=_default_parse_json_value, programme_deleted_row, row_in_module_archive, teams_delivery_metadata_from_live_session, teams_delivery_metadata_from_weeks, training_row_by_id):"
+          ],
+          "historical": [
+            "def get_authoring_structure_payload(module_catalogue_id, include_archived=False, *, source_rows=None, AUTHORING_ADVANCED_TABLE, AUTHORING_COMPLETION_TABLE, AUTHORING_COMPONENTS_TABLE, AUTHORING_KSB_MAPPINGS_TABLE, AUTHORING_MODULES_TABLE, AUTHORING_WEEKS_TABLE, GROUPS_TABLE, active_component_rows, active_mapping_rows, active_week_rows, advanced_response=_default_advanced_response, annotate_archive_state, apply_module_session_plan_to_weeks, apply_shared_teams_settings_to_weeks, as_json_value=_default_as_json_value, attach_curriculum_names, authoring_fetch_all, clean_str=_default_clean_str, completion_response=_default_completion_response, component_builder_settings, component_coach_validation=_default_component_coach_validation, component_ksb_mapping_api_item, component_ksb_mappings_from_row, component_reflection_question, delivery_status_for_training_row, format_date=_default_format_date, free_course_price_payload, frontend_component_type=_default_frontend_component_type, is_retired_component_type=_default_is_retired_component_type, lookup_free_course_prices, mapping_response, mappings_with_inferred_sources, module_archive_event_bounds, module_archive_parent_markers=_default_module_archive_parent_markers, module_authoring_quality_check, module_delivery_row, module_delivery_week_count, module_stored_week_count, module_week_starts_on, module_weekly_schedule, normalise_component_type=_default_normalise_component_type, normalise_ksb_profile_source_value, otjh_hours_from_minutes=_default_otjh_hours_from_minutes, otjh_rounded_minutes=_default_otjh_rounded_minutes, parse_int=_default_parse_int, parse_json_value=_default_parse_json_value, programme_deleted_row, row_in_module_archive, teams_delivery_metadata_from_live_session, teams_delivery_metadata_from_weeks, training_row_by_id):"
+          ]
+        },
+        {
+          "start": 55,
+          "current": [
+            "    module = prepare_calendar_rows(attach_curriculum_names(AUTHORING_MODULES_TABLE, [dict(module_rows[0])]))[0]"
+          ],
+          "historical": [
+            "    module = attach_curriculum_names(AUTHORING_MODULES_TABLE, [dict(module_rows[0])])[0]"
+          ]
+        },
+        {
+          "start": 104,
+          "current": [
+            "    payload = {'id': f'module-{module_catalogue_id}', 'moduleId': module_catalogue_id, 'moduleCatalogueId': module_catalogue_id, 'structureId': module_catalogue_id, 'catalogueId': module_catalogue_id, 'programmeId': module.get('programme_id') or module.get('programme_name') or '', 'programmeName': module.get('programme_name') or 'Unassigned programme', 'cohortId': module.get('cohort_id') or '', 'cohort': module.get('cohort_name') or '', 'groupId': module.get('group_id') or '', 'group': module.get('group_name') or '', 'learnerRosterMode': clean_str(module.get('learner_roster_mode') or 'inherited').lower() or 'inherited', 'teamsSharedSourceModuleId': clean_str(module.get('teams_shared_source_module_id')), 'ksbRemapReport': parse_json_value(module.get('ksb_remap_report'), {}) or None, 'title': module.get('title') or '', 'description': module.get('description') or '', 'color': module.get('color') or '#6941c6', 'coverImage': module.get('cover_image_url') or '', 'status': module.get('status') or 'draft', 'sourceType': module.get('source_type') or '', 'isFreeCourse': module.get('source_type') == 'free_course', **free_course_price_payload(module, lookup_free_course_prices([module])), 'sourceId': module.get('source_id') or '', 'isProgrammeDeleted': is_programme_deleted, 'ksbProfileSourceId': normalise_ksb_profile_source_value(module.get('ksb_profile_source_id') or ''), 'tutor': module.get('tutor_name') or '', 'coach': group_coach_name, 'sessionsNumber': parse_int(module.get('sessions_number'), len(weeks)), 'startDate': format_date(module.get('start_date')), 'endDate': format_date(module.get('end_date')), 'weeklySchedule': module_weekly_schedule(delivery_module), 'scheduleMode': module.get('schedule_mode') or 'group', 'weekStartsOn': module_week_starts_on(module), 'weekBoundaryMode': module_week_boundary_mode(module), 'sessionHolidays': parse_json_value(module.get('session_holidays'), []), 'calendarPolicy': parse_json_value(module.get('calendar_policy'), None), **({'holidayCalendar': module['holidayCalendar']} if 'holidayCalendar' in module else {}), 'calendarError': module.get('_calendar_error') or '', 'deliveryWeeks': module_delivery_week_count(module, weeks), 'weekDays': delivery_module.get('session_week_day') or '', 'startTime': delivery_module.get('session_start_time') or '', 'endTime': delivery_module.get('session_end_time') or '', 'weeks': module_stored_week_count(module, len(weeks)), 'weeksNumber': module_stored_week_count(module, len(weeks)), 'totalOtjh': otjh_hours_from_minutes(sum((otjh_rounded_minutes(row.get('expected_otjh')) for row in component_rows))), 'declaredTotalOtjh': otjh_hours_from_minutes(sum((otjh_rounded_minutes(row.get('expected_otjh')) for row in component_rows))), 'ksbCount': len({mapping['code'] for mapping in module_mappings + [m for week in weeks for m in week['ksbMappings']] + [m for week in weeks for component in week['components'] for m in component['ksbMappings']]}), 'lessonCount': len(component_rows), 'quizCount': len([row for row in component_rows if normalise_component_type(row.get('type')) == 'quiz']), 'qualityScore': parse_int(module.get('quality_score'), 0), 'moduleKsbMappings': module_mappings, 'completionCriteria': completion_response(completion_rows[0] if completion_rows else None), 'weekStructure': weeks, **advanced}"
+          ],
+          "historical": [
+            "    payload = {'id': f'module-{module_catalogue_id}', 'moduleId': module_catalogue_id, 'moduleCatalogueId': module_catalogue_id, 'structureId': module_catalogue_id, 'catalogueId': module_catalogue_id, 'programmeId': module.get('programme_id') or module.get('programme_name') or '', 'programmeName': module.get('programme_name') or 'Unassigned programme', 'cohortId': module.get('cohort_id') or '', 'cohort': module.get('cohort_name') or '', 'groupId': module.get('group_id') or '', 'group': module.get('group_name') or '', 'learnerRosterMode': clean_str(module.get('learner_roster_mode') or 'inherited').lower() or 'inherited', 'teamsSharedSourceModuleId': clean_str(module.get('teams_shared_source_module_id')), 'ksbRemapReport': parse_json_value(module.get('ksb_remap_report'), {}) or None, 'title': module.get('title') or '', 'description': module.get('description') or '', 'color': module.get('color') or '#6941c6', 'coverImage': module.get('cover_image_url') or '', 'status': module.get('status') or 'draft', 'sourceType': module.get('source_type') or '', 'isFreeCourse': module.get('source_type') == 'free_course', **free_course_price_payload(module, lookup_free_course_prices([module])), 'sourceId': module.get('source_id') or '', 'isProgrammeDeleted': is_programme_deleted, 'ksbProfileSourceId': normalise_ksb_profile_source_value(module.get('ksb_profile_source_id') or ''), 'tutor': module.get('tutor_name') or '', 'coach': group_coach_name, 'sessionsNumber': parse_int(module.get('sessions_number'), len(weeks)), 'startDate': format_date(module.get('start_date')), 'endDate': format_date(module.get('end_date')), 'weeklySchedule': module_weekly_schedule(delivery_module), 'scheduleMode': module.get('schedule_mode') or 'group', 'weekStartsOn': module_week_starts_on(module), 'weekBoundaryMode': module_week_boundary_mode(module), 'sessionHolidays': parse_json_value(module.get('session_holidays'), []), 'calendarPolicy': parse_json_value(module.get('calendar_policy'), None), 'calendarError': module.get('_calendar_error') or '', 'deliveryWeeks': module_delivery_week_count(module, weeks), 'weekDays': delivery_module.get('session_week_day') or '', 'startTime': delivery_module.get('session_start_time') or '', 'endTime': delivery_module.get('session_end_time') or '', 'weeks': module_stored_week_count(module, len(weeks)), 'weeksNumber': module_stored_week_count(module, len(weeks)), 'totalOtjh': otjh_hours_from_minutes(sum((otjh_rounded_minutes(row.get('expected_otjh')) for row in component_rows))), 'declaredTotalOtjh': otjh_hours_from_minutes(sum((otjh_rounded_minutes(row.get('expected_otjh')) for row in component_rows))), 'ksbCount': len({mapping['code'] for mapping in module_mappings + [m for week in weeks for m in week['ksbMappings']] + [m for week in weeks for component in week['components'] for m in component['ksbMappings']]}), 'lessonCount': len(component_rows), 'quizCount': len([row for row in component_rows if normalise_component_type(row.get('type')) == 'quiz']), 'qualityScore': parse_int(module.get('quality_score'), 0), 'moduleKsbMappings': module_mappings, 'completionCriteria': completion_response(completion_rows[0] if completion_rows else None), 'weekStructure': weeks, **advanced}"
+          ]
+        },
+        {
+          "start": 120,
+          "current": [
+            "def get_authoring_structure_payloads(module_catalogue_ids, include_staff=True, include_quality=True, include_extra=True, component_columns=None, child_rows=None, *, prepare_calendar_rows=require_calendar_projection, AUTHORING_ADVANCED_TABLE, AUTHORING_COMPLETION_TABLE, AUTHORING_COMPONENTS_TABLE, AUTHORING_KSB_MAPPINGS_TABLE, AUTHORING_MODULES_TABLE, AUTHORING_WEEKS_TABLE, GROUPS_TABLE, GROUP_ROWS_ORDER, LIVE_SESSIONS_TABLE, active_component_rows, active_mapping_rows, active_week_rows, advanced_response=_default_advanced_response, apply_module_session_plan_to_weeks, apply_shared_teams_settings_to_weeks, as_json_value=_default_as_json_value, authoring_fetch_all, authoring_rows_by_id, calendar_unavailable_type, clean_str=_default_clean_str, cohort_selected_holidays_by_cohort, completion_response=_default_completion_response, component_coach_validation=_default_component_coach_validation, component_ksb_mapping_api_item, component_ksb_mappings_from_row, component_reflection_question, delivery_status_for_training_row, display_cohort_holidays, ensure_live_session_tracking_tables, format_date=_default_format_date, free_course_price_payload, frontend_component_type=_default_frontend_component_type, live_component_rows_paged, lookup_free_course_prices, mapping_response, mappings_with_inferred_sources, module_authoring_quality_check, module_delivery_row, module_delivery_week_count, module_stored_week_count, module_week_starts_on, module_weekly_schedule, normalise_component_type=_default_normalise_component_type, normalise_ksb_profile_source_value, otjh_hours_from_minutes=_default_otjh_hours_from_minutes, otjh_rounded_minutes=_default_otjh_rounded_minutes, parse_int=_default_parse_int, parse_json_value=_default_parse_json_value, prefetch_authoring_reads, programme_deleted_row, teams_delivery_metadata_from_live_session_row, teams_delivery_metadata_from_weeks, training_row_by_id, unique=_default_unique):"
+          ],
+          "historical": [
+            "def get_authoring_structure_payloads(module_catalogue_ids, include_staff=True, include_quality=True, include_extra=True, component_columns=None, child_rows=None, *, AUTHORING_ADVANCED_TABLE, AUTHORING_COMPLETION_TABLE, AUTHORING_COMPONENTS_TABLE, AUTHORING_KSB_MAPPINGS_TABLE, AUTHORING_MODULES_TABLE, AUTHORING_WEEKS_TABLE, GROUPS_TABLE, GROUP_ROWS_ORDER, LIVE_SESSIONS_TABLE, active_component_rows, active_mapping_rows, active_week_rows, advanced_response=_default_advanced_response, apply_module_session_plan_to_weeks, apply_shared_teams_settings_to_weeks, as_json_value=_default_as_json_value, authoring_fetch_all, authoring_rows_by_id, calendar_unavailable_type, clean_str=_default_clean_str, cohort_selected_holidays_by_cohort, completion_response=_default_completion_response, component_coach_validation=_default_component_coach_validation, component_ksb_mapping_api_item, component_ksb_mappings_from_row, component_reflection_question, delivery_status_for_training_row, display_cohort_holidays, ensure_live_session_tracking_tables, format_date=_default_format_date, free_course_price_payload, frontend_component_type=_default_frontend_component_type, live_component_rows_paged, lookup_free_course_prices, mapping_response, mappings_with_inferred_sources, module_authoring_quality_check, module_delivery_row, module_delivery_week_count, module_stored_week_count, module_week_starts_on, module_weekly_schedule, normalise_component_type=_default_normalise_component_type, normalise_ksb_profile_source_value, otjh_hours_from_minutes=_default_otjh_hours_from_minutes, otjh_rounded_minutes=_default_otjh_rounded_minutes, parse_int=_default_parse_int, parse_json_value=_default_parse_json_value, prefetch_authoring_reads, programme_deleted_row, teams_delivery_metadata_from_live_session_row, teams_delivery_metadata_from_weeks, training_row_by_id, unique=_default_unique):"
+          ]
+        },
+        {
+          "start": 200,
+          "current": [
+            "    module_rows = prepare_calendar_rows(module_rows)"
+          ],
+          "historical": []
+        },
+        {
+          "start": 221,
+          "current": [
+            "        payload = {'id': f'module-{catalogue_id}', 'moduleId': catalogue_id, 'moduleCatalogueId': catalogue_id, 'structureId': catalogue_id, 'catalogueId': catalogue_id, 'programmeId': module.get('programme_id') or module.get('programme_name') or '', 'programmeName': module.get('programme_name') or 'Unassigned programme', 'cohortId': module.get('cohort_id') or '', 'cohort': module.get('cohort_name') or '', 'groupId': module.get('group_id') or '', 'group': module.get('group_name') or '', 'learnerRosterMode': clean_str(module.get('learner_roster_mode') or 'inherited').lower() or 'inherited', 'teamsSharedSourceModuleId': clean_str(module.get('teams_shared_source_module_id')), 'ksbRemapReport': parse_json_value(module.get('ksb_remap_report'), {}) or None, 'title': module.get('title') or '', 'description': module.get('description') or '', 'color': module.get('color') or '#6941c6', 'coverImage': module.get('cover_image_url') or '', 'status': module.get('status') or 'draft', 'sourceType': module.get('source_type') or '', 'isFreeCourse': module.get('source_type') == 'free_course', **free_course_price_payload(module, free_course_prices), 'sourceId': module.get('source_id') or '', 'isProgrammeDeleted': is_programme_deleted, 'ksbProfileSourceId': normalise_ksb_profile_source_value(module.get('ksb_profile_source_id') or ''), 'tutor': module.get('tutor_name') or '', 'coach': group_coach_name, 'sessionsNumber': parse_int(module.get('sessions_number'), len(weeks)), 'startDate': format_date(module.get('start_date')), 'endDate': format_date(module.get('end_date')), 'weeklySchedule': module_weekly_schedule(delivery_module), 'scheduleMode': module.get('schedule_mode') or 'group', 'weekStartsOn': module_week_starts_on(module), 'weekBoundaryMode': module_week_boundary_mode(module), 'sessionHolidays': parse_json_value(module.get('session_holidays'), []), 'calendarPolicy': parse_json_value(module.get('calendar_policy'), None), **({'holidayCalendar': module['holidayCalendar']} if 'holidayCalendar' in module else {}), 'calendarError': module.get('_calendar_error') or '', 'deliveryWeeks': module_delivery_week_count(module, weeks), 'weekDays': delivery_module.get('session_week_day') or '', 'startTime': delivery_module.get('session_start_time') or '', 'endTime': delivery_module.get('session_end_time') or '', 'weeks': module_stored_week_count(module, len(weeks)), 'weeksNumber': module_stored_week_count(module, len(weeks)), 'totalOtjh': module_total_otjh, 'declaredTotalOtjh': module_total_otjh, 'ksbCount': len({mapping['code'] for mapping in module_mappings + [m for week in weeks for m in week['ksbMappings']] + [m for week in weeks for component in week['components'] for m in component['ksbMappings']]}), 'lessonCount': len(module_components), 'quizCount': len([row for row in module_components if normalise_component_type(row.get('type')) == 'quiz']), 'qualityScore': parse_int(module.get('quality_score'), 0), 'moduleKsbMappings': module_mappings, 'weekStructure': weeks}"
+          ],
+          "historical": [
+            "        payload = {'id': f'module-{catalogue_id}', 'moduleId': catalogue_id, 'moduleCatalogueId': catalogue_id, 'structureId': catalogue_id, 'catalogueId': catalogue_id, 'programmeId': module.get('programme_id') or module.get('programme_name') or '', 'programmeName': module.get('programme_name') or 'Unassigned programme', 'cohortId': module.get('cohort_id') or '', 'cohort': module.get('cohort_name') or '', 'groupId': module.get('group_id') or '', 'group': module.get('group_name') or '', 'learnerRosterMode': clean_str(module.get('learner_roster_mode') or 'inherited').lower() or 'inherited', 'teamsSharedSourceModuleId': clean_str(module.get('teams_shared_source_module_id')), 'ksbRemapReport': parse_json_value(module.get('ksb_remap_report'), {}) or None, 'title': module.get('title') or '', 'description': module.get('description') or '', 'color': module.get('color') or '#6941c6', 'coverImage': module.get('cover_image_url') or '', 'status': module.get('status') or 'draft', 'sourceType': module.get('source_type') or '', 'isFreeCourse': module.get('source_type') == 'free_course', **free_course_price_payload(module, free_course_prices), 'sourceId': module.get('source_id') or '', 'isProgrammeDeleted': is_programme_deleted, 'ksbProfileSourceId': normalise_ksb_profile_source_value(module.get('ksb_profile_source_id') or ''), 'tutor': module.get('tutor_name') or '', 'coach': group_coach_name, 'sessionsNumber': parse_int(module.get('sessions_number'), len(weeks)), 'startDate': format_date(module.get('start_date')), 'endDate': format_date(module.get('end_date')), 'weeklySchedule': module_weekly_schedule(delivery_module), 'scheduleMode': module.get('schedule_mode') or 'group', 'weekStartsOn': module_week_starts_on(module), 'weekBoundaryMode': module_week_boundary_mode(module), 'sessionHolidays': parse_json_value(module.get('session_holidays'), []), 'calendarPolicy': parse_json_value(module.get('calendar_policy'), None), 'calendarError': module.get('_calendar_error') or '', 'deliveryWeeks': module_delivery_week_count(module, weeks), 'weekDays': delivery_module.get('session_week_day') or '', 'startTime': delivery_module.get('session_start_time') or '', 'endTime': delivery_module.get('session_end_time') or '', 'weeks': module_stored_week_count(module, len(weeks)), 'weeksNumber': module_stored_week_count(module, len(weeks)), 'totalOtjh': module_total_otjh, 'declaredTotalOtjh': module_total_otjh, 'ksbCount': len({mapping['code'] for mapping in module_mappings + [m for week in weeks for m in week['ksbMappings']] + [m for week in weeks for component in week['components'] for m in component['ksbMappings']]}), 'lessonCount': len(module_components), 'quizCount': len([row for row in module_components if normalise_component_type(row.get('type')) == 'quiz']), 'qualityScore': parse_int(module.get('quality_score'), 0), 'moduleKsbMappings': module_mappings, 'weekStructure': weeks}"
+          ]
+        }
+      ]
+    },
+    "curriculum_api/catalogue/application/delivery_schedules.py": {
+      "reason": "Preserve absent versus explicitly empty holidays/policy and pass hydrated holidayCalendar and normalized policy columns. Delivery projection25 and session-plan17 retain dates/payload checks.",
+      "original_git_blob": "46713d83a4686e68d7738a019d1668958ba17dcb",
+      "approved_local_merge_changes": [],
+      "current_sha256": "a6e0cb0c5a9b986a315a1c59e5ba105d3de3ed607d6917c233ab2ade977fe901",
+      "historical_sha256": "8c9449ea6773516b0af15720848eed917e5434b11db0375918e535135303e47d",
+      "edits": [
+        {
+          "start": 46,
+          "current": [
+            "    holidays = next((module[key] for key in ('holidays', 'linkedHolidays', 'selectedHolidays') if key in module), None)"
+          ],
+          "historical": [
+            "    holidays = module.get('holidays') or module.get('linkedHolidays') or module.get('selectedHolidays') or []"
+          ]
+        },
+        {
+          "start": 48,
+          "current": [
+            "    return {'module_catalogue_id': first('module_catalogue_id', 'moduleCatalogueId', 'catalogueId', 'catalogue_id'), 'title': first('title', 'name', 'moduleName'), 'programme_name': first('programme_name', 'programmeName', 'programme'), 'cohort_id': first('cohort_id', 'cohortId'), 'cohort_name': first('cohort_name', 'cohortName', 'cohort'), 'group_id': first('group_id', 'groupId'), 'group_name': first('group_name', 'groupName', 'group'), **({'holidays': holidays} if isinstance(holidays, list) else {}), **({'holidayCalendar': module['holidayCalendar']} if 'holidayCalendar' in module else {}), 'tutor_name': tutor if staff_assignment_key(tutor) else '', 'sessions_number': parse_int(sessions_number, 0), 'weeks_number': parse_int(first('weeks_number', 'weeksNumber'), 0), 'start_date': first('start_date', 'startDate'), 'end_date': first('end_date', 'endDate'), 'session_week_day': ', '.join((slot['day'] for slot in weekly)) or first('session_week_day', 'weekDays', 'week_days', 'delivery_days', 'deliveryDays'), 'weekly_schedule': weekly, 'schedule_mode': first('schedule_mode', 'scheduleMode') or 'group', 'week_starts_on': module_week_starts_on(module), 'week_boundary_mode': module_week_boundary_mode(module), 'session_holidays': parse_json_value(module.get('session_holidays') or module.get('sessionHolidays'), []), **({'calendar_policy': module['calendarPolicy']} if 'calendarPolicy' in module else {'calendar_policy': module['calendar_policy']} if 'calendar_policy' in module else {}), **{key: module[key] for key in ('calendar_country_code', 'observe_public_holidays', 'weekend_days_mode', 'weekend_days', 'source_type', '_effective_calendar_policy') if key in module}, 'session_overrides': session_overrides(module), 'session_start_time': first('session_start_time', 'startTime', 'start_time'), 'session_end_time': first('session_end_time', 'endTime', 'end_time')}"
+          ],
+          "historical": [
+            "    return {'module_catalogue_id': first('module_catalogue_id', 'moduleCatalogueId', 'catalogueId', 'catalogue_id'), 'title': first('title', 'name', 'moduleName'), 'programme_name': first('programme_name', 'programmeName', 'programme'), 'cohort_id': first('cohort_id', 'cohortId'), 'cohort_name': first('cohort_name', 'cohortName', 'cohort'), 'group_id': first('group_id', 'groupId'), 'group_name': first('group_name', 'groupName', 'group'), 'holidays': holidays if isinstance(holidays, list) else [], 'tutor_name': tutor if staff_assignment_key(tutor) else '', 'sessions_number': parse_int(sessions_number, 0), 'weeks_number': parse_int(first('weeks_number', 'weeksNumber'), 0), 'start_date': first('start_date', 'startDate'), 'end_date': first('end_date', 'endDate'), 'session_week_day': ', '.join((slot['day'] for slot in weekly)) or first('session_week_day', 'weekDays', 'week_days', 'delivery_days', 'deliveryDays'), 'weekly_schedule': weekly, 'schedule_mode': first('schedule_mode', 'scheduleMode') or 'group', 'week_starts_on': module_week_starts_on(module), 'week_boundary_mode': module_week_boundary_mode(module), 'session_holidays': parse_json_value(module.get('session_holidays') or module.get('sessionHolidays'), []), 'calendar_policy': module.get('calendarPolicy') if 'calendarPolicy' in module else module.get('calendar_policy'), 'session_overrides': session_overrides(module), 'session_start_time': first('session_start_time', 'startTime', 'start_time'), 'session_end_time': first('session_end_time', 'endTime', 'end_time')}"
+          ]
+        }
+      ]
+    },
+    "curriculum_api/catalogue/api/calendar_editing.py": {
+      "reason": "Canonical calendar preview and decision errors; explicit calendar-only response and official effective policy. Calendar preview/runtime and session-plan boundary suites.",
+      "original_git_blob": "6eb5e883b380d85f319f09fd5dba0fa9f08adf11",
+      "approved_local_merge_changes": [],
+      "current_sha256": "aa7f1707d867abb107558cc04ae4287e4346a13e4087901952bc91467b1fa9a9",
+      "historical_sha256": "a2600e700e5284c86001b25391879a89a2b2002d76af7992981ab08a97acbd3c",
+      "edits": [
+        {
+          "start": 103,
+          "current": [
+            "    calendar = None",
+            "    if payload.get('moduleCatalogueId'):",
+            "        from ..infrastructure.module_calendar import preview_module_calendar",
+            "        from .module_commands import calendar_decision_error",
+            "        try:",
+            "            calendar = preview_module_calendar(payload['moduleCatalogueId'], payload)",
+            "        except ValueError as exc:",
+            "            return calendar_decision_error(exc, json_error)",
+            "        if payload.get('calendarOnly') is True:",
+            "            return JsonResponse({'holidayCalendar': calendar})",
+            "        policy = payload.get('calendarPolicy') or {}",
+            "        manual = policy.get('manualHolidays') or []",
+            "        payload = {**payload, 'holidayCalendar': calendar, 'calendarPolicy': {**calendar['effectivePolicy'], 'manualHolidays': manual, 'excludedHolidayIds': []}, 'holidays': [*calendar['effectiveHolidays'], *manual]}"
+          ],
+          "historical": []
+        },
+        {
+          "start": 128,
+          "current": [
+            "        result = preview_module_session_plan(payload, weekly, module_schedule_view=module_schedule_view, module_delivery_session_plan=module_delivery_session_plan, parse_date=parse_date, parse_int=parse_int, build_module_session_plan=build_module_session_plan, first_weekly_session_day=first_weekly_session_day, module_week_starts_on=module_week_starts_on, module_session_clock=module_session_clock)",
+            "        if calendar is not None:",
+            "            result['holidayCalendar'] = calendar",
+            "        return JsonResponse(result)"
+          ],
+          "historical": [
+            "        return JsonResponse(preview_module_session_plan(payload, weekly, module_schedule_view=module_schedule_view, module_delivery_session_plan=module_delivery_session_plan, parse_date=parse_date, parse_int=parse_int, build_module_session_plan=build_module_session_plan, first_weekly_session_day=first_weekly_session_day, module_week_starts_on=module_week_starts_on, module_session_clock=module_session_clock))"
+          ]
+        },
+        {
+          "start": 170,
+          "current": [
+            "    if payload.get('moduleCatalogueId'):",
+            "        from ..infrastructure.module_calendar import preview_module_calendar",
+            "        from .module_commands import calendar_decision_error",
+            "        try:",
+            "            calendar = preview_module_calendar(payload['moduleCatalogueId'], payload)",
+            "        except ValueError as exc:",
+            "            return calendar_decision_error(exc, json_error)",
+            "        manual = (payload.get('calendarPolicy') or {}).get('manualHolidays') or []",
+            "        payload = {**payload, 'holidayCalendar': calendar, 'calendarPolicy': {**calendar['effectivePolicy'], 'manualHolidays': manual, 'excludedHolidayIds': []}}"
+          ],
+          "historical": []
+        }
+      ]
+    },
+    "curriculum_api/catalogue/api/module_command_composition.py": {
+      "reason": "Module calendar prepare/persist/read ports carry locked revision and connection alias. Existing retained-live-component policy delta remains separately verified by the composition oracle. Module commands boundary12 and inherited calendar16.",
+      "original_git_blob": "fc2f357f4be8cb6189c197accc559c70197cc8a6",
+      "approved_local_merge_changes": [],
+      "current_sha256": "771cbb1e60fd936918196f5809a673fffa6bd38c97fffcd6dc531eec8c43441d",
+      "historical_sha256": "f5146eb4c174c09745490900afc24127841cf1c05d9ad3d97e859a66fc4d949e",
+      "edits": [
+        {
+          "start": 208,
+          "current": [
+            "    from curriculum_api.catalogue.infrastructure.module_calendar import prepare_module_decision_change, persist_module_decision_change, module_decision_result",
+            "",
+            "    def prepare_module_calendar(module_id, payload, expected_revision):",
+            "        from curriculum_api.catalogue.infrastructure.delivery_calendar_runtime import policy_write",
+            "        return prepare_module_decision_change(module_id, payload, expected_revision, read_revision=module_structure_revision, policy_write=policy_write)",
+            "",
+            "    def persist_module_calendar(module_id, changes):",
+            "        return persist_module_decision_change(module_id, changes, invalidate=invalidate_curriculum_cache)"
+          ],
+          "historical": []
+        },
+        {
+          "start": 237,
+          "current": [
+            "    return implementation(request, identifier, prepare_module_calendar=prepare_module_calendar, persist_module_calendar=persist_module_calendar, read_module_calendar=module_decision_result, connection_alias=connection.alias, AUTHORING_MODULES_TABLE=AUTHORING_MODULES_TABLE, COURSE_PRICING_FIELDS=COURSE_PRICING_FIELDS, JsonResponse=JsonResponse, ModuleAuthoringValidationError=ModuleAuthoringValidationError, _update_module_cover=_update_module_cover, announce_saved=announce_saved, archived_programme_module_edit_error=archived_programme_module_edit_error, authoring_module_exists=authoring_module_exists, check_removal=check_removal, check_structure_save=check_structure_save, clean_str=clean_str, collaboration_enabled=collaboration_enabled, curriculum_module_from_authoring_payload=curriculum_module_from_authoring_payload, curriculum_name_only_patch=curriculum_name_only_patch, datetime=datetime, default_completion_payload=default_completion_payload, delete_module_authoring_structure=delete_module_authoring_structure, free_course_errors=free_course_errors, free_course_sale_values=free_course_sale_values, get_authoring_structure_payload=get_authoring_structure_payload, invalidate_curriculum_cache=invalidate_curriculum_cache, json_body=json_body, json_error=json_error, lock_module_structure_row=lock_module_structure_row, log_curriculum_decision=log_curriculum_decision, merged_week_starts_on=merged_week_starts_on, merged_weekly_schedule=merged_weekly_schedule, module_authoring_quality_check=module_authoring_quality_check, module_cohort_date_error=module_cohort_date_error, module_parent_cohort=module_parent_cohort, module_schedule_assignment_changed=module_schedule_assignment_changed, module_schedule_view=module_schedule_view, module_structure_revision=module_structure_revision, module_teams_calendar_block_response=module_teams_calendar_block_response, module_week_starts_on=module_week_starts_on, module_weekly_schedule=module_weekly_schedule, normalise_ksb_profile_source_value=normalise_ksb_profile_source_value, notify_staff_assignment_change=notify_staff_assignment_change, parse_int=parse_int, permanent_module_delete_response=permanent_module_delete_response, pricing_values=pricing_values, record_conflict_response=record_conflict_response, repair_curriculum_parent_links=repair_curriculum_parent_links, request_wants_permanent_delete=request_wants_permanent_delete, requested_expected_revision=requested_expected_revision, resize_authoring_week_structure_preserving_content=resize_authoring_week_structure_preserving_content, resolve_stored_module_catalogue_id=resolve_stored_module_catalogue_id, save_module_authoring_structure=save_module_authoring_structure, stale_teams_calendar_modules=stale_teams_calendar_modules, transaction=transaction, tutor_assignment_delivery_day_error=tutor_assignment_delivery_day_error, tutor_conflict_error=tutor_conflict_error, tutor_conflict_override_requested=tutor_conflict_override_requested, tutor_schedule_conflicts_created=tutor_schedule_conflicts_created, update_authoring_rows=update_authoring_rows, parse_date=parse_date)"
+          ],
+          "historical": [
+            "    return implementation(request, identifier, AUTHORING_MODULES_TABLE=AUTHORING_MODULES_TABLE, COURSE_PRICING_FIELDS=COURSE_PRICING_FIELDS, JsonResponse=JsonResponse, ModuleAuthoringValidationError=ModuleAuthoringValidationError, _update_module_cover=_update_module_cover, announce_saved=announce_saved, archived_programme_module_edit_error=archived_programme_module_edit_error, authoring_module_exists=authoring_module_exists, check_removal=check_removal, check_structure_save=check_structure_save, clean_str=clean_str, collaboration_enabled=collaboration_enabled, curriculum_module_from_authoring_payload=curriculum_module_from_authoring_payload, curriculum_name_only_patch=curriculum_name_only_patch, datetime=datetime, default_completion_payload=default_completion_payload, delete_module_authoring_structure=delete_module_authoring_structure, free_course_errors=free_course_errors, free_course_sale_values=free_course_sale_values, get_authoring_structure_payload=get_authoring_structure_payload, invalidate_curriculum_cache=invalidate_curriculum_cache, json_body=json_body, json_error=json_error, lock_module_structure_row=lock_module_structure_row, log_curriculum_decision=log_curriculum_decision, merged_week_starts_on=merged_week_starts_on, merged_weekly_schedule=merged_weekly_schedule, module_authoring_quality_check=module_authoring_quality_check, module_cohort_date_error=module_cohort_date_error, module_parent_cohort=module_parent_cohort, module_schedule_assignment_changed=module_schedule_assignment_changed, module_schedule_view=module_schedule_view, module_structure_revision=module_structure_revision, module_teams_calendar_block_response=module_teams_calendar_block_response, module_week_starts_on=module_week_starts_on, module_weekly_schedule=module_weekly_schedule, normalise_ksb_profile_source_value=normalise_ksb_profile_source_value, notify_staff_assignment_change=notify_staff_assignment_change, parse_int=parse_int, permanent_module_delete_response=permanent_module_delete_response, pricing_values=pricing_values, record_conflict_response=record_conflict_response, repair_curriculum_parent_links=repair_curriculum_parent_links, request_wants_permanent_delete=request_wants_permanent_delete, requested_expected_revision=requested_expected_revision, resize_authoring_week_structure_preserving_content=resize_authoring_week_structure_preserving_content, resolve_stored_module_catalogue_id=resolve_stored_module_catalogue_id, save_module_authoring_structure=save_module_authoring_structure, stale_teams_calendar_modules=stale_teams_calendar_modules, transaction=transaction, tutor_assignment_delivery_day_error=tutor_assignment_delivery_day_error, tutor_conflict_error=tutor_conflict_error, tutor_conflict_override_requested=tutor_conflict_override_requested, tutor_schedule_conflicts_created=tutor_schedule_conflicts_created, update_authoring_rows=update_authoring_rows, parse_date=parse_date)"
+          ]
+        }
+      ]
+    },
+    "curriculum_api/catalogue/application/authoring_summaries.py": {
+      "reason": "Require canonical calendar projection before summary, retain holidayCalendar/calendarError and forward calendar to attachment summary. Overview/enrichment29 and module read10.",
+      "original_git_blob": "b9ed159857ac755476ab214d3a5fa92384c78ee6",
+      "approved_local_merge_changes": [],
+      "current_sha256": "823408e280c6862921cf0a1c4e20d1e6fcf6282827d70cff34b6415e8493057c",
+      "historical_sha256": "2400751aa6dee12b4104c4a97528b334cde75835ee45da56fed4a88b029cb4aa",
+      "edits": [
+        {
+          "start": 5,
+          "current": [
+            "from curriculum_api.catalogue.application.calendar_reference import require_calendar_projection"
+          ],
+          "historical": []
+        },
+        {
+          "start": 19,
+          "current": [
+            "def authoring_catalogue_summaries(include_programme_deleted=False, include_content=True, *, list_only=False, prepare_calendar_rows=require_calendar_projection, AUTHORING_COMPONENTS_TABLE, AUTHORING_KSB_MAPPINGS_TABLE, AUTHORING_MODULES_TABLE, AUTHORING_WEEKS_TABLE, CATALOGUE_SUMMARY_COMPONENT_COLUMNS, GROUPS_TABLE, GROUP_ROWS_ORDER, WEEK_INDEX_COLUMNS, active_component_rows, active_mapping_rows, active_week_rows, authoring_fetch_all, authoring_module_content_counts, authoring_rows_by_id, clean_str=_default_clean_str, component_builder_settings, component_coach_validation=_default_component_coach_validation, component_reflection_question, database_vendor, format_created_at=_default_format_created_at, format_date=_default_format_date, free_course_price_payload, frontend_component_type=_default_frontend_component_type, grouped_catalogue_content_rows, live_authoring_rows_sql, logger, lookup_free_course_prices, module_delivery_week_count, module_stored_week_count, module_week_starts_on, module_weekly_schedule, normalise_component_type=_default_normalise_component_type, normalise_ksb_profile_source_value, otjh_hours_from_minutes=_default_otjh_hours_from_minutes, otjh_rounded_minutes=_default_otjh_rounded_minutes, parse_int=_default_parse_int, parse_json_value=_default_parse_json_value, prefetch_authoring_reads, programme_deleted_row, unique=_default_unique):"
+          ],
+          "historical": [
+            "def authoring_catalogue_summaries(include_programme_deleted=False, include_content=True, *, list_only=False, AUTHORING_COMPONENTS_TABLE, AUTHORING_KSB_MAPPINGS_TABLE, AUTHORING_MODULES_TABLE, AUTHORING_WEEKS_TABLE, CATALOGUE_SUMMARY_COMPONENT_COLUMNS, GROUPS_TABLE, GROUP_ROWS_ORDER, WEEK_INDEX_COLUMNS, active_component_rows, active_mapping_rows, active_week_rows, authoring_fetch_all, authoring_module_content_counts, authoring_rows_by_id, clean_str=_default_clean_str, component_builder_settings, component_coach_validation=_default_component_coach_validation, component_reflection_question, database_vendor, format_created_at=_default_format_created_at, format_date=_default_format_date, free_course_price_payload, frontend_component_type=_default_frontend_component_type, grouped_catalogue_content_rows, live_authoring_rows_sql, logger, lookup_free_course_prices, module_delivery_week_count, module_stored_week_count, module_week_starts_on, module_weekly_schedule, normalise_component_type=_default_normalise_component_type, normalise_ksb_profile_source_value, otjh_hours_from_minutes=_default_otjh_hours_from_minutes, otjh_rounded_minutes=_default_otjh_rounded_minutes, parse_int=_default_parse_int, parse_json_value=_default_parse_json_value, prefetch_authoring_reads, programme_deleted_row, unique=_default_unique):"
+          ]
+        },
+        {
+          "start": 56,
+          "current": [
+            "    module_rows = prepare_calendar_rows(module_rows)"
+          ],
+          "historical": []
+        },
+        {
+          "start": 64,
+          "current": [
+            "        summaries[catalogue_id] = {'catalogueId': catalogue_id, 'title': row.get('title') or f'Module {catalogue_id}', 'programmeId': row.get('programme_id') or '', 'programmeName': row.get('programme_name') or 'Unassigned programme', 'cohortId': row.get('cohort_id') or '', 'cohort': row.get('cohort_name') or '', 'groupId': row.get('group_id') or '', 'group': row.get('group_name') or '', 'learnerRosterMode': clean_str(row.get('learner_roster_mode') or 'inherited').lower() or 'inherited', 'teamsSharedSourceModuleId': clean_str(row.get('teams_shared_source_module_id')), 'ksbRemapReport': parse_json_value(row.get('ksb_remap_report'), {}) or None, 'description': row.get('description') or '', 'coverImage': row.get('cover_image_url') or '', 'status': row.get('status') or 'draft', 'sourceType': row.get('source_type') or '', 'isFreeCourse': row.get('source_type') == 'free_course', **free_course_price_payload(row, free_course_prices), 'sourceId': row.get('source_id') or '', 'ksbProfileSourceId': normalise_ksb_profile_source_value(row.get('ksb_profile_source_id') or ''), 'tutor': row.get('tutor_name') or '', 'coach': group_coach_name, 'sessionsNumber': parse_int(row.get('sessions_number'), 0), 'weeklySchedule': module_weekly_schedule(row), 'scheduleMode': row.get('schedule_mode') or 'group', 'weekStartsOn': module_week_starts_on(row), 'weekBoundaryMode': module_week_boundary_mode(row), 'sessionHolidays': parse_json_value(row.get('session_holidays'), []), 'calendarPolicy': parse_json_value(row.get('calendar_policy'), None), **({'holidayCalendar': row['holidayCalendar']} if 'holidayCalendar' in row else {}), **({'calendarError': row['_calendar_error']} if '_calendar_error' in row else {}), 'weekDays': row.get('session_week_day') or '', 'startTime': row.get('session_start_time') or '', 'endTime': row.get('session_end_time') or '', 'startDate': format_date(row.get('start_date')), 'endDate': format_date(row.get('end_date')), 'qualityScore': parse_int(row.get('quality_score'), 0), 'isProgrammeDeleted': is_programme_deleted, 'lastUpdated': format_date(row.get('updated_at')), 'createdAt': format_created_at(row.get('created_at')), 'weeks': 0, 'weeksNumber': 0, 'weekStructure': [], 'ksbCount': 0, 'lessonCount': 0, 'quizCount': 0, 'totalOtjh': 0, 'totalOtjhMinutes': 0, 'sessionNames': [], 'ksbCodes': set()}"
+          ],
+          "historical": [
+            "        summaries[catalogue_id] = {'catalogueId': catalogue_id, 'title': row.get('title') or f'Module {catalogue_id}', 'programmeId': row.get('programme_id') or '', 'programmeName': row.get('programme_name') or 'Unassigned programme', 'cohortId': row.get('cohort_id') or '', 'cohort': row.get('cohort_name') or '', 'groupId': row.get('group_id') or '', 'group': row.get('group_name') or '', 'learnerRosterMode': clean_str(row.get('learner_roster_mode') or 'inherited').lower() or 'inherited', 'teamsSharedSourceModuleId': clean_str(row.get('teams_shared_source_module_id')), 'ksbRemapReport': parse_json_value(row.get('ksb_remap_report'), {}) or None, 'description': row.get('description') or '', 'coverImage': row.get('cover_image_url') or '', 'status': row.get('status') or 'draft', 'sourceType': row.get('source_type') or '', 'isFreeCourse': row.get('source_type') == 'free_course', **free_course_price_payload(row, free_course_prices), 'sourceId': row.get('source_id') or '', 'ksbProfileSourceId': normalise_ksb_profile_source_value(row.get('ksb_profile_source_id') or ''), 'tutor': row.get('tutor_name') or '', 'coach': group_coach_name, 'sessionsNumber': parse_int(row.get('sessions_number'), 0), 'weeklySchedule': module_weekly_schedule(row), 'scheduleMode': row.get('schedule_mode') or 'group', 'weekStartsOn': module_week_starts_on(row), 'weekBoundaryMode': module_week_boundary_mode(row), 'sessionHolidays': parse_json_value(row.get('session_holidays'), []), 'calendarPolicy': parse_json_value(row.get('calendar_policy'), None), 'weekDays': row.get('session_week_day') or '', 'startTime': row.get('session_start_time') or '', 'endTime': row.get('session_end_time') or '', 'startDate': format_date(row.get('start_date')), 'endDate': format_date(row.get('end_date')), 'qualityScore': parse_int(row.get('quality_score'), 0), 'isProgrammeDeleted': is_programme_deleted, 'lastUpdated': format_date(row.get('updated_at')), 'createdAt': format_created_at(row.get('created_at')), 'weeks': 0, 'weeksNumber': 0, 'weekStructure': [], 'ksbCount': 0, 'lessonCount': 0, 'quizCount': 0, 'totalOtjh': 0, 'totalOtjhMinutes': 0, 'sessionNames': [], 'ksbCodes': set()}"
+          ]
+        },
+        {
+          "start": 128,
+          "current": [
+            "    return {'id': f'authoring-module-{catalogue_id}', 'moduleId': catalogue_id, 'moduleCatalogueId': catalogue_id, 'structureId': catalogue_id, 'sourceId': catalogue_id, 'catalogueId': catalogue_id, 'name': summary['title'], 'programmeId': summary.get('programmeId') or '', 'programme': summary['programmeName'], 'cohortId': summary.get('cohortId') or '', 'cohort': summary.get('cohort') or '', 'groupId': summary.get('groupId') or '', 'group': summary.get('group') or '', 'weeks': summary['weeks'], 'totalOtjh': summary['totalOtjh'], 'declaredTotalOtjh': summary['totalOtjh'], 'ksbCount': summary['ksbCount'], 'lessons': summary['lessonCount'], 'quizzes': summary['quizCount'], 'assignments': 0, 'status': summary['status'], 'authoringStatus': summary['status'], 'sourceType': summary.get('sourceType') or 'authoring', 'isFreeCourse': summary.get('isFreeCourse', False), **{key: summary.get(key) for key in COURSE_PRICING_FIELDS}, 'ksbProfileSourceId': summary.get('ksbProfileSourceId') or '', 'deliveryStatus': summary.get('deliveryStatus') or 'unknown', 'author': '', 'lastUpdated': summary['lastUpdated'], 'createdAt': summary.get('createdAt') or '', 'color': '#6941c6', 'coverImage': summary.get('coverImage') or '', 'notes': summary['description'], 'startDate': summary['startDate'], 'endDate': summary['endDate'], 'sessionsNumber': summary['sessionsNumber'], 'weeklySchedule': summary.get('weeklySchedule') or [], 'scheduleMode': summary.get('scheduleMode') or 'group', 'weekStartsOn': summary.get('weekStartsOn'), 'weekBoundaryMode': summary.get('weekBoundaryMode'), 'calendarPolicy': summary.get('calendarPolicy'), **({'holidayCalendar': summary['holidayCalendar']} if 'holidayCalendar' in summary else {}), 'sessionHolidays': summary.get('sessionHolidays') or [], 'deliveryWeeks': summary.get('deliveryWeeks'), 'weekDays': summary.get('weekDays') or '', 'startTime': summary.get('startTime') or '', 'endTime': summary.get('endTime') or '', 'weekStructure': summary.get('weekStructure') or [], 'sessionNames': summary['sessionNames'], 'ksbCodes': summary['ksbCodes'], 'qualityScore': summary['qualityScore'], 'isProgrammeDeleted': programme_deleted_row(summary), 'tutor': summary.get('tutor') or '', 'coach': summary.get('coach') or '', 'deliveryMetadata': {'cohortId': summary.get('cohortId') or '', 'cohort': summary.get('cohort') or '', 'groupId': summary.get('groupId') or '', 'group': summary.get('group') or '', 'tutor': summary.get('tutor') or '', 'coach': summary.get('coach') or '', **teams_delivery_metadata_from_weeks(summary.get('weekStructure') or [])}}"
+          ],
+          "historical": [
+            "    return {'id': f'authoring-module-{catalogue_id}', 'moduleId': catalogue_id, 'moduleCatalogueId': catalogue_id, 'structureId': catalogue_id, 'sourceId': catalogue_id, 'catalogueId': catalogue_id, 'name': summary['title'], 'programmeId': summary.get('programmeId') or '', 'programme': summary['programmeName'], 'cohortId': summary.get('cohortId') or '', 'cohort': summary.get('cohort') or '', 'groupId': summary.get('groupId') or '', 'group': summary.get('group') or '', 'weeks': summary['weeks'], 'totalOtjh': summary['totalOtjh'], 'declaredTotalOtjh': summary['totalOtjh'], 'ksbCount': summary['ksbCount'], 'lessons': summary['lessonCount'], 'quizzes': summary['quizCount'], 'assignments': 0, 'status': summary['status'], 'authoringStatus': summary['status'], 'sourceType': summary.get('sourceType') or 'authoring', 'isFreeCourse': summary.get('isFreeCourse', False), **{key: summary.get(key) for key in COURSE_PRICING_FIELDS}, 'ksbProfileSourceId': summary.get('ksbProfileSourceId') or '', 'deliveryStatus': summary.get('deliveryStatus') or 'unknown', 'author': '', 'lastUpdated': summary['lastUpdated'], 'createdAt': summary.get('createdAt') or '', 'color': '#6941c6', 'coverImage': summary.get('coverImage') or '', 'notes': summary['description'], 'startDate': summary['startDate'], 'endDate': summary['endDate'], 'sessionsNumber': summary['sessionsNumber'], 'weeklySchedule': summary.get('weeklySchedule') or [], 'scheduleMode': summary.get('scheduleMode') or 'group', 'weekStartsOn': summary.get('weekStartsOn'), 'weekBoundaryMode': summary.get('weekBoundaryMode'), 'calendarPolicy': summary.get('calendarPolicy'), 'sessionHolidays': summary.get('sessionHolidays') or [], 'deliveryWeeks': summary.get('deliveryWeeks'), 'weekDays': summary.get('weekDays') or '', 'startTime': summary.get('startTime') or '', 'endTime': summary.get('endTime') or '', 'weekStructure': summary.get('weekStructure') or [], 'sessionNames': summary['sessionNames'], 'ksbCodes': summary['ksbCodes'], 'qualityScore': summary['qualityScore'], 'isProgrammeDeleted': programme_deleted_row(summary), 'tutor': summary.get('tutor') or '', 'coach': summary.get('coach') or '', 'deliveryMetadata': {'cohortId': summary.get('cohortId') or '', 'cohort': summary.get('cohort') or '', 'groupId': summary.get('groupId') or '', 'group': summary.get('group') or '', 'tutor': summary.get('tutor') or '', 'coach': summary.get('coach') or '', **teams_delivery_metadata_from_weeks(summary.get('weekStructure') or [])}}"
+          ]
+        }
+      ]
+    },
+    "curriculum_api/catalogue/infrastructure/authoring_schema.py": {
+      "reason": "Normalized calendar columns/decision uniqueness, canonical KSB definitions and template component owner; remove obsolete JSON/name/profile columns. DDL-only source fixture, not a schema execution. Storage boundary13 verifies SQL sequence and payloads.",
+      "original_git_blob": "ee4d32eae6a089094c5ccaae798c644421e3c0fe",
+      "approved_local_merge_changes": [],
+      "current_sha256": "3179a8dba0a810bdad1aa4d3ef49300c11a9f9efe559b15a40e244c580249c9f",
+      "historical_sha256": "de7b5a1ccb09fe75e44e20d51bdfc125e82f62d96a0e571f7dee2a94bc70ef92",
+      "edits": [
+        {
+          "start": 18,
+          "current": [
+            "    component and points at ``ksb_standard_definitions``. Foreign keys are left out so the"
+          ],
+          "historical": [
+            "    component and points at ``standard_ksbs``. Foreign keys are left out so the"
+          ]
+        },
+        {
+          "start": 25,
+          "current": [
+            "    weekend_days_type = 'text[]' if postgres else json_type",
+            "    weekend_days_default = 'ARRAY[]::text[]' if postgres else \"'[]'\""
+          ],
+          "historical": []
+        },
+        {
+          "start": 30,
+          "current": [
+            "        cursor.execute(f\"\\n            create table if not exists {authoring_table_name(AUTHORING_MODULES_TABLE)} (\\n                module_catalogue_id varchar(128) primary key,\\n                programme_id varchar(255),\\n                title text not null,\\n                description text,\\n                quality_score integer not null default 0,\\n                created_at timestamp not null default current_timestamp,\\n                updated_at timestamp not null default current_timestamp,\\n                sessions_number integer not null default 0,\\n                start_date date,\\n                end_date date,\\n                cohort_id varchar(255),\\n                group_id varchar(255),\\n                color varchar(32),\\n                session_week_day varchar(255),\\n                session_start_time varchar(32),\\n                session_end_time varchar(32),\\n                schedule_mode varchar(16) not null default 'group',\\n                week_starts_on varchar(9),\\n                week_boundary_mode varchar(16),\\n                calendar_country_code varchar(2),\\n                observe_public_holidays boolean,\\n                weekend_days_mode varchar(10) not null default 'inherit',\\n                weekend_days {weekend_days_type} not null default {weekend_days_default},\\n                source_type varchar(64),\\n                source_id varchar(255),\\n                cover_image_url text,\\n                weekly_schedule {json_type},\\n                session_overrides {json_type} not null default '{{}}',\\n                learner_roster_mode varchar(32) not null default 'inherited',\\n                teams_shared_source_module_id varchar(128),\\n                ksb_remap_report text,\\n                status varchar(32) not null default 'active',\\n                tutor_id varchar(128)\\n            )\\n        \")"
+          ],
+          "historical": [
+            "        cursor.execute(f\"\\n            create table if not exists {authoring_table_name(AUTHORING_MODULES_TABLE)} (\\n                module_catalogue_id varchar(128) primary key,\\n                programme_id varchar(255),\\n                title text not null,\\n                description text,\\n                quality_score integer not null default 0,\\n                created_at timestamp not null default current_timestamp,\\n                updated_at timestamp not null default current_timestamp,\\n                sessions_number integer not null default 0,\\n                start_date date,\\n                end_date date,\\n                cohort_id varchar(255),\\n                group_id varchar(255),\\n                color varchar(32),\\n                session_week_day varchar(255),\\n                session_start_time varchar(32),\\n                session_end_time varchar(32),\\n                ksb_profile_source_id varchar(128),\\n                schedule_mode varchar(16) not null default 'group',\\n                week_starts_on varchar(9),\\n                week_boundary_mode varchar(16),\\n                calendar_policy {json_type},\\n                source_type varchar(64),\\n                source_id varchar(255),\\n                cover_image_url text,\\n                weekly_schedule {json_type},\\n                session_holidays {json_type},\\n                session_overrides {json_type} not null default '{{}}',\\n                learner_roster_mode varchar(32) not null default 'inherited',\\n                teams_shared_source_module_id varchar(128),\\n                ksb_remap_report text,\\n                status varchar(32) not null default 'active',\\n                tutor_id varchar(128)\\n            )\\n        \")"
+          ]
+        },
+        {
+          "start": 33,
+          "current": [],
+          "historical": [
+            "            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists weeks_number integer')"
+          ]
+        },
+        {
+          "start": 36,
+          "current": [],
+          "historical": [
+            "            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists cohort_name varchar(255)')"
+          ]
+        },
+        {
+          "start": 37,
+          "current": [],
+          "historical": [
+            "            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists group_name varchar(255)')"
+          ]
+        },
+        {
+          "start": 40,
+          "current": [],
+          "historical": [
+            "            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists ksb_profile_source_id varchar(128)')"
+          ]
+        },
+        {
+          "start": 47,
+          "current": [
+            "            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists calendar_country_code varchar(2)')",
+            "            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists observe_public_holidays boolean')",
+            "            cursor.execute(f\"alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists weekend_days_mode varchar(10) not null default 'inherit'\")",
+            "            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists weekend_days text[] not null default ARRAY[]::text[]')"
+          ],
+          "historical": []
+        },
+        {
+          "start": 53,
+          "current": [],
+          "historical": [
+            "            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists tutor_name varchar(255)')",
+            "            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists tutor_email varchar(320)')",
+            "            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists is_programme_deleted boolean not null default false')"
+          ]
+        },
+        {
+          "start": 59,
+          "current": [],
+          "historical": [
+            "            if 'weeks_number' not in columns:",
+            "                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column weeks_number integer')"
+          ]
+        },
+        {
+          "start": 65,
+          "current": [],
+          "historical": [
+            "            if 'cohort_name' not in columns:",
+            "                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column cohort_name varchar(255)')"
+          ]
+        },
+        {
+          "start": 67,
+          "current": [],
+          "historical": [
+            "            if 'group_name' not in columns:",
+            "                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column group_name varchar(255)')"
+          ]
+        },
+        {
+          "start": 73,
+          "current": [],
+          "historical": [
+            "            if 'ksb_profile_source_id' not in columns:",
+            "                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column ksb_profile_source_id varchar(128)')"
+          ]
+        },
+        {
+          "start": 87,
+          "current": [
+            "            if 'calendar_country_code' not in columns:",
+            "                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column calendar_country_code varchar(2)')",
+            "            if 'observe_public_holidays' not in columns:",
+            "                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column observe_public_holidays boolean')",
+            "            if 'weekend_days_mode' not in columns:",
+            "                cursor.execute(f\"alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column weekend_days_mode varchar(10) not null default 'inherit'\")",
+            "            if 'weekend_days' not in columns:",
+            "                cursor.execute(f\"alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column weekend_days {json_type} not null default '[]'\")"
+          ],
+          "historical": []
+        },
+        {
+          "start": 99,
+          "current": [],
+          "historical": [
+            "            if 'tutor_name' not in columns:",
+            "                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column tutor_name varchar(255)')",
+            "            if 'tutor_email' not in columns:",
+            "                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column tutor_email varchar(320)')",
+            "            if 'is_programme_deleted' not in columns:",
+            "                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column is_programme_deleted boolean not null default false')"
+          ]
+        },
+        {
+          "start": 105,
+          "current": [
+            "        cursor.execute(f\"\\n            create table if not exists {authoring_table_name('ksb_standard_definitions')} (\\n                id {serial_key},\\n                standard_ref text not null,\\n                standard_version text not null default '',\\n                standard_title text,\\n                status text,\\n                date_updated text,\\n                ksb_code text not null,\\n                ksb_type text not null default '',\\n                ksb_description text not null default '',\\n                created_at timestamp default current_timestamp,\\n                updated_at timestamp default current_timestamp\\n            )\\n        \")",
+            "        cursor.execute(f\"\\n            create table if not exists {authoring_table_name(AUTHORING_KSB_MAPPINGS_TABLE)} (\\n                id varchar(128) primary key,\\n                component_id varchar(128),\\n                template_component_id varchar(128),\\n                classification varchar(32) not null default 'secondary',\\n                created_at timestamp not null default current_timestamp,\\n                updated_at timestamp not null default current_timestamp,\\n                weight numeric(5,2) not null default 0,\\n                source_type varchar(32),\\n                source_id varchar(255),\\n                weight_class varchar(32) not null default 'soft'\\n                    check (weight_class in ('hard', 'soft', 'possible')),\\n                standard_ksb_id bigint,\\n                status varchar(32) not null default 'active'\\n            )\\n        \")"
+          ],
+          "historical": [
+            "        cursor.execute(f\"\\n            create table if not exists {authoring_table_name('standard_ksbs')} (\\n                id {serial_key},\\n                standard_ref text not null,\\n                standard_version text not null default '',\\n                standard_title text,\\n                status text,\\n                date_updated text,\\n                ksb_code text not null,\\n                ksb_type text not null default '',\\n                ksb_description text not null default '',\\n                created_at timestamp default current_timestamp,\\n                updated_at timestamp default current_timestamp\\n            )\\n        \")",
+            "        cursor.execute(f\"\\n            create table if not exists {authoring_table_name(AUTHORING_KSB_MAPPINGS_TABLE)} (\\n                id varchar(128) primary key,\\n                component_id varchar(128) not null,\\n                ksb_id varchar(255),\\n                classification varchar(32) not null default 'secondary',\\n                created_at timestamp not null default current_timestamp,\\n                updated_at timestamp not null default current_timestamp,\\n                weight numeric(5,2) not null default 0,\\n                source_type varchar(32),\\n                source_id varchar(255),\\n                weight_class varchar(32) not null default 'soft'\\n                    check (weight_class in ('hard', 'soft', 'possible')),\\n                standard_ksb_id bigint,\\n                status varchar(32) not null default 'active'\\n            )\\n        \")"
+          ]
+        },
+        {
+          "start": 109,
+          "current": [
+            "        cursor.execute(f\"\\n            create table if not exists {authoring_table_name(COHORT_AUTHORING_DETAILS_TABLE)} (\\n                cohort_id varchar(128) primary key,\\n                cohort_name varchar(500) not null default '',\\n                programme_id varchar(255),\\n                start_date date,\\n                end_date date,\\n                duration_months integer not null default 0,\\n                color varchar(32),\\n                status varchar(32) not null default 'planned',\\n                calendar_country_code varchar(2),\\n                observe_public_holidays boolean,\\n                weekend_days_mode varchar(10) not null default 'inherit',\\n                weekend_days {weekend_days_type} not null default {weekend_days_default},\\n                notes text,\\n                source_type varchar(64) not null default 'training_plan',\\n                created_at timestamp not null default current_timestamp,\\n                updated_at timestamp not null default current_timestamp,\\n                -- end_date is the practical period end. epa_months is the End\\n                -- Point Assessment window that follows it, and\\n                -- apprenticeship_end_date is where that window lands; the\\n                -- override is the authored date a human typed (NULL: none).\\n                epa_months integer,\\n                apprenticeship_end_date date,\\n                apprenticeship_end_override date\\n            )\\n        \")",
+            "        cursor.execute(f\"\\n            create table if not exists {authoring_table_name('cohort_calendar_holidays')} (\\n                id {serial_key},\\n                cohort_id varchar not null,\\n                calendar_holiday_id text not null,\\n                decision varchar(10) not null default 'include' check (decision in ('include', 'exclude')),\\n                unique (cohort_id, calendar_holiday_id)\\n            )\\n        \")"
+          ],
+          "historical": [
+            "        cursor.execute(f\"\\n            create table if not exists {authoring_table_name(COHORT_AUTHORING_DETAILS_TABLE)} (\\n                cohort_id varchar(128) primary key,\\n                cohort_name varchar(500) not null default '',\\n                programme_id varchar(255),\\n                start_date date,\\n                end_date date,\\n                duration_months integer not null default 0,\\n                color varchar(32),\\n                status varchar(32) not null default 'planned',\\n                training_plan_ids {json_type},\\n                group_ids {json_type},\\n                module_names {json_type},\\n                holiday_ids {json_type},\\n                selected_holidays {json_type},\\n                holidays_in_range {json_type},\\n                holiday_summary {json_type},\\n                -- The holidays a human unticked in the cohort drawer, from the\\n                -- holidays_in_range list above. A deny-list, not the selection\\n                -- itself: empty means nothing excluded, so a fresh cohort and\\n                -- one whose period later grows to include a new holiday both\\n                -- default to every holiday applying, same as before this\\n                -- column existed.\\n                excluded_holiday_ids {json_type},\\n                calendar_policy {json_type},\\n                notes text,\\n                source_type varchar(64) not null default 'training_plan',\\n                created_at timestamp not null default current_timestamp,\\n                updated_at timestamp not null default current_timestamp,\\n                -- end_date is the practical period end. epa_months is the End\\n                -- Point Assessment window that follows it, and\\n                -- apprenticeship_end_date is where that window lands; the\\n                -- override is the authored date a human typed (NULL: none).\\n                epa_months integer,\\n                apprenticeship_end_date date,\\n                apprenticeship_end_override date\\n            )\\n        \")",
+            "        cursor.execute(f\"\\n            create table if not exists {authoring_table_name('cohort_calendar_holidays')} (\\n                id {serial_key},\\n                cohort_id varchar(128) not null,\\n                calendar_holiday_id text not null,\\n                is_selected boolean not null default false,\\n                is_excluded boolean not null default false\\n            )\\n        \")"
+          ]
+        },
+        {
+          "start": 119,
+          "current": [
+            "    for table in (AUTHORING_MODULES_TABLE, AUTHORING_WEEKS_TABLE, AUTHORING_COMPONENTS_TABLE, AUTHORING_KSB_MAPPINGS_TABLE, AUTHORING_COMPLETION_TABLE, AUTHORING_ADVANCED_TABLE, COHORT_AUTHORING_DETAILS_TABLE, GROUPS_TABLE, MODULE_TEAMS_SHARES_TABLE, 'ksb_standard_definitions', 'cohort_calendar_holidays', 'tutors', 'coaches', 'group_coaches'):"
+          ],
+          "historical": [
+            "    for table in (AUTHORING_MODULES_TABLE, AUTHORING_WEEKS_TABLE, AUTHORING_COMPONENTS_TABLE, AUTHORING_KSB_MAPPINGS_TABLE, AUTHORING_COMPLETION_TABLE, AUTHORING_ADVANCED_TABLE, COHORT_AUTHORING_DETAILS_TABLE, GROUPS_TABLE, MODULE_TEAMS_SHARES_TABLE, 'standard_ksbs', 'cohort_calendar_holidays', 'tutors', 'coaches', 'group_coaches'):"
+          ]
+        },
+        {
+          "start": 213,
+          "current": [
+            "        cursor.execute(f\"\\n            create table if not exists {authoring_table_name(WEEK_TEMPLATES_TABLE)} (\\n                id varchar(128) primary key,\\n                title text not null default '',\\n                summary text,\\n                learning_outcomes {json_type},\\n                course_type varchar(16) not null default 'paid',\\n                programme_id varchar(255),\\n                programme_name varchar(255),\\n                module_catalogue_id varchar(128),\\n                group_id varchar(255),\\n                group_name varchar(255),\\n                status varchar(32) not null default 'draft',\\n                total_otjh numeric(8,2) not null default 0,\\n                points integer not null default 0,\\n                component_count integer not null default 0,\\n                author varchar(255),\\n                created_at timestamp not null default current_timestamp,\\n                updated_at timestamp not null default current_timestamp\\n            )\\n        \")",
+            "        cursor.execute(f\"\\n            create table if not exists {authoring_table_name(WEEK_TEMPLATE_COMPONENTS_TABLE)} (\\n                id varchar(128) primary key,\\n                week_template_id varchar(128) not null,\\n                type varchar(64) not null,\\n                title text not null default '',\\n                description text,\\n                expected_otjh numeric(8,2) not null default 2,\\n                points integer not null default 0,\\n                reflection_required boolean not null default false,\\n                reflection_question text,\\n                workplace_evidence_required boolean not null default false,\\n                tutor_validation_required boolean not null default false,\\n                coach_validation_required boolean not null default true,\\n                settings_json {json_type},\\n                display_order integer not null default 0,\\n                created_at timestamp not null default current_timestamp,\\n                updated_at timestamp not null default current_timestamp\\n            )\\n        \")"
+          ],
+          "historical": [
+            "        cursor.execute(f\"\\n            create table if not exists {authoring_table_name(WEEK_TEMPLATES_TABLE)} (\\n                id varchar(128) primary key,\\n                title text not null default '',\\n                summary text,\\n                learning_outcomes {json_type},\\n                course_type varchar(16) not null default 'paid',\\n                programme_id varchar(255),\\n                programme_name varchar(255),\\n                module_catalogue_id varchar(128),\\n                group_id varchar(255),\\n                group_name varchar(255),\\n                status varchar(32) not null default 'draft',\\n                ksb_mappings {json_type},\\n                total_otjh numeric(8,2) not null default 0,\\n                points integer not null default 0,\\n                component_count integer not null default 0,\\n                author varchar(255),\\n                created_at timestamp not null default current_timestamp,\\n                updated_at timestamp not null default current_timestamp\\n            )\\n        \")",
+            "        cursor.execute(f\"\\n            create table if not exists {authoring_table_name(WEEK_TEMPLATE_COMPONENTS_TABLE)} (\\n                id varchar(128) primary key,\\n                week_template_id varchar(128) not null,\\n                type varchar(64) not null,\\n                title text not null default '',\\n                description text,\\n                expected_otjh numeric(8,2) not null default 2,\\n                points integer not null default 0,\\n                reflection_required boolean not null default false,\\n                reflection_question text,\\n                workplace_evidence_required boolean not null default false,\\n                tutor_validation_required boolean not null default false,\\n                coach_validation_required boolean not null default true,\\n                ksb_mappings {json_type},\\n                settings_json {json_type},\\n                display_order integer not null default 0,\\n                created_at timestamp not null default current_timestamp,\\n                updated_at timestamp not null default current_timestamp\\n            )\\n        \")"
+          ]
+        },
+        {
+          "start": 261,
+          "current": [
+            "        ensure_columns('programmes', {'level': 'varchar(64)', 'color': 'varchar(32)', 'description': 'text', 'status': 'varchar(32)', 'standard_ref': 'text', 'standard_version': 'text', 'required_otjh': 'numeric(8, 2)', 'display_order': 'integer'})"
+          ],
+          "historical": [
+            "        ensure_columns('programmes', {'level': 'varchar(64)', 'color': 'varchar(32)', 'description': 'text', 'status': 'varchar(32)', 'ksb_profile_source_id': 'varchar(128)', 'required_otjh': 'numeric(8, 2)', 'display_order': 'integer'})"
+          ]
+        }
+      ]
+    },
+    "curriculum_api/catalogue/domain/read_contracts.py": {
+      "reason": "FK-first component identity and staged official KSB eligibility with version/free-course/deletion/exclusion checks; protect tutor notifications as module deletion references. Reporting66, source statistics10 and lifecycle14.",
+      "original_git_blob": "0387e905fec1a5d60d050c68f83fe0d35b122161",
+      "approved_local_merge_changes": [],
+      "current_sha256": "ba2dabeca1267331d11f9646187b12a29727d4c9ac26ef0e94a68fefd7d60d9a",
+      "historical_sha256": "bf814abc6e87df8e9b3be05c9225b403eb8e31da652dcec33d65af4e4a09b430",
+      "edits": [
+        {
+          "start": 65,
+          "current": [
+            "",
+            "def progress_component_sql(alias='p'):",
+            "    \"\"\"SQL for the curriculum component a learner progress entry belongs to.",
+            "",
+            "    ``curriculum_component_fk`` is the foreign key onto curriculum.components and",
+            "    decides whenever it is set. The two text columns are only the fallback for",
+            "    entries the FK has not been backfilled on (or whose component was deleted --",
+            "    the FK is ON DELETE SET NULL): ``curriculum_component_ref`` first, then the",
+            "    oldest ``component_ref``. Every read of a progress entry's component goes",
+            "    through this one expression so no reader matches on a legacy column first.",
+            "    \"\"\"",
+            "    return f\"coalesce({alias}.curriculum_component_fk, nullif(btrim({alias}.curriculum_component_ref), ''), nullif(btrim({alias}.component_ref), ''))\"",
+            "",
+            "def official_progress_link_ctes(entries, *, filter_deleted, link_filter=''):",
+            "    \"\"\"``links`` and ``official`` CTEs: the official KSB links of ``entries``.",
+            "",
+            "    ``entries`` names an earlier CTE of progress entries already narrowed to",
+            "    the caller's learners. ``official`` holds one row per eligible",
+            "    (progress_id, position) with ``ksb_code``, ``weight`` and ``weight_class``.",
+            "",
+            "    The eligibility rules are learner_api.ksb_domain's official_progress_relation",
+            "    -- verified, not excluded, not a free course, not deleted, and the",
+            "    definition must belong to the learner's pinned standard version (else the",
+            "    programme's), with a conflicting programme standard ineligible. KEEP THESE IN",
+            "    STEP WITH IT.",
+            "",
+            "    Why not join that relation: its learner/standard join is an equality on",
+            "    coalesce(owner..., programme...), which the planner estimates at one row. As",
+            "    a lateral per progress entry it ran the whole relation once per entry --",
+            "    82,763 times, 11 s for one 180-learner programme, against a 15 s statement",
+            "    timeout. Resolving entry -> link -> definition by id first, then checking",
+            "    ownership on that result, returns the same rows in a few hash joins.",
+            "    ``filter_deleted`` is False only when ``entries`` already left deleted rows",
+            "    out. ``link_filter`` is extra SQL on ``k`` (the link) and ``d`` (its",
+            "    definition).",
+            "    \"\"\"",
+            "    deleted = ' and entry.deleted_at is null' if filter_deleted else ''",
+            "    return f\"\"\"links as materialized (\\n            select k.progress_id, k.weight, k.weight_class, d.ksb_code,\\n                   d.standard_ref, d.standard_version, entry.learner_id\\n            from {entries} entry\\n            join \"Learner\".ksb_learner_progress k on k.progress_id = entry.id\\n            join curriculum.ksb_standard_definitions d on d.id = k.standard_ksb_id\\n            where k.is_excluded = false and k.mapping_status = 'verified'\\n              and entry.free_course_ref is null and entry.free_component_ref is null{deleted}{link_filter}\\n        ),\\n        official as materialized (\\n            select link.progress_id, link.ksb_code, link.weight, link.weight_class\\n            from links link\\n            join \"Learner\".learners owner on owner.id = link.learner_id\\n            left join curriculum.programmes programme on programme.programme_id = owner.programme_id\\n            join curriculum.ksb_standard_versions version\\n              on version.standard_ref = coalesce(owner.standard_ref, programme.standard_ref)\\n             and version.standard_version = coalesce(owner.standard_version, programme.standard_version)\\n            where link.standard_ref = version.standard_ref\\n              and link.standard_version = version.standard_version\\n              and (owner.standard_ref is null or programme.standard_ref is null\\n                   or owner.standard_ref = programme.standard_ref)\\n        )\"\"\""
+          ],
+          "historical": []
+        },
+        {
+          "start": 108,
+          "current": [
+            "PERMANENT_DELETE_REFERENCES = {'programme': (('Learner', 'learners', 'programme_id', 'learners', None), ('enrolment', 'Created_users', 'programme_id', 'enrolmentAccounts', None), ('Learner', 'learner_progress_entries', 'programme_id', 'progressEntries', None)), 'cohort': (('Learner', 'learners', 'cohort_id', 'learners', None), ('enrolment', 'Created_users', 'cohort_id', 'enrolmentAccounts', None), ('Learner', 'learner_progress_entries', 'cohort_id', 'progressEntries', None)), 'group': (('Learner', 'learners', 'group_id', 'learners', None), ('enrolment', 'Created_users', 'group_id', 'enrolmentAccounts', None), ('Learner', 'learner_progress_entries', 'group_id', 'progressEntries', None)), 'module': (('curriculum', 'tutor_module_notifications', 'module_catalogue_id', 'tutorNotifications', None), ('curriculum', 'live_session_learner_attendance', 'module_catalogue_id', 'attendance', None), ('curriculum', 'live_session_attendance_aliases', 'module_catalogue_id', 'attendanceAliases', None), ('curriculum', 'live_session_attendance_identity_rules', 'module_catalogue_id', 'attendanceIdentityRules', None), ('curriculum', 'module_teams_shares', 'source_module_catalogue_id', 'teamsShares', None), ('Learner', 'learner_training_plan_modules', 'curriculum_module_id', 'trainingPlanModules', None), ('Learner', 'learner_training_plan_weeks', 'curriculum_week_id', 'trainingPlanWeeks', _MODULE_WEEK_IDS), ('Learner', 'learner_training_plan_components', 'curriculum_component_id', 'trainingPlanComponents', _MODULE_COMPONENT_IDS))}"
+          ],
+          "historical": [
+            "PERMANENT_DELETE_REFERENCES = {'programme': (('Learner', 'learners', 'programme_id', 'learners', None), ('enrolment', 'Created_users', 'programme_id', 'enrolmentAccounts', None), ('Learner', 'learner_progress_entries', 'programme_id', 'progressEntries', None)), 'cohort': (('Learner', 'learners', 'cohort_id', 'learners', None), ('enrolment', 'Created_users', 'cohort_id', 'enrolmentAccounts', None), ('Learner', 'learner_progress_entries', 'cohort_id', 'progressEntries', None)), 'group': (('Learner', 'learners', 'group_id', 'learners', None), ('enrolment', 'Created_users', 'group_id', 'enrolmentAccounts', None), ('Learner', 'learner_progress_entries', 'group_id', 'progressEntries', None)), 'module': (('curriculum', 'live_session_learner_attendance', 'module_catalogue_id', 'attendance', None), ('curriculum', 'live_session_attendance_aliases', 'module_catalogue_id', 'attendanceAliases', None), ('curriculum', 'live_session_attendance_identity_rules', 'module_catalogue_id', 'attendanceIdentityRules', None), ('curriculum', 'module_teams_shares', 'source_module_catalogue_id', 'teamsShares', None), ('Learner', 'learner_training_plan_modules', 'curriculum_module_id', 'trainingPlanModules', None), ('Learner', 'learner_training_plan_weeks', 'curriculum_week_id', 'trainingPlanWeeks', _MODULE_WEEK_IDS), ('Learner', 'learner_training_plan_components', 'curriculum_component_id', 'trainingPlanComponents', _MODULE_COMPONENT_IDS))}"
+          ]
+        }
+      ]
+    }
+  }
+}

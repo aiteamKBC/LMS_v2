@@ -15,7 +15,8 @@ class EntityRenameTests(SimpleTestCase):
         self.factory = RequestFactory()
         self.stub('invalidate_curriculum_cache')
         self.stub('log_curriculum_decision')
-        self.enterContext(patch.object(views.transaction, 'atomic', side_effect=lambda: nullcontext()))
+        self.enterContext(patch.object(views.transaction, 'atomic', side_effect=lambda **kwargs: nullcontext()))
+        self.on_commit = self.enterContext(patch.object(views.transaction, 'on_commit'))
         self.stub('lock_record_row')
 
     def stub(self, name, **kwargs):
@@ -64,6 +65,9 @@ class EntityRenameTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(write.call_args.args, ('COH-1', {'cohort_name': 'New name'}))
         children.assert_called_once_with(stored, 'New name')
+        self.on_commit.assert_called_once()
+        self.assertIs(self.on_commit.call_args.args[0], views.invalidate_curriculum_cache)
+        self.assertEqual(self.on_commit.call_args.kwargs, {'using': 'default'})
 
     def test_group_rename_does_not_replan_modules_or_repair_relationships(self):
         stored = {'group_id': 'GRP-1', 'group_name': 'Old name', 'cohort_id': 'COH-1',

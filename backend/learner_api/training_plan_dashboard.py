@@ -360,7 +360,7 @@ def _canonical_module_progress(records, modules, *, record_index=None):
     return result
 
 
-def plan_module_ids(cur, source, owner):
+def plan_module_ids(cur, source, owner, *, include_group=False):
     """Every module on the learner's plan, as the dashboard schedule lists them."""
     # The normalized plan-module rows are authoritative for learner pages.
     # Builder metadata enriches those assignments (and supplies legacy
@@ -372,6 +372,11 @@ def plan_module_ids(cur, source, owner):
         str(entry.get('moduleId')) for entry in source._canonical_training_plan or []
         if isinstance(entry, dict) and entry.get('moduleId')
     ))
+    if include_group:
+        from .learning_plan import learner_group_module_ids
+        # Home Upcoming includes current group delivery without writing those
+        # assignments into the learner's canonical saved plan.
+        current_module_ids.extend(str(module_id) for module_id in learner_group_module_ids(source))
     # Imported/source-course memberships remain visible in My Courses, but are
     # not saved Training Plan assignments and must not extend this schedule.
     current_module_ids = list(dict.fromkeys(current_module_ids))
@@ -565,8 +570,9 @@ def read_upcoming(source, now=None):
     Each source keeps its own scope and eligibility rules (the ``overview``
     session SQL and review projection, and the ``home-summary`` assignment
     deadlines), limited to next Monday 00:00 up to Saturday 00:00 UK time.
-    Sessions are bounded in SQL. Every event in the window is returned, ordered
-    by its UK moment, with only the fields the card reads.
+    Sessions follow current effective assignments, as My Learning does, and
+    are bounded in SQL. Every event in the window is returned, ordered by its
+    UK moment, with only the fields the card reads.
     """
     from .overview_week import upcoming_assignment_deadlines
     from .home_session_components import upcoming_session_components
@@ -581,7 +587,9 @@ def read_upcoming(source, now=None):
     )
     events = []
     with connections['enrolment'].cursor() as cur:
-        ids, _ = plan_module_ids(cur, source, owner)
+        # A historical membership preserves past learning, but does not enrol
+        # the learner into the mapped module's current delivery sessions.
+        ids, _ = plan_module_ids(cur, source, owner, include_group=True)
         session_rows = _plan_session_rows(cur, email, ids, since=start, until=end) if ids else []
         found = _plan_session_list(session_rows)
         components = upcoming_session_components(cur, session_rows)

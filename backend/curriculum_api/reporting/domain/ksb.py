@@ -86,6 +86,8 @@ def ksb_achievement_by_type(rows, *, KSB_TYPE_FAMILIES, float_weight, ksb_type_f
     for row in rows or []:
         bucket = buckets[ksb_type_family(row.get('ksbType'), row.get('code'))]
         bucket['ksbCount'] += 1
+        if row.get('planState') == 'unavailable':
+            bucket['planState'] = 'unavailable'
         bucket['plannedWeightTotal'] += float(row.get('plannedWeight') or 0)
         bucket['expectedWeightTotal'] += float(row.get('expectedWeightTotal') or 0)
         bucket['achievedWeightTotal'] += float(row.get('achievedWeightTotal') or 0)
@@ -123,6 +125,10 @@ def ksb_achievement_by_type(rows, *, KSB_TYPE_FAMILIES, float_weight, ksb_type_f
             'cappedAchievedWeightTotal': capped,
             'progressPercentage': round(min(capped / expected, 1) * 100, 1) if expected else 0,
         })
+        if bucket.get('planState') == 'unavailable':
+            bucket['expectedWeightTotal'] = None
+            bucket['cappedAchievedWeightTotal'] = None
+            bucket['progressPercentage'] = None
         out.append(bucket)
     return out
 
@@ -196,6 +202,7 @@ def scope_ksb_achievement(coverage_items, learner_consumption, learners, plan, l
                 learners_complete[code].add(learner_id)
 
     learner_count = len(learners or [])
+    missing_plan_count = sum((learner_plans.get(row.get('id')) or {}).get('state') != 'ready' for row in learners or [])
     rows = []
     for code in sorted(required_codes | set(achieved), key=ksb_sort_key):
         planned_weight = float_weight(planned.get(code, 0))
@@ -203,9 +210,11 @@ def scope_ksb_achievement(coverage_items, learner_consumption, learners, plan, l
         capped_total = float_weight(capped.get(code, 0))
         # How many learners this KSB is actually authored for. A cohort where only
         # one group teaches a KSB must not read as the whole cohort failing it.
-        expected_learners = len(learners_expected.get(code, ())) or (learner_count if planned_weight else 0)
+        expected_learners = len(learners_expected.get(code, ()))
         definition = definitions.get(code, {})
-        if code not in required_codes:
+        if missing_plan_count:
+            status = 'unavailable'
+        elif code not in required_codes:
             status = 'unplanned'
         elif not planned_weight:
             status = 'unmapped'
@@ -227,7 +236,8 @@ def scope_ksb_achievement(coverage_items, learner_consumption, learners, plan, l
             'sourceId': definition.get('sourceId') or '',
             'sourceLabel': definition.get('sourceLabel') or '',
             'plannedWeight': planned_weight,
-            'expectedWeightTotal': expected_total,
+            'expectedWeightTotal': None if missing_plan_count else expected_total,
+            'planState': 'unavailable' if missing_plan_count else 'ready',
             'achievedWeightTotal': float_weight(achieved.get(code, 0)),
             'cappedAchievedWeightTotal': capped_total,
             'declaredReflectionWeightTotal': float_weight(declared.get(code, 0)),
@@ -235,13 +245,15 @@ def scope_ksb_achievement(coverage_items, learner_consumption, learners, plan, l
             'learnersAchievedCount': len(learners_with.get(code, ())),
             'learnersCompleteCount': len(learners_complete.get(code, ())),
             'achievementPercentage': (
-                round(min(capped_total / expected_total, 1) * 100, 1) if expected_total else 0
+                (round(min(capped_total / expected_total, 1) * 100, 1) if expected_total else 0) if not missing_plan_count else None
             ),
             'status': status,
         })
-    expected_total = float_weight(sum(row['expectedWeightTotal'] for row in rows))
+    expected_total = float_weight(sum(row['expectedWeightTotal'] or 0 for row in rows))
     capped_total = float_weight(sum(row['cappedAchievedWeightTotal'] for row in rows))
     return {
+        'planState': 'unavailable' if missing_plan_count else 'ready',
+        'unassignedLearnerCount': missing_plan_count,
         'learnerCount': learner_count,
         'requiredCount': len(required_codes),
         'ksbCount': len(rows),
@@ -260,12 +272,12 @@ def scope_ksb_achievement(coverage_items, learner_consumption, learners, plan, l
         ]),
         'completeCount': len([row for row in rows if row['status'] == 'complete']),
         'plannedWeightTotal': float_weight(sum(row['plannedWeight'] for row in rows)),
-        'expectedWeightTotal': expected_total,
+        'expectedWeightTotal': None if missing_plan_count else expected_total,
         'achievedWeightTotal': float_weight(sum(row['achievedWeightTotal'] for row in rows)),
         'cappedAchievedWeightTotal': capped_total,
         'declaredReflectionWeightTotal': float_weight(sum(row['declaredReflectionWeightTotal'] for row in rows)),
         'progressPercentage': (
-            round(min(capped_total / expected_total, 1) * 100, 1) if expected_total else 0
+            (round(min(capped_total / expected_total, 1) * 100, 1) if expected_total else 0) if not missing_plan_count else None
         ),
         'learnersWithAchievement': len({
             row.get('learnerId') for row in learner_consumption or []
@@ -278,7 +290,7 @@ def scope_ksb_achievement(coverage_items, learner_consumption, learners, plan, l
         'byType': ksb_achievement_by_type(rows),
         'sources': {
             'plannedWeight': 'curriculum.ksb_component_mappings.weight (whole scope)',
-            'expectedWeight': 'curriculum.ksb_component_mappings.weight (of each learner\'s group)',
+            'expectedWeight': 'canonical component KSB mappings (of each learner\'s assigned modules)',
             'achievedWeight': 'Learner.ksb_learner_progress.weight',
             'declaredWeight': 'Learner.learning_reflection_submissions.ksb_weights',
         },

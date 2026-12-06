@@ -162,6 +162,12 @@ def curriculum_component_collection(
             # ``fields=programme``: the programme page's projection, see
             # component_rows_for_programme_page. Opt-in like ``omit=content``.
             programme_view = 'programme' in query_list(request, 'fields')
+            # ``types=live_session,video``: only those components (the Sessions
+            # tab), with only their mappings. Opt-in; absent reads every type.
+            from curriculum_api.catalogue.infrastructure.component_reads import normalised_component_types
+            types = normalised_component_types(
+                part for value in query_list(request, 'types') for part in str(value).split(',')
+            )
             project = (
                 component_rows_for_programme_page if programme_view
                 else component_rows_without_content if omit_content else (lambda rows: rows)
@@ -170,6 +176,7 @@ def curriculum_component_collection(
                 if query_value(request, 'page') or query_value(request, 'pageSize'):
                     return curriculum_results_response(component_builder_rows(
                         module_catalogue_ids, omit_content=omit_content, programme_view=programme_view,
+                        types=types,
                     ), request=request)
                 # The programme page reads every component of the programme
                 # here on each open -- ~17k rows with their settings for the
@@ -184,11 +191,14 @@ def curriculum_component_collection(
                 ids = sorted({value for value in module_catalogue_ids})
                 digest = hashlib.sha256('\x1f'.join(ids).encode()).hexdigest()[:32]
                 variant = 'programme' if programme_view else 'nocontent' if omit_content else 'full'
+                if types:
+                    variant += ':types=' + ','.join(types)
                 entry = cached_curriculum_value(
                     f'components-response:{variant}:{len(ids)}:{digest}',
                     lambda: encode_json_bytes(
                         curriculum_results_response(component_builder_rows(
                             module_catalogue_ids, omit_content=omit_content, programme_view=programme_view,
+                            types=types,
                         )).content,
                     ),
                     ttl=60,

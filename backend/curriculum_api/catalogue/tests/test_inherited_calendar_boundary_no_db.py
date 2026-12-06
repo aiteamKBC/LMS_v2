@@ -105,7 +105,7 @@ class InheritedCalendarParity(SimpleTestCase):
         cohorts = [{'id':'C', 'calendarError':'Existing', 'calendarPolicy':{'country':'GB'}, 'startDate':'2028-01-01'}]
         result, args, _ = self.compare('cohort_selected_holidays_by_id', cohorts, self.holidays)
         self.assertEqual(args[0][0]['calendarError'], 'Existing')
-        self.assertEqual(len(result['C']), 3)
+        self.assertEqual([row['id'] for row in result['C']], ['BANK', 'LATER'])
 
     def test_bulk_read_deduplicates_ids_and_reads_calendar_once_without_provisioning(self):
         result, _, _ = self.compare('cohort_selected_holidays_by_cohort', [' C ', None, '', 'C', '\u2003D\t'])
@@ -152,7 +152,9 @@ class InheritedCalendarParity(SimpleTestCase):
             return original(policy, start, end, rows)
         with composition_fixture(delivery_calendar, 'policy_holidays', side_effect=wrapped):
             result, _, _ = self.compare('cohort_selected_holidays_by_cohort', ['C'])
-        self.assertEqual([r['id'] for r in result['C']], ['manual:X'])
+        self.assertEqual(result['C'], [])
+        self.assertEqual(self.cohorts[0]['calendar_policy']['manualHolidays'], [
+            {'id':'X', 'label':'Manual', 'startDate':'2028-03-01', 'endDate':'2028-03-01'}])
         self.assertEqual(self.events[-1][2:], ('2028-01-01', '2028-01-31'))
 
     def test_stale_selected_holidays_ignored_and_duplicate_rows_last_wins(self):

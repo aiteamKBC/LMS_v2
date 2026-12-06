@@ -26,6 +26,8 @@ export type ModuleDeliveryUsage = {
   groupId?: string;
   group: string;
   tutor: string;
+  /** The delivery's tutor by id (modules.tutor_id); `tutor` is only the label. */
+  tutorId?: string;
   deliveryStatus: string;
   startDate?: string;
   endDate?: string;

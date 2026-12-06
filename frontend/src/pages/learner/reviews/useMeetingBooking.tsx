@@ -6,13 +6,14 @@ import MeetingBookingDialog, { type MeetingBookingJourney } from './MeetingBooki
 import { meetingBookingWarning } from './meetingBooking';
 import { BookingErrorBoundary } from '@/components/feature/BookingErrorBoundary';
 
-export function useMeetingBooking({ learner, rules, attendance, titleOf, setEvents, refresh }: {
+export function useMeetingBooking({ learner, rules, attendance, titleOf, setEvents, refresh, onBooked }: {
   learner: { kind: LearnerKind; id: string };
   rules: BookingCalendarRules | null;
   attendance: MeetingAttendance[];
   titleOf: (session: LearnerCalendarEvent) => string;
   setEvents: Dispatch<SetStateAction<LearnerCalendarEvent[]>>;
   refresh: () => void;
+  onBooked?: (session: LearnerCalendarEvent) => void;
 }) {
   const [selection, setSelection] = useState<{ session: LearnerCalendarEvent; journey?: MeetingBookingJourney } | null>(null);
   const session = selection?.session;
@@ -34,6 +35,7 @@ export function useMeetingBooking({ learner, rules, attendance, titleOf, setEven
               reviewSource: 'aptem', reviewId: session.reviewId, aptemReviewId: session.aptemReviewId,
               sequence: session.sequence, importedReview: session.importedReview }
           : saved]);
+      if (!response.approvalRequired) onBooked?.(session);
       setWarning(meetingBookingWarning(saved, response.warning));
       setNotice(response.approvalRequired ? 'Your booking request has been sent for approval.' : 'Your meeting time has been saved.');
       setSelection(null);

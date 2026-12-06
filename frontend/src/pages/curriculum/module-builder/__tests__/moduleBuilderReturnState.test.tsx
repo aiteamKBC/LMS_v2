@@ -93,9 +93,6 @@ vi.mock('@/hooks/useCurriculumModules', async () => {
 vi.mock('@/hooks/useCurriculumProgrammes', () => ({
   useCurriculumProgrammes: () => ({ programmes, loading: false, error: null, reload: vi.fn() }),
 }));
-vi.mock('@/hooks/useCurriculumKsbSets', () => ({
-  useCurriculumKsbSets: () => ({ ksbSets: [], loading: false, error: null, reload: vi.fn() }),
-}));
 vi.mock('@/lib/curriculumApi', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/curriculumApi')>()),
   fetchCurriculumStandards: vi.fn(async () => []),
@@ -154,10 +151,11 @@ describe('Module Builder keeps the reader\'s place in its address', { timeout: 1
     await renderCatalogue();
     await screen.findByText('Network Basics');
 
-    for (const programme of ['Data Analyst', 'Network Engineer']) {
+    // The address carries the programme id; the option shows its name.
+    for (const [programme, programmeId] of [['Data Analyst', 'PROG-DATA'], ['Network Engineer', 'PROG-NET']]) {
       await user.click(screen.getByLabelText('Programme'));
       await user.click(screen.getByRole('option', { name: programme }));
-      await waitFor(() => expect(address().get('programme')).toBe(programme));
+      await waitFor(() => expect(address().get('programme')).toBe(programmeId));
       expect(screen.getAllByRole('article')).toHaveLength(programme === 'Data Analyst' ? 2 : 1);
 
       await user.click(screen.getByLabelText('Programme'));
@@ -170,7 +168,7 @@ describe('Module Builder keeps the reader\'s place in its address', { timeout: 1
 
   it('restores All modules from the address and changes it without losing delivery filters', async () => {
     const user = userEvent.setup();
-    await renderCatalogue('?catalogue=all&programme=Data+Analyst&cohort=COHORT-1&group=GROUP-1');
+    await renderCatalogue('?catalogue=all&programme=PROG-DATA&cohort=COHORT-1&group=GROUP-1');
     await screen.findByText('Data Foundations');
     expect(screen.getByRole('button', { name: 'All modules' })).toHaveAttribute('aria-pressed', 'true');
     await user.type(screen.getByPlaceholderText('Search modules, tutors, cohorts...'), 'Foundations');
@@ -206,7 +204,7 @@ describe('Module Builder keeps the reader\'s place in its address', { timeout: 1
   });
 
   it('returns with the same search, filters and learner list open', async () => {
-    await renderCatalogue('?programme=Data+Analyst&cohort=COHORT-1&group=GROUP-1&tutor=Tutor+One&q=Foundations&learners=MOD-1&learnerStatus=withdrawn');
+    await renderCatalogue('?programme=PROG-DATA&cohort=COHORT-1&group=GROUP-1&tutor=Tutor+One&q=Foundations&learners=MOD-1&learnerStatus=withdrawn');
 
     expect(await screen.findByRole('dialog', { name: 'Data Foundations learner progress' })).toBeInTheDocument();
     expect(screen.getByLabelText('Learner status')).toHaveValue('withdrawn');
@@ -225,7 +223,7 @@ describe('Module Builder keeps the reader\'s place in its address', { timeout: 1
 
   it('keeps the cohort and group while the programme they belong to is still being restored', async () => {
     modulesStore.set(true);
-    await renderCatalogue('?programme=Data+Analyst&cohort=COHORT-1&group=GROUP-1');
+    await renderCatalogue('?programme=PROG-DATA&cohort=COHORT-1&group=GROUP-1');
     await waitFor(() => expect(fetchCurriculumDeliveryScope).toHaveBeenCalled());
     // The delivery scope lands before the module list, as it can on a slow read.
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });

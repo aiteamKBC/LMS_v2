@@ -57,7 +57,8 @@ class SourceContracts(unittest.TestCase):
             self.assertEqual(current.body[0].module, entry['owner'].removeprefix('curriculum_api.'), key)
             calls = [n for n in ast.walk(current) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'implementation']
             self.assertEqual(len(calls), 1, key)
-            self.assertEqual({kw.arg for kw in calls[0].keywords}, set(entry['dependencies']) | {n.arg for n in original.args.kwonlyargs}, key)
+            additional = {'entity_types_for_workspace', 'fetch_all', 'iso'} if key == 'quality.revision_trail' else set()
+            self.assertEqual({kw.arg for kw in calls[0].keywords}, set(entry['dependencies']) | {n.arg for n in original.args.kwonlyargs} | additional, key)
 
     def test_constant_values_and_owner_uniqueness(self):
         for key, entry in SNAPSHOT['constants'].items():
@@ -104,6 +105,17 @@ class SourceContracts(unittest.TestCase):
                          repr('Version history could not be read. Please retry.'): 2,
                          repr('Record history could not be read. Please retry.'): 1,
                          repr('Could not read curriculum version totals.'): 1})
+        # Canonical revision boundaries are now read independently of the
+        # requested page/window. All prior query and business literals stay.
+        # Runtime coverage verifies revisionStartedAt with the actual reader.
+        expected.update({
+            repr(None): 2, repr('first_event_at'): 2,
+            repr('revision_table'): 1, repr('revisionStartedAt'): 1,
+            repr('entity_type'): 1,
+            repr('SELECT entity_type, MIN(created_at) AS first_event_at FROM '): 1,
+            repr(' WHERE entity_type IN ('): 1, repr(') GROUP BY entity_type'): 1,
+            repr(', '): 1, repr('%s'): 1,
+        })
         self.assertEqual(literals(current), expected)
 
     def test_domain_has_no_io_capabilities(self):

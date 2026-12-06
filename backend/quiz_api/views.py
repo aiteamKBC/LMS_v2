@@ -89,8 +89,9 @@ def _curriculum_table_exists(table):
                 [table],
             )
             exists = bool(cursor.fetchone())
-    except Exception:
-        return False
+    except DatabaseError:
+        logger.exception("quiz_api _curriculum_table_exists: database read failed")
+        raise
     if exists:
         _TABLE_EXISTS_CACHE.add(table)
     return exists
@@ -113,8 +114,9 @@ def _curriculum_column_exists(table, column):
                 [table, column],
             )
             exists = bool(cursor.fetchone())
-    except Exception:
-        return False
+    except DatabaseError:
+        logger.exception("quiz_api _curriculum_column_exists: database read failed")
+        raise
     if exists:
         _COLUMN_EXISTS_CACHE.add((table, column))
     return exists
@@ -151,123 +153,23 @@ def _curriculum_table_exists(table):
                 [table],
             )
             exists = bool(cursor.fetchone())
-    except Exception:
-        return False
+    except DatabaseError:
+        logger.exception("quiz_api _curriculum_table_exists: database read failed")
+        raise
     if exists:
         _TABLE_EXISTS_CACHE.add(table)
     return exists
 
 
-def _training_plan_table_exists():
-    return _curriculum_table_exists("Training_plan")
-
-
 def _ensure_quiz_assessment_type_column():
-    """Verify the quiz schema; provision it only outside production.
+    """Verify the quizzes table exists. Read-only and memoised by the gate.
 
-    This used to run on every quiz request — including plain GETs — issuing
-    ALTER TABLE plus several historical backfills that rewrote
-    ``curriculum.quizzes.programme_id``. That is schema management and data
-    migration inside a read path: it breaks on a read-only connection, and it is
-    how programme *names* ('MM LVL6 L6', 'PCP', 'Fouda-Programme') ended up
-    stored as programme *identifiers*.
-
-    All of its backfills are now inert in production (verified 2026-08-16):
-    ``curriculum."Training_plan"`` no longer exists, and 0 quiz rows carry a
-    numeric legacy ``programme_id``. Schema is migration-owned, so the DDL only
-    runs where a process is explicitly allowed to own schema (the test runner or
-    a local opt-in).
+    Schema is migration-owned. This used to provision columns and run
+    programme_id backfills (some through the retired Training_plan table) from
+    request paths; that DDL is gone, so a missing schema is reported as
+    SchemaNotProvisioned instead of being silently re-created.
     """
-    if not curriculum_schema_gate.runtime_bootstrap_allowed():
-        curriculum_schema_gate.require_tables('quizzes')
-        return
-    _provision_quiz_assessment_type_column()
-
-
-def _provision_quiz_assessment_type_column():
-    """Create/upgrade quiz schema and run legacy backfills. NOT for request paths."""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            do $$
-            begin
-              if exists (
-                select 1
-                from information_schema.columns
-                where table_schema = 'curriculum'
-                  and table_name = 'quizzes'
-                  and column_name = 'programme_id'
-                  and data_type <> 'character varying'
-              ) then
-                alter table curriculum.quizzes
-                alter column programme_id type varchar(128)
-                using programme_id::varchar;
-              end if;
-            end $$;
-            """
-        )
-
-        modules_table = _first_existing_curriculum_table("modules", "module_authoring_modules")
-        required_module_columns = {"programme_id", "title", "updated_at", "created_at"}
-        if modules_table and all(
-            _curriculum_column_exists(modules_table, column)
-            for column in required_module_columns
-        ):
-            cursor.execute(
-                f"""
-                with matches as (
-                  select q.id as quiz_id, mam.programme_id,
-                         row_number() over (
-                           partition by q.id
-                           order by case
-                             when lower(mam.title) = lower(q.module) then 0
-                             when lower(q.module) like ('%%' || lower(mam.title) || '%%') then 1
-                             else 2
-                           end,
-                           mam.updated_at desc nulls last,
-                           mam.created_at desc nulls last,
-                           mam.programme_id
-                         ) as match_rank
-                  from curriculum.quizzes q
-                  join {_curriculum_table_name(modules_table)} mam
-                    on coalesce(trim(mam.programme_id), '') <> ''
-                  join curriculum.programmes p on p.programme_id = mam.programme_id
-                  where q.programme_id ~ '^[0-9]+$'
-                    and {current_status_sql('mam')}
-                    and (
-                      lower(mam.title) = lower(q.module)
-                      or lower(q.module) like ('%%' || lower(mam.title) || '%%')
-                      or lower(p.name) = lower(q.programme)
-                      or lower(mam.programme_id) = lower(q.programme)
-                    )
-                )
-                update curriculum.quizzes q
-                set programme_id = matches.programme_id
-                from matches
-                where q.id = matches.quiz_id and matches.match_rank = 1
-                """
-            )
-        cursor.execute(
-            """
-            update curriculum.quizzes
-            set programme_id = programme
-            where programme_id ~ '^[0-9]+$'
-              and coalesce(trim(programme), '') <> ''
-              and programme !~ '^[0-9]+$'
-            """
-        )
-        cursor.execute(
-            """
-            alter table curriculum.quizzes
-            add column if not exists assessment_type varchar(40) not null default 'quiz'
-            """
-        )
-        cursor.execute(
-            """
-            alter table curriculum.quizzes
-            add column if not exists week_id varchar(128) not null default ''
-            """
-        )
+    curriculum_schema_gate.require_tables('quizzes')
 
 
 def _clean_assessment_type(value, default="quiz"):
@@ -651,70 +553,12 @@ def _program_candidates(programme):
     return list(dict.fromkeys(candidates))
 
 
-def _match_training_plan_id(programme, module, title):
-    if not _curriculum_table_exists("Training_plan"):
-        return None
-
-    if not _training_plan_table_exists():
-        return None
-    candidates = _program_candidates(programme)
-    module_text = module or ""
-    title_text = title or ""
-
-    try:
-        with connection.cursor() as cursor:
-            if candidates:
-                program_clauses = []
-                params = []
-                for candidate in candidates:
-                    program_clauses.append('(lower("Program") = lower(%s) or lower("Program") like %s)')
-                    params.extend([candidate, f"%{candidate.lower()}%"])
-
-                cursor.execute(
-                    f"""
-                    select id
-                    from curriculum."Training_plan"
-                    where {" or ".join(program_clauses)}
-                    order by
-                      case
-                        when lower(module_name) = lower(%s) then 0
-                        when lower(%s) like ('%%' || lower(module_name) || '%%') then 1
-                        when lower(%s) like ('%%' || lower(module_name) || '%%') then 2
-                        else 3
-                      end,
-                      length(module_name) desc,
-                      id desc
-                    limit 1
-                    """,
-                    [*params, module_text, module_text, title_text],
-                )
-                row = cursor.fetchone()
-                if row:
-                    return row[0]
-
-            cursor.execute(
-                """
-                select id
-                from curriculum."Training_plan"
-                where lower(%s) like ('%%' || lower(module_name) || '%%')
-                   or lower(%s) like ('%%' || lower(module_name) || '%%')
-                order by length(module_name) desc, id desc
-                limit 1
-                """,
-                [module_text, title_text],
-            )
-            row = cursor.fetchone()
-            return row[0] if row else None
-    except Exception:
-        return None
-
-
 def _match_programme_catalogue_id(programme, module, title, supplied_id=None):
     supplied_text = str(supplied_id or "").strip()
     if supplied_text and not _is_int_like(supplied_text):
         return supplied_text
 
-    modules_table = _first_existing_curriculum_table("modules", "module_authoring_modules")
+    modules_table = "modules"
     if not modules_table or not _curriculum_column_exists(modules_table, "programme_id"):
         return supplied_text or programme or ""
 
@@ -776,13 +620,13 @@ def _match_programme_catalogue_id(programme, module, title, supplied_id=None):
             )
             row = cursor.fetchone()
             return row[0] if row else (supplied_text or "")
-    except Exception:
-        return supplied_text or ""
+    except DatabaseError:
+        logger.exception("quiz_api _match_programme_catalogue_id: database read failed")
+        raise
 
 
 def _training_plan_programme_for_id(plan_id):
-    if not _training_plan_table_exists():
-        return ""
+    """Legacy programme name for a numeric Training_plan id; "" once that table is gone."""
     if not plan_id or not _is_int_like(plan_id):
         return ""
     if not _curriculum_table_exists("Training_plan"):
@@ -800,7 +644,7 @@ def _training_plan_programme_for_id(plan_id):
 
 
 def _authoring_programmes():
-    modules_table = _first_existing_curriculum_table("modules", "module_authoring_modules")
+    modules_table = "modules"
     if not modules_table or not _curriculum_column_exists(modules_table, "programme_id"):
         return []
 
@@ -832,8 +676,9 @@ def _authoring_programmes():
                     "moduleCount": rows_count,
                 })
             return programmes
-    except Exception:
-        return []
+    except DatabaseError:
+        logger.exception("quiz_api _authoring_programmes: database read failed")
+        raise
 
 
 def _authoring_programme_map(programme_ids):
@@ -841,7 +686,7 @@ def _authoring_programme_map(programme_ids):
     if not ids:
         return {}
 
-    modules_table = _first_existing_curriculum_table("modules", "module_authoring_modules")
+    modules_table = "modules"
     if not modules_table or not _curriculum_column_exists(modules_table, "programme_id"):
         return {}
 
@@ -857,135 +702,24 @@ def _authoring_programme_map(programme_ids):
                 ids,
             )
             return {programme_id: (programme_name or programme_id) for programme_id, programme_name in cursor.fetchall()}
-    except Exception:
-        return {}
+    except DatabaseError:
+        logger.exception("quiz_api _authoring_programme_map: database read failed")
+        raise
 
 
 def _training_plan_programmes():
-    authoring_programmes = _authoring_programmes()
-    if authoring_programmes:
-        return authoring_programmes
-
-    if not _curriculum_table_exists("Training_plan"):
-        return []
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                select "Program", count(*) as rows_count
-                from curriculum."Training_plan"
-                where coalesce(trim("Program"), '') <> ''
-                group by "Program"
-                order by "Program"
-                """
-            )
-            return [{"name": row[0], "trainingPlanRows": row[1]} for row in cursor.fetchall()]
-    except Exception:
-        return []
-
-
-def _training_plan_programme_map(plan_ids):
-    authoring_map = _authoring_programme_map(plan_ids)
-    if authoring_map:
-        return authoring_map
-
-    if not _curriculum_table_exists("Training_plan"):
-        return {}
-    if not _training_plan_table_exists():
-        return {}
-    ids = [int(plan_id) for plan_id in plan_ids if _is_int_like(plan_id)]
-    if not ids:
-        return {}
-    try:
-        with connection.cursor() as cursor:
-            placeholders = ", ".join(["%s"] * len(ids))
-            cursor.execute(
-                f'select id, "Program" from curriculum."Training_plan" where id in ({placeholders})',
-                ids,
-            )
-            return {row[0]: row[1] for row in cursor.fetchall()}
-    except Exception:
-        return {}
+    """Programmes offered to the question bank, from the authoring modules."""
+    return _authoring_programmes()
 
 
 def _ensure_quiz_course_links_table():
-    """Verify the quiz->course link table; provision only outside production."""
-    if not curriculum_schema_gate.runtime_bootstrap_allowed():
-        curriculum_schema_gate.require_tables('quiz_course_links')
-        return
-    _provision_quiz_course_links_table()
-
-
-def _provision_quiz_course_links_table():
-    """Create/upgrade the quiz->course link table. NOT for request paths."""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            create table if not exists curriculum.quiz_course_links (
-              id bigserial primary key,
-              quiz_id bigint not null references curriculum.quizzes(id) on delete cascade,
-              module_catalogue_id varchar(128) not null default '',
-              week_id varchar(128) not null default '',
-              created_at timestamptz not null default now()
-            )
-            """
-        )
-        cursor.execute(
-            """
-            alter table curriculum.quiz_course_links
-            add column if not exists module_catalogue_id varchar(128) not null default ''
-            """
-        )
-        cursor.execute(
-            """
-            alter table curriculum.quiz_course_links
-            add column if not exists week_id varchar(128) not null default ''
-            """
-        )
-        if _curriculum_column_exists("quiz_course_links", "training_plan_id"):
-            cursor.execute(
-                """
-                update curriculum.quiz_course_links
-                set module_catalogue_id = coalesce(nullif(module_catalogue_id, ''), training_plan_id::varchar)
-                """
-            )
-        cursor.execute(
-            """
-            alter table curriculum.quiz_course_links
-            alter column module_catalogue_id type varchar(128)
-            using module_catalogue_id::varchar
-            """
-        )
-        cursor.execute(
-            """
-            create unique index if not exists quiz_course_links_quiz_module_catalogue_key
-            on curriculum.quiz_course_links (quiz_id, module_catalogue_id)
-            """
-        )
+    """Verify the quiz->course link table. Read-only; the migration owns it."""
+    curriculum_schema_gate.require_tables('quiz_course_links')
 
 
 def _ensure_quiz_component_links_table():
-    """Verify the quiz->component link table; provision only outside production."""
-    if not curriculum_schema_gate.runtime_bootstrap_allowed():
-        curriculum_schema_gate.require_tables('quiz_component_links')
-        return
-    _provision_quiz_component_links_table()
-
-
-def _provision_quiz_component_links_table():
-    """Create/upgrade the quiz->component link table. NOT for request paths."""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            create table if not exists curriculum.quiz_component_links (
-              id bigserial primary key,
-              quiz_id bigint not null references curriculum.quizzes(id) on delete cascade,
-              component_id varchar(128) not null,
-              created_at timestamptz not null default now(),
-              unique (quiz_id, component_id)
-            )
-            """
-        )
+    """Verify the quiz->component link table. Read-only; the migration owns it."""
+    curriculum_schema_gate.require_tables('quiz_component_links')
 
 
 def _quiz_course_link_ids(quiz_id):
@@ -1023,7 +757,7 @@ def _format_module_week_label(week_title, week_number):
 
 def _quiz_module_week_options(module_ids):
     module_ids = sorted({str(module_id or "").strip() for module_id in (module_ids or []) if str(module_id or "").strip()})
-    weeks_table = _first_existing_curriculum_table("weeks", "module_authoring_weeks")
+    weeks_table = "weeks"
     if not weeks_table or not module_ids or not _curriculum_column_exists(weeks_table, "module_catalogue_id"):
         return {}
 
@@ -1052,8 +786,9 @@ def _quiz_module_week_options(module_ids):
                 module_ids,
             )
             rows = cursor.fetchall()
-    except Exception:
-        return {}
+    except DatabaseError:
+        logger.exception("quiz_api _quiz_module_week_options: database read failed")
+        raise
 
     options_by_module = {}
     for week_id, module_id, week_title, week_number, _display_order in rows:
@@ -1081,7 +816,7 @@ def _quiz_component_link_ids(quiz_id):
 def _quiz_module_options(quiz, include_all_programmes=False):
     programme_id = str(quiz.programme_id or "").strip()
     programme = str(quiz.programme or "").strip()
-    modules_table = _first_existing_curriculum_table("modules", "module_authoring_modules")
+    modules_table = "modules"
     if not modules_table or not _curriculum_column_exists(modules_table, "module_catalogue_id"):
         return []
 
@@ -1142,8 +877,9 @@ def _quiz_module_options(quiz, include_all_programmes=False):
                 params,
             )
             rows = cursor.fetchall()
-    except Exception:
-        return []
+    except DatabaseError:
+        logger.exception("quiz_api _quiz_module_options: database read failed")
+        raise
 
     weeks_by_module = _quiz_module_week_options(module_catalogue_id for module_catalogue_id, *_rest in rows)
     options = []
@@ -1189,7 +925,7 @@ def _linked_component_module_ids_for_quiz(quiz):
         if module_id:
             module_ids.add(module_id)
 
-    components_table = _first_existing_curriculum_table("components", "module_authoring_components")
+    components_table = "components"
     if not components_table or not _curriculum_column_exists(components_table, "module_catalogue_id"):
         return module_ids
 
@@ -1208,78 +944,37 @@ def _linked_component_module_ids_for_quiz(quiz):
                 [quiz.id],
             )
             module_ids.update(str(row[0] or "").strip() for row in cursor.fetchall() if str(row[0] or "").strip())
-    except Exception:
-        pass
+    except DatabaseError:
+        logger.exception("quiz_api _linked_component_module_ids_for_quiz: database read failed")
+        raise
 
     return module_ids
 
 
 def _infer_quiz_module_link_ids(quiz, options, preferred_ids=None):
+    """Modules a quiz is placed in through its real component links only.
+
+    No guessing from the quiz's module/programme names or from a lone option:
+    a quiz with no real link reads as not linked, so the screen never shows
+    (and a save never persists) a placement nobody made.
+    """
     if not options:
         return set()
-
     valid_ids = {str(option["id"]) for option in options}
-    preferred = {
+    return {
         str(value or "").strip()
         for value in (preferred_ids or [])
         if str(value or "").strip()
     } & valid_ids
-    if preferred:
-        return preferred
-
-    quiz_module = str(quiz.module or "").strip().lower()
-    quiz_programme_id = str(quiz.programme_id or "").strip().lower()
-    quiz_programme = str(quiz.programme or "").strip().lower()
-    if not quiz_module:
-        return {next(iter(valid_ids))} if len(valid_ids) == 1 else set()
-
-    exact_matches = [
-        option
-        for option in options
-        if str(option.get("module") or "").strip().lower() == quiz_module
-    ]
-    if exact_matches:
-        if quiz_programme_id or quiz_programme:
-            return {str(option["id"]) for option in exact_matches}
-        programme_keys = {
-            (
-                str(option.get("programmeId") or "").strip().lower(),
-                str(option.get("programme") or "").strip().lower(),
-            )
-            for option in exact_matches
-        }
-        if len(programme_keys) == 1:
-            return {str(option["id"]) for option in exact_matches}
-
-    fuzzy_matches = [
-        option
-        for option in options
-        if quiz_module in str(option.get("module") or "").strip().lower()
-        or str(option.get("module") or "").strip().lower() in quiz_module
-    ]
-    if fuzzy_matches:
-        if quiz_programme_id or quiz_programme:
-            return {str(option["id"]) for option in fuzzy_matches}
-        programme_keys = {
-            (
-                str(option.get("programmeId") or "").strip().lower(),
-                str(option.get("programme") or "").strip().lower(),
-            )
-            for option in fuzzy_matches
-        }
-        if len(programme_keys) == 1:
-            return {str(option["id"]) for option in fuzzy_matches}
-
-    return {next(iter(valid_ids))} if len(valid_ids) == 1 else set()
 
 
 def _quiz_component_options(quiz):
     programme_id = str(quiz.programme_id or "").strip()
     programme = str(quiz.programme or "").strip()
     module = str(quiz.module or "").strip()
-    components_table = _first_existing_curriculum_table("components", "module_authoring_components")
-    modules_table = _first_existing_curriculum_table("modules", "module_authoring_modules")
-    weeks_table = _first_existing_curriculum_table("weeks", "module_authoring_weeks")
+    components_table = "components"
+    modules_table = "modules"
+    weeks_table = "weeks"
     if not components_table or not modules_table:
         return []
 
@@ -1354,8 +1049,9 @@ def _quiz_component_options(quiz):
                 params,
             )
             rows = cursor.fetchall()
-    except Exception:
-        return []
+    except DatabaseError:
+        logger.exception("quiz_api _quiz_component_options: database read failed")
+        raise
 
     options = []
     for component_id, title, component_type, week_id, module_catalogue_id, settings_json, module_title, component_programme_id, programme_name, cohort_name, group_name, week_number in rows:
@@ -1438,8 +1134,9 @@ def _quiz_week_template_options(quiz):
                     """
                 )
             rows = cursor.fetchall()
-    except Exception:
-        return []
+    except DatabaseError:
+        logger.exception("quiz_api _quiz_week_template_options: database read failed")
+        raise
 
     options = []
     for component_id, title, component_type, settings_json, template_title, programme_name, course_type, group_name, module_catalogue_id in rows:
@@ -1496,48 +1193,20 @@ def _merge_quiz_component_options(quiz):
 
 
 def _infer_quiz_component_link_ids(quiz, options):
+    """Components whose own settings name this quiz (linkedQuizId).
+
+    That key is a real author-made link (2,331 Main Programme components carry
+    it without a quiz_component_links row). Title, week and module-name guesses
+    were removed: they showed placements nobody made.
+    """
     if not options:
         return set()
-
     quiz_id = str(quiz.id)
-    explicit_settings_links = {
+    return {
         option["id"]
         for option in options
         if str(option.get("linkedQuizId") or "").strip() == quiz_id
     }
-    if explicit_settings_links:
-        return explicit_settings_links
-
-    quiz_title = str(quiz.title or "").strip().lower()
-    quiz_module = str(quiz.module or "").strip().lower()
-    quiz_week_id = str(quiz.week_id or "").strip()
-
-    exact_title = {
-        option["id"]
-        for option in options
-        if quiz_title and str(option.get("component") or "").strip().lower() == quiz_title
-    }
-    if exact_title:
-        return exact_title
-
-    same_week = [
-        option for option in options
-        if quiz_week_id and str(option.get("weekId") or "").strip() == quiz_week_id
-    ]
-    if len(same_week) == 1:
-        return {same_week[0]["id"]}
-
-    module_title_matches = [
-        option for option in options
-        if quiz_module and (
-            str(option.get("module") or "").strip().lower() == quiz_module
-            or quiz_module in str(option.get("module") or "").strip().lower()
-        )
-    ]
-    if len(module_title_matches) == 1:
-        return {module_title_matches[0]["id"]}
-
-    return set()
 
 
 def _distinct_group_count(options, selected_ids):
@@ -1552,118 +1221,6 @@ def _distinct_group_count(options, selected_ids):
             if cleaned:
                 names.add(cleaned.lower())
     return len(names)
-
-
-def _sync_quiz_linked_component_count(quiz):
-    try:
-        _ensure_quiz_component_links_table()
-        options = _merge_quiz_component_options(quiz)
-        valid_ids = {str(option["id"]) for option in options}
-        selected_ids = set(_quiz_component_link_ids(quiz.id)) & valid_ids
-        if not selected_ids:
-            selected_ids = _infer_quiz_component_link_ids(quiz, options) & valid_ids
-        quiz._linked_group_count = _distinct_group_count(options, selected_ids)
-    except Exception:
-        return quiz
-
-    if quiz.linked_courses != len(selected_ids):
-        quiz.linked_courses = len(selected_ids)
-        quiz.save(update_fields=["linked_courses", "updated_at"])
-    return quiz
-
-
-def _sync_quiz_linked_component_counts(quizzes):
-    """Refresh list counters from explicit component links without per-quiz queries."""
-    quizzes = list(quizzes)
-    if not quizzes:
-        return quizzes
-
-    quiz_ids = {str(quiz.id) for quiz in quizzes}
-    linked_component_ids = defaultdict(set)
-    linked_group_names = defaultdict(set)
-    components_table = _first_existing_curriculum_table("components", "module_authoring_components")
-    if components_table and _curriculum_column_exists(components_table, "settings_json"):
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    f"""
-                    select id, settings_json
-                    from {_curriculum_table_name(components_table)}
-                    where lower(coalesce(type, '')) in ('quiz', 'checkpoint')
-                    """
-                )
-                for component_id, settings_json in cursor.fetchall():
-                    if isinstance(settings_json, str):
-                        try:
-                            settings_json = json.loads(settings_json or "{}")
-                        except json.JSONDecodeError:
-                            settings_json = {}
-                    if not isinstance(settings_json, dict):
-                        continue
-                    linked_quiz_id = str(settings_json.get("linkedQuizId") or "").strip()
-                    if linked_quiz_id in quiz_ids:
-                        linked_component_ids[linked_quiz_id].add(str(component_id))
-                        raw_groups = settings_json.get("selectedGroupNames")
-                        if isinstance(raw_groups, list):
-                            for name in raw_groups:
-                                cleaned = str(name).strip()
-                                if cleaned:
-                                    linked_group_names[linked_quiz_id].add(cleaned.lower())
-        except Exception:
-            pass
-
-    # Week Builder template components (their own table) linked by linkedQuizId,
-    # so a quiz used only in a week template still counts on the list.
-    if _curriculum_table_exists("week_template_components"):
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    select id, settings_json
-                    from curriculum."week_template_components"
-                    where lower(coalesce(type, '')) in ('quiz', 'checkpoint')
-                    """
-                )
-                for component_id, settings_json in cursor.fetchall():
-                    if isinstance(settings_json, str):
-                        try:
-                            settings_json = json.loads(settings_json or "{}")
-                        except json.JSONDecodeError:
-                            settings_json = {}
-                    if not isinstance(settings_json, dict):
-                        continue
-                    linked_quiz_id = str(settings_json.get("linkedQuizId") or "").strip()
-                    if linked_quiz_id in quiz_ids:
-                        linked_component_ids[linked_quiz_id].add(str(component_id))
-                        raw_groups = settings_json.get("selectedGroupNames")
-                        if isinstance(raw_groups, list):
-                            for name in raw_groups:
-                                cleaned = str(name).strip()
-                                if cleaned:
-                                    linked_group_names[linked_quiz_id].add(cleaned.lower())
-        except Exception:
-            pass
-
-    try:
-        _ensure_quiz_component_links_table()
-        placeholders = ", ".join(["%s"] * len(quiz_ids))
-        with connection.cursor() as cursor:
-            cursor.execute(
-                f"select quiz_id, component_id from curriculum.quiz_component_links where quiz_id in ({placeholders})",
-                list(quiz_ids),
-            )
-            for quiz_id, component_id in cursor.fetchall():
-                linked_component_ids[str(quiz_id)].add(str(component_id))
-    except Exception:
-        pass
-
-    for quiz in quizzes:
-        count = len(linked_component_ids.get(str(quiz.id), set()))
-        quiz._linked_group_count = len(linked_group_names.get(str(quiz.id), set()))
-        if count and quiz.linked_courses != count:
-            quiz.linked_courses = count
-            quiz.save(update_fields=["linked_courses", "updated_at"])
-    return quizzes
 
 
 def _distinct_assignment_group_count(options, selected_ids):
@@ -1752,14 +1309,92 @@ def _sync_quiz_assignment_count(quiz, *, persist=True):
             module_options if selected_module_ids else component_options,
             selected_module_ids if selected_module_ids else selected_component_ids,
         )
-    except Exception:
-        return quiz
+    except DatabaseError:
+        logger.exception("quiz_api _sync_quiz_assignment_count: database read failed")
+        raise
 
     if quiz.linked_courses != count:
         quiz.linked_courses = count
         if persist:
             quiz.save(update_fields=["linked_courses", "updated_at"])
     return quiz
+
+
+_COLUMN_TYPE_CACHE = {}
+
+
+def _curriculum_column_type(table, column):
+    """information_schema data_type of a curriculum column ('' if unknown)."""
+    if connection.vendor != "postgresql":
+        return "text"
+    key = (table, column)
+    if key not in _COLUMN_TYPE_CACHE:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "select data_type from information_schema.columns "
+                    "where table_schema = 'curriculum' and table_name = %s and column_name = %s limit 1",
+                    [table, column],
+                )
+                row = cursor.fetchone()
+        except DatabaseError:
+            logger.exception("quiz_api column type lookup: database read failed")
+            raise
+        _COLUMN_TYPE_CACHE[key] = (row[0] if row else "") or ""
+    return _COLUMN_TYPE_CACHE[key]
+
+
+def _settings_link(settings_json):
+    """(linkedQuizId, selectedGroupNames) from one component's settings, or None."""
+    if isinstance(settings_json, str):
+        try:
+            settings_json = json.loads(settings_json or "{}")
+        except json.JSONDecodeError:
+            settings_json = {}
+    if not isinstance(settings_json, dict):
+        return None
+    return str(settings_json.get("linkedQuizId") or "").strip(), settings_json.get("selectedGroupNames")
+
+
+def _quiz_component_links(table):
+    """(component id, linked quiz id, selected group names) for every quiz and
+    checkpoint component of a curriculum table, for the quiz list counts.
+
+    With a json/jsonb settings column Postgres extracts the two keys, so the
+    rest of each component's settings (which can be large) is never sent to
+    or parsed by Python. That parsing made the quiz list slow (GET
+    /quiz_api/quizzes/: p95 8.5 s with 50 ms of database time, 1-5 Dec 2026).
+    Text columns keep the Python parsing.
+    """
+    table_sql = _curriculum_table_name(table)
+    data_type = _curriculum_column_type(table, "settings_json")
+    is_quiz = "lower(coalesce(type, '')) in ('quiz', 'checkpoint')"
+    with connection.cursor() as cursor:
+        if data_type in ("json", "jsonb"):
+            # Only JSON objects can hold a link, exactly as before: Django's
+            # cursor returns json/jsonb as text, and a JSON string or array
+            # never parsed to a dict.
+            cursor.execute(
+                f"""
+                select id, coalesce(settings_json->>'linkedQuizId', ''),
+                       settings_json->'selectedGroupNames'
+                from {table_sql}
+                where {is_quiz} and {data_type}_typeof(settings_json) = 'object'
+                """
+            )
+            for component_id, linked_quiz_id, raw_groups in cursor.fetchall():
+                if isinstance(raw_groups, str):
+                    try:
+                        raw_groups = json.loads(raw_groups)
+                    except json.JSONDecodeError:
+                        raw_groups = None
+                yield component_id, str(linked_quiz_id or "").strip(), raw_groups
+            return
+        cursor.execute(f"select id, settings_json from {table_sql} where {is_quiz}")
+        for component_id, settings_json in cursor.fetchall():
+            link = _settings_link(settings_json)
+            if link is not None:
+                yield (component_id, *link)
 
 
 def _sync_quiz_assignment_counts(quizzes, *, persist=True):
@@ -1771,66 +1406,25 @@ def _sync_quiz_assignment_counts(quizzes, *, persist=True):
     linked_component_ids = defaultdict(set)
     linked_module_ids = defaultdict(set)
     linked_group_names = defaultdict(set)
-    components_table = _first_existing_curriculum_table("components", "module_authoring_components")
+    components_table = "components"
+    sources = []
     if components_table and _curriculum_column_exists(components_table, "settings_json"):
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    f"""
-                    select id, settings_json
-                    from {_curriculum_table_name(components_table)}
-                    where lower(coalesce(type, '')) in ('quiz', 'checkpoint')
-                    """
-                )
-                for component_id, settings_json in cursor.fetchall():
-                    if isinstance(settings_json, str):
-                        try:
-                            settings_json = json.loads(settings_json or "{}")
-                        except json.JSONDecodeError:
-                            settings_json = {}
-                    if not isinstance(settings_json, dict):
-                        continue
-                    linked_quiz_id = str(settings_json.get("linkedQuizId") or "").strip()
-                    if linked_quiz_id in quiz_ids:
-                        linked_component_ids[linked_quiz_id].add(str(component_id))
-                        raw_groups = settings_json.get("selectedGroupNames")
-                        if isinstance(raw_groups, list):
-                            for name in raw_groups:
-                                cleaned = str(name).strip()
-                                if cleaned:
-                                    linked_group_names[linked_quiz_id].add(cleaned.lower())
-        except Exception:
-            pass
-
+        sources.append(components_table)
     if _curriculum_table_exists("week_template_components"):
+        sources.append("week_template_components")
+    for table in sources:
         try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    select id, settings_json
-                    from curriculum."week_template_components"
-                    where lower(coalesce(type, '')) in ('quiz', 'checkpoint')
-                    """
-                )
-                for component_id, settings_json in cursor.fetchall():
-                    if isinstance(settings_json, str):
-                        try:
-                            settings_json = json.loads(settings_json or "{}")
-                        except json.JSONDecodeError:
-                            settings_json = {}
-                    if not isinstance(settings_json, dict):
-                        continue
-                    linked_quiz_id = str(settings_json.get("linkedQuizId") or "").strip()
-                    if linked_quiz_id in quiz_ids:
-                        linked_component_ids[linked_quiz_id].add(str(component_id))
-                        raw_groups = settings_json.get("selectedGroupNames")
-                        if isinstance(raw_groups, list):
-                            for name in raw_groups:
-                                cleaned = str(name).strip()
-                                if cleaned:
-                                    linked_group_names[linked_quiz_id].add(cleaned.lower())
-        except Exception:
-            pass
+            for component_id, linked_quiz_id, raw_groups in _quiz_component_links(table):
+                if linked_quiz_id in quiz_ids:
+                    linked_component_ids[linked_quiz_id].add(str(component_id))
+                    if isinstance(raw_groups, list):
+                        for name in raw_groups:
+                            cleaned = str(name).strip()
+                            if cleaned:
+                                linked_group_names[linked_quiz_id].add(cleaned.lower())
+        except DatabaseError:
+            logger.exception("quiz_api _sync_quiz_assignment_counts: database read failed")
+            raise
 
     try:
         _ensure_quiz_component_links_table()
@@ -1842,8 +1436,9 @@ def _sync_quiz_assignment_counts(quizzes, *, persist=True):
             )
             for quiz_id, component_id in cursor.fetchall():
                 linked_component_ids[str(quiz_id)].add(str(component_id))
-    except Exception:
-        pass
+    except DatabaseError:
+        logger.exception("quiz_api _sync_quiz_assignment_counts: database read failed")
+        raise
 
     try:
         _ensure_quiz_course_links_table()
@@ -1857,8 +1452,9 @@ def _sync_quiz_assignment_counts(quizzes, *, persist=True):
                 module_id = str(module_catalogue_id or "").strip()
                 if module_id:
                     linked_module_ids[str(quiz_id)].add(module_id)
-    except Exception:
-        pass
+    except DatabaseError:
+        logger.exception("quiz_api _sync_quiz_assignment_counts: database read failed")
+        raise
 
     # Quizzes of one programme share the same module options; read them once
     # per programme, and give each quiz its own copy.
@@ -1891,57 +1487,31 @@ def _is_placeholder_training_value(value):
 
 @require_http_methods(["GET"])
 def training_plan_options(request):
-    modules_table = _first_existing_curriculum_table("modules", "module_authoring_modules")
     rows = []
-    if (
-        modules_table
-        and _curriculum_column_exists(modules_table, "module_catalogue_id")
-        and _curriculum_column_exists(modules_table, "programme_id")
-    ):
-        title_sql = "m.title" if _curriculum_column_exists(modules_table, "title") else "m.module_catalogue_id"
-        programme_id_sql = "m.programme_id" if _curriculum_column_exists(modules_table, "programme_id") else "''"
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    f"""
-                    select
-                      coalesce(nullif(p.name, ''), nullif({programme_id_sql}, ''), 'Unassigned programme') as programme,
-                      coalesce(nullif({title_sql}, ''), m.module_catalogue_id) as module_name,
-                      coalesce(nullif({programme_id_sql}, ''), '') as programme_id,
-                      null::integer as training_plan_id,
-                      m.module_catalogue_id
-                    from {_curriculum_table_name(modules_table)} m
-                    left join curriculum.programmes p on p.programme_id = m.programme_id
-                    where coalesce(trim(coalesce(nullif({title_sql}, ''), m.module_catalogue_id)), '') <> ''
-                      and {current_status_sql('m')}
-                    order by programme, module_name
-                    """
-                )
-                rows = cursor.fetchall()
-        except Exception:
-            rows = []
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                select
+                  p.name as programme_name,
+                  m.title,
+                  m.programme_id,
+                  null::integer as training_plan_id,
+                  m.module_catalogue_id
+                from curriculum.modules m
+                join curriculum.programmes p on p.programme_id = m.programme_id
+                where coalesce(trim(p.name), '') <> ''
+                  and coalesce(trim(m.title), '') <> ''
+                  and {current_status_sql('m')}
+                  and {current_status_sql('p')}
+                order by p.name, m.title
+                """
+            )
+            rows = cursor.fetchall()
+    except DatabaseError:
+        logger.exception("quiz_api training_plan_options: database read failed")
+        raise
 
-    if not rows and _curriculum_table_exists("Training_plan"):
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    select
-                      tp."Program",
-                      tp.module_name,
-                      max(tp."Program") as programme_id,
-                      max(tp.id) as training_plan_id,
-                      '' as module_catalogue_id
-                    from curriculum."Training_plan" tp
-                    where coalesce(trim(tp."Program"), '') <> ''
-                      and coalesce(trim(tp.module_name), '') <> ''
-                    group by tp."Program", tp.module_name
-                    order by tp."Program", tp.module_name
-                    """
-                )
-                rows = cursor.fetchall()
-        except Exception:
-            rows = []
     programmes = []
     modules_by_programme = {}
     seen_programmes = set()
@@ -3072,6 +2642,63 @@ def _quiz_creation_author(request):
     return name[:QuizPackage._meta.get_field("author").max_length], None
 
 
+def _quiz_list_page(request, queryset, *, trash=False):
+    """One page of the Quiz Workspace list, plus the header figures for every match.
+
+    The unpaged list serialized all ~5,400 quizzes (6 MB) and resolved every
+    one's assignment count to show ten. Here only the page's quizzes are counted
+    and serialized; the header totals are one aggregate over the same filters.
+    Callers that send no ``page`` keep the old response unchanged.
+    """
+    from django.db.models import Count, Q, Sum
+    from django.db.models.functions import Coalesce
+    from django.utils.dateparse import parse_datetime
+
+    def bound(name):
+        raw = (request.GET.get(name) or '').strip()
+        if not raw:
+            return None
+        value = parse_datetime(raw)
+        if value is None:
+            raise ValueError(name)
+        return value if timezone.is_aware(value) else timezone.make_aware(value)
+
+    try:
+        updated_from, updated_to = bound('from'), bound('to')
+        page_size = max(1, min(100, int(request.GET.get('pageSize') or 10)))
+        page = max(1, int(request.GET.get('page') or 1))
+    except ValueError:
+        return JsonResponse({'error': 'Invalid quiz list filter.'}, status=400)
+    if updated_from is not None:
+        queryset = queryset.filter(updated_at__gte=updated_from)
+    if updated_to is not None:
+        queryset = queryset.filter(updated_at__lte=updated_to)
+    summary = queryset.aggregate(
+        total=Count('id'),
+        published=Count('id', filter=Q(status='published')),
+        draft=Count('id', filter=Q(status='draft')),
+        validationIssues=Count('id', filter=Q(schema_valid=False)),
+        questions=Coalesce(Sum('questions'), 0),
+    )
+    total_pages = max(1, -(-summary['total'] // page_size))
+    page = min(page, total_pages)
+    start = (page - 1) * page_size
+    rows = list(queryset.order_by('-updated_at', 'title', 'id')[start:start + page_size])
+    rows = _sync_quiz_assignment_counts(rows, persist=False)
+    if trash:
+        rows = [_sync_quiz_assignment_count(quiz, persist=False) for quiz in rows]
+    response = JsonResponse({
+        'results': [_serialize_quiz(quiz) for quiz in rows],
+        'summary': summary,
+        'pagination': {'page': page, 'pageSize': page_size, 'total': summary['total'], 'totalPages': total_pages},
+    })
+    # Staff-only and changed by every quiz save, so never stored by a shared
+    # cache and always revalidated: ConditionalGetMiddleware's ETag still
+    # turns an unchanged page into a 304 without resending the body.
+    response['Cache-Control'] = 'private, no-cache'
+    return response
+
+
 @csrf_exempt
 @require_http_methods(["GET", "POST"])
 def quizzes(request):
@@ -3107,6 +2734,8 @@ def quizzes(request):
                 {name: row[column] for name, column in QUIZ_PICKER_FIELDS.items()}
                 for row in queryset.values(*QUIZ_PICKER_FIELDS.values())
             ]})
+        if 'page' in request.GET:
+            return _quiz_list_page(request, queryset, trash=status == "trash")
         quizzes_to_serialize = _sync_quiz_assignment_counts(queryset, persist=False)
         if status == "trash":
             quizzes_to_serialize = [_sync_quiz_assignment_count(quiz, persist=False) for quiz in quizzes_to_serialize]
@@ -3133,7 +2762,6 @@ def quizzes(request):
         week_value = request.POST.get("week") or request.POST.get("weekNumber") or title
         week_id = request.POST.get("weekId") or _build_week_id(programme_id, week_value)
         supplied_question_count = int(request.POST.get("questions") or 0)
-        linked_courses = int(request.POST.get("linkedCourses") or 0)
         final_question_count = len(parsed_questions) or question_count or supplied_question_count
         if package_type in {"excel", "csv"} and not parsed_questions:
             valid = False
@@ -3182,9 +2810,7 @@ def quizzes(request):
                 file_size=uploaded_file.size,
                 schema_valid=valid,
                 validation_message=message,
-                mapped_components=int(request.POST.get("mappedComponents") or 0),
                 author=author,
-                linked_courses=linked_courses,
                 duration=duration,
                 time_unit="minutes",
                 **settings_values,
@@ -3250,9 +2876,7 @@ def quizzes(request):
             published_at=timezone.now() if _clean_quiz_status(payload.get("status"), "draft") == "published" else None,
             package_type=payload.get("packageType", "xml"),
             schema_valid=bool(payload.get("schemaValid", True)),
-            mapped_components=int(payload.get("mappedComponents") or 0),
             author=author,
-            linked_courses=int(payload.get("linkedCourses") or 0),
             **settings_values,
         )
         if prepared:
@@ -3522,13 +3146,8 @@ def _quiz_detail_locked(request, pk):
         quiz.week_id = payload["weekId"] or ""
     elif any(field in payload for field in ["week", "weekNumber", "title", "programmeId", "programme", "module"]):
         quiz.week_id = _build_week_id(quiz.programme_id, payload.get("week") or payload.get("weekNumber") or quiz.title)
-    for field, attr in [
-        ("questions", "questions"),
-        ("mappedComponents", "mapped_components"),
-        ("linkedCourses", "linked_courses"),
-    ]:
-        if field in payload:
-            setattr(quiz, attr, int(payload[field] or 0))
+    # questions, mappedComponents and linkedCourses are server-derived counts;
+    # a client value is ignored so the stored numbers cannot be overwritten.
     if "schemaValid" in payload:
         quiz.schema_valid = bool(payload["schemaValid"])
     if quiz.status == "published" and not quiz.published_at:
@@ -3555,10 +3174,11 @@ def quiz_course_links(request, pk):
     try:
         _ensure_quiz_course_links_table()
         _ensure_quiz_component_links_table()
-    except Exception as exc:
-        return JsonResponse({"error": f"Could not prepare course links table: {exc}"}, status=500)
+    except Exception:
+        logger.exception("quiz_course_links: link tables are not available")
+        return JsonResponse({"error": "The quiz link tables are not available. Contact an administrator."}, status=500)
 
-    programme = quiz.programme or _authoring_programme_map([quiz.programme_id]).get(str(quiz.programme_id or "").strip(), "") or _training_plan_programme_for_id(quiz.programme_id)
+    programme = quiz.programme or _authoring_programme_map([quiz.programme_id]).get(str(quiz.programme_id or "").strip(), "")
     module_options = _quiz_module_options(quiz, include_all_programmes=True)
     if request.method == "PATCH":
         try:
@@ -3666,7 +3286,7 @@ def quiz_course_links(request, pk):
                         """,
                         [quiz.id, assignment["moduleCatalogueId"], assignment["weekId"]],
                     )
-                components_table = _first_existing_curriculum_table("components", "module_authoring_components")
+                components_table = "components"
                 if components_table:
                     if selected_ids:
                         placeholders = ", ".join(["%s"] * len(selected_ids))
@@ -3736,7 +3356,7 @@ def quiz_course_links(request, pk):
                         quiz.programme = resolved_programme_name
                         update_fields.append("programme")
             quiz.save(update_fields=list(dict.fromkeys(update_fields)))
-        programme = quiz.programme or _authoring_programme_map([quiz.programme_id]).get(str(quiz.programme_id or "").strip(), "") or _training_plan_programme_for_id(quiz.programme_id)
+        programme = quiz.programme or _authoring_programme_map([quiz.programme_id]).get(str(quiz.programme_id or "").strip(), "")
         module_options = _quiz_module_options(quiz, include_all_programmes=True)
 
     selected_assignments = _selected_quiz_module_link_assignments(quiz, module_options)
@@ -3872,6 +3492,8 @@ def _scorm_uploaded_file_readable(quiz):
     try:
         return quiz.uploaded_file.storage.exists(quiz.uploaded_file.name)
     except Exception:
+        # Storage unreachable is not the same as the file being gone; say so.
+        logger.warning("Could not check quiz package %s in storage", quiz.pk, exc_info=True)
         return False
 
 

@@ -1,7 +1,7 @@
 """Week-template parity against actual frozen functions; no DB or providers."""
 from curriculum_api.catalogue.tests.parity.composition_test_support import composition_fixture
 from curriculum_api.catalogue.tests.parity.read_dependency_test_support import observe_export
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from copy import deepcopy
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -9,7 +9,7 @@ import importlib
 import json
 from pathlib import Path
 from types import FunctionType
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, MagicMock, patch
 
 from django.test import RequestFactory, SimpleTestCase
 from curriculum_api import views
@@ -41,6 +41,7 @@ class WeekTemplateReadParity(SimpleTestCase):
         self.factory = RequestFactory()
         self.events = []
         self.guard = self.stack.enter_context(composition_fixture(views, 'ensure_week_template_tables'))
+        self.stack.enter_context(patch('django.db.transaction.atomic', side_effect=lambda **kwargs: nullcontext()))
         self.stack.enter_context(composition_fixture(views, 'table_name', side_effect=lambda name: 'curriculum.'+name))
         self.rows = [{'id': 'T', 'title': 'محتوى 🙂', 'status': 'draft'},
                      {'id': 'OLD', 'status': 'inactive'}, {'id': 'ARCHIVED', 'status': 'archived'},
@@ -49,6 +50,15 @@ class WeekTemplateReadParity(SimpleTestCase):
             self.events.append((query, deepcopy(params)))
             return deepcopy(self.rows)
         self.read = self.stack.enter_context(composition_fixture(views, 'fetch_all', side_effect=fetch))
+        # No canonical KSB mappings in the historical read fixture. Exercise
+        # the real attachment query with an isolated empty storage result.
+        self.mapping_cursor = MagicMock()
+        self.mapping_cursor.fetchall.return_value = []
+        mapping_db = MagicMock()
+        mapping_db.cursor.return_value.__enter__.return_value = self.mapping_cursor
+        for owner in ('template_ksb_storage', 'week_templates'):
+            self.stack.enter_context(patch(
+                'curriculum_api.catalogue.infrastructure.' + owner + '.connection', mapping_db))
 
     def compare(self, name, *args, **kwargs):
         self.events.clear()
@@ -63,6 +73,10 @@ class WeekTemplateReadParity(SimpleTestCase):
             actual = getattr(views, name)(*args, **kwargs)
         called.assert_called_once()
         self.assertEqual(self.events, expected_events)
+        if name in ('get_week_template_rows', 'get_week_template_component_rows'):
+            expected = [{**row, 'ksb_mappings': []} for row in expected]
+        elif name == 'get_week_template_row' and expected is not None:
+            expected = {**expected, 'ksb_mappings': []}
         if hasattr(actual, 'status_code'):
             self.assertEqual((actual.status_code, actual.content), (expected.status_code, expected.content))
         else:
@@ -72,7 +86,8 @@ class WeekTemplateReadParity(SimpleTestCase):
     def test_rows_archive_filter_scope_parameters_and_include_deleted(self):
         self.assertEqual([r['id'] for r in self.compare('get_week_template_rows', 'programme_id = %s', ['P'])], ['T'])
         self.assertEqual(self.events, [('select * from curriculum.week_templates where programme_id = %s order by updated_at desc', ['P'])])
-        self.assertEqual(self.compare('get_week_template_rows', include_deleted=True), self.rows)
+        self.assertEqual(self.compare('get_week_template_rows', include_deleted=True),
+                         [{**row, 'ksb_mappings': []} for row in self.rows])
         self.assertEqual(self.events[0], ('select * from curriculum.week_templates order by updated_at desc', []))
 
     def test_single_row_uses_existing_first_row_and_missing_semantics(self):
@@ -82,11 +97,13 @@ class WeekTemplateReadParity(SimpleTestCase):
         self.assertIsNone(self.compare('get_week_template_row', 'MISSING'))
         self.rows = [{'id': 'T', 'deleted_at': '2026-01-01'}]
         self.assertIsNone(self.compare('get_week_template_row', 'T'))
-        self.assertEqual(self.compare('get_week_template_row', 'T', include_deleted=True), self.rows[0])
+        self.assertEqual(self.compare('get_week_template_row', 'T', include_deleted=True),
+                         {**self.rows[0], 'ksb_mappings': []})
 
     def test_component_reader_preserves_template_scope_and_order_sql(self):
         self.rows = [{'id': 'C2'}, {'id': 'C1'}]
-        self.assertEqual(self.compare('get_week_template_component_rows', ' T '), self.rows)
+        self.assertEqual(self.compare('get_week_template_component_rows', ' T '),
+                         [{**row, 'ksb_mappings': []} for row in self.rows])
         self.assertEqual(self.events, [('select * from curriculum.week_template_components where week_template_id = %s order by display_order asc', [' T '])])
 
     def test_read_and_schema_errors_propagate_without_fabricated_empty_results(self):

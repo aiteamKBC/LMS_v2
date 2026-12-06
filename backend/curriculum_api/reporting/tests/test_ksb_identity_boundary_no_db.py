@@ -112,8 +112,6 @@ class KsbIdentityBoundaryTests(SimpleTestCase):
         invalid = {'name': 'Shared', 'programme_ids': ['P']}
         valid = {'id': 'KSBP-REAL', 'name': 'Shared', 'programme_ids': ['P']}
         self.assertIs(views.get_ksb_profile_for_program('P', [invalid, valid]), valid)
-        self.assertIsNone(views.programme_applied_ksb_profile({}, [invalid], 'Shared'))
-        self.assertIsNone(views.programme_applied_ksb_profile({}, [invalid, valid], 'Shared'))
 
     def test_identity_less_profile_cannot_emit_a_fabricated_framework(self):
         with composition_fixture(views, 'unique_ksb_profile_id', side_effect=AssertionError('read invoked ID writer')):

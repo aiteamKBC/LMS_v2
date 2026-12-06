@@ -1,10 +1,13 @@
-import type { ReviewFieldDefinition } from '@/api/reviewInstances';
+import type { ReviewFieldDefinition, ReviewSectionDefinition } from '@/api/reviewInstances';
 
 export type ReviewBookingFamily = 'mcm' | 'progress_review';
 export type ReviewBookingRole = 'coach' | 'learner';
 
 export const NEXT_MEETING_QUESTION = 'Please confirm that the next session has been booked through the coaching booking system.';
 export const NEXT_MEETING_SEMANTIC_KEY = 'next_review_booking_confirmation';
+const NEXT_MCM_DATE_QUESTION = 'The date for the next coaching session is';
+export const NEXT_MCM_DELAY_REASON = "Can't book or reschedule the next MCM now? Explain why.";
+export const NEXT_REVIEW_DELAY_REASON = "Can't book or reschedule the next Progress Review now? Explain why.";
 
 export function reviewBookingFamily(code: string | null | undefined): ReviewBookingFamily | null {
   if (code === 'mcm' || code === 'aptem_mcm') return 'mcm';
@@ -17,6 +20,52 @@ export function isNextMeetingQuestion(field: ReviewFieldDefinition, family: stri
     && (field.fieldType === 'boolean' || field.fieldType === 'boolean_case_block')
     && (field.configuration?.semanticKey === NEXT_MEETING_SEMANTIC_KEY
       || field.title.trim().toLowerCase() === NEXT_MEETING_QUESTION.toLowerCase());
+}
+
+export function isNextMcmDateQuestion(field: ReviewFieldDefinition, family: string | null | undefined) {
+  return reviewBookingFamily(family) === 'mcm'
+    && field.fieldType === 'date'
+    && field.title.trim().toLowerCase() === NEXT_MCM_DATE_QUESTION.toLowerCase();
+}
+
+/** Present the booking as a status while retaining the original field IDs for saved answers. */
+export function withNextReviewBookingLabels(
+  sections: ReviewSectionDefinition[], code: string | null | undefined, preserveHistory = false,
+) {
+  const family = reviewBookingFamily(code);
+  if (!family) return sections;
+  return sections.map(section => ({ ...section, fields: section.fields
+    .filter(field => preserveHistory || !isNextMcmDateQuestion(field, code)).map(field => {
+    if (!isNextMeetingQuestion(field, code)) return field;
+    const reasonLabel = family === 'mcm' ? NEXT_MCM_DELAY_REASON : NEXT_REVIEW_DELAY_REASON;
+    return { ...field, title: 'Next meeting booking', required: false,
+      configuration: { ...field.configuration, semanticKey: NEXT_MEETING_SEMANTIC_KEY },
+      yesFields: preserveHistory ? field.yesFields : field.yesFields?.filter(child => !isNextMcmDateQuestion(child, code)),
+      noFields: field.noFields?.map(child => !preserveHistory && child.title.trim().toLowerCase() === 'why?'
+        ? { ...child, title: reasonLabel } : child) };
+  }) }));
+}
+
+/** Synchronize the hidden legacy answer only after the booking calendar was checked. */
+export function answersFromNextReviewBooking(
+  answers: Record<string, unknown>, confirmation: ReviewFieldDefinition,
+  dateField: ReviewFieldDefinition | undefined, result: NextBookingResult<NextBookingEvent>,
+) {
+  const booked = confirmedNextMcmBooking(result);
+  const nextChoice = booked ? 'yes' : 'no';
+  const next = { ...answers };
+  next[confirmation.id] = nextChoice;
+  const clearChildren = (fields: ReviewFieldDefinition[]) => {
+    for (const field of fields) {
+      delete next[field.id];
+      clearChildren(field.yesFields || []);
+      clearChildren(field.noFields || []);
+    }
+  };
+  clearChildren(booked ? confirmation.noFields || [] : confirmation.yesFields || []);
+  if (booked && dateField) next[dateField.id] = booked.scheduledDate;
+  if (!booked && dateField && !confirmation.yesFields?.some(field => field.id === dateField.id)) delete next[dateField.id];
+  return JSON.stringify(next) === JSON.stringify(answers) ? answers : next;
 }
 
 export function nextReviewBookingUrl(role: ReviewBookingRole, family: ReviewBookingFamily, currentInstanceId: string) {
@@ -54,6 +103,11 @@ export type NextBookingResult<T> =
   | { kind: 'book'; event: T }
   | { kind: 'booked'; event: T }
   | { kind: 'unavailable'; reason: string };
+
+export function confirmedNextMcmBooking<T extends NextBookingEvent>(result: NextBookingResult<T> | null): T | null {
+  return result?.kind === 'booked' && result.event.scheduledDate && result.event.scheduledTime
+    ? result.event : null;
+}
 
 const dateOf = (event: NextBookingEvent) => event.targetDate || event.date || '';
 

@@ -68,6 +68,7 @@ class FeedbackQualityTicketScoringTests(SimpleTestCase):
         response_type = type('Response', (), {})
         response = response_type()
         response.status = 'completed'
+        response.form = SimpleNamespace(title='Lecture feedback', anonymous_responses=False, form_type='post_lecture')
         with patch.object(feedback, 'FeedbackResponse', response_type), \
              patch.object(feedback, '_feedback_response_score', return_value=90), \
              patch.object(feedback, 'connections', SimpleNamespace(databases={})):
@@ -82,7 +83,7 @@ class FeedbackQualityTicketScoringTests(SimpleTestCase):
         response.enrolment_id = '7'
         response.learner_name = 'Example Learner'
         response.delivery = SimpleNamespace(session_title='Session 3', module_name='Module')
-        response.form = SimpleNamespace(title='Lecture feedback')
+        response.form = SimpleNamespace(title='Lecture feedback', anonymous_responses=False, form_type='post_lecture')
         response.submitted_at = None
         learner_account = SimpleNamespace(subject_type='learner')
         with patch.object(feedback, 'FeedbackResponse', response_type), \

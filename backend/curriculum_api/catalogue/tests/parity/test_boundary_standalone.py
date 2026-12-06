@@ -27,6 +27,28 @@ class CatalogueBoundaryTests(unittest.TestCase):
         for key, entry in SNAPSHOT.items():
             with self.subTest(function=key):
                 original = ast.parse(entry['source']).body[0]
+                if original.name == 'resolve_authoring_catalogue_id':
+                    # Dev 01d75a87c retires name-based delivery aliases. Retain
+                    # exact-ID matching/ranking; runtime compatibility tests
+                    # reject a same-named module and accept its saved FK.
+                    branch = next(n for n in original.body if isinstance(n, ast.If)
+                        and ast.unparse(n.test) == "ident.startswith('training-module-')")
+                    row_branch = next(n for n in branch.body if isinstance(n, ast.If))
+                    removed = []
+                    for node in list(row_branch.body):
+                        if isinstance(node, ast.Try) or (isinstance(node, ast.Assign)
+                            and isinstance(node.targets[0], ast.Name)
+                            and node.targets[0].id in {'cohort_identity', 'group_identity', 'delivery_signature'}):
+                            removed.append(node)
+                            row_branch.body.remove(node)
+                    self.assertEqual(len(removed), 4)
+                    loop = next(n for n in row_branch.body if isinstance(n, ast.For))
+                    self.assertEqual(ast.unparse(loop.body[-1].test),
+                        'delivery_signature and authoring_summary_delivery_signature(summary) == delivery_signature')
+                    loop.body.pop()
+                    matched = loop.body[-1]
+                    self.assertIsInstance(matched.body[-1], ast.Continue)
+                    matched.body.pop()
                 path = ROOT.parent.joinpath(*entry['module'].split('.')).with_suffix('.py')
                 actual = deepcopy(function(path, original.name))
                 attrs = set(entry['view_attrs'])

@@ -7,23 +7,28 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from django.test import Client, TestCase
+from django.test import Client
 
-from learner_api.models import StaffUser
+from learner_api.models import PlacementCoach, StaffUser
 from login.identity import ensure_account
 from login.models import LoginAccount, LoginSession
 from login.sessions import COOKIE_NAME, issue_session
 
 from .models import CoachAbsenceReport, CoachCalendarEvent
+from .tests_support.transaction_cases import CoachTransactionTestCase
 
 
-class CoachCsrfIntegrationTests(TestCase):
+class CoachCsrfIntegrationTests(CoachTransactionTestCase):
     databases = {"default", "enrolment"}
 
     def setUp(self):
         self.client = Client(enforce_csrf_checks=True, SERVER_NAME="localhost")
         self._accounts: list[LoginAccount] = []
         self._staff: list[StaffUser] = []
+        self._coaches = [PlacementCoach.objects.create(
+            id=f'csrf-{uuid.uuid4()}', name=f'Coach {letter.upper()}',
+            email=f'coach-{letter}@example.com', status='active',
+        ) for letter in ('a', 'b')]
 
     def tearDown(self):
         account_ids = [account.id for account in self._accounts]
@@ -33,6 +38,10 @@ class CoachCsrfIntegrationTests(TestCase):
         staff_ids = [staff.id for staff in self._staff]
         if staff_ids:
             StaffUser.objects.filter(id__in=staff_ids).delete()
+        coach_ids = [coach.pk for coach in self._coaches]
+        CoachAbsenceReport.objects.filter(coach_id__in=coach_ids).delete()
+        CoachCalendarEvent.objects.filter(owner_coach_id__in=coach_ids).delete()
+        PlacementCoach.objects.filter(pk__in=coach_ids).delete()
         super().tearDown()
 
     def _authenticate_coach(self, email="coach-a@example.com"):
@@ -141,22 +150,52 @@ class CoachCsrfIntegrationTests(TestCase):
         self.assertEqual(response.status_code, 403)
 
     @patch("coach_api.views.LearnerProfile.objects.annotate")
-    def test_authenticated_coach_with_valid_csrf_token_can_update_owned_rag(self, annotate):
+    def test_authenticated_coach_with_valid_csrf_token_cannot_write_disabled_rag(self, annotate):
         self._authenticate_coach()
         csrf_token = self._csrf_token()
         owned_queryset = MagicMock()
-        owned_queryset.update.return_value = 1
+        owned_queryset.exists.return_value = True
         annotate.return_value.filter.return_value = owned_queryset
 
-        response = self._json(
-            "PATCH",
-            "/coach_api/coach/caseload/101/coach-rag",
-            {"coachRag": "green"},
-            csrf_token=csrf_token,
-        )
+        # Approved normalized-schema behavior: CSRF permits the request to
+        # reach the ownership check, but RAG writes remain disabled.
+        for method in ("PATCH", "PUT"):
+            with self.subTest(method=method):
+                response = self._json(
+                    method,
+                    "/coach_api/coach/caseload/101/coach-rag",
+                    {"coachRag": "green"},
+                    csrf_token=csrf_token,
+                )
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.json()["error"], "coach_rag_unavailable")
+                self.assertTrue(response.json()["request_id"])
+                annotate.return_value.filter.assert_called_with(
+                    id=101, coach_email_key="coach-a@example.com",
+                )
+                owned_queryset.exists.assert_called()
+                owned_queryset.update.assert_not_called()
 
-        self.assertEqual(response.status_code, 200)
-        owned_queryset.update.assert_called_once_with(coach_rag="green")
+    @patch("coach_api.views.LearnerProfile.objects.annotate")
+    def test_disabled_rag_still_rejects_unowned_learner_without_writing(self, annotate):
+        self._authenticate_coach()
+        csrf_token = self._csrf_token()
+        owned_queryset = annotate.return_value.filter.return_value
+        owned_queryset.exists.return_value = False
+
+        for method in ("PATCH", "PUT"):
+            with self.subTest(method=method):
+                response = self._json(
+                    method,
+                    "/coach_api/coach/caseload/101/coach-rag",
+                    {"coachRag": "green"},
+                    csrf_token=csrf_token,
+                )
+                self.assertEqual(response.status_code, 404)
+                annotate.return_value.filter.assert_called_with(
+                    id=101, coach_email_key="coach-a@example.com",
+                )
+                owned_queryset.update.assert_not_called()
 
     def test_valid_csrf_token_does_not_replace_authentication(self):
         csrf_token = self._csrf_token()

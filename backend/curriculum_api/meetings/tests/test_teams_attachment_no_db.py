@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 from config.time_zones import calendar_zone
+from curriculum_api import archive_state
 
 
 class AttachmentTests(unittest.TestCase):
@@ -30,7 +31,7 @@ class AttachmentTests(unittest.TestCase):
             'join_url': f'https://teams.microsoft.com/meet/{i}', 'status': 'scheduled'} for i in range(2)]
         self.writes = []
         self.n = dict(datetime=datetime, timezone=timezone, ZoneInfo=ZoneInfo, defaultdict=defaultdict,
-            os=SimpleNamespace(environ={}), calendar_zone=calendar_zone,
+            os=SimpleNamespace(environ={}), calendar_zone=calendar_zone, archive_state=archive_state,
             GRAPH_WINDOWS_TO_IANA={'Egypt Standard Time': 'Africa/Cairo'},
             DEFAULT_TEAMS_LOBBY_BYPASS='everyone',
             TEAMS_OFF_CALENDAR_OCCURRENCE_STATUSES={'cancelled', 'canceled', 'declined', 'deleted', 'removed'},

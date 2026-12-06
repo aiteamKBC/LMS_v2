@@ -29,25 +29,12 @@ def build_programme_ksb_stats(
     clean_str=_default_clean_str,
     curriculum_read_scope,
     find_programme=_default_find_programme,
-    get_ksb_profile_rows,
     get_program_config_rows,
-    get_training_rows,
-    is_operational_training_row,
 ):
     with curriculum_read_scope(targeted_child_reads=True):
-        training_rows = get_training_rows()
-        ksb_profiles = get_ksb_profile_rows()
         program_configs = get_program_config_rows()
-        training_rows = training_rows if visibility == 'all' else [
-            row for row in training_rows
-            if is_operational_training_row(row)
-        ]
-        ksb_profiles = ksb_profiles if visibility == 'all' else [
-            profile for profile in ksb_profiles
-            if profile.get('is_active')
-        ]
         resolved = find_programme({'programmes': build_programmes(
-            training_rows, program_configs, ksb_profiles,
+            program_configs,
             include_config_only=visibility == 'all',
             only_stats_for_ids=frozenset(),
             include_learner_counts=False,
@@ -56,7 +43,7 @@ def build_programme_ksb_stats(
         if not resolved:
             return None
         programmes = build_programmes(
-            training_rows, program_configs, ksb_profiles,
+            program_configs,
             include_config_only=visibility == 'all',
             only_stats_for_ids={clean_str(resolved.get('sourceId'))},
             include_learner_counts=False,
@@ -142,10 +129,6 @@ def _build_curriculum_programme_tree_detail_payload(
         row for row in curriculum_rows['training']
         if is_operational_training_row(row)
     ]
-    ksb_profiles = curriculum_rows['ksb_profiles'] if visibility == 'all' else [
-        profile for profile in curriculum_rows['ksb_profiles']
-        if profile.get('is_active')
-    ]
     # build_programmes() computes ksbMapped/learner-progress only for the ids it
     # is given, and here only one programme is ever returned. The first pass
     # skips every programme's stats (cheap: no extra reads) just to resolve which
@@ -159,9 +142,7 @@ def _build_curriculum_programme_tree_detail_payload(
     # learner tally and the whole-table cohort/group/module/week count reads.
     modules_section = section == 'modules'
     cheap_programmes = build_programmes(
-        training_rows,
         curriculum_rows['program_configs'],
-        ksb_profiles,
         include_config_only=visibility == 'all',
         only_stats_for_ids=frozenset(),
         **({'include_learner_counts': False, 'include_structure_counts': False} if modules_section else {}),
@@ -172,9 +153,7 @@ def _build_curriculum_programme_tree_detail_payload(
     # Without stats the second pass is the first pass again -- the same call
     # with the same arguments -- so its result is reused instead of rebuilt.
     programmes = build_programmes(
-        training_rows,
         curriculum_rows['program_configs'],
-        ksb_profiles,
         include_config_only=visibility == 'all',
         only_stats_for_ids={clean_str(resolved_programme.get('sourceId'))},
     ) if include_stats else cheap_programmes

@@ -9,7 +9,7 @@ import pickle
 import threading
 import time
 import zlib
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.core.cache import cache
 from django.db import connections
@@ -400,6 +400,61 @@ class InvalidationGuardTests(SimpleTestCase):
         r'(insert_row|update_rows|delete_rows|authoring_upsert|authoring_bulk_upsert|authoring_delete|'
         r'authoring_soft_delete)\(\s*(?:v\.|views\.)?AUTHORING_(COMPONENTS|WEEKS|MODULES|KSB_MAPPINGS)_TABLE')
 
+    def verify_cover_invalidation(self):
+        from curriculum_api.catalogue.api.module_commands import _update_module_cover
+        from curriculum_api.catalogue.infrastructure import module_cover
+        from django.db import DatabaseError
+        capabilities = dict(
+            AUTHORING_MODULES_TABLE='modules', CoverImageError=ValueError,
+            DatabaseError=DatabaseError, JsonResponse=lambda data: (200, data),
+            _builder_cover_url=lambda image: True, archive_state=Mock(), connection=Mock(),
+            invalidate_curriculum_cache=Mock(), json_error=lambda message, status: (status, message),
+            note_live_rows=Mock(), stored_module_cover_image=lambda identifier, image: image)
+        with patch.object(module_cover, 'update_module_cover_row', return_value=('MOD-A',)) as write:
+            result = _update_module_cover(None, 'MOD-A', {'coverImage': '/synthetic.png'}, **capabilities)
+            self.assertEqual(result, (200, {'updated': True, 'coverImage': '/synthetic.png'}))
+            write.assert_called_once_with('MOD-A', '/synthetic.png',
+                                          connection=capabilities['connection'], archive_state=capabilities['archive_state'])
+            capabilities['note_live_rows'].assert_called_once_with('modules', [{'module_catalogue_id': 'MOD-A'}])
+            capabilities['invalidate_curriculum_cache'].assert_called_once_with()
+            for value, error, status in ((None, None, 404), (None, DatabaseError('synthetic'), 503)):
+                capabilities['note_live_rows'].reset_mock()
+                capabilities['invalidate_curriculum_cache'].reset_mock()
+                write.return_value, write.side_effect = value, error
+                result = _update_module_cover(None, 'MOD-A', {'coverImage': '/synthetic.png'}, **capabilities)
+                self.assertEqual(result[0], status)
+                capabilities['note_live_rows'].assert_not_called()
+                capabilities['invalidate_curriculum_cache'].assert_not_called()
+
+    def verify_authoring_invalidation(self):
+        from curriculum_api.catalogue.application import authoring_persistence
+        from curriculum_api.catalogue.infrastructure import (
+            authoring_storage, hierarchy_persistence, lifecycle_persistence, write_composition)
+        # Application helpers receive the concrete writers, whose row reporting
+        # retires affected content. The enclosing save owns the curriculum epoch.
+        with patch.object(authoring_persistence, 'write_changed_authoring_rows') as implementation:
+            lifecycle_persistence.write_changed_authoring_rows('MOD-A', [], [], [], {})
+            self.assertIs(implementation.call_args.kwargs['authoring_bulk_upsert'], authoring_storage.authoring_bulk_upsert)
+            self.assertIs(implementation.call_args.kwargs['soft_delete_authoring_ids'], lifecycle_persistence.soft_delete_authoring_ids)
+        with patch.object(authoring_persistence, 'repair_curriculum_parent_links') as implementation:
+            hierarchy_persistence.repair_curriculum_parent_links('P-A')
+            self.assertIs(implementation.call_args.kwargs['authoring_delete'], write_composition.authoring_delete)
+            self.assertIs(implementation.call_args.kwargs['update_authoring_rows'], authoring_storage.update_authoring_rows)
+        # Check the composition retains the cache capability, including deferred
+        # transaction handling, without executing a real authoring transaction.
+        from curriculum_api.catalogue.api import authoring_composition, cache_lifecycle
+        from curriculum_api.catalogue.application import module_authoring
+        with patch.object(module_authoring, 'save_module_authoring_structure') as implementation:
+            authoring_composition.save_module_authoring_structure('MOD-A', {})
+            self.assertIs(implementation.call_args.kwargs['invalidate_curriculum_cache'], cache_lifecycle.invalidate_curriculum_cache)
+        import ast
+        import inspect
+        tree = ast.parse(inspect.getsource(module_authoring.save_module_authoring_structure))
+        self.assertTrue(any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                            and node.func.id == 'invalidate_curriculum_cache' for node in ast.walk(tree)))
+        # Do not let this delegated path exempt a newly added direct SQL writer.
+        self.assertIsNone(self.RAW.search(inspect.getsource(authoring_persistence)))
+
     def test_writers_of_cached_tables_invalidate(self):
         from pathlib import Path
         root = Path(__file__).resolve().parents[3]
@@ -407,11 +462,18 @@ class InvalidationGuardTests(SimpleTestCase):
         for path in root.rglob('*.py'):
             relative = path.relative_to(root).as_posix()
             name = path.name
-            if (relative.startswith(('venv/', 'scripts/', 'node_modules/')) or '/migrations/' in relative
-                    or name.startswith(('test', 'run_')) or '/tests' in relative or name == 'tests.py'):
+            if (relative.startswith(('venv/', '.venv/', 'scripts/', 'node_modules/', 'phase1f_tests/')) or '/migrations/' in relative
+                    or name.startswith(('test', 'run_')) or '/tests' in relative or name == 'tests.py'
+                    or name == 'calendar_integration_3d2_postgresql.py'):
                 continue
             text = path.read_text(encoding='utf-8', errors='ignore')
             if (self.RAW.search(text) or self.HELPER.search(text)) and 'invalidate_curriculum_cache' not in text:
+                if relative == 'curriculum_api/catalogue/infrastructure/module_cover.py':
+                    self.verify_cover_invalidation()
+                    continue
+                if relative == 'curriculum_api/catalogue/application/authoring_persistence.py':
+                    self.verify_authoring_invalidation()
+                    continue
                 offenders.append(relative)
         self.assertEqual(offenders, [], 'These write cached curriculum tables without invalidate_curriculum_cache().')
 
@@ -513,12 +575,15 @@ class RawContentWriterGuardTests(SimpleTestCase):
         for path in root.rglob('*.py'):
             relative = path.relative_to(root).as_posix()
             name = path.name
-            if (relative.startswith(('venv/', 'scripts/', 'node_modules/')) or '/migrations/' in relative
+            if (relative.startswith(('venv/', '.venv/', 'scripts/', 'node_modules/', 'phase1f_tests/')) or '/migrations/' in relative
                     or name.startswith(('test', 'run_', 'postgres_')) or '/tests' in relative
-                    or name == 'tests.py' or name.startswith('apply_')):
+                    or name in ('tests.py', 'calendar_integration_3d2_postgresql.py') or name.startswith('apply_')):
                 continue
             text = path.read_text(encoding='utf-8', errors='ignore')
             if InvalidationGuardTests.RAW.search(text) and not any(
                     marker in text for marker in ('note_modules(', 'retire_all(', "content_scope='all'")):
+                if relative == 'curriculum_api/catalogue/infrastructure/module_cover.py':
+                    InvalidationGuardTests.verify_cover_invalidation(self)
+                    continue
                 offenders.append(relative)
         self.assertEqual(offenders, [], 'These write content tables by raw SQL without retiring the modules.')

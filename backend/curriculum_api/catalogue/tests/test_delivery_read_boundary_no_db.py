@@ -61,7 +61,7 @@ class DeliveryReadBoundaryParity(SimpleTestCase):
         self.assertEqual(self.compare('delivery_learner_count', counts, '', ('programme', 'cohort')), 3)
         self.assertEqual(self.compare('delivery_learner_count', {}, 'C1', ('p', 'c')), 0)
 
-    def test_overview_normalized_sources_reconstructed_groups_and_stale_arrays(self):
+    def test_overview_reads_only_stored_groups_and_current_relationships(self):
         source = {
             'modules': [
                 {'module_catalogue_id': 'MOD-1', 'title': 'One', 'cohort_id': 'C1', 'group_id': 'G1', 'sessions_number': 2},
@@ -77,13 +77,13 @@ class DeliveryReadBoundaryParity(SimpleTestCase):
         with composition_fixture(views, 'active_learner_delivery_counts', return_value=({'C1': 2, ('programme', 'cohort'): 1}, {'G1': 2})):
             for archived in (False, True):
                 for counts in (False, True):
-                    cohorts, groups = self.compare('build_cohorts_and_groups', [{'ignored': True}], [], archived,
-                                                  source=source, include_learner_counts=counts)
-                    self.assertEqual([c['id'] for c in cohorts], ['C1'])
-                    self.assertEqual(cohorts[0]['groups'], ['G0', 'G1', 'G2'])
+                    cohorts, groups = views.build_cohorts_and_groups(
+                        [{'ignored': True}], [], archived, source=source, include_learner_counts=counts)
+                    self.assertEqual([c['id'] for c in cohorts], ['C1', 'C-OLD'] if archived else ['C1'])
+                    self.assertEqual(cohorts[0]['groups'], ['G1'])
                     self.assertEqual(cohorts[0]['learners'], 3 if counts else 0)
-                    self.assertEqual(next(g for g in groups if g['id'] == 'G2')['sessions'], 3)
-                    self.assertEqual(next(g for g in groups if g['id'] == 'G-EMPTY')['moduleIds'], ['STORED'])
+                    self.assertNotIn('G2', [group['id'] for group in groups])
+                    self.assertEqual(next(g for g in groups if g['id'] == 'G-EMPTY')['moduleIds'], [])
 
     def test_empty_provided_source_skips_all_reader_capabilities(self):
         with ExitStack() as stack:

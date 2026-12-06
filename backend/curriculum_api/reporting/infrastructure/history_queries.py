@@ -9,10 +9,18 @@ def revision_start_times(workspace, entity_filter, *, entity_types_for_workspace
         history_types = [entity_filter]
     started = dict.fromkeys(history_types)
     if history_types:
+        # One MIN per type, each answered from the (entity_type, created_at)
+        # index in a single row read. GROUP BY over an IN list scanned the whole
+        # table instead (1.4M rows / 2.2 GB on the new database) and hit the
+        # statement timeout, so the Audit Trail answered 503. A type with no
+        # revisions comes back NULL, which leaves its None from above in place.
         moments = fetch_all(
-            f'SELECT entity_type, MIN(created_at) AS first_event_at FROM {revisions_table} '
-            f'WHERE entity_type IN ({", ".join(["%s"] * len(history_types))}) GROUP BY entity_type',
-            history_types,
+            ' UNION ALL '.join(
+                f'SELECT CAST(%s AS TEXT) AS entity_type, '
+                f'(SELECT MIN(created_at) FROM {revisions_table} WHERE entity_type = %s) AS first_event_at'
+                for _ in history_types
+            ),
+            [value for entity_type in history_types for value in (entity_type, entity_type)],
         )
         for moment in moments:
             started[moment['entity_type']] = (

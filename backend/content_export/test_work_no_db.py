@@ -72,6 +72,7 @@ class WorkRequirementsTests(unittest.TestCase):
         )
         self.assertEqual({r["code"] for r in rows}, {"K1", "S1"})
         self.assertFalse(any("ksb_profiles" in sql or "standard_ksbs" in sql for sql in conn.sql))
+        self.assertTrue(all("programme_id=%s" in sql for sql in conn.sql if "curriculum.programmes" in sql))
 
     def test_standard_and_component_table_fallback_use_only_authored_curriculum(self):
         conn = Connection(
@@ -82,6 +83,17 @@ class WorkRequirementsTests(unittest.TestCase):
         )
         rows = work.ksb_items(conn, self.module, {"id": "c1"})
         self.assertEqual({r["code"] for r in rows}, {"K2", "S2"})
+
+    def test_module_mappings_are_used_when_the_programme_has_no_standard(self):
+        conn = Connection(mappings=[{"code": "S2"}])
+        rows = work.ksb_items(conn, self.module, {"id": "c1"})
+        self.assertEqual({r["code"] for r in rows}, {"S2"})
+
+    def test_a_module_without_a_programme_never_reads_a_standard(self):
+        conn = Connection(standard=[{"code": "K3"}], mappings=[{"code": "S3"}])
+        rows = work.ksb_items(conn, {"id": "m1"}, {"id": "c1"})
+        self.assertEqual({r["code"] for r in rows}, {"S3"})
+        self.assertFalse(any("curriculum.programmes" in sql for sql in conn.sql))
 
     def test_topics_keep_authored_ids_and_resources_are_resolved_to_asset_ids(self):
         settings = {

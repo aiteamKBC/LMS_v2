@@ -229,12 +229,9 @@ def delete_course(course_id, payload, *, storage, documents):
         _course, weeks, components = storage._tree(course_id, lock=True, include_deleted=True)
         current = documents.course_document(course_id, read_snapshot=False)
         _check_revision(expected, current["revision"], scope="course")
-        counts = storage._dependency_counts(course_id, [row["id"] for row in weeks], [row["id"] for row in components])
-        linked = []
-        for row in components:
-            settings, _issue = documents._decode_settings(row.get("settings_json") or {})
-            if isinstance(settings, dict) and str(settings.get("linkedQuizId") or "").strip():
-                linked.append(row["id"])
+        component_ids = [row["id"] for row in components]
+        counts = storage._dependency_counts(course_id, [row["id"] for row in weeks], component_ids)
+        linked = storage._linked_components(component_ids)
         if any(counts.values()) or linked:
             raise MutationError("dependent_records", "This Free Course has assignments, progress or quiz history and cannot be deleted.", status=409,
                                 dependencies={**counts, "linkedComponents": linked})

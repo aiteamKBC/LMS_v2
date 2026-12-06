@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
-import { loadCoachingCalendar, loadCoachingSession, loadSavedCoachingEvidence, loadCoachLearners, type CoachingCalendar, type CoachingSessionDetails } from '@/api/coachingRecordings';
+import { CoachingCoachNotFoundError, loadCoachingCalendar, loadCoachingSession, loadSavedCoachingEvidence, loadCoachLearners, type CoachingCalendar, type CoachingSessionDetails } from '@/api/coachingRecordings';
 import CoachingRecordingsPage from './page';
 import { filterMeetings, hasPlayableRecording, meetingDate, meetingPhase } from './model';
 
@@ -396,7 +396,7 @@ describe('Coaching recordings calendar', () => {
     await user.click(status);
     const menu = screen.getByRole('listbox');
     expect(within(menu).getAllByRole('option').map(option => option.textContent)).toEqual([
-      'Ready to action', 'Needs attention', 'Ended', 'Upcoming', 'Within scheduled time', 'Cancelled', 'All meetings',
+      'Ready to action', 'With recordings', 'Needs attention', 'Ended', 'Upcoming', 'Within scheduled time', 'Cancelled', 'All meetings',
     ]);
     expect(within(menu).getByRole('option', { name: 'Ready to action' })).toHaveAttribute('aria-selected', 'true');
     await user.keyboard('{End}{Enter}');
@@ -1022,21 +1022,25 @@ describe('Coaching recordings calendar', () => {
     expect(screen.getByRole('combobox', { name: 'Calendar period' })).toHaveTextContent('Month');
   });
 
-  it('remembers the selected coach for the signed-in account and validates it against the directory', async () => {
+  it('loads the remembered coach through the scoped calendar endpoint', async () => {
     window.localStorage.setItem('kbc_auth_email', 'staff@example.invalid');
     window.localStorage.setItem('coaching-calendar:coach:staff@example.invalid', 'two@example.invalid');
     render(<MemoryRouter><CoachingRecordingsPage /></MemoryRouter>);
-    await waitFor(() => expect(loadCoachingCalendar).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(loadCoachingCalendar).mock.calls[0][2]).toEqual({ directoryOnly: true });
+    await waitFor(() => expect(loadCoachingCalendar).toHaveBeenCalledOnce());
+    expect(vi.mocked(loadCoachingCalendar).mock.calls[0][2]?.directoryOnly).not.toBe(true);
     expect(vi.mocked(loadCoachingCalendar).mock.lastCall?.[0].coachEmail).toBe('two@example.invalid');
   });
 
   it('does not load a remembered coach removed from the current directory', async () => {
     window.localStorage.setItem('kbc_auth_email', 'staff@example.invalid');
     window.localStorage.setItem('coaching-calendar:coach:staff@example.invalid', 'removed@example.invalid');
+    vi.mocked(loadCoachingCalendar).mockImplementation(async (_query, _signal, options) => {
+      if (!options?.directoryOnly) throw new CoachingCoachNotFoundError('Unavailable coach');
+      return { ...fixture(), meetings: [] };
+    });
     render(<MemoryRouter><CoachingRecordingsPage /></MemoryRouter>);
     await screen.findByText(/Calendars load only after a coach is selected/);
-    expect(loadCoachingCalendar).toHaveBeenCalledOnce();
+    expect(loadCoachingCalendar).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('combobox', { name: 'Coach' })).toHaveTextContent('Choose a coach');
   });
 

@@ -241,3 +241,4 @@
   .page *, .page *::after { animation: none !important; transition: none !important; }
   .card:hover, .card:focus-visible { transform: none; }
 }
+.hero { composes: workspace-page-banner from global; }

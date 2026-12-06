@@ -30,7 +30,7 @@ def learner_progress_ksb_totals(
     optimisation, not a second definition of achievement: the decision still
     comes from ``learner_api.progress_rules``.
     """
-    if not learner_ids or not progress_source_available():
+    if not learner_ids:
         return {}
     code_filter = sorted({
         coverage_normalise_code(code)
@@ -39,6 +39,9 @@ def learner_progress_ksb_totals(
     })
     if not code_filter:
         return {}
+    from curriculum_api.progress_errors import LearnerProgressUnavailable
+    if not progress_source_available():
+        raise LearnerProgressUnavailable('The learner progress source is unavailable.')
 
     if compact:
         progress_totals = compact_progress_totals()
@@ -46,14 +49,14 @@ def learner_progress_ksb_totals(
             return progress_totals(learner_ids, code_filter)
         except Exception as exc:
             logger.warning('Could not load compact learner progress KSB totals: %s', exc)
-            return {}
+            raise LearnerProgressUnavailable('Learner achievement totals could not be read.') from exc
 
     totals = defaultdict(lambda: defaultdict(float))
     try:
         rows = progress_total_rows(learner_ids, code_filter)
     except Exception as exc:
         logger.warning('Could not load learner progress KSB totals: %s', exc)
-        return {}
+        raise LearnerProgressUnavailable('Learner achievement totals could not be read.') from exc
 
     seen = set()
     allowed_codes = set(code_filter)
@@ -84,6 +87,7 @@ def learner_declared_ksb_codes(
     declaration_source_available,
     logger,
     parse_json_value,
+    strict=False,
 ):
     """Return KSB codes explicitly selected by each learner in a reflection.
 
@@ -104,6 +108,9 @@ def learner_declared_ksb_codes(
     try:
         rows = declaration_rows(learner_ids)
     except Exception as exc:
+        if strict:
+            # A failed read must not pass for "nobody declared anything".
+            raise
         logger.warning('Could not load learner-declared KSB codes: %s', exc)
         return {}
 
@@ -132,7 +139,8 @@ def progress_evidence_index(progress_ids, *, clean_str, evidence_rows, unique):
         return {}
     rows = evidence_rows(ids)
     if rows is None:
-        return {}
+        from ...progress_errors import LearnerProgressUnavailable
+        raise LearnerProgressUnavailable('Evidence could not be read, so the activity detail is unavailable.')
     index = defaultdict(list)
     for row in rows:
         uploaded_at = row.get('uploaded_at')

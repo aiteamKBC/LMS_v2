@@ -39,8 +39,13 @@ class FixtureImports(ast.NodeTransformer):
 
 @lru_cache(maxsize=1)
 def _definitions():
+    # The frozen manifest also lists imported modules, including retired
+    # facades. Only definition owners supply nodes to this synthetic tree.
+    required_owners = (set(MANIFEST['functions'].values())
+                       | set(MANIFEST['constants'].values())
+                       | set(CACHE_SNAPSHOT['manifest']['classes'].values()))
     owners = {name: ast.parse((ROOT / (name.replace('.', '/') + '.py')).read_text(encoding='utf-8'))
-              for name in MANIFEST['modules']}
+              for name in required_owners}
     nodes = []
     for name, owner in MANIFEST['functions'].items():
         matches = [n for n in owners[owner].body if isinstance(n, ast.FunctionDef) and n.name == name]

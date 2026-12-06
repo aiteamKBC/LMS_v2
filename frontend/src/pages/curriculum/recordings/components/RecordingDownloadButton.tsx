@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useState } from 'react';
 import { resolveRecordingUrl } from '@/api/sessionResults';
 import { Download } from 'lucide-react';
@@ -33,10 +34,10 @@ export default function RecordingDownloadButton({ seriesId, artifactId, classNam
   };
 
   return <span className="inline-flex flex-col items-start gap-1">
-    <button type="button" disabled={busy} onClick={() => void download()} className={className}>
+    <RecordingButton type="button" disabled={busy} onClick={() => void download()} className={className}>
       <Download size={14} aria-hidden="true" />
       {busy ? 'Preparing download…' : 'Download'}
-    </button>
+    </RecordingButton>
     {error && <span role="alert" className="text-xs text-rose-700">{error}</span>}
   </span>;
 }

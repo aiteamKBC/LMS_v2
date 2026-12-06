@@ -125,9 +125,6 @@ vi.mock('@/hooks/useCurriculumProgrammes', () => ({
   useCurriculumProgrammes: () => ({ programmes, loading: false, error: null, reload: vi.fn() }),
 }));
 
-vi.mock('@/hooks/useCurriculumKsbSets', () => ({
-  useCurriculumKsbSets: () => ({ ksbSets: [], loading: false, error: null, reload: vi.fn() }),
-}));
 
 vi.mock('@/lib/curriculumApi', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/curriculumApi')>()),

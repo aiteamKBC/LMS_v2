@@ -49,12 +49,12 @@ class StatsScopeTests(SimpleTestCase):
         # The current shape: status is the archive state, a mapping belongs to
         # its component (module and week) and takes its code from its standard KSB.
         db.executescript('''
-            create table weeks (module_catalogue_id text, status text);
+            create table weeks (id text, module_catalogue_id text, status text);
             create table components (id text, module_catalogue_id text, week_id text, type text, status text);
             create table ksb_standard_definitions (id integer, ksb_code text, ksb_description text, standard_ref text default 'ST0612', standard_version text default '1.0');
             create table ksb_mappings (id text, component_id text, standard_ksb_id integer,
                                       weight real, source_type text, source_id text, status text);
-            insert into weeks values ('M1','active'),('M2','active'),('M2','active'),('M2','inactive');
+            insert into weeks values ('W1','M1','active'),('W2','M2','active'),('W4','M2','active'),('W5','M2','inactive');
             insert into components values ('C1','M1','W1','reading','active'),('C6','M1','W1','quiz','active'),
                 ('C2','M2','W2','reading','active'),('C3','M2','W2','reading','active'),
                 ('C4','M2','W2','workplace_evidence','active'),('C5','M2','W2','reading','active'),
@@ -87,14 +87,15 @@ class StatsScopeTests(SimpleTestCase):
             full = views.authoring_scope_data('programme', 'P1')
             grouped = views.authoring_scope_data('programme', 'P1', stats_only=True)
         self.assertEqual(grouped[0], full[0])
-        self.assertEqual(grouped[0][0]['module_catalogue_id'], 'M2')
+        # Canonical identity preserves distinct modules even with identical titles.
+        self.assertEqual([row['module_catalogue_id'] for row in grouped[0]], ['M1', 'M2'])
         full_coverage = build_coverage([], full[3], *full[:3])
         totals = build_coverage([], grouped[3], *grouped[:3], totals_only=True)
         self.assertEqual(totals['items'], [{'code': item['code'], 'raw_total_weight': item['raw_total_weight']}
                                          for item in full_coverage['items']])
-        self.assertEqual(totals['items'], [{'code': 'K1', 'raw_total_weight': .36}, {'code': 'K2', 'raw_total_weight': 5}])
-        self.assertEqual(len(grouped[3]), 2)
-        self.assertEqual(sum(row['_stats_count'] for row in grouped[3]), 4)
+        self.assertEqual(totals['items'], [{'code': 'K1', 'raw_total_weight': 4.36}, {'code': 'K2', 'raw_total_weight': 9}])
+        self.assertEqual(len(grouped[3]), 4)
+        self.assertEqual(sum(row['_stats_count'] for row in grouped[3]), 6)
 
     def test_projection_keeps_duplicate_delivery_selection_and_deletion_flags(self):
         modules = [
@@ -130,7 +131,7 @@ class StatsScopeTests(SimpleTestCase):
             full = views.authoring_scope_data('programme', 'P1')
             slim = views.authoring_scope_data('programme', 'P1', stats_only=True)
         self.assertEqual(slim[0], full[0])
-        self.assertEqual([row['module_catalogue_id'] for row in slim[0]], ['M2'])
+        self.assertEqual([row['module_catalogue_id'] for row in slim[0]], ['M1', 'M2'])
         self.assertEqual([len(rows) for rows in slim], [len(rows) for rows in full])
         self.assertEqual(build_coverage([], slim[3], slim[0], slim[1], slim[2], totals_only=True),
                          build_coverage([], full[3], full[0], full[1], full[2], totals_only=True))
@@ -164,9 +165,10 @@ class LearnerProgressStatsTests(SimpleTestCase):
         self.assertEqual(params[-1], ['K1'])
         self.assertIn('with canonical as materialized', sql)
         self.assertIn('p.deleted_at is null', sql)
-        self.assertIn('FROM canonical entry', sql)
-        self.assertIn("k.is_excluded=false AND k.mapping_status='verified'", sql)
-        self.assertNotIn('EXISTS (SELECT 1 FROM', sql)
+        normalized_sql = ''.join(sql.lower().split())
+        self.assertIn('fromcanonicalentry', normalized_sql)
+        self.assertIn("k.is_excluded=falseandk.mapping_status='verified'", normalized_sql)
+        self.assertNotIn('exists(select1from', normalized_sql)
         self.assertIn('row_number() over', sql)
 
     def test_no_eligible_attempts_need_no_weight_query(self):
@@ -174,10 +176,10 @@ class LearnerProgressStatsTests(SimpleTestCase):
             self.assertEqual(ksb_stats_reads.progress_totals([1], ['K1']), {})
         self.assertEqual(fetch.call_count, 1)
 
-    def calculate(self, learners):
+    def calculate(self, learners, *, mapped=True, programme_id='P1'):
         modules = [{'module_catalogue_id': 'M1'}]
         mappings = [{'module_catalogue_id': 'M1', 'ksb_code': code, 'weight': weight}
-                    for code, weight in [('K1', 10), ('K2', 20)]]
+                    for code, weight in [('K1', 10), ('K2', 20)]] if mapped else []
         with ExitStack() as stack:
             for name, value in (
                 ('authoring_scope_data', (modules, [], [], mappings)),
@@ -189,7 +191,7 @@ class LearnerProgressStatsTests(SimpleTestCase):
                 ('learner_declared_ksb_codes', {}),
             ):
                 stack.enter_context(composition_fixture(views, name, return_value=value))
-            return views.programme_learner_ksb_progress('P1')
+            return views.programme_learner_ksb_progress(programme_id)
 
     def test_capping_is_per_learner_and_code_with_existing_denominator(self):
         result = self.calculate([1, 2])
@@ -205,6 +207,15 @@ class LearnerProgressStatsTests(SimpleTestCase):
         self.assertEqual(result['learnerKsbExpectedWeight'], 30)
         self.assertEqual(result['learnerKsbLearnerCount'], 0)
         self.assertEqual(result['learnerKsbProgressPercentage'], 0)
+
+    def test_unmapped_programme_still_counts_its_learners(self):
+        # Nothing mapped is "needs mapping", not "no learners": the card's
+        # Learners pills and this count read the same roster.
+        result = self.calculate([1, 2, 3], mapped=False, programme_id='P-UNMAPPED')
+        self.assertEqual(result['learnerKsbLearnerCount'], 3)
+        self.assertEqual(result['learnerKsbCodesTotal'], 0)
+        self.assertEqual(result['learnerKsbExpectedWeight'], 0)
+        self.assertEqual(result['learnerKsbTargetCount'], 0)
 
 
 class KsbStatsResponseTests(SimpleTestCase):

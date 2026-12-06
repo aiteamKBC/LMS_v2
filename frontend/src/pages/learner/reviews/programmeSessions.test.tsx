@@ -181,7 +181,7 @@ describe.each(['apprenticeship', 'commercial'])('%s Aptem progress review detail
         status, extractionStatus: 'complete', detailsAvailable: false, sections: [],
       } }];
     mount(cases[0], `/imported-review%3AA-11?kind=${kind}&learner=125`);
-    await screen.findByRole('heading', { name: 'Progress Review 1', level: 2 });
+    await screen.findByRole('heading', { name: 'Your review record', level: 1 });
     if (status === 'completed') {
       expect(screen.queryByRole('button', { name: 'Book a time' })).not.toBeInTheDocument();
       expect(bookings).toEqual([]);
@@ -261,7 +261,7 @@ describe.each(['apprenticeship', 'commercial'])('%s Aptem progress review detail
       canAttend: false, attendanceConfirmed: status === 'attended', creditedMinutes: status === 'attended' ? 60 : null,
       canReportAbsence: false, absenceReported: false, absenceSessionId: null, missed: false }];
     mount(cases[0], `/imported-review%3AA-11?kind=${kind}&learner=125`);
-    await screen.findByRole('heading', { name: 'Progress Review 1', level: 2 });
+    await screen.findByRole('heading', { name: 'Your review record', level: 1 });
     await waitFor(() => expect(requests).toContain(`/learner_api/meeting-attendance/${kind}/125/`));
     expect(screen.queryByRole('button', { name: 'Reschedule meeting' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Book a time' })).not.toBeInTheDocument();

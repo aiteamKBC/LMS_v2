@@ -154,6 +154,7 @@ function body(url: string): unknown {
     total_months: 0, completed_months: 0, read_only: false, csrf_token: 'csrf',
   };
   if (url.includes('/review-history/')) return { learnerId: Number(id), category: 'progress-review', reviews: [] };
+  if (url.includes('/lectures/')) return { lectures: [], modules: [], summary: null, mode: 'commercial', recentActivity: [] };
   if (url.includes('/module-progress/')) return { modules: [] };
   if (url.includes('/rewards-summary/')) return { points: { learnerId: id, earned: 0, committed: 0, balance: 0 }, rewards: [] };
   if (url.startsWith('/engagement_api/')) return { rewards: [], claims: [], recognitions: [], events: [], bookings: [], clubs: [], grants: [], decks: [], entries: [], earned: 0, balance: 0, committed: 0, total: 0, count: 0 };
@@ -541,7 +542,8 @@ describe('Student Dashboard request graph', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Rewards' })); await settle();
     expect(dashboardUrls()).toEqual(before);
     expect(count(HEADER)).toBe(1);
-    expect(dashboardUrls().filter(url => /learner-detail|learner-summary|overview-week|training-plan-dashboard|module-progress|student-activity|subject-covers|monthly-logs|\/metrics\/|\/attendance\//.test(url))).toEqual([]);
+    expect(dashboardUrls().filter(url => /learner-detail|learner-summary|overview-week|training-plan-dashboard|module-progress|student-activity|subject-covers|monthly-logs|\/metrics\//.test(url))).toEqual([]);
+    expect(dashboardUrls().filter(url => /\/attendance\//.test(url))).toEqual(['/learner_api/attendance/commercial/265/lectures/']);
     expect(missing).toEqual([]);
   });
 

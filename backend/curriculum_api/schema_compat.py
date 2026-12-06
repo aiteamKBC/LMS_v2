@@ -31,13 +31,10 @@ rows by key; the chosen tutor/coach written as its id), ``calendar_holidays``
 Placement labels are also projected by FK for SQL filtering and ordering.
 Writes are shaped natively too (``write_shape``: status values, blank keys,
 the standard KSB a mapping carries). What remains: the lifecycle columns
-derived from ``status``, the KSB mapping / component read shapes, and
-``adapt_sql`` -- which hand-written statements still need, chiefly the Learner
-team's code curriculum calls.
+derived from ``status`` and the KSB mapping / component read shapes.
 """
 from __future__ import annotations
 
-import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -73,13 +70,6 @@ class UnsupportedOnNormalisedSchema(ValueError):
     """A legacy-only operation was asked of the normalised schema."""
 
 
-def _qualified(table):
-    from .catalogue.infrastructure.schema_relations import _qualified as read
-    return read(
-        table, connection=connection,
-    )
-
-
 def _internal(table):
     from .catalogue.infrastructure.schema_relations import _internal as read
     return read(
@@ -93,15 +83,6 @@ def _internal(table):
 # name. Every caller's where/order/column list that names a legacy column then
 # keeps working unchanged. Writes never use it (a derived table is not
 # updatable); the curriculum writes the real table natively (write_shape).
-
-def legacy_read_columns(table, columns):
-    from .catalogue.infrastructure.schema_relations import legacy_read_columns as read
-    return read(
-        table, columns, DERIVED_COLUMNS=DERIVED_COLUMNS, RELATION_TABLES=RELATION_TABLES,
-        _LINKED_FREE_WEEK_FIELDS=_LINKED_FREE_WEEK_FIELDS, _lifecycle_select=_lifecycle_select,
-        _linked_free_week_shape=_linked_free_week_shape, connection=connection, is_normalised=is_normalised,
-    )
-
 
 _COLUMNS_CACHE = {}
 
@@ -117,98 +98,11 @@ def columns_of(schema, table):
     )
 
 
-def relation_sql(table):
-    from .catalogue.infrastructure.schema_relations import relation_sql as read
-    return read(
-        table, _qualified=_qualified, columns_of=columns_of, read_relation=read_relation,
-    )
-
-
-_TABLE_REF = re.compile(
-    r'(?P<kw>\b(?:from|join)\s+)(?P<ref>(?:"curriculum"|curriculum)\s*\.\s*(?:"(?P<qt>[a-z_]+)"|(?P<t>[a-z_]+)\b))',
-    re.IGNORECASE,
-)
-_LOCKING = re.compile(r'\bfor\s+(?:no\s+key\s+)?(?:update|share)\b', re.IGNORECASE)
-_ADAPTED = {}
-
-
-def adapt_sql(sql):
-    from .catalogue.infrastructure.sql_compatibility import adapt_sql as read
-    return read(
-        sql, RELATION_TABLES=RELATION_TABLES, _ADAPTED=_ADAPTED, _CLAUSE_WORDS=_CLAUSE_WORDS, _LOCKING=_LOCKING,
-        _NEXT_WORD=_NEXT_WORD, _TABLE_REF=_TABLE_REF, columns_of=columns_of, connection=connection,
-        legacy_read_columns=legacy_read_columns, re=re, read_relation=read_relation,
-    )
-
-
-_NEXT_WORD = re.compile(r'\s*(?:as\s+)?("?[A-Za-z_][A-Za-z0-9_]*"?)?')
-_CLAUSE_WORDS = {
-    'where', 'join', 'left', 'right', 'inner', 'full', 'cross', 'natural', 'on', 'using', 'order', 'group',
-    'limit', 'offset', 'union', 'intersect', 'except', 'having', 'window', 'fetch', 'for', 'returning', 'set',
-}
-
-
-def _sql_adapter(execute, sql, params, many, context):
-    return execute(adapt_sql(sql), params, many, context)
-
-
-class adapted_reads:
-    """``with adapted_reads(): ...`` -- ``adapt_sql`` for work outside a request
-    (background workers, management commands) on ``default`` and ``enrolment``."""
-
-    def __enter__(self):
-        from contextlib import ExitStack
-        self._stack = ExitStack()
-        try:
-            from django.db import connections
-            databases = connections.databases
-        except Exception:
-            return self  # no real connection handler (e.g. a test double): no-op
-        if not isinstance(databases, dict):
-            return self
-        for alias in ('default', 'enrolment'):
-            if alias in databases:
-                self._stack.enter_context(connections[alias].execute_wrapper(_sql_adapter))
-        return self
-
-    def __exit__(self, *exc):
-        return self._stack.__exit__(*exc)
-
-
-class CurriculumSchemaCompatMiddleware:
-    """Route hand-written reads of ``/curriculum_api/`` requests through ``adapt_sql``.
-
-    Temporary, for the Learner team's code called inside a curriculum request
-    (see ``adapt_sql``).
-
-    Scoped to curriculum requests and to the two aliases curriculum reads
-    (``default``, ``enrolment``). A no-op on the legacy schema, where no table
-    is normalised and ``adapt_sql`` returns every statement unchanged.
-    """
-
-    PREFIX = '/curriculum_api/'
-
-    def __init__(self, get_response):
-        self.get_response = get_response
-
-    def __call__(self, request):
-        if not request.path_info.startswith(self.PREFIX):
-            return self.get_response(request)
-        from contextlib import ExitStack
-        from django.db import connections
-        with ExitStack() as stack:
-            for alias in ('default', 'enrolment'):
-                if alias in connections.databases:
-                    stack.enter_context(connections[alias].execute_wrapper(_sql_adapter))
-            return self.get_response(request)
-
-
 # Legacy columns a curriculum read can leave out of its SQL because
 # project_rows() supplies them after the fetch. ``ksb_description`` is the
 # standard KSB's text, repeated on every mapping row -- 2.5 MB of the 6 MB a
 # programme's mapping read moved -- for 235 distinct rows.
-# Only authoring_select_sql defers; hand-written SQL (relation_sql/adapt_sql,
-# the Learner team's reads) still gets the column from the relation.
+# Only authoring_select_sql defers it.
 
 
 def read_relation(table, columns, alias=True, defer=()):

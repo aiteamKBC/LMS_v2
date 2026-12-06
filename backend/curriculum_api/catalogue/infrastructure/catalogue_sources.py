@@ -239,9 +239,6 @@ def active_learner_programme_counts():
     return query(
         connection=connection,
         learner_relation_exists=learner_relation_exists,
-        learners_link_programme_by_id=learners_link_programme_by_id,
-        logger=logger,
-        schema_compat=schema_compat,
     )
 
 

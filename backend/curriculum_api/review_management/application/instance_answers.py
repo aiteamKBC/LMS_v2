@@ -1,5 +1,7 @@
 """Role-constrained answer saves and locked definition refresh."""
 from __future__ import annotations
+from curriculum_api import mcm_planning
+from .instance_planning import _is_native_mcm_instance, _mcm_previous_targets
 
 from curriculum_api.review_management.infrastructure.instance_relations import REVIEW_INSTANCES_TABLE
 from curriculum_api.review_management.infrastructure.instance_relations import REVIEW_INSTANCE_ANSWERS_TABLE
@@ -103,7 +105,23 @@ def _save_review_instance_answers_locked(instance_row, answers, *, actor):
         field.get('id')
         for field in _flatten_snapshot_fields(snapshot.get('sections', []))
     }
-    for field_id, value in (answers or {}).items():
+    is_mcm = _is_native_mcm_instance(instance_row, snapshot)
+    if is_mcm:
+        valid_field_ids.update((mcm_planning.TARGETS_KEY, mcm_planning.OUTCOMES_KEY))
+    # Validate all structured values before writing any answer row, so a bad
+    # target cannot leave half of a draft changed inside a completion attempt.
+    normalized_answers = dict(answers or {})
+    if is_mcm and mcm_planning.TARGETS_KEY in normalized_answers:
+        normalized_answers[mcm_planning.TARGETS_KEY] = mcm_planning.validate_targets(
+            normalized_answers[mcm_planning.TARGETS_KEY],
+        )
+    if is_mcm and mcm_planning.OUTCOMES_KEY in normalized_answers:
+        previous_id, previous_targets = _mcm_previous_targets(instance_row)
+        normalized_answers[mcm_planning.OUTCOMES_KEY] = mcm_planning.validate_outcomes(
+            normalized_answers[mcm_planning.OUTCOMES_KEY], previous_id=previous_id,
+            target_ids=[target['id'] for target in previous_targets],
+        )
+    for field_id, value in normalized_answers.items():
         if field_id not in valid_field_ids:
             continue
         existing_rows = find_review_instance_answer_rows(instance_row.get('id'), field_id)

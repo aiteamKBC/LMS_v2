@@ -33,6 +33,18 @@ class OtjhPdfBoundaryTests(unittest.TestCase):
             with self.subTest(symbol=symbol):
                 old = source_node(SOURCES[module], name)
                 new = source_node((ROOT / owner).read_text(), name)
+                if symbol == 'review_pdf_presentation.render_review_pdf':
+                    # Native MCM display identity supplies a title and optional
+                    # topic, while historical/default rendering stays intact.
+                    title = next(node for node in old.body if isinstance(node, ast.Assign)
+                                 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == 'title')
+                    title.value = ast.parse("definition['template'].get('displayName') or definition['template']['name']", mode='eval').body
+                    story = next(i for i, node in enumerate(old.body) if isinstance(node, ast.Assign)
+                                 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == 'story')
+                    old.body[story + 1:story + 1] = ast.parse('''
+if definition['template'].get('displayTopic'):
+    story.extend([paragraph(definition['template']['displayTopic']), Spacer(1, 8)])
+''').body
                 self.assertEqual(normalized(new), normalized(old))
 
     def test_dependency_direction_and_pure_domain_imports(self):

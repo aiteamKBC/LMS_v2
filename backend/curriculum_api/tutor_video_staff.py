@@ -3,7 +3,7 @@ from collections import defaultdict
 
 
 def teaching_addresses(staff, accounts, *, excluded_staff_ids=()):
-    """Return addresses owned entirely by an active teaching identity.
+    """Return addresses with an active teaching grant for one primary identity.
 
     A generic staff/admin position is not a teaching identity. Disabled sign-in
     accounts and archived staff cannot seed a camera. Addresses stay in memory.
@@ -14,6 +14,7 @@ def teaching_addresses(staff, accounts, *, excluded_staff_ids=()):
     for account in accounts:
         if not account['is_active']:
             disabled.add(account['subject_id'])
+    blocked = set(disabled) | set(excluded_staff_ids)
     for person in staff:
         address = str(person.email or '').strip().casefold()
         primary[person.id] = address
@@ -21,6 +22,8 @@ def teaching_addresses(staff, accounts, *, excluded_staff_ids=()):
             owners[address].add(person.id)
         grants = {access_for_staff(person), *parse_access_list(person.access_extra)}
         status = str(person.status or '').strip().casefold()
+        if status not in ('', 'active', 'fulluser'):
+            blocked.add(person.id)
         if (grants & {'tutor', 'coach'} and person.id not in excluded_staff_ids and status in ('', 'active', 'fulluser')
                 and person.id not in disabled):
             eligible.add(person.id)
@@ -30,14 +33,14 @@ def teaching_addresses(staff, accounts, *, excluded_staff_ids=()):
             owners[address].add(account['subject_id'])
 
     def teaching_identity(ids):
-        if not ids or not ids <= eligible:
+        if not ids or not ids.intersection(eligible) or ids.intersection(blocked):
             return False
         if len(ids) == 1:
             return True
-        # A person can have separate Tutor and Coach rows for the same mailbox.
-        # Only that exact common primary mailbox reconciles those rows. A login
-        # alias crossing different primary identities remains ambiguous, and an
-        # inactive, excluded or non-teaching owner rejects the entire address.
+        # Separate teaching and legacy administrative rows can represent the
+        # same mailbox. An explicit active teaching grant is still mandatory.
+        # Only the exact common primary reconciles these rows; a cross-primary
+        # alias or explicit revocation must not be overridden by another row.
         addresses = {primary.get(identifier, '') for identifier in ids}
         return len(addresses) == 1 and '' not in addresses
 

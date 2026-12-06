@@ -1,7 +1,7 @@
 """Warm the existing compact catalogue payloads through explicit read capabilities."""
 
 
-def warm_curriculum_caches(*, reconciliation_command, curriculum_read_scope, cached_curriculum_value, build_curriculum_payload, enrich_modules_with_authoring, enrich_programmes_with_module_counts):
+def warm_curriculum_caches(*, reconciliation_command, curriculum_read_scope, cached_curriculum_value, build_curriculum_payload, enrich_modules_with_authoring, build_programme_list):
     """Build the payload keys a Curriculum page load reads, for both visibilities.
 
     Deliberately the compact keys only. They are what the page actually asks for
@@ -30,11 +30,11 @@ def warm_curriculum_caches(*, reconciliation_command, curriculum_read_scope, cac
                     payload['modules'], include_programme_deleted=visibility == 'all',
                 ),
             )
+            # The same builder the Programmes request runs for this key. It used
+            # to be filled from the overview's programmes instead, so the list a
+            # reader got depended on whether the warm or a request wrote first.
             cached_curriculum_value(
                 f'programmes:{visibility}:with-module-counts',
-                lambda visibility=visibility: enrich_programmes_with_module_counts(
-                    payload['programmes'], enriched_modules,
-                    modules_enriched=True, include_archived=visibility == 'all',
-                ),
+                lambda visibility=visibility: build_programme_list(visibility),
             )
 
