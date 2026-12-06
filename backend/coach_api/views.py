@@ -76,6 +76,7 @@ from coach_api.validation import (
     validation_error_response,
 )
 from coach_api.feedback_format import feedback_plain_text, sanitize_feedback
+from config.retry import retry_call
 from config.observability import metric_event
 from login.permissions import require_access
 from learner_api.evidence_storage import (
@@ -1033,25 +1034,22 @@ def _fetch_microsoft_graph_token(settings: dict, cache_key: str) -> str:
         headers={"Content-Type": "application/x-www-form-urlencoded"},
         method="POST",
     )
-    # Transient DNS/network blips otherwise fail a booking outright and leave the
-    # learner holding a slot nobody was told about, so retry the connection a
-    # couple of times. HTTP errors are real rejections -- never retried.
-    last_url_error: Exception | None = None
-    for attempt in range(3):
-        try:
-            with urllib_request.urlopen(request, timeout=20) as response:
-                data = json.loads(response.read().decode("utf-8"))
-            last_url_error = None
-            break
-        except urllib_error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="ignore")
-            raise RuntimeError(f"Microsoft token request failed: {exc.code} {detail}") from exc
-        except urllib_error.URLError as exc:
-            last_url_error = exc
-            if attempt < 2:
-                _sleep(1 + attempt)
-    if last_url_error is not None:
-        raise RuntimeError(f"Microsoft token request failed: {last_url_error}") from last_url_error
+    # Transient DNS/network blips and Microsoft 429/5xx otherwise fail a booking
+    # outright and leave the learner holding a slot nobody was told about, so
+    # the token request is retried under the shared rule (config/retry.py:
+    # 3 tries, backoff with jitter). Other HTTP errors are real rejections --
+    # never retried. Asking for a token twice is harmless.
+    def _request_token():
+        with urllib_request.urlopen(request, timeout=20) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    try:
+        data = retry_call(_request_token, base_delay=1.0, sleep=_sleep, name="Microsoft token request")
+    except urllib_error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="ignore")
+        raise RuntimeError(f"Microsoft token request failed: {exc.code} {detail}") from exc
+    except urllib_error.URLError as exc:
+        raise RuntimeError(f"Microsoft token request failed: {exc}") from exc
 
     access_token = data.get("access_token")
     if not access_token:
@@ -2025,6 +2023,58 @@ def fetch_all_learner_profiles(programme: str | None = None, cohort: str | None 
     queryset = queryset.order_by("full_name", "id")
 
     return [row for row in queryset if clean_text(row.username)]
+
+
+def _all_learner_profile_prefetches(learner_alias) -> list[str]:
+    prefetches = [
+        "ksb_assignment__profile_version__definitions",
+        "plan_modules__weeks__components",
+        "progress_entries__ksb_links",
+        "progress_entries__quiz_answers__correct_answers",
+        "progress_entries__quiz_answers__chosen_answers",
+    ]
+    if learner_ksbs_relation_exists(learner_alias):
+        prefetches.insert(0, "assigned_ksbs")
+    if learner_activity_events_relation_exists(learner_alias):
+        prefetches.append("activity_events")
+    return prefetches
+
+
+def all_learner_profile_keys(programme: str | None = None, cohort: str | None = None) -> list[tuple[int, int]]:
+    """(profile id, enrolment id) of exactly the learners
+    `fetch_all_learner_profiles` returns, in the same order, without loading
+    the profiles or anything they prefetch."""
+    queryset = LearnerProfile.objects.exclude(enrolment_id__isnull=True)
+    if programme:
+        queryset = queryset.filter(programme__iexact=programme)
+    if cohort:
+        queryset = queryset.filter(cohort__iexact=cohort)
+    queryset = queryset.order_by("full_name", "id")
+    return [
+        (int(profile_id), enrolment_id)
+        for profile_id, enrolment_id, full_name in queryset.values_list("id", "enrolment_id", "full_name")
+        if clean_text(full_name)  # LearnerProfile.username is full_name
+    ]
+
+
+def iter_learner_profile_batches(profile_ids: list[int], batch_size: int = 200):
+    """The profiles for `profile_ids`, prefetched like `fetch_all_learner_profiles`,
+    in batches of `batch_size`, in the given order. Only one batch (its
+    progress history, plan and KSBs) is in memory at a time, so a whole-roster
+    read no longer holds every learner's history at once (C8, Dec 2026)."""
+    learner_alias = get_learner_db_alias()
+    prefetches = _all_learner_profile_prefetches(learner_alias)
+    batch_size = max(1, int(batch_size))
+    for start in range(0, len(profile_ids), batch_size):
+        chunk = profile_ids[start:start + batch_size]
+        rows_by_id = {
+            int(row.id): row
+            for row in LearnerProfile.objects.filter(id__in=chunk).prefetch_related(*prefetches)
+        }
+        yield [
+            rows_by_id[profile_id] for profile_id in chunk
+            if profile_id in rows_by_id and clean_text(rows_by_id[profile_id].username)
+        ]
 
 
 def fetch_caseload_dashboard_profiles(owner_email: str) -> list[LearnerProfile]:

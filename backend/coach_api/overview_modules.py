@@ -40,6 +40,14 @@ def read_overview_catalogue(context):
     for key, row in historical.items():
         if row['curriculum_module_ref']:
             links[key] = {'id': row['curriculum_module_ref'], 'title': row['source_course_title']}
+    from learner_api.planned_module_metadata import with_legacy_targets
+    targets = with_legacy_targets([{'id': key} for key in historical],
+                                 {module['id']: module for module in modules}, links=links)
+    for key in historical:
+        mid = (links.get(key) or {}).get('id')
+        if mid in targets and not any(module['id'] == mid for module in modules):
+            modules.append({**targets[mid], 'title': historical[key]['source_course_title'],
+                            'start_date': None, 'end_date': None})
     suppressed = {row['curriculum_module_ref'] for row in courses if row['curriculum_module_ref']}
     allowed = {f'current:{mid}' for mid in ids if mid not in suppressed} | set(historical)
     from learner_api.legacy_planned_hours import project_modules

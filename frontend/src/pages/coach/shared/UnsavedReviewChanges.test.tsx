@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   fetchReviewInstanceForm, saveReviewInstanceAnswers, type ReviewInstanceFormDefinition,
@@ -104,4 +104,32 @@ it('leaves straight away when nothing has been entered', async () => {
 
   await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+it('warns on browser Back from an imported review with unsaved answers', async () => {
+  const imported: ReviewInstanceFormDefinition = {
+    ...definition, source: 'aptem', migratedForm: true, answerVersion: 'version-1',
+    instance: { ...definition.instance, id: 'imported-review:example', occurrenceNumber: null },
+    template: { ...definition.template, reviewTypeCode: 'aptem_progress_review', reviewFamily: 'PR' },
+    sections: [{ ...definition.sections[0], fields: [
+      { ...definition.sections[0].fields[0], configuration: { migrated: true } },
+    ] }],
+  };
+  vi.mocked(fetchReviewInstanceForm).mockResolvedValue(imported);
+  vi.mocked(fetchCoachCalendarEvents).mockResolvedValue({ events: [] });
+  window.history.replaceState(null, '', '/coach/reviews');
+  window.history.pushState(null, '', '/coach/review-instances/imported-review%3Aexample');
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BrowserRouter><Routes>
+    <Route path="/coach/reviews" element={<p>Review list</p>} />
+    <Route path="/coach/review-instances/:instanceId" element={<ReviewInstanceModal
+      instanceId="imported-review:example" onClose={vi.fn()} presentation="page" />} />
+  </Routes></BrowserRouter></QueryClientProvider>);
+
+  fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'Unsaved imported answer' } });
+  await act(async () => { window.history.back(); });
+  expect(await screen.findByRole('dialog', { name: 'Save your answers before leaving?' })).toBeVisible();
+  expect(screen.getByRole('textbox')).toHaveValue('Unsaved imported answer');
+  expect(window.location.pathname).toBe('/coach/review-instances/imported-review%3Aexample');
 });

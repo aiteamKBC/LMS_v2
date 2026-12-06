@@ -8,6 +8,7 @@ import httpx
 from django.db import connection, transaction
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
+from config.retry import retry_call
 from login.permissions import require_role
 
 from .teams_cancellation_checks import CalendarStateError, cancellation_plan
@@ -39,24 +40,22 @@ def calendar_reader():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise CalendarStateError('Calendar verification took too long. Retry; no cancellation changes were applied.')
-            response = None
-            for attempt in range(3):
-                try:
-                    kwargs = {'headers': {'Prefer': prefer}} if prefer else {}
-                    response = client.get(path, timeout=min(15, remaining), **kwargs)
-                    break
-                except httpx.HTTPError:
-                    # This is a read-only request. Retrying it cannot create a
-                    # duplicate meeting or notification, and is safe for the
-                    # short-lived network failures that otherwise strand the
-                    # review before the user can even confirm it.
-                    remaining = deadline - time.monotonic()
-                    if attempt == 2 or remaining <= 0:
-                        raise
-                    time.sleep(min(0.25 * (2 ** attempt), remaining))
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise CalendarStateError('Calendar verification took too long. Retry; no cancellation changes were applied.')
+            kwargs = {'headers': {'Prefer': prefer}} if prefer else {}
+
+            def get_once(timeout):
+                if deadline - time.monotonic() <= 0:
+                    raise CalendarStateError('Calendar verification took too long. Retry; no cancellation changes were applied.')
+                return client.get(path, timeout=timeout, **kwargs)
+
+            # This is a read-only request. Retrying it cannot create a duplicate
+            # meeting or notification, and is safe for the short-lived network
+            # failures that otherwise strand the review before the user can even
+            # confirm it. Shared rule: config/retry.py (3 tries, backoff with
+            # jitter, never past the deadline).
+            response = retry_call(
+                get_once, timeout=15, max_elapsed=remaining, base_delay=0.25,
+                retryable=lambda exc: isinstance(exc, httpx.HTTPError), name='Microsoft calendar read',
+            )
             if response is None:
                 raise CalendarStateError('Microsoft did not return a calendar response. Retry the status check.')
             if response.status_code == 404:

@@ -2,6 +2,7 @@
 
 From repository root: backend/.venv/Scripts/python.exe -m engagement_api.run_attendee_feedback_tests
 (set the working directory to backend).
+Additional unittest module names may be supplied; the attendee suite always runs.
 """
 import os
 import socket
@@ -10,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 
-def main():
+def main(extra_modules=()):
     os.environ.update(DJANGO_SETTINGS_MODULE='config.settings_coaching_recordings_test', CURRICULUM_WARM='0')
     sys.argv = ['manage.py', 'test']
     connect = socket.socket.connect
@@ -44,9 +45,11 @@ def main():
         with connections['default'].schema_editor() as editor:
             for model in models:
                 editor.create_model(model)
-        suite = unittest.defaultTestLoader.loadTestsFromName('engagement_api.test_attendee_feedback')
+        suite = unittest.defaultTestLoader.loadTestsFromNames([
+            'engagement_api.test_attendee_feedback', *extra_modules,
+        ])
         return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

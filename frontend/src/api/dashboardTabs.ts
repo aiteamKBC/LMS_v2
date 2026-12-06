@@ -18,6 +18,8 @@ export type OverviewModule = {
   /** Opt-in employer summary; the same actual and planned hours as My Learning. */
   hoursProgress?: { actual: number | null; planned: number | null } | null;
   ksb: { completed: number; total: number } | null;
+  /** Employer-only diagnostics; mapped points are not a full required total. */
+  ksbMapping?: { missingActivities: number; mappedCompleted: number; mappedTotal: number };
   deliveryEnd?: string;
   duplicates?: Array<{ key: string; completed: boolean; date: string }>;
   dateBounds?: { startFixed: boolean; endFixed: boolean; first: string; last: string };

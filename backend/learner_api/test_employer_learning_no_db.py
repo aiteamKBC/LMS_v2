@@ -24,7 +24,79 @@ def catalogue_connection(rows=()):
     return SimpleNamespace(cursor=lambda: cursor)
 
 
+class EmployerCatalogueKsbTests(SimpleTestCase):
+    def test_saved_catalogue_codes_keep_typed_course_identity_and_explicit_empty_mappings(self):
+        from . import my_learning_ksbs as ksbs
+        definitions = [{'source_course_ref': course, 'source_activity_id': activity} for course, activity in
+                       [('8', 'material:90'), ('8', 'quiz:90'), ('9', 'material:90'), ('8', 'material:90')]]
+        rows = [
+            {'source_course_ref': '8', 'source_activity_id': 'material:90', 'mappings': [{'code': 'K1'}, {'code': 'k1'}]},
+            {'source_course_ref': '8', 'source_activity_id': 'quiz:90', 'mappings': ['S1']},
+            {'source_course_ref': '9', 'source_activity_id': 'material:90', 'mappings': []},
+        ]
+        with patch.object(ksbs.canonical, 'query', return_value=rows) as query:
+            result = ksbs.read_catalogue_ksb_mappings({'id': 17}, definitions)
+        self.assertEqual(result, {'catalogue:8:material:90': {'K1'}, 'catalogue:8:quiz:90': {'S1'},
+                                  'catalogue:9:material:90': set()})
+        self.assertEqual(query.call_args.args[1], [['8', '8', '9'], ['material:90', 'quiz:90', 'material:90'], 17])
+
+    def test_absent_or_invalid_source_data_cannot_become_zero_required_points(self):
+        from . import my_learning_ksbs as ksbs
+        rows = [{'source_course_ref': '8', 'source_activity_id': f'material:{i}', 'mappings': mapping}
+                for i, mapping in enumerate((None, [{'description': 'No code'}], {'wrong': 'shape'}))]
+        with patch.object(ksbs.canonical, 'query', return_value=rows):
+            self.assertEqual(ksbs.read_catalogue_ksb_mappings({'id': 17}, [
+                {'source_course_ref': '8', 'source_activity_id': 'material:1'}]), {})
+        with patch.object(ksbs.canonical, 'query') as query:
+            self.assertEqual(ksbs.read_catalogue_ksb_mappings({'id': 17}, []), {})
+        query.assert_not_called()
+
+    def test_employer_card_counts_unstarted_saved_requirements_and_preserves_recorded_mappings(self):
+        from . import my_learning, my_learning_ksbs as ksbs
+        definitions = [{'source_course_ref': '8', 'source_activity_id': f'material:{i}'} for i in (1, 2, 3)]
+        items = [{'activity_id': f'catalogue:8:material:{i}', 'completed': i == 1} for i in (1, 2, 3)]
+        metadata = {'modules': {'M1': {}}, 'current_subjects': [], 'record_ids': {}}
+        context = ([], [], [], {'components': []}, [], definitions, set(), set(), {}, metadata, [])
+        saved = {'catalogue:8:material:1': {'K1', 'K2'}, 'catalogue:8:material:2': {'S1', 'S2'},
+                 'catalogue:8:material:3': {'B1'}}
+        recorded = {'catalogue:8:material:1': {'K1'}, 'catalogue:8:material:3': set()}
+
+        def assemble(*_args, ksb_mappings=None, **_kwargs):
+            return [{'id': 'current:M1', 'ksbProgress': ksbs.card_ksb_progress(items, ksb_mappings)}], {}
+
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind), patch.object(my_learning, 'load_context', return_value=context), \
+                 patch.object(ksbs, 'read_card_ksb_mappings', return_value=deepcopy(recorded)), \
+                 patch.object(ksbs, 'read_catalogue_ksb_mappings', return_value=deepcopy(saved)), \
+                 patch.object(my_learning, 'assemble_cards', side_effect=assemble):
+                payload = my_learning.read_catalogue(SimpleNamespace(), kind, {'id': 17}, card_metrics_only=True)
+            self.assertEqual(payload['modules'][0]['ksbProgress'],
+                             {'completed': 1, 'total': 3, 'percent': 33.33, 'status': 'ready'})
+
+
 class EmployerModuleHoursTests(SimpleTestCase):
+    def test_missing_ksb_mapping_diagnostics_reach_only_the_matching_employer_module(self):
+        from .employer_performance import module_learning_metrics
+        metric = {'status': 'unavailable', 'reason': 'activity_points_missing',
+                  'completed': None, 'total': None, 'unmappedActivities': 3,
+                  'mappedCompleted': 8, 'mappedTotal': 15}
+        cards = [{'id': 'legacy:8', 'moduleId': 'M1', 'ksbProgress': metric},
+                 {'id': 'current:M2', 'ksbProgress': {'status': 'ready', 'completed': 0, 'total': 5}},
+                 {'id': 'current:M3', 'ksbProgress': {'status': 'empty', 'completed': 0, 'total': 0}}]
+        modules = [{'id': card['id']} for card in cards] + [{'id': 'current:unmatched'}]
+        original = deepcopy(cards)
+        for kind in ('apprenticeship', 'commercial'):
+            with self.subTest(kind=kind), patch('learner_api.my_learning.read_catalogue', return_value={'modules': cards}):
+                result = module_learning_metrics(SimpleNamespace(), kind, {'id': 17}, modules)
+            self.assertIsNone(result['legacy:8']['ksb'])
+            self.assertEqual(result['legacy:8']['ksbMapping'], {
+                'missingActivities': 3, 'mappedCompleted': 8, 'mappedTotal': 15})
+            self.assertEqual(result['current:M2']['ksb'], {'completed': 0, 'total': 5})
+            self.assertEqual(result['current:M3']['ksb'], {'completed': 0, 'total': 0})
+            for identity in ('current:M2', 'current:M3', 'current:unmatched'):
+                self.assertNotIn('ksbMapping', result[identity])
+        self.assertEqual(cards, original)
+
     def test_observer_projection_keeps_the_catalogue_activity_counts_and_progress(self):
         from . import my_learning
         from .employer_performance import module_learning_metrics
