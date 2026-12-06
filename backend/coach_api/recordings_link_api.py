@@ -16,6 +16,7 @@ from .recordings_calendar import compare_coach_calendar
 from .recordings_calendar_media import calendar_reference,event_context,calendar_record
 from .recordings_categories import category,lecture_occurrences
 from .recordings_jobs import source_details,source_summary
+from .recordings_retained import retained_meeting
 
 
 def additional_attendees(event,known):
@@ -54,6 +55,10 @@ def coaching_linked_meeting(request,identity):
             return _response({'error':'Access denied.','code':'forbidden'},403)
         coaches=_coaches() if all_access else [{'email':str(staff.email or '').strip().lower(),'name':staff.username or staff.email}]
         saved=linked_meeting(identity,[row['email'] for row in coaches],start,end)
+        if not saved:
+            # The calendar also displays verified original recordings after a
+            # reschedule. Renew that same occurrence, without reviving old caches.
+            saved=retained_meeting(identity,[row['email'] for row in coaches],start,end)
         if not saved:
             return _response({'error':'This meeting is not in the latest saved calendar for this date, or you do not have access. It may have moved.','code':'meeting_link_not_found'},404)
         owner=saved['snapshot__owner_email'];event=saved['event']
