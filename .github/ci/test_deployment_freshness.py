@@ -65,6 +65,25 @@ class FreshnessPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(guard.FreshnessError, 'Blocked outdated release'):
             self.check(NEW)
 
+    def test_weekly_rebuild_deploys_only_the_current_main(self):
+        self.assertEqual(self.check(NEW, 'schedule')['mode'], 'automatic-freshness')
+        with self.assertRaisesRegex(guard.FreshnessError, 'Blocked outdated release'):
+            self.check(OLD, 'schedule')
+        with self.assertRaises(guard.FreshnessError):
+            self.check(OLD, 'schedule', OLD)
+
+    def test_weekly_rebuild_is_wired_as_a_fresh_backend_only_build(self):
+        workflow = (ROOT / '.github/workflows/deploy-aws.yml').read_text()
+        self.assertIn('cron: "0 9 * * 0"', workflow)
+        self.assertIn("pull: ${{ github.event_name == 'schedule' }}", workflow)
+        self.assertIn("no-cache: ${{ github.event_name == 'schedule' }}", workflow)
+        diff = workflow.split('      - id: diff\n', 1)[1].split('  backend:\n', 1)[0]
+        schedule = diff.split('if [ "$EVENT" = "schedule" ]', 1)[1].split('fi\n', 1)[0]
+        self.assertIn('backend=true', schedule)
+        self.assertIn('frontend=false', schedule)
+        # The merged-main checks run before the schedule shortcut
+        self.assertLess(diff.index('merge-base --is-ancestor'), diff.index('"schedule"'))
+
     def test_invalid_candidate_and_untrusted_event_are_blocked(self):
         for candidate, event in [('main', 'push'), (NEW, 'pull_request')]:
             with self.subTest(candidate=candidate, event=event), self.assertRaises(guard.FreshnessError):

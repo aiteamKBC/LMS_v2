@@ -95,6 +95,17 @@ DB_CONNECT_TIMEOUT = int(os.environ.get('DB_CONNECT_TIMEOUT', '45'))
 # error (a pooled connection sits ESTABLISHED, and psycopg just never returns).
 # This turns that into a fast, catchable OperationalError instead.
 DB_STATEMENT_TIMEOUT_MS = int(os.environ.get('DB_STATEMENT_TIMEOUT_MS', '15000'))
+
+# Fixed batch sizes for scheduled jobs (config/batching.py). Read as text so a
+# bad value falls back to the job's default instead of stopping the app.
+# SESSION_RESULTS_BATCH_SIZE: items per process_session_results pass, for each
+# of its job queues (session jobs, recording transfers, captions, ...); max 100.
+SESSION_RESULTS_BATCH_SIZE = os.environ.get('SESSION_RESULTS_BATCH_SIZE', '10')
+
+# Idempotency-Key replay for double-submitted writes (config/idempotency.py).
+# IDEMPOTENCY_ENABLED=false turns it off; the path list is in that module.
+IDEMPOTENCY_ENABLED = os.environ.get('IDEMPOTENCY_ENABLED', 'true')
+IDEMPOTENCY_TTL_SECONDS = int(os.environ.get('IDEMPOTENCY_TTL_SECONDS', str(24 * 3600)))
 # psycopg 3 connection pooling. Neon is remote, so a fresh connection costs a
 # ~1s TLS handshake; CONN_MAX_AGE alone cannot avoid that under the threaded
 # dev server (persistent connections are per-thread and runserver spawns a new
@@ -456,6 +467,10 @@ MIDDLEWARE = [
     # session" — who may reach which record is still the per-view decorators'
     # job. See login/api_gate.py.
     'login.api_gate.ApiSessionGateMiddleware',
+    # Replays the saved answer when the same write (same Idempotency-Key) is
+    # sent twice: quiz submits, uploads, AI marking (V2 step H5). Needs the
+    # signed-in account, so it follows the gate. See config/idempotency.py.
+    'config.idempotency.IdempotencyKeyMiddleware',
     # Parks the signed-in account on a thread-local so the curriculum write
     # helpers can name who saved. They are called far below the view and never
     # see the request. Must follow LoginSessionMiddleware, which resolves the
@@ -565,6 +580,13 @@ else:
 # attendance/progress sources are external and cannot emit local invalidation
 # events. Production may override it without requiring Redis in development.
 COACH_DASHBOARD_CACHE_TTL = int(os.environ.get('COACH_DASHBOARD_CACHE_TTL', '30'))
+# Dashboard reads reuse each learner's OTJH facts this long (seconds; 0 = off).
+# Off in the test run, so tests that change hours between two reads see fresh
+# data (coach_api/test_dashboard_otjh_cache_no_db.py turns it on itself).
+COACH_DASHBOARD_OTJH_CACHE_SECONDS = 0 if "test" in sys.argv else int(os.environ.get('COACH_DASHBOARD_OTJH_CACHE_SECONDS', '60'))
+# Feedback delivery syncs on read pages run at most this often per scope
+# (seconds; 0 = every read). Off in the test run (engagement_api/sync_throttle.py).
+FEEDBACK_SYNC_SECONDS = 0 if "test" in sys.argv else int(os.environ.get('FEEDBACK_SYNC_SECONDS', '60'))
 COACH_DASHBOARD_SNAPSHOT_MAX_AGE = int(os.environ.get('COACH_DASHBOARD_SNAPSHOT_MAX_AGE', '30'))
 COACH_DASHBOARD_REFRESH_DEBOUNCE = float(os.environ.get('COACH_DASHBOARD_REFRESH_DEBOUNCE', '0.25'))
 COACH_DASHBOARD_REFRESH_LOCK_TTL = int(os.environ.get('COACH_DASHBOARD_REFRESH_LOCK_TTL', '300'))
