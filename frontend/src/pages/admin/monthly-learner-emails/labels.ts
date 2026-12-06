@@ -30,7 +30,7 @@ export const STATUS_TONE: Record<DeliveryOutcome, Tone> = {
 
 export const OPEN_LABEL: Record<OpenState, string> = {
   opened: 'Opened',
-  not_opened: 'No recorded open',
+  not_opened: 'Not opened',
   not_tracked: 'Not tracked',
   not_applicable: 'Not sent',
 };
@@ -43,9 +43,9 @@ export const OPEN_TONE: Record<OpenState, Tone> = {
 };
 
 export const IDENTITY_LABEL: Record<IdentitySource, string> = {
-  learners: 'Canonical learner',
-  legacy_mapped: 'Legacy (mapped)',
-  legacy_unmapped: 'Legacy (unmapped)',
+  learners: 'Learner record',
+  legacy_mapped: 'Earlier record, matched to learner',
+  legacy_unmapped: 'Earlier record, no learner match',
 };
 
 export const LEARNER_TYPE_LABEL: Record<LearnerType, string> = {
@@ -56,11 +56,11 @@ export const LEARNER_TYPE_LABEL: Record<LearnerType, string> = {
 
 export const CAMPAIGN_STATUS: Record<CampaignStatus, { label: string; tone: Tone; detail: string }> = {
   no_data: { label: 'No campaign data', tone: 'neutral', detail: 'No deliveries are recorded for this month.' },
-  initialised: { label: 'Initialised', tone: 'neutral', detail: 'The campaign batch exists but no deliveries are recorded yet.' },
-  in_progress: { label: 'In progress', tone: 'warn', detail: 'Some deliveries are pending, being processed or have a retry scheduled.' },
-  needs_review: { label: 'Needs review', tone: 'warn', detail: 'Some deliveries have an uncertain outcome; these are not retried automatically.' },
-  completed_with_failures: { label: 'Completed with failures', tone: 'bad', detail: 'Every delivery has an outcome; some failed after their last attempt.' },
-  completed: { label: 'Completed', tone: 'ok', detail: 'Every delivery has an outcome and none failed.' },
+  initialised: { label: 'Initialised', tone: 'neutral', detail: 'The campaign has been set up but nothing has been sent yet.' },
+  in_progress: { label: 'In progress', tone: 'warn', detail: 'Some emails are still waiting, being sent or due to be retried.' },
+  needs_review: { label: 'Needs review', tone: 'warn', detail: 'Some emails have an uncertain outcome and are not retried automatically.' },
+  completed_with_failures: { label: 'Completed with failures', tone: 'bad', detail: 'Sending has finished; some emails failed after their last attempt.' },
+  completed: { label: 'Completed', tone: 'ok', detail: 'Sending has finished with no failures.' },
 };
 
 export const TRACKING_LABEL: Record<TrackingState, string> = {
