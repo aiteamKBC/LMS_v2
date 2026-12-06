@@ -442,6 +442,7 @@ def apply_imported_state(event, record=None, overlay=None, *, compact=False):
     from learner_api.review_history import _normalise_status
     from .booking_reservations import review_occupies_slot
     from .migrated_reviews import has_completed_lms_form
+    from .personal_support_booking import is_personal_support_plan
 
     event["bookingReserved"] = review_occupies_slot(record)
     source_status = _normalise_status(event.get("sourceStatus") or event.get("status"))
@@ -459,7 +460,12 @@ def apply_imported_state(event, record=None, overlay=None, *, compact=False):
         # Pending/failed sync must not claim a successful external booking.
         verified = bool(record.sync_state == "synced" and record.graph_event_id
                         and (record.meeting_link or record.graph_web_link))
-        if not historical and (verified or record.status in {"completed", "awaiting-signature", "cancelled", "failed"}):
+        # A PSP may have begun in Aptem before its first LMS appointment.
+        # Booking that appointment does not reset the review's progress.
+        started_support = (is_personal_support_plan(event.get("importedReviewType"))
+                           and source_status == "in-progress" and record.status == "scheduled")
+        if (not historical and not started_support
+                and (verified or record.status in {"completed", "awaiting-signature", "cancelled", "failed"})):
             effective = record.status
         event.update({
             "calendarEventId": str(record.pk), "calendarEventKey": record.event_key,
