@@ -1,3 +1,4 @@
+import { QualityPageHeader } from '@/pages/quality/QualityPageHeader';
 import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -172,9 +173,9 @@ export default function FeedbacksPage() {
   const groups = catalog?.accountId === accountId ? catalog.groups : [];
 
   return <section aria-label="Quality feedback" className={styles.page}>
-    <header className={styles.heading}><div><h2>Feedbacks</h2><p>Review submitted feedback and manage its linked Quality tickets.</p></div>
-      <RecordingButton className={styles.button} type="button" onClick={() => { setRetry(value => value + 1); setTicketRetry(value => value + 1); }}>Refresh feedback</RecordingButton>
-    </header>
+    <QualityPageHeader title="Feedbacks"
+      description="Review submitted feedback and manage its linked Quality tickets."
+      actions={<RecordingButton className={styles.button} type="button" onClick={() => { setRetry(value => value + 1); setTicketRetry(value => value + 1); }}>Refresh feedback</RecordingButton>} />
     {report && <div className={styles.metrics}>{metrics.map(({ kind, label: title, icon: Icon }) => {
         const value = kind === null ? counts!.total : counts![kind];
         return <RecordingButton variant="surface" key={title} className={styles.metric} type="button" data-classification={kind ?? "all"}

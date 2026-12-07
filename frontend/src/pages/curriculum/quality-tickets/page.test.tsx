@@ -58,7 +58,9 @@ it('lists linked tickets, filters them, and opens the selected ticket on its own
   expect(within(list).getByRole('link', { name: 'Open Quality review for Learner one' })).toHaveAttribute('href', '/curriculum/coaching-recordings/reviews?review=one');
   expect(within(list).getByRole('link', { name: 'Open Quality review for Learner two' })).toHaveTextContent('Review');
 
-  await user.click(screen.getByRole('button', { name: /Closed tickets/ }));
+  expect(screen.queryByLabelText('Ticket status summary')).not.toBeInTheDocument();
+  expect(within(list).getAllByRole('link', { name: 'Open ticket' })).toHaveLength(2);
+  await user.click(within(screen.getByRole('group', { name: 'Ticket view filters' })).getByRole('button', { name: 'Closed tickets' }));
   expect(within(list).getByText('1–1 of 1 matching · 1 in this view')).toBeInTheDocument();
   expect(within(list).queryByText('KBC-one')).not.toBeInTheDocument();
   await user.click(within(list).getByRole('link', { name: 'Open ticket' }));
@@ -136,8 +138,8 @@ it('paginates tickets and completed reviews after filtering the full list', asyn
   expect(within(list).getByText('1–20 of 21 matching · 21 in this view')).toBeInTheDocument();
   await user.click(within(bottom).getByRole('button', { name: 'Next page' }));
 
-  const summary = screen.getByLabelText('Review rating summary');
-  await user.click(within(summary).getByRole('button', { name: /^All completed reviews/ }));
+  const views = screen.getByRole('group', { name: 'Ticket view filters' });
+  await user.click(within(views).getByRole('button', { name: 'All completed reviews' }));
   const reviews = screen.getByRole('region', { name: 'Completed reviews' });
   const reviewsTable = within(reviews).getByRole('table', { name: 'Completed reviews table' });
   expect(within(reviews).getByText('1–20 of 23 matching · 23 in this view')).toBeInTheDocument();
@@ -148,7 +150,7 @@ it('paginates tickets and completed reviews after filtering the full list', asyn
   expect(within(reviewsTable).getByText('Learner missing-one')).toBeInTheDocument();
   expect(within(reviewsTable).getByText('Learner missing-two')).toBeInTheDocument();
 
-  await user.click(within(summary).getByRole('button', { name: /^Without a ticket/ }));
+  await user.click(within(views).getByRole('button', { name: 'Without a ticket' }));
   const without = screen.getByRole('region', { name: 'Reviews without tickets' });
   expect(within(without).getByText('1–2 of 2 matching · 2 in this view')).toBeInTheDocument();
   expect(within(without).queryByRole('navigation', { name: 'Top ticket pagination' })).not.toBeInTheDocument();
@@ -243,7 +245,7 @@ it('shows the attachments and notes added on the ticket in the Evidence column',
   expect(bareRow).toHaveTextContent('No notes');
 });
 
-it('counts Red, Amber and Green across all completed reviews and opens each card as a list', async () => {
+it('keeps review summaries informational and filters completed reviews using the controls below', async () => {
   const user = userEvent.setup();
   const gold = { ...audit('gold', 'completed'), ratingCounts: { red: 0, amber: 0, green: 0, gold: 2, na: 0 } } as QualityRecord;
   const unrated = { ...audit('unrated', 'completed'), ratingCounts: { red: 0, amber: 0, green: 0, gold: 0, na: 3 } } as QualityRecord;
@@ -252,15 +254,22 @@ it('counts Red, Amber and Green across all completed reviews and opens each card
   vi.mocked(loadQualityAuditRecordsForTickets).mockResolvedValue([audit('green', 'completed'), gold, unrated, audit('amber', 'completed')]);
   render(<MemoryRouter initialEntries={['/curriculum/quality-demo?view=tickets']}><QualityTicketsPage /></MemoryRouter>);
   const summary = await screen.findByLabelText('Review rating summary');
-  const card = (name: RegExp) => within(summary).getByRole('button', { name });
+  const card = (label: string) => within(summary).getByText(label).parentElement!;
+  expect(within(summary).queryByRole('button')).not.toBeInTheDocument();
   // Green + Gold without a ticket, plus one ticketed review whose concerns were cleared.
-  await waitFor(() => expect(card(/^Green/)).toHaveTextContent('3'));
-  expect(card(/^Red/)).toHaveTextContent('1');
-  expect(card(/^Amber/)).toHaveTextContent('1');
-  expect(card(/^All completed reviews/)).toHaveTextContent('6');
+  await waitFor(() => expect(card('Green')).toHaveTextContent('3'));
+  expect(card('Red')).toHaveTextContent('1');
+  expect(card('Amber')).toHaveTextContent('1');
+  expect(card('All completed reviews')).toHaveTextContent('6');
 
-  await user.click(card(/^Green/));
-  expect(card(/^Green/)).toHaveAttribute('aria-pressed', 'true');
+  for (const label of ['All completed reviews', 'Red', 'Amber', 'Green', 'Without a ticket']) {
+    await user.click(card(label));
+    expect(within(screen.getByRole('table', { name: 'Quality tickets table' })).getAllByRole('row')).toHaveLength(3);
+    expect(card(label)).not.toHaveAttribute('aria-pressed');
+  }
+  await user.click(within(screen.getByRole('group', { name: 'Ticket view filters' })).getByRole('button', { name: 'All completed reviews' }));
+  const ratings = screen.getByRole('group', { name: 'Review RAG filters' });
+  await user.click(within(ratings).getByRole('button', { name: /green/i }));
   const table = screen.getByRole('table', { name: 'Completed reviews table' });
   // One cleared ticket plus Green and Gold reviews without a ticket, in one list.
   expect(within(table).getAllByRole('row')).toHaveLength(4);
@@ -268,11 +277,11 @@ it('counts Red, Amber and Green across all completed reviews and opens each card
   expect(within(table).getByText('Learner gold')).toBeInTheDocument();
   expect(within(table).queryByText('Learner amber')).not.toBeInTheDocument();
 
-  await user.click(card(/^Red/));
+  await user.click(within(ratings).getByRole('button', { name: /red/i }));
   expect(within(screen.getByRole('table', { name: 'Completed reviews table' })).getByText('KBC-red')).toBeInTheDocument();
 });
 
-it('lists what needs attention first and jumps to the matching tickets', async () => {
+it('shows attention counts without changing the table when an attention card is clicked', async () => {
   const user = userEvent.setup();
   const amber = item('amber', 'Open');
   amber.ticket.redCleared = true;
@@ -280,11 +289,17 @@ it('lists what needs attention first and jumps to the matching tickets', async (
   vi.mocked(allQualityReviewTickets).mockResolvedValue([item('red', 'Open'), amber, item('done', 'Closed')]);
   render(<MemoryRouter initialEntries={['/curriculum/quality-demo?view=tickets']}><QualityTicketsPage /></MemoryRouter>);
   const attention = await screen.findByRole('region', { name: 'What needs you now' });
-  await within(attention).findByRole('button', { name: /open tickets still have a Red rating/ });
+  const red = await within(attention).findByText(/open tickets still have a Red rating/);
   // The closed Red ticket is finished, so it is not asking for attention.
-  expect(within(attention).getByRole('button', { name: /open tickets still have a Red rating/ })).toHaveTextContent('1');
-  await user.click(within(attention).getByRole('button', { name: /an Amber rating/ }));
+  expect(red).toHaveTextContent('1');
+  expect(within(attention).queryByRole('button')).not.toBeInTheDocument();
+  expect(within(attention).queryByText('Show')).not.toBeInTheDocument();
+  await user.click(within(attention).getByText(/an Amber rating/));
   const table = screen.getByRole('table', { name: 'Quality tickets table' });
+  expect(within(table).getByText('KBC-red')).toBeInTheDocument();
+  expect(within(table).getByText('KBC-done')).toBeInTheDocument();
+  await user.click(within(screen.getByRole('group', { name: 'Ticket view filters' })).getByRole('button', { name: 'Open tickets' }));
+  await user.click(within(screen.getByRole('group', { name: 'Review RAG filters' })).getByRole('button', { name: /amber/i }));
   expect(within(table).getByText('KBC-amber')).toBeInTheDocument();
   expect(within(table).queryByText('KBC-red')).not.toBeInTheDocument();
   expect(within(table).queryByText('KBC-done')).not.toBeInTheDocument();

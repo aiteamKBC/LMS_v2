@@ -14,8 +14,11 @@ boundaries use the LMS business time zone. A date range includes both end dates.
   precede the selected period. The existing detailed report counts later flagged
   meetings separately; its repeat rate divides that count by all reviewed
   meetings for that coach in the selected period.
-- **Ratings by month:** each colour is its count divided by all assessed criteria
-  in that month. A month with zero assessments has no percentage bar.
+- **Ratings by month:** each month has a card with separate bars for Red, Amber,
+  Green and Gold. Every bar uses the same 0–100% scale: its count divided by all
+  assessed criteria in that month. Counts and percentages are always visible;
+  Each rating also shows its plain-language meaning (Gold is high quality).
+  A month with zero assessments has no percentage bars.
 - **Red, Amber and Green by month:** one stacked bar per business-time-zone month
   adds the rated-criterion counts from all selected meetings in that month.
   This chart shows counts, while Ratings by month shows percentages.
@@ -24,8 +27,12 @@ boundaries use the LMS business time zone. A date range includes both end dates.
   Improved; Amber to Red is Worsened; Red/Amber to Green/Gold is Resolved;
   staying Red/Amber is Repeated. The denominator is all eligible comparisons.
 - **Improved / Declined %:** per month, `(Resolved + Improved) / compared criteria`
-  and `Worsened / compared criteria`. Both dots use the same denominator. A
-  criterion with no eligible next rating is absent from both rates.
+  and `Worsened / compared criteria`. Each month has a pie showing Improved,
+  Declined and Unchanged as shares of all compared criteria. Slice sizes use
+  counts; counts and percentages remain visible beside the pie and in tooltips.
+  The legend explains the rating transitions. Unchanged criteria kept the same
+  Red or Amber rating. A criterion with no
+  eligible next rating is absent from both rates.
 - **Coach table trend:** the same two rates over all meetings in the selected
   period, displayed separately with their numerators and compared-criteria
   denominator. No composite performance score is calculated.

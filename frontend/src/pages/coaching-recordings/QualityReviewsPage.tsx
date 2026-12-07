@@ -1,3 +1,4 @@
+import { QualityPageHeader } from '@/pages/quality/QualityPageHeader';
 import { RecordingLink, RecordingButton } from '@/components/feature/RecordingControls';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -5,7 +6,7 @@ import { ArrowLeft, ArrowRight, CalendarDays, ChevronDown, CircleCheck, Clock3, 
 import { useSearchParams } from 'react-router-dom';
 import { qualityReviews, qualityForms, qualityReviewTickets, qualityTicketBucket, invalidateQualityReviews, type QualityReviewTicket, type QualitySummary, type ReviewList, type QualityFormCard } from '@/api/coachingQualityReviews';
 import { qualityTicketHref } from '@/pages/curriculum/quality-tickets/links';
-import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
+import { QualityWorkspace } from '@/pages/quality/QualityWorkspace';
 import RecordingSelect from './RecordingSelect';
 import { curriculumNavItems } from '@/mocks/navigation';
 import { CALENDAR_TIME_ZONES } from '@/pages/curriculum/recordings/utils';
@@ -108,17 +109,9 @@ export default function QualityReviewsPage({ embedded = false }: { embedded?: bo
     { label: 'Saved PDFs', count: rows.filter(row => row.pdfVersion).length, icon: FileCheck2 },
   ];
   const content = <main id={embedded ? 'main-content' : undefined} className={styles.page}>
+      <QualityPageHeader title="Quality Checks" description="Reviewing evidence, recordings, and actions in one place." />
       <div className={styles.pageLinks}><RecordingLink className="inline-flex items-center gap-2 text-sm font-semibold text-primary-700" to="/curriculum/coaching-recordings"><ArrowLeft size={16} />Coach meetings calendar</RecordingLink><RecordingLink className={button} to={`/curriculum/quality/forms${reviewType ? `?type=${reviewType}` : ''}`}>Edit quality forms</RecordingLink></div>
       {invalidReview && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">This saved review link is invalid. <RecordingButton type="button" className={`${button} ml-2`} onClick={() => setParams(writeLocation(applied))}>Close invalid review link</RecordingButton></div>}
-      <header className={styles.hero}>
-        <div className={styles.heroCopy}>
-          <p className={styles.eyebrow}>Quality assurance</p>
-          <h1>Quality Checks</h1>
-          <p className={styles.heroSubtitle}>Reviewing evidence, recordings, and actions in one place.</p>
-        </div>
-        <img className={styles.heroVisual} src={`${import.meta.env.BASE_URL}assets/executive-overview-banner.webp`}
-          width={1200} height={800} alt="" aria-hidden="true" decoding="async" />
-      </header>
       <section aria-label="Loaded review summary" className={styles.stats}>
         {loadedStats.map(({ label, count, icon: Icon }) => <div className={styles.stat} key={label}>
           <span className={styles.statIcon}><Icon size={23} aria-hidden="true" /></span>
@@ -188,6 +181,6 @@ export default function QualityReviewsPage({ embedded = false }: { embedded?: bo
         onClose={() => { dirty.current = false; setParams(writeLocation(applied)); }} onSaved={() => { dirty.current = false; refresh(); }} /></Suspense>}
     </main>;
   if (embedded) return content;
-  return <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" workspaceLabel="Curriculum Studio"
-    pageTitle="Quality Assurance" pageSubtitle="Curriculum Studio" breadcrumbCurrentLabel="Quality Checks" navItems={curriculumNavItems}>{content}</WorkspaceShell>;
+  return <QualityWorkspace role="curriculum" roleLabel="Curriculum Designer" workspaceLabel="Curriculum Studio"
+    pageTitle="Quality Assurance" pageSubtitle="Curriculum Studio" breadcrumbCurrentLabel="Quality Checks" navItems={curriculumNavItems}>{content}</QualityWorkspace>;
 }

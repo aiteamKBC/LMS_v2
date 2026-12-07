@@ -1,5 +1,7 @@
+import { QualityPageHeader } from '@/pages/quality/QualityPageHeader';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import { allQualityReviewTickets, qualityTicketBucket, type QualityReviewTicket, type QualityReviewTicketListItem, type QualityTicketBucket } from '@/api/coachingQualityReviews';
 import type { FeedbackQualityTicket } from '@/api/feedback';
 import { BUSINESS_TIME_ZONE } from '@/lib/timeZones';
@@ -10,6 +12,7 @@ import FeedbackTicketPanel from '@/pages/dashboard/components/FeedbackTicketPane
 import QualityModal from '@/pages/coaching-recordings/QualityModal';
 import TicketDashboard, { type TicketFilter } from './TicketDashboard';
 import { qualityTicketsPath } from './links';
+import styles from './page.module.css';
 
 const dateLabel = (value: string | null) => value && !Number.isNaN(Date.parse(value))
   ? new Intl.DateTimeFormat('en-GB', { timeZone: BUSINESS_TIME_ZONE, day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(value))
@@ -88,31 +91,24 @@ export default function QualityTicketsPage() {
   const onTicketSaved = (saved: FeedbackQualityTicket) => setTickets((current) => current.map((item) =>
     item.reviewId === selectedId ? { ...item, ticket: { ...item.ticket, ...saved } as QualityReviewTicket } : item));
 
-  return <section aria-label="Quality Tickets" className="mx-auto w-full max-w-[1600px] space-y-5">
-      <header className="flex flex-wrap items-center gap-4 rounded-2xl border border-primary-100 bg-white p-5 shadow-sm">
-        <span className="flex size-14 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-2xl text-primary-700" aria-hidden="true">
-          <i className="ri-ticket-2-line" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <h1 className="font-heading text-2xl font-bold text-primary-950">{selected ? selected.ticket.publicId || 'Quality ticket' : 'Quality Tickets'}</h1>
-          <p className="mt-1 text-sm text-primary-600">{selected
+  return <section aria-label="Quality Tickets" className={styles.page}>
+      <QualityPageHeader title={selected ? selected.ticket.publicId || 'Quality ticket' : 'Quality Tickets'} description={selected
             ? selected.formTitle + ' · ' + selected.coachName + ' · ' + selected.learnerName
             : formType ? `Showing Quality tickets and reviews for ${formType}.`
-              : 'Start with "What needs you now". Click any card to see the matching tickets or reviews.'}</p>
-          {!selectedId && <p className="mt-1 text-xs text-primary-600">A ticket stays Open until the Quality Team closes it, even if its review no longer has Red or Amber.</p>}
-        </div>
-        {selected && <span className={`rounded-full px-3 py-1.5 text-xs font-semibold ${statusStyle(qualityTicketBucket(selected.ticket))}`}>{selected.ticket.status}</span>}
-        {selectedId && <div className="flex flex-wrap items-center gap-3 text-sm font-semibold">
-          <Link to={qualityTicketsPath} className="rounded-xl border border-primary-200 px-3 py-2 text-primary-800 hover:bg-primary-50">All tickets</Link>
+              : 'Check the summaries, then use the filters below to find tickets or reviews.'}>
+          {!selectedId && <p className={styles.heroNote}>A ticket stays Open until the Quality Team closes it, even if its review no longer has Red or Amber.</p>}
+          {selected && <span className={`${styles.ticketStatus} ${statusStyle(qualityTicketBucket(selected.ticket))}`}>{selected.ticket.status}</span>}
+      </QualityPageHeader>
+        {selectedId && <div className={styles.pageLinks}>
+          <Link to={qualityTicketsPath} className={styles.secondaryButton}><ArrowLeft size={15} aria-hidden="true" />All tickets</Link>
           {selected && <Link to={'/curriculum/coaching-recordings/reviews?review=' + encodeURIComponent(selected.reviewId)}
-            className="text-primary-700 hover:underline">View review</Link>}
+            className={styles.secondaryButton}>View review<ArrowUpRight size={15} aria-hidden="true" /></Link>}
         </div>}
-      </header>
-      {!selectedId && formType && <div className="flex items-center justify-between gap-3 rounded-xl border border-primary-200 bg-primary-50 px-4 py-3 text-sm text-primary-900">
+      {!selectedId && formType && <div className={styles.formScope}>
         <span>Quality form: <strong>{formType}</strong></span>
         <Link to={qualityTicketsPath} className="font-semibold underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500">Show all forms</Link>
       </div>}
-      {selectedId ? <section className="rounded-2xl border border-primary-100 bg-[#f8f6fc] shadow-sm">
+      {selectedId ? <section className={styles.detail}>
         {loading && <p role="status" className="p-6 text-sm text-primary-800">Loading Quality ticket…</p>}
         {error && <div className="p-5"><p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</p>
           <button type="button" onClick={() => setRefresh(value => value + 1)} className="mt-3 rounded-lg border border-primary-200 bg-white px-4 py-2 text-sm font-semibold text-primary-800">Retry</button></div>}

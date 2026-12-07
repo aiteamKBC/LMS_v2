@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AlertCircle, AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Paperclip, RefreshCw, Search, StickyNote, type LucideIcon } from 'lucide-react';
+import styles from './page.module.css';
 import { qualityTicketBucket, type QualityReviewTicket, type QualityReviewTicketListItem, type QualityTicketBucket } from '@/api/coachingQualityReviews';
 import { BUSINESS_TIME_ZONE } from '@/lib/timeZones';
 import type { QualityRecord } from '@/types/qms';
@@ -44,12 +46,12 @@ function PageControls({ page, pageCount, onPageChange, position }: {
   position: 'Top' | 'Bottom';
 }) {
   if (pageCount <= 1) return null;
-  return <nav aria-label={`${position} ticket pagination`} className="flex flex-wrap items-center gap-3 text-sm text-primary-800">
+  return <nav aria-label={`${position} ticket pagination`} className={styles.pagination}>
     <button type="button" aria-label="Previous page" disabled={page === 1} onClick={() => onPageChange(page - 1)}
-      className="min-h-10 rounded-lg border border-primary-200 bg-white px-3 font-semibold hover:bg-primary-50 disabled:cursor-not-allowed disabled:opacity-50">Previous</button>
+      className={styles.secondaryButton}><ChevronLeft size={14} aria-hidden="true" />Previous</button>
     <span aria-live="polite" className="font-semibold">Page {page} of {pageCount}</span>
     <button type="button" aria-label="Next page" disabled={page === pageCount} onClick={() => onPageChange(page + 1)}
-      className="min-h-10 rounded-lg border border-primary-200 bg-white px-3 font-semibold hover:bg-primary-50 disabled:cursor-not-allowed disabled:opacity-50">Next</button>
+      className={styles.secondaryButton}>Next<ChevronRight size={14} aria-hidden="true" /></button>
   </nav>;
 }
 
@@ -57,66 +59,57 @@ function PageControls({ page, pageCount, onPageChange, position }: {
 function EvidenceCell({ item }: { item: QualityReviewTicketListItem }) {
   const files = item.ticket.filesCount ?? 0;
   const notes = item.ticket.notesCount;
-  return <div className="space-y-1 text-xs">
-    <p className={files ? 'font-semibold text-primary-900' : 'text-primary-500'}>
-      <i className="ri-attachment-2 mr-1" aria-hidden="true" />{files ? plural(files, 'attachment') : 'No attachments'}</p>
-    <p className={notes ? 'font-semibold text-primary-900' : 'text-primary-500'}>
-      <i className="ri-sticky-note-line mr-1" aria-hidden="true" />{notes ? plural(notes, 'note') : 'No notes'}</p>
+  return <div className={styles.evidence}>
+    <p data-present={files > 0}>
+      <Paperclip size={13} aria-hidden="true" />{files ? plural(files, 'attachment') : 'No attachments'}</p>
+    <p data-present={notes > 0}>
+      <StickyNote size={13} aria-hidden="true" />{notes ? plural(notes, 'note') : 'No notes'}</p>
   </div>;
 }
 
-const ragTone: Record<Rag, string> = {
-  red: 'border-red-200 bg-red-50 text-red-800',
-  amber: 'border-amber-200 bg-amber-50 text-amber-900',
-  green: 'border-emerald-200 bg-emerald-50 text-emerald-800',
-  unrated: 'border-slate-200 bg-slate-50 text-slate-700',
-};
-
 function RagBadge({ rag }: { rag: Rag }) {
-  return <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold capitalize ${ragTone[rag]}`}>{rag}</span>;
+  return <span className={`${styles.ragBadge} ${styles[rag]}`}>{rag}</span>;
 }
-
-const actionClass = 'inline-flex min-h-10 items-center whitespace-nowrap rounded-lg px-4 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500';
 
 /** Opens the saved Quality review (audit) this row belongs to. */
 function ReviewLink({ reviewId, learner }: { reviewId: string; learner: string | null | undefined }) {
   return <Link to={qualityReviewHref(reviewId)} aria-label={`Open Quality review for ${learner || 'this learner'}`}
-    className={`${actionClass} border border-primary-300 bg-white text-primary-900 hover:bg-primary-50`}>Review</Link>;
+    className={styles.secondaryButton}>Review</Link>;
 }
 
 function TicketRow({ item }: { item: QualityReviewTicketListItem }) {
-  return <tr className="hover:bg-primary-50/40">
-    <td className="px-4 py-4"><span className="block font-semibold text-primary-950">{item.ticket.publicId || 'Sync pending'}</span>
+  return <tr>
+    <td><span className="block font-semibold text-primary-950">{item.ticket.publicId || 'Sync pending'}</span>
       <span className="mt-1 block text-xs text-primary-700">{item.ticket.status}</span></td>
-    <td className="px-4 py-4"><span className="block text-primary-900">{item.learnerName}</span>
+    <td><span className="block text-primary-900">{item.learnerName}</span>
       <span className="mt-1 block text-xs text-primary-600">Meeting {dateLabel(item.meetingStartsAt)}</span></td>
-    <td className="px-4 py-4 text-primary-900">{item.formTitle}</td>
-    <td className="px-4 py-4 text-primary-900">{item.coachName}</td>
-    <td className="px-4 py-4"><RagBadge rag={ticketRag(item.ticket)} /></td>
-    <td className="px-4 py-4 text-primary-700">{item.ticket.assignedTo || 'Unassigned'}</td>
-    <td className="px-4 py-4"><EvidenceCell item={item} /></td>
-    <td className="px-4 py-4"><ReviewLink reviewId={item.reviewId} learner={item.learnerName} /></td>
-    <td className="px-4 py-4"><Link to={qualityTicketHref(item.reviewId)}
-      className={`${actionClass} bg-primary-950 text-white hover:bg-primary-800`}>Open ticket</Link></td>
+    <td>{item.formTitle}</td>
+    <td>{item.coachName}</td>
+    <td><RagBadge rag={ticketRag(item.ticket)} /></td>
+    <td>{item.ticket.assignedTo || 'Unassigned'}</td>
+    <td><EvidenceCell item={item} /></td>
+    <td><ReviewLink reviewId={item.reviewId} learner={item.learnerName} /></td>
+    <td><Link to={qualityTicketHref(item.reviewId)}
+      className={styles.primaryButton}>Open ticket</Link></td>
   </tr>;
 }
 
 function ReviewRow({ record }: { record: QualityRecord }) {
-  return <tr className="hover:bg-primary-50/40">
-    <td className="px-4 py-4 text-primary-700">No ticket</td>
-    <td className="px-4 py-4"><span className="block text-primary-900">{record.learnerName || 'Learner not recorded'}</span>
+  return <tr>
+    <td>No ticket</td>
+    <td><span className="block text-primary-900">{record.learnerName || 'Learner not recorded'}</span>
       <span className="mt-1 block text-xs text-primary-600">Reviewed {record.assessedOn}</span></td>
-    <td className="px-4 py-4 text-primary-900">{record.formName}</td>
-    <td className="px-4 py-4 text-primary-900">{record.subjectName}</td>
-    <td className="px-4 py-4"><RagBadge rag={reviewRag(record)} /></td>
-    <td className="px-4 py-4 text-primary-500">—</td>
-    <td className="px-4 py-4 text-xs text-primary-500">No ticket</td>
-    <td className="px-4 py-4"><ReviewLink reviewId={record.id} learner={record.learnerName} /></td>
-    <td className="px-4 py-4 text-primary-500">—</td>
+    <td>{record.formName}</td>
+    <td>{record.subjectName}</td>
+    <td><RagBadge rag={reviewRag(record)} /></td>
+    <td>—</td>
+    <td>No ticket</td>
+    <td><ReviewLink reviewId={record.id} learner={record.learnerName} /></td>
+    <td>—</td>
   </tr>;
 }
 
-type Attention = { key: string; count: number; text: string; tone: string; icon: string; go: () => void };
+type Attention = { key: string; count: number; text: string; tone: string; icon: LucideIcon };
 
 export default function TicketDashboard({ tickets, ticketLoading, ticketError, withoutTickets: withoutList, withoutLoading,
   withoutError, formType, filter, onFilter, search, onSearch, onRefresh }: {
@@ -138,7 +131,7 @@ export default function TicketDashboard({ tickets, ticketLoading, ticketError, w
   const [page, setPage] = useState(1);
   const listRef = useRef<HTMLElement>(null);
   useEffect(() => { setPage(1); }, [formType]);
-  /** Summary cards and attention items jump to one clean view, so earlier filters never hide what was clicked. */
+  /** Changing the table view clears filters from the previous view. */
   const show = (view: TicketFilter, rating: RagFilter = 'all') => { onFilter(view); setRag(rating); setNotes('all'); setPage(1); };
 
   // A ticket created after the no-ticket list loaded must not count the same review twice.
@@ -196,134 +189,122 @@ export default function TicketDashboard({ tickets, ticketLoading, ticketError, w
 
   const openWith = (rating: Rag) => matchingTickets.filter(item => qualityTicketBucket(item.ticket) === 'open' && ticketRag(item.ticket) === rating).length;
   const attention: Attention[] = [
-    { key: 'red', count: openWith('red'), text: 'open tickets still have a Red rating', tone: 'border-red-200 bg-red-50 text-red-900', icon: 'ri-error-warning-line', go: () => show('open', 'red') },
-    { key: 'amber', count: openWith('amber'), text: 'open tickets still have an Amber rating', tone: 'border-amber-200 bg-amber-50 text-amber-950', icon: 'ri-alert-line', go: () => show('open', 'amber') },
-    { key: 'cleared', count: openWith('green'), text: 'open tickets are now Green and can be closed', tone: 'border-emerald-200 bg-emerald-50 text-emerald-900', icon: 'ri-checkbox-circle-line', go: () => show('open', 'green') },
-    { key: 'sync', count: counts.pending + counts.unavailable, text: 'tickets are still syncing or unavailable', tone: 'border-slate-200 bg-slate-50 text-slate-800', icon: 'ri-refresh-line', go: () => show(counts.pending ? 'pending' : 'unavailable') },
+    { key: 'red', count: openWith('red'), text: 'open tickets still have a Red rating', tone: styles.red, icon: AlertCircle },
+    { key: 'amber', count: openWith('amber'), text: 'open tickets still have an Amber rating', tone: styles.amber, icon: AlertTriangle },
+    { key: 'cleared', count: openWith('green'), text: 'open tickets are now Green and can be closed', tone: styles.green, icon: CheckCircle2 },
+    { key: 'sync', count: counts.pending + counts.unavailable, text: 'tickets are still syncing or unavailable', tone: styles.unrated, icon: RefreshCw },
   ].filter(item => item.count > 0);
 
-  const cardClass = (active: boolean) => `min-h-24 w-full rounded-2xl border p-4 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 ${active
-    ? 'border-primary-950 bg-primary-50 ring-2 ring-primary-950/10' : 'border-primary-100 bg-white hover:bg-primary-50'}`;
-
-  return <div className="space-y-5">
-    <section aria-label="What needs you now" className="rounded-2xl border border-primary-100 bg-white p-4 sm:p-5">
-      <h2 className="font-heading text-lg font-bold text-primary-950">What needs you now</h2>
+  return <div className={styles.dashboard}>
+    <section aria-label="What needs you now" className={styles.attention}>
+      <h2 className={styles.sectionTitle}>What needs you now</h2>
       {ticketLoading ? <p role="status" className="mt-2 text-sm text-primary-700">Checking tickets…</p>
         : ticketError ? <p className="mt-2 text-sm text-primary-700">Tickets could not be checked. Use Refresh to try again.</p>
-          : attention.length ? <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {attention.map(item => <button key={item.key} type="button" onClick={item.go}
-              className={`flex min-h-16 items-center gap-3 rounded-xl border p-4 text-left text-sm font-semibold hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 ${item.tone}`}>
-              <i className={`${item.icon} text-2xl`} aria-hidden="true" />
+          : attention.length ? <div className={styles.attentionCards}>
+            {attention.map(({ icon: Icon, ...item }) => <div key={item.key}
+              className={`${styles.attentionCard} ${item.tone}`}>
+              <Icon size={22} aria-hidden="true" />
               <span className="min-w-0 flex-1"><strong className="mr-1 text-xl">{item.count}</strong>{item.text}</span>
-              <span aria-hidden="true">Show →</span>
-            </button>)}
+            </div>)}
           </div>
-            : <p className="mt-2 flex items-center gap-2 text-sm font-semibold text-emerald-800"><i className="ri-checkbox-circle-line text-xl" aria-hidden="true" />Nothing needs you right now. There are no open tickets with Red or Amber.</p>}
+            : <p className="mt-2 flex items-center gap-2 text-sm font-semibold text-emerald-800"><CheckCircle2 size={20} aria-hidden="true" />Nothing needs you right now. There are no open tickets with Red or Amber.</p>}
     </section>
 
-    <div className="grid gap-3 md:grid-cols-3" aria-label="Ticket status summary">
+    <div className={styles.ratingCards} aria-label="Review rating summary">
       {([
-        ['all', 'All tickets', 'Every Quality ticket', matchingTickets.length, 'ri-file-list-3-line'],
-        ['open', 'Open tickets', 'Waiting for the Quality Team to close', counts.open, 'ri-time-line'],
-        ['closed', 'Closed tickets', 'Follow-up finished', counts.closed, 'ri-checkbox-circle-line'],
-      ] as const).map(([value, title, subtitle, count, icon]) => <button key={value} type="button"
-        aria-pressed={filter === value && rag === 'all'} onClick={() => show(value)}
-        className={`flex items-start gap-3 ${cardClass(filter === value && rag === 'all')}`}>
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-xl text-primary-700"><i className={icon} aria-hidden="true" /></span>
-        <span className="min-w-0 flex-1"><strong className="block text-sm text-primary-950">{title}</strong><small className="mt-1 block text-xs text-primary-600">{subtitle}</small></span>
-        <span className="rounded-full bg-primary-50 px-2.5 py-1 text-sm font-bold text-primary-800">{ticketsPending ? '—' : count}</span>
-      </button>)}
+        ['all', 'All completed reviews', 'With or without a ticket', allReviews, styles.total],
+        ['red', 'Red', 'Reviews with at least one Red', reviewCounts.red, styles.red],
+        ['amber', 'Amber', 'Reviews with Amber but no Red', reviewCounts.amber, styles.amber],
+        ['green', 'Green', 'Reviews with no Red or Amber', reviewCounts.green, styles.green],
+        ['none', 'Without a ticket', 'Completed reviews that have no ticket', withoutTickets.length, styles.noTicket],
+      ] as const).map(([key, label, subtitle, value, tone]) => <div key={key} className={`${styles.ratingCard} ${tone}`}>
+        <span className={styles.filterLabel}>{label}</span>
+        <span className={styles.ratingValue}>{reviewsPending ? '—' : value}</span>
+        <span className={styles.muted}>{subtitle}</span>
+      </div>)}
     </div>
 
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" aria-label="Review rating summary">
-      {([
-        ['all', 'All completed reviews', 'With or without a ticket', allReviews, 'text-teal-700', () => show('reviews'), reviews && rag === 'all'],
-        ['red', 'Red', 'Reviews with at least one Red', reviewCounts.red, 'text-red-600', () => show('reviews', 'red'), reviews && rag === 'red'],
-        ['amber', 'Amber', 'Reviews with Amber but no Red', reviewCounts.amber, 'text-amber-700', () => show('reviews', 'amber'), reviews && rag === 'amber'],
-        ['green', 'Green', 'Reviews with no Red or Amber', reviewCounts.green, 'text-emerald-700', () => show('reviews', 'green'), reviews && rag === 'green'],
-        ['none', 'Without a ticket', 'Completed reviews that have no ticket', withoutTickets.length, 'text-primary-800', () => show('none'), without && rag === 'all'],
-      ] as const).map(([key, label, subtitle, value, tone, go, active]) => <button key={key} type="button"
-        aria-pressed={active} onClick={go} className={`flex flex-col items-start ${cardClass(active)}`}>
-        <span className="text-xs font-semibold uppercase tracking-wide text-primary-600">{label}</span>
-        <span className={`mt-2 text-2xl font-bold ${tone}`}>{reviewsPending ? '—' : value}</span>
-        <span className="mt-1 text-xs text-primary-500">{subtitle}</span>
-      </button>)}
-    </div>
-
-    <section aria-label="Quality ticket filters" className="space-y-4 rounded-2xl border border-primary-100 bg-white p-4 sm:p-5">
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="min-w-[240px] flex-1 text-xs font-semibold text-primary-900">Search tickets and reviews
-          <input type="search" value={search} onChange={event => { onSearch(event.target.value); setPage(1); }}
+    <section aria-label="Quality ticket filters" className={styles.filters}>
+      <div className={styles.searchRow}>
+        <label className={styles.searchField}>Search tickets and reviews
+          <span className={styles.searchInput}><Search size={17} aria-hidden="true" /><input type="search" value={search} onChange={event => { onSearch(event.target.value); setPage(1); }}
             placeholder="Ticket ID, form, coach or learner"
-            className="mt-2 h-10 w-full rounded-xl border border-primary-200 bg-white px-3 text-sm font-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500" />
+            className={styles.input} /></span>
         </label>
-        <button type="button" onClick={onRefresh} className="h-10 rounded-xl border border-primary-200 px-4 text-sm font-semibold text-primary-800 hover:bg-primary-50">Refresh</button>
+        <button type="button" onClick={onRefresh} className={styles.secondaryButton}><RefreshCw size={15} aria-hidden="true" />Refresh</button>
       </div>
-      <div className="rounded-2xl border border-primary-100 bg-[#faf9fd] p-4">
-        <p className="text-xs font-semibold uppercase tracking-wide text-primary-600">Filter by rating</p>
-        <p className="mt-1 text-xs text-primary-500">Uses each review's current rating.</p>
-        <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Review RAG filters">
-          {(['all', 'red', 'amber', 'green', 'unrated'] as const).filter(value => value !== 'unrated' || ragCounts.unrated > 0 || rag === value)
-            .map(value => <button key={value} type="button" aria-pressed={rag === value} onClick={() => { setRag(value); setPage(1); }}
-              className={`min-h-10 rounded-lg border px-3 py-2 text-xs font-semibold capitalize ${rag === value
-                ? 'border-primary-950 bg-primary-950 text-white' : 'border-primary-200 bg-white text-primary-900 hover:bg-primary-50'}`}>
-              {value === 'all' ? 'All reviews' : value} <span className="ml-1 rounded-full bg-primary-50 px-1.5 py-0.5 text-primary-800">{value === 'all' ? scope : ragCounts[value]}</span>
-            </button>)}
+      <div className={styles.filterBody}>
+        <p className={styles.filterLabel}>View</p>
+        <div className={styles.chips} role="group" aria-label="Ticket view filters">
+          {([
+            ['all', 'All tickets'], ['open', 'Open tickets'], ['closed', 'Closed tickets'],
+            ['reviews', 'All completed reviews'], ['none', 'Without a ticket'],
+          ] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value}
+            onClick={() => show(value)} className={styles.chip}>{label}</button>)}
         </div>
-        {notesApply && <div className="mt-4 border-t border-primary-100 pt-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-primary-600">Internal notes</p>
-          <p className="mt-1 text-xs text-primary-500">Notes the Quality Team added to the ticket.</p>
-          <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Internal note filters">
+        <div className={styles.filterGroup}>
+          <p className={styles.filterLabel}>Filter by rating</p>
+          <p className={styles.muted}>Uses each review's current rating.</p>
+          <div className={styles.chips} role="group" aria-label="Review RAG filters">
+            {(['all', 'red', 'amber', 'green', 'unrated'] as const).filter(value => value !== 'unrated' || ragCounts.unrated > 0 || rag === value)
+              .map(value => <button key={value} type="button" aria-pressed={rag === value} onClick={() => { setRag(value); setPage(1); }}
+                className={styles.chip}>
+                {value === 'all' ? 'All reviews' : value} <span className={styles.chipCount}>{value === 'all' ? scope : ragCounts[value]}</span>
+              </button>)}
+          </div>
+        </div>
+        {notesApply && <div className={styles.filterGroup}>
+          <p className={styles.filterLabel}>Internal notes</p>
+          <p className={styles.muted}>Notes the Quality Team added to the ticket.</p>
+          <div className={styles.chips} role="group" aria-label="Internal note filters">
             {(['all', 'has', 'missing'] as const).map(value => <button key={value} type="button" aria-pressed={notes === value} onClick={() => { setNotes(value); setPage(1); }}
-              className={`min-h-10 rounded-lg border px-3 py-2 text-xs font-semibold ${notes === value
-                ? 'border-primary-950 bg-primary-950 text-white' : 'border-primary-200 bg-white text-primary-900 hover:bg-primary-50'}`}>
+              className={styles.chip}>
               {value === 'all' ? 'All' : value === 'has' ? 'Has notes' : 'Missing notes'}
-              <span className="ml-1 rounded-full bg-primary-50 px-1.5 py-0.5 text-primary-800">{value === 'all' ? scopeTickets.length
+              <span className={styles.chipCount}>{value === 'all' ? scopeTickets.length
                 : scopeTickets.filter(item => value === 'has' ? item.ticket.notesCount > 0 : item.ticket.notesCount === 0).length}</span>
             </button>)}
           </div>
         </div>}
-        {(counts.pending > 0 || counts.unavailable > 0 || filter === 'pending' || filter === 'unavailable') && <div className="mt-4 border-t border-primary-100 pt-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-primary-600">Other views</p>
-          <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Other ticket views">
+        {(counts.pending > 0 || counts.unavailable > 0 || filter === 'pending' || filter === 'unavailable') && <div className={styles.filterGroup}>
+          <p className={styles.filterLabel}>Other views</p>
+          <div className={styles.chips} role="group" aria-label="Other ticket views">
             {([
               ['pending', 'Syncing', counts.pending],
               ...(counts.unavailable > 0 || filter === 'unavailable' ? [['unavailable', 'Unavailable tickets', counts.unavailable]] : []),
             ] as Array<[TicketFilter, string, number]>).map(([value, label, count]) => <button key={value} type="button"
               aria-pressed={filter === value} onClick={() => show(value)}
-              className={`min-h-10 rounded-lg border px-3 py-2 text-xs font-semibold ${filter === value
-                ? 'border-primary-950 bg-primary-950 text-white' : 'border-primary-200 bg-white text-primary-900 hover:bg-primary-50'}`}>
-              {label} <span className="ml-1 rounded-full bg-primary-50 px-1.5 py-0.5 text-primary-800">{count}</span>
+              className={styles.chip}>
+              {label} <span className={styles.chipCount}>{count}</span>
             </button>)}
           </div>
         </div>}
       </div>
     </section>
 
-    {activeLoading && <p role="status" className="rounded-xl border border-primary-100 bg-white p-5 text-sm text-primary-700">Loading {viewName}…</p>}
-    {activeError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">{activeError}</p>}
+    {activeLoading && <p role="status" className={styles.notice}>Loading {viewName}…</p>}
+    {activeError && <p role="alert" className={`${styles.notice} ${styles.errorNotice} ${styles.red}`}>{activeError}</p>}
     {!activeLoading && !activeError && <section ref={listRef} aria-label={without ? 'Reviews without tickets' : reviews ? 'Completed reviews' : 'Quality ticket list'}>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+      <div className={styles.resultsHeading}>
         <p role="status" className="text-xs font-semibold text-primary-700">{visibleCount ? firstIndex + 1 : 0}–{lastIndex} of {visibleCount} matching · {scope} in this view</p>
         <PageControls page={currentPage} pageCount={pageCount} onPageChange={changePage} position="Top" />
       </div>
-      <div className="overflow-x-auto rounded-2xl border border-primary-100 bg-white">
-        <table aria-label={without ? 'Reviews without tickets table' : reviews ? 'Completed reviews table' : 'Quality tickets table'} className="w-full min-w-[1040px] text-left text-sm">
-          <thead className="bg-[#faf9fd] text-xs font-semibold text-primary-700"><tr>
-            <th scope="col" className="px-4 py-3">Ticket</th><th scope="col" className="px-4 py-3">Learner</th>
-            <th scope="col" className="px-4 py-3">Quality form</th><th scope="col" className="px-4 py-3">Coach</th>
-            <th scope="col" className="px-4 py-3">Rating</th><th scope="col" className="px-4 py-3">Assigned</th>
-            <th scope="col" className="px-4 py-3">Evidence</th><th scope="col" className="px-4 py-3">Review</th>
-            <th scope="col" className="px-4 py-3">Follow-up</th>
+      <div className={styles.tableWrap} tabIndex={0} role="region" aria-label="Scrollable ticket results">
+        <table aria-label={without ? 'Reviews without tickets table' : reviews ? 'Completed reviews table' : 'Quality tickets table'} className={styles.table}>
+          <thead><tr>
+            <th scope="col">Ticket</th><th scope="col">Learner</th>
+            <th scope="col">Quality form</th><th scope="col">Coach</th>
+            <th scope="col">Rating</th><th scope="col">Assigned</th>
+            <th scope="col">Evidence</th><th scope="col">Review</th>
+            <th scope="col">Follow-up</th>
           </tr></thead>
-          <tbody className="divide-y divide-primary-100">
+          <tbody>
             {pageTickets.map(item => <TicketRow key={item.reviewId} item={item} />)}
             {pageWithout.map(record => <ReviewRow key={record.id} record={record} />)}
           </tbody>
         </table>
         {visibleCount === 0 && <p className="p-5 text-sm text-primary-700">No {viewName} match these filters.</p>}
       </div>
-      <div className="mt-3 flex justify-end"><PageControls page={currentPage} pageCount={pageCount} onPageChange={changePage} position="Bottom" /></div>
+      <div className={styles.bottomPagination}><PageControls page={currentPage} pageCount={pageCount} onPageChange={changePage} position="Bottom" /></div>
     </section>}
   </div>;
 }
