@@ -100,6 +100,7 @@ export interface FreeCourseSummary {
   activityCount: number;
   completedActivities: number;
   progressPercentage: number;
+  plannedHours?: number;
   ksbAchievement?: FreeCourseKsbAchievement;
   /** Compatibility metadata; navigation always uses freeCourseId. */
   moduleId?: string;
