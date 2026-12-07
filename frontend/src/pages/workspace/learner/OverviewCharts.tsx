@@ -1,4 +1,3 @@
-import type { OfficialTarget } from '@/pages/learner/training-plan-timeline/OtjHoursChart';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import type { DashboardOverviewPayload } from '@/api/dashboardTabs';
@@ -7,17 +6,15 @@ import { dateKey } from '@/pages/learner/training-plan-timeline/model';
 import { monthRange } from '@/pages/learner/training-plan-timeline/monthlyHours';
 import styles from '@/pages/learner/training-plan-timeline/trainingPlan.module.css';
 import layout from '@/pages/learner/training-plan-timeline/TrainingPlanDetails.module.css';
-import type { AttendanceWorkspace } from '@/api/attendanceLectures';
-import { lectureProgressBreakdown, moduleLectureProgress } from '@/pages/learner/attendance/lectureProgress';
+import { summaryModuleProgress, type LectureProgressSummary } from '@/api/lectureProgress';
+import { lectureProgressBreakdown } from '@/pages/learner/attendance/lectureProgress';
 import { overviewMeasures, overviewModulesForDisplay, overviewRatio } from './overviewFacts';
 
-export function OverviewCharts({ payload, programmeStartDate, programmeEndDate, targetAsOfToday, officialTarget, officialRequest, lectureWorkspace }: {
+export function OverviewCharts({ payload, programmeStartDate, programmeEndDate, targetAsOfToday, lectureSummary }: {
   payload: DashboardOverviewPayload; programmeStartDate?: string | null; programmeEndDate?: string | null;
   targetAsOfToday?: number | null;
-  officialTarget?: OfficialTarget;
-  officialRequest?: OfficialTarget['request'];
-  /** Full-plan lecture totals for the learner progress consumer. */
-  lectureWorkspace?: AttendanceWorkspace | null;
+  /** Learner progress opts into full-plan lecture totals; other consumers retain their metrics. */
+  lectureSummary?: LectureProgressSummary | null;
 }) {
   const [params] = useSearchParams();
   const { hash } = useLocation();
@@ -36,15 +33,15 @@ export function OverviewCharts({ payload, programmeStartDate, programmeEndDate, 
     || modules.find(module => module.start && module.start.slice(0, 7) <= month && module.end.slice(0, 7) >= month);
   const displayed = useMemo<DisplayProgressModule[]>(() => modules.map(module => {
     const measures = overviewMeasures(module);
-    if (lectureWorkspace !== undefined) {
-      const progress = lectureWorkspace && moduleLectureProgress(lectureWorkspace, module);
-      measures[0] = { label: 'Lecture progress', value: progress?.percent ?? null,
-        detail: progress ? `${progress.attended} / ${progress.total} lectures attended` : 'Lecture progress unavailable',
+    if (lectureSummary !== undefined) {
+      const progress = lectureSummary && summaryModuleProgress(lectureSummary, module);
+      measures[0] = { label: 'Attendance', value: progress?.percent ?? null,
+        detail: progress ? `${progress.attended} / ${progress.total} lectures attended` : 'Attendance unavailable',
         note: progress ? lectureProgressBreakdown(progress) : 'Check this module in Attendance' };
     }
     return { id: module.id, title: module.title, start: module.start,
       value: overviewRatio(module.activities.completed, module.activities.total), measures };
-  }), [modules, lectureWorkspace]);
+  }), [modules, lectureSummary]);
   const programmeRows = useMemo(() => {
     const byId = new Map<string, DisplayProgressModule>();
     for (const module of displayed) if (!byId.has(module.id)) byId.set(module.id, module);
@@ -68,8 +65,7 @@ export function OverviewCharts({ payload, programmeStartDate, programmeEndDate, 
     <div className={`${layout.topRow} ${layout.activityOverviewTopRow} ${layout.overviewSingle}`} data-layout="split">
       <div className={layout.activityOverviewMain}><ProgressCharts displayModules={displayed} selectedDisplayId={selected?.id}
         onDisplaySelect={setSelection} programmeRows={programmeRows} hourPoints={points} plannedHours={payload.hours.planned}
-        targetAsOfToday={targetAsOfToday} officialTarget={officialTarget}
-        officialProgramme={officialRequest ? { actual: payload.metrics.otjh.actual, planned: payload.metrics.otjh.officialPlannedHours, target: payload.metrics.otjh.targetToDate, request: officialRequest } : undefined} /></div>
+        targetAsOfToday={targetAsOfToday} /></div>
     </div>
   </div></div>;
 }
