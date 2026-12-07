@@ -165,7 +165,7 @@ def context_line(
     registered = versioning_ENTITY_CONTEXT_FIELDS.get(entity_type)
     order = registered or ('programme_name', 'cohort_name', 'group_name', 'module_name')
     parts = [curriculum_views_clean_str(context.get(key)) for key in order]
-    return ' â€º '.join(part for part in parts if part)
+    return ' › '.join(part for part in parts if part)
 
 
 def coverage_keys(

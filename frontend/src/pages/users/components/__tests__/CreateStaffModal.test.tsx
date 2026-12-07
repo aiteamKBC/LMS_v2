@@ -89,6 +89,46 @@ describe('CreateStaffModal — tutor variant', () => {
   });
 });
 
+describe('CreateStaffModal — coach variant', () => {
+  it('grants coach access with the Admin position coaches already hold', async () => {
+    const user = userEvent.setup();
+    render(<CreateStaffModal variant="coach" onClose={vi.fn()} onCreated={vi.fn()} />);
+    await fillRequired(user);
+    await user.click(save());
+
+    expect(createStaffUser.mock.calls[0][0]).toMatchObject({
+      username: 'Ada Lovelace',
+      position: 'Admin',
+      access: 'coach',
+    });
+    expect(toastSuccess).toHaveBeenCalledWith('Coach created and invited', expect.any(String));
+  });
+
+  it('says Coach access, not Tutor access, in the invitation note', () => {
+    render(<CreateStaffModal variant="coach" onClose={vi.fn()} onCreated={vi.fn()} />);
+    expect(screen.getByText('Coach access')).toBeTruthy();
+    expect(screen.queryByText('Tutor access')).toBeNull();
+    expect(screen.getByText(/Coach workspace/)).toBeTruthy();
+  });
+
+  it('reports a missing curriculum record beside the saved account', async () => {
+    createStaffUser.mockResolvedValue({
+      name: 'Ada Lovelace',
+      invitation: { invited: true, emailSent: true },
+      curriculumProfile: { tutorId: null, coachId: null, created: [], error: 'The curriculum tutor/coach record could not be created.' },
+    });
+    const onCreated = vi.fn();
+    const user = userEvent.setup();
+    render(<CreateStaffModal variant="coach" onClose={vi.fn()} onCreated={onCreated} />);
+    await fillRequired(user);
+    await user.click(save());
+
+    expect(toastSuccess).toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledWith('Curriculum record not created', expect.stringContaining('curriculum'));
+    expect(onCreated).toHaveBeenCalled();
+  });
+});
+
 describe('CreateStaffModal — admin variant', () => {
   it('sends the Admin position and grants nothing', async () => {
     // Deliberate: 'Admin' is a job title, and what the account may reach is
@@ -160,5 +200,24 @@ describe('CreateStaffModal — shared validation', () => {
 
     expect(toastSuccess).toHaveBeenCalledWith('Tutor created', expect.stringContaining('Tutor'));
     expect(toastError).toHaveBeenCalledWith('Invitation email not sent', 'SMTP refused');
+  });
+});
+
+describe('CreateStaffModal — follow-up link', () => {
+  it('puts the caller\'s link on the success message, since staff are not listed in this directory', async () => {
+    const user = userEvent.setup();
+    const action = { label: 'Open Accounts', onClick: vi.fn() };
+    render(<CreateStaffModal variant="tutor" onClose={vi.fn()} onCreated={vi.fn()} createdAction={() => action} />);
+    await fillRequired(user);
+    await user.click(save());
+    expect(toastSuccess).toHaveBeenCalledWith('Tutor created and invited', expect.any(String), { action });
+  });
+
+  it('keeps the plain message when the caller offers no link', async () => {
+    const user = userEvent.setup();
+    render(<CreateStaffModal variant="tutor" onClose={vi.fn()} onCreated={vi.fn()} />);
+    await fillRequired(user);
+    await user.click(save());
+    expect(toastSuccess).toHaveBeenCalledWith('Tutor created and invited', expect.any(String));
   });
 });

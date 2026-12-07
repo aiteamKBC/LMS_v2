@@ -1,6 +1,6 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useCallback, useEffect, useState } from 'react';
-import { useToast } from "@/hooks/useToast";
+import { useToast, type ToastAction } from "@/hooks/useToast";
 import {
   createEmployer,
   listOrganisations,
@@ -249,10 +249,13 @@ export function CreateEmployerModal({
   row,
   onClose,
   onCreated,
+  createdAction,
 }: {
   row?: EmployerRow;
   onClose: () => void;
   onCreated: (row: EmployerRow) => void;
+  /** A follow-up link for the create message; never offered when editing. */
+  createdAction?: (row: EmployerRow) => ToastAction | undefined;
 }) {
   const { success, error } = useToast();
   const editing = Boolean(row);
@@ -317,14 +320,17 @@ export function CreateEmployerModal({
       // plain "saved" message. On create the employer is saved whether or not
       // the invitation worked, and the failures differ — "no account" means
       // nobody can sign in, a mail failure leaves a link that can be re-sent.
+      // The create message carries the caller's follow-up link, when it has one.
+      const action = row ? undefined : createdAction?.(saved);
+      const ok = (title: string, message: string) => (action ? success(title, message, { action }) : success(title, message));
       const invite = saved.invitation;
       if (editing || !invite) {
-        success(
+        ok(
           row ? 'Changes saved' : 'Employer created',
           `${saved.name} was ${row ? 'updated' : 'saved'}.`,
         );
       } else if (invite.forbidden) {
-        success('Employer created', `${saved.name} was saved.`);
+        ok('Employer created', `${saved.name} was saved.`);
         error(
           'Not permitted to invite',
           invite.error || 'You do not have permission to invite this person.',
@@ -333,24 +339,24 @@ export function CreateEmployerModal({
         // The account exists but nobody has been emailed. That is the intended
         // outcome of creating somebody: an administrator sends the invitation
         // from Accounts once the record has been checked.
-        success(
+        ok(
           'Employer created',
           `${saved.name} was saved. Send their invitation from Accounts in the Super Admin workspace when you are ready.`,
         );
       } else if (!invite.invited) {
-        success('Employer created', `${saved.name} was saved.`);
+        ok('Employer created', `${saved.name} was saved.`);
         error(
           'No account created',
           invite.error || 'They have no sign-in account yet, so they cannot log in.',
         );
       } else if (!invite.emailSent) {
-        success('Employer created', `${saved.name} was saved.`);
+        ok('Employer created', `${saved.name} was saved.`);
         error(
           'Invitation email not sent',
           invite.error || 'The invitation exists and can be re-sent, but the email did not go out.',
         );
       } else {
-        success('Employer created and invited', `${saved.name} was emailed a link to set their password.`);
+        ok('Employer created and invited', `${saved.name} was emailed a link to set their password.`);
       }
       onCreated(saved);
       onClose();
