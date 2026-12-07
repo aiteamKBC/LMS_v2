@@ -5,11 +5,19 @@ from types import SimpleNamespace
 from unittest import mock
 
 from django.db.migrations.loader import MigrationLoader
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 from .feedback import FORM_TYPES
 
 
+EPA_FORM_TYPES = {
+    'general', 'post_lecture', 'post_event', 'event_rsvp', 'post_mcm_review',
+    'post_progress_review', 'post_progress_review_employer', 'post_epa_review',
+    'mid_module', 'end_module',
+}
+
+
+@override_settings(MIGRATION_MODULES={})
 class EpaSchemaTests(SimpleTestCase):
     def setUp(self):
         self.migration = importlib.import_module('engagement_api.migrations.0012_epa_review_feedback')
@@ -21,11 +29,18 @@ class EpaSchemaTests(SimpleTestCase):
         self.assertEqual(script[start:end].strip(), self.migration.SQL.strip())
         self.assertIn('BEGIN;', script[:start])
         self.assertNotIn('INSERT INTO', self.migration.SQL)
-        for form_type in FORM_TYPES:
+        # Attendee feedback is introduced later by 0017; 0012 retains its
+        # historical contract rather than being rewritten for a newer release.
+        for form_type in EPA_FORM_TYPES:
             self.assertIn(f"'{form_type}'", self.migration.SQL)
 
     def test_migration_state_keeps_existing_types_and_adds_epa(self):
         state = MigrationLoader(None).project_state([('engagement_api', '0012_epa_review_feedback')])
+        form = state.apps.get_model('engagement_api', 'FeedbackForm')
+        self.assertEqual(set(dict(form._meta.get_field('form_type').choices)), EPA_FORM_TYPES)
+
+    def test_current_migration_state_preserves_epa_and_adds_attendee_feedback(self):
+        state = MigrationLoader(None).project_state([('engagement_api', '0020_merge_feedback_yes_no_link')])
         form = state.apps.get_model('engagement_api', 'FeedbackForm')
         self.assertEqual(set(dict(form._meta.get_field('form_type').choices)), FORM_TYPES)
 

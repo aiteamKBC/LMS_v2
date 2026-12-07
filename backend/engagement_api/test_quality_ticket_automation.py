@@ -361,7 +361,7 @@ class SupportClosureSynchronizationTests(unittest.TestCase):
                 patch.object(portal, 'close_open_quality_ticket', return_value='Closed') as close:
             responses.return_value.values_list.return_value = [12]
             self.close()
-        responses.assert_called_once_with(learner_id='34', status='completed')
+        responses.assert_called_once_with(enrolment_id='34', status='completed')
         close.assert_called_once_with(ticket_id=self.ticket['id'], include_pending=True)
         self.assertEqual(self.ticket['status'], 'closed')
         for key in ('id', 'replies', 'assignedTo', '_qualityManagement'):
