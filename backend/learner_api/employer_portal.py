@@ -407,8 +407,6 @@ def _document_signing_rows_for(keys, *, strict_read=False):
     """
     from django.db import connections
 
-    from enrolment_api.document_tables import ensure_enrolment_documents_table
-
     from enrolment_api.documents import SIGNING_PARTIES
 
     from .models import ApprenticeshipAgreement, TrainingPlanDocument, WrittenAgreement
@@ -428,8 +426,6 @@ def _document_signing_rows_for(keys, *, strict_read=False):
     learner_ids = list(dict.fromkeys(learner_id for _kind, learner_id in keys))
     placeholders = ", ".join(["%s"] * len(learner_ids))
     try:
-        if not strict_read:
-            ensure_enrolment_documents_table()
         with connections["enrolment"].cursor() as cur:
             cur.execute(
                 f'''

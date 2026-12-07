@@ -1,17 +1,25 @@
 """Imported planned-hour policy and shared readers, with no database access."""
 from copy import deepcopy
 from datetime import date
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase
 
-from .legacy_planned_hours import planned_hours, project_modules
+from .legacy_planned_hours import planned_hours, project_modules, total_hours
 from . import dashboard_training as training, my_learning
 from .employer_performance import module_learning_metrics
 
 
 class LegacyPlannedHoursTests(SimpleTestCase):
+    def test_mixed_decimal_and_float_totals_keep_numeric_precision_and_contract(self):
+        total = total_hours([Decimal('1.10'), 2.25, 3])
+        self.assertEqual(total, 6.35)
+        self.assertIsInstance(total, float)
+        self.assertEqual(total_hours([Decimal('1.10'), Decimal('2.25')]), Decimal('3.35'))
+        self.assertIsNone(total_hours([Decimal('1.10'), None, 2.25]))
+
     def test_cutoff_uses_the_learner_start_including_february_in_the_new_rule(self):
         for programme, multiplier in (
             ('Marketing Executive Level 4', 8), ('Marketing Manager Level 6', 8),

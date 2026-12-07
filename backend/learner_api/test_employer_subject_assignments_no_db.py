@@ -22,6 +22,9 @@ class EmployerSubjectAssignmentsTests(SimpleTestCase):
         source = SimpleNamespace(pk=101, aptem_id='500')
         profile = SimpleNamespace(pk=17, enrolment_id=101)
         with patch.object(performance, 'connections', {'enrolment': SimpleNamespace(cursor=lambda: cursor)}), \
+                patch('learner_api.canonical_learning.require_profile', return_value={
+                    'id': 17, 'enrolment_id': 101, 'aptem_id': 500, 'learner_type': kind,
+                }), \
                 patch('learner_api.identity.learner_profile_for_source', return_value=profile):
             result = performance.module_assignments(source, kind, modules)
         return result, cursor
@@ -41,8 +44,9 @@ class EmployerSubjectAssignmentsTests(SimpleTestCase):
                 self.assertEqual(result['charl']['subject'], expected)
                 self.assertEqual(result['other'], {'submitted': 0, 'total': 0})
                 calls = cursor.execute.call_args_list
-                self.assertEqual(calls[0].args[1], [kind, '101'])
-                self.assertIn('lower(btrim(a."Email"))', calls[0].args[0])
+                self.assertEqual(calls[0].args[1], [500])
+                self.assertNotIn('Aptem_users', calls[0].args[0])
+                self.assertNotIn('Created_users', calls[0].args[0])
                 self.assertEqual(calls[-1].args[1], [kind, '101', '', ''])
                 self.assertNotIn('UNION SELECT', calls[-1].args[0])
         self.assertEqual(modules, before)
@@ -87,7 +91,10 @@ class EmployerSubjectAssignmentsTests(SimpleTestCase):
             ['digital marketing', 'marketing strategy']))
 
     def test_no_aptem_identity_or_no_modules_never_reads_storage(self):
-        with patch.object(performance, 'connections', {}):
+        with patch.object(performance, 'connections', {}), \
+             patch('learner_api.canonical_learning.require_profile', return_value={
+                 'id': 17, 'enrolment_id': 101, 'aptem_id': None, 'learner_type': 'commercial',
+             }):
             self.assertEqual(performance.subject_assignments(SimpleNamespace(pk=101), 'commercial',
                              [module('one', 'Strategy and Planning')]), {})
             self.assertEqual(performance.subject_assignments(SimpleNamespace(pk=101, aptem_id='500'),

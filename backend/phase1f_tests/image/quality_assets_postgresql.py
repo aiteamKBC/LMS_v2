@@ -26,6 +26,81 @@ def disposable_audit_schema():
 
 
 class QualityAssetsPostgreSQL(unittest.TestCase):
+    def test_normalized_asset_endpoint_does_not_require_shared_assets_relation(self):
+        definitions = {'synthetic': {'table': 'material', 'name': 'Synthetic material', 'programme': 'P'}}
+        with disposable_audit_schema(), \
+             patch.object(programme_audit, 'PROGRAMME_AUDIT_SCHEMA', 'phase1f_audit'), \
+             patch.object(programme_audit, 'UI_MATERIAL_TABLES', definitions):
+            columns = []
+            for column in programme_audit.ASSET_COLUMNS:
+                kind = ('jsonb' if column in programme_audit.JSON_COLUMNS else
+                        'numeric' if column in {'expected_otjh', 'duration_minutes', 'week_number', 'points'} else 'text')
+                columns.append(connection.ops.quote_name(column) + ' ' + kind)
+            with connection.cursor() as cursor:
+                cursor.execute('CREATE TABLE phase1f_audit.material (' + ', '.join(columns) + ')')
+                cursor.execute('''INSERT INTO phase1f_audit.material
+                    (id,programme_id,module_catalogue_id,module_title,week_id,week_number,week_title,
+                     component_id,component_type,content_kind,title,expected_otjh,settings)
+                    VALUES ('A','P','M','Synthetic module','W',1,'Week 1',
+                            'A','reading','reading','Synthetic reading',2.5,'{}')''')
+                cursor.execute("SELECT to_regclass('phase1f_audit.assets')")
+                self.assertIsNone(cursor.fetchone()[0])
+            response = programme_audit.programme_audit_assets(
+                RequestFactory().get('/?kind=reading'), 'P',
+            )
+            payload = json.loads(response.content)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual((payload['programmeId'], payload['count']), ('P', 1))
+            self.assertEqual(payload['results'][0]['id'], 'A')
+            self.assertEqual(payload['results'][0]['expected_otjh'], 2.5)
+
+    def test_free_programme_endpoint_projects_otjh_without_course_total_column(self):
+        from curriculum_api import schema_gate
+        from curriculum_api.catalogue.api import free_course_composition
+        from curriculum_api.catalogue.infrastructure import free_course_rows
+        from curriculum_api import legacy_free_course_adoption
+
+        with disposable_audit_schema(), \
+             patch.object(schema_gate, 'CURRICULUM_SCHEMA', 'phase1f_audit'), \
+             patch.object(legacy_free_course_adoption, 'adopted_courses', return_value={}):
+            schema_gate.reset_verification_cache()
+            with connection.cursor() as cursor:
+                cursor.execute('''CREATE TABLE phase1f_audit.free_courses (
+                    id text primary key, course_name text, description text, display_order integer,
+                    component_count integer, created_at timestamp, updated_at timestamp,
+                    cover_image_url text, week_count integer, course_type text, is_for_sale boolean,
+                    price numeric, currency text, status text)''')
+                cursor.execute('''CREATE TABLE phase1f_audit.free_course_weeks (
+                    id text primary key, course_id text, display_order integer, component_count integer,
+                    total_otjh numeric, created_at timestamp, updated_at timestamp, week_number integer,
+                    title text, summary text, learning_outcomes jsonb, status text,
+                    holiday_note_enabled boolean, holiday_note text,
+                    legacy_copied_from_week_id text, deleted_at timestamp)''')
+                cursor.execute('''CREATE TABLE phase1f_audit.free_programme_components (
+                    id text primary key, free_module_id text, programme_id text, type text, title text,
+                    description text, expected_otjh numeric, points integer, reflection_required boolean,
+                    workplace_evidence_required boolean, tutor_validation_required boolean,
+                    display_order integer, settings_json jsonb, created_at timestamp,
+                    updated_at timestamp, deleted_at timestamp)''')
+                cursor.execute('''CREATE TABLE curriculum.quiz_free_component_links (
+                    quiz_id text, component_id text, linked_at timestamp,
+                    unlinked_at timestamp)''')
+                cursor.execute("INSERT INTO phase1f_audit.free_courses (id,course_name,display_order,status) VALUES ('FC','Course',0,'active')")
+                cursor.execute("INSERT INTO phase1f_audit.free_course_weeks (id,course_id,display_order,total_otjh,week_number,title,status,deleted_at) VALUES ('FW','FC',0,2.50,1,'Week 1','active',NULL)")
+                cursor.execute("INSERT INTO phase1f_audit.free_programme_components (id,free_module_id,programme_id,type,title,expected_otjh,display_order,settings_json,deleted_at) VALUES ('C','FW','FREE-COURSES','reading','Read',2.50,0,'{}',NULL)")
+            rows = free_course_rows.fetch_many([
+                ('free_courses', '', [], 'display_order, course_name, id', None),
+                ('free_course_weeks', '', [], 'display_order, week_number, id', None),
+                ('free_programme_components', 'programme_id = %s', ['FREE-COURSES'],
+                 'display_order, title, id', None),
+            ])
+            self.assertEqual(rows[0][0]['total_otjh'], 2.5, 'derived course aggregate')
+            response_rows = free_course_composition.get_free_programme_modules_payload('FREE-COURSES')
+            self.assertEqual(len(response_rows), 1)
+            self.assertEqual(response_rows[0]['totalOtjh'], 2.5, 'endpoint week aggregate')
+            self.assertEqual(response_rows[0]['components'][0]['id'], 'C')
+            schema_gate.reset_verification_cache()
+
     def test_revision_readers_and_history_http_real_sql_parity(self):
         from curriculum_api.reporting.infrastructure import history_reads
         with disposable_audit_schema(), \

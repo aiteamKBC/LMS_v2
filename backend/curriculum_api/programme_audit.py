@@ -611,10 +611,10 @@ def serialise_asset_row(row):
 def fetch_assets(programme_id, kind=''):
     from .catalogue.infrastructure.audit_asset_reads import fetch_assets as implementation
     return implementation(
-        programme_id, kind, ASSET_COLUMNS=ASSET_COLUMNS, asset_table_name=asset_table_name,
-        connection=connection, quote_ident=quote_ident,
-        require_programme_audit_table=require_programme_audit_table, rows_as_dicts=rows_as_dicts,
-        serialise_asset_row=serialise_asset_row,
+        programme_id, kind, ASSET_COLUMNS=ASSET_COLUMNS,
+        PROGRAMME_AUDIT_SCHEMA=PROGRAMME_AUDIT_SCHEMA, UI_MATERIAL_TABLES=UI_MATERIAL_TABLES,
+        connection=connection, quote_ident=quote_ident, rows_as_dicts=rows_as_dicts,
+        serialise_asset_row=serialise_asset_row, ui_material_table_exists=ui_material_table_exists,
     )
 
 
