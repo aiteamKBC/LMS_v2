@@ -193,7 +193,7 @@ export function UnsubscribeTrendChart({ trend }: { trend: { month: string; count
   const colors = useSeriesColors();
   return (
     <div className="h-[200px] w-full" role="img"
-      aria-label={`Retained unsubscribe records by month. ${trend.map(p => `${monthLabel(p.month)}: ${p.count}`).join('; ')}.`}>
+      aria-label={`Current unsubscribes by month. ${trend.map(p => `${monthLabel(p.month)}: ${p.count}`).join('; ')}.`}>
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={trend} margin={{ top: 16, right: 16, bottom: 4, left: 0 }}>
           <CartesianGrid vertical={false} stroke={GRID} strokeDasharray="3 3" />
@@ -202,10 +202,10 @@ export function UnsubscribeTrendChart({ trend }: { trend: { month: string; count
           <Tooltip
             cursor={{ fill: 'oklch(var(--background-100))' }}
             isAnimationActive={false}
-            formatter={value => [count(Number(value)), 'Retained records']}
+            formatter={value => [count(Number(value)), 'Unsubscribes']}
             labelFormatter={value => monthLabel(String(value), 'long')}
           />
-          <Bar dataKey="count" name="Retained records" fill={colors.send} radius={[4, 4, 0, 0]} maxBarSize={48} isAnimationActive={false} />
+          <Bar dataKey="count" name="Unsubscribes" fill={colors.send} radius={[4, 4, 0, 0]} maxBarSize={48} isAnimationActive={false} />
         </BarChart>
       </ResponsiveContainer>
     </div>

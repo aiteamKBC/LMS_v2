@@ -227,6 +227,7 @@ def fetch_many(reads):
     if not reads:
         return []
     queries = []
+    projections = []
     for table, where_sql, params, order_sql, columns in reads:
         if table not in TABLE_COLUMNS:
             raise ValueError(f"Unsupported Free Course table: {table}")
@@ -235,7 +236,13 @@ def fetch_many(reads):
         unknown = (set(selected) | set(ordering)) - set(TABLE_COLUMNS[table])
         if unknown:
             raise ValueError(f"Unsupported columns for {table}: {', '.join(sorted(unknown))}")
-        query = f"select {_select_list(table, selected)} from {_table_name(table)}"
+        derive_course_hours = table == FREE_COURSES_TABLE and "total_otjh" in selected
+        stored = (tuple(column for column in selected if column not in DERIVED_COURSE_COLUMNS)
+                  if derive_course_hours else selected)
+        hidden_course_id = derive_course_hours and "id" not in stored
+        if hidden_course_id:
+            stored = ("id", *stored)
+        query = f"select {_select_list(table, stored)} from {_table_name(table)}"
         clauses = [f"({where_sql})"] if where_sql else []
         if table in (FREE_COURSE_WEEKS_TABLE, FREE_COMPONENTS_TABLE):
             clauses.append('"deleted_at" is null')
@@ -244,6 +251,7 @@ def fetch_many(reads):
         if ordering:
             query += " order by " + ", ".join(_quote_ident(column) for column in ordering)
         queries.append((query, list(params or [])))
+        projections.append((table, derive_course_hours, hidden_course_id))
     schema_gate.require_tables(*(dict.fromkeys(read[0] for read in reads)))
     batched = (len(reads) > 1 and connection.vendor == "postgresql"
                and os.environ.get('CURRICULUM_BATCHED_READS', 'true').lower() not in {'false', '0', 'no'})
@@ -262,4 +270,18 @@ def fetch_many(reads):
                 results.append(_rows(cursor))
     if len(results) != len(reads):
         raise DatabaseError(f"Canonical Free Course reads returned {len(results)} results for {len(reads)} reads.")
+    course_ids = {
+        str(row["id"])
+        for index, (table, derive_course_hours, _hidden_id) in enumerate(projections)
+        if table == FREE_COURSES_TABLE and derive_course_hours
+        for row in results[index]
+    }
+    hours = _course_week_hours(sorted(course_ids))
+    for index, (table, derive_course_hours, hidden_course_id) in enumerate(projections):
+        if table != FREE_COURSES_TABLE or not derive_course_hours:
+            continue
+        for row in results[index]:
+            row["total_otjh"] = hours.get(str(row["id"]), 0)
+            if hidden_course_id:
+                row.pop("id", None)
     return results

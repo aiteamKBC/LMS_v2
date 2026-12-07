@@ -304,6 +304,10 @@ def _submit_reflection(request):
     try:
         with transaction.atomic(using="enrolment"):
             with connections["enrolment"].cursor() as cur:
+                owner_ids = _learner_profile_ids_for_source(cur, learner_id, learner_kind)
+                if len(owner_ids) != 1:
+                    return _error("The canonical learner identity could not be verified.", 409)
+                owner_id = owner_ids[0]
                 if activity_type in {'session', 'recording', 'video'} or 'additionalReflectionSeconds' in payload:
                     # Serialize the first save too, when no submission row exists.
                     # Older open tabs omit the new field but must take this same
@@ -314,7 +318,7 @@ def _submit_reflection(request):
                     lock_assignment_hours(cur, learner_kind, learner_id)
                 if assignment_topic:
                     from .assignment_topics import prepare_topic_save
-                    prepare_topic_save(cur, payload)
+                    prepare_topic_save(cur, payload, owner_id=owner_id)
                     full_submission.update({key: payload[key] for key in ("assignmentTopicId", "assignmentTopicName", "assignmentQuestion", "monthlyAssignment") if key in payload})
                 cur.execute(
                     """
@@ -327,7 +331,7 @@ def _submit_reflection(request):
                       and assignment_topic_id = %s
                     for update
                     """,
-                    [learner_kind, learner_id, activity_type, activity_id, assignment_topic],
+                    [learner_kind, owner_id, activity_type, activity_id, assignment_topic],
                 )
                 existing = cur.fetchone()
                 # Provenance is server-owned. A learner cannot bypass the new
@@ -403,7 +407,7 @@ def _submit_reflection(request):
                         monthly = {**monthly, "timeEntries": previous_monthly.get("timeEntries", [])}
                         payload["monthlyAssignment"] = monthly
                         full_submission["monthlyAssignment"] = monthly
-                    validate_saved_daily_hours(cur, payload)
+                    validate_saved_daily_hours(cur, payload, owner_id=owner_id)
 
                 if is_assignment_form and submission_mode == "submit":
                     from .monthly_assignment import assignment_checks
@@ -439,7 +443,7 @@ def _submit_reflection(request):
                 cur.execute(
                 """
                 insert into "Learner"."learning_reflection_submissions" (
-                    id, learner_kind, learner_id, learner_name, programme_name,
+                    id, learner_kind, learner_id, legacy_enrolment_id,
                     activity_type, activity_id, activity_title, module_title,
                     week_title, planned_otjh, status, learning_reflection, ksb_codes,
                     ksb_weights, ksb_explanations, confidence_before, confidence_after,
@@ -451,7 +455,7 @@ def _submit_reflection(request):
                     progress_entry_id, component_ref, programme_ref, cohort_ref,
                     group_ref, module_ref, week_ref, assignment_topic_id
                 ) values (
-                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s,
                     %s, %s, %s, %s,
                     %s, %s, %s, %s, %s::jsonb,
                     %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb,
@@ -465,8 +469,6 @@ def _submit_reflection(request):
                 )
                 on conflict (learner_kind, learner_id, activity_type, activity_id, assignment_topic_id)
                 do update set
-                    learner_name = excluded.learner_name,
-                    programme_name = excluded.programme_name,
                     activity_title = excluded.activity_title,
                     module_title = excluded.module_title,
                     week_title = excluded.week_title,
@@ -507,9 +509,8 @@ def _submit_reflection(request):
                     [
                     str(submission_id),
                     learner_kind,
+                    owner_id,
                     learner_id,
-                    _text(payload.get("learnerName")),
-                    _text(payload.get("programmeName")),
                     activity_type,
                     activity_id,
                     _activity_title(payload, assignment_topic),

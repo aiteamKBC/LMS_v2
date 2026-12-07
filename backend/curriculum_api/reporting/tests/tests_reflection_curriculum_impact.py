@@ -241,10 +241,12 @@ class ReflectionDoesNotDoubleCountTests(SimpleTestCase):
         {'code': 'B1', 'raw_total_weight': 20},
     ]
     LEARNERS = [{'id': 18, 'name': 'Codex E2E Learner', 'email': 'e2e@example.com'}]
+    EXPECTED_BY_LEARNER = {18: {'K1': 50, 'S2': 30, 'B1': 20}}
 
     def payload(self, progress_totals, declared_totals):
         return views.learner_consumption_payload(
             self.LEARNERS, self.COVERAGE, progress_totals, declared_totals,
+            expected_by_learner=self.EXPECTED_BY_LEARNER,
         )[0]
 
     def test_declared_reflection_weight_is_not_added_to_consumed_weight(self):
@@ -256,7 +258,7 @@ class ReflectionDoesNotDoubleCountTests(SimpleTestCase):
         learner = self.payload(totals, dict(totals))
 
         self.assertEqual(learner['consumedWeightTotal'], 100)
-        self.assertEqual(learner['consumedWeightSource'], 'learner_progress_ksbs')
+        self.assertEqual(learner['consumedWeightSource'], 'ksb_learner_progress')
         self.assertEqual(learner['declaredReflectionWeightTotal'], 100)
         self.assertEqual(
             {row['code']: (row['consumedWeight'], row['declaredReflectionWeight'])
@@ -306,12 +308,14 @@ class ReflectionOtjhAttributionTests(SimpleTestCase):
         self.assertEqual(learners[0]['reflectionActualOtjh'], 2.5)
         self.assertEqual(learners[0]['reflectionExpectedOtjh'], 3)
 
-    def test_a_missing_canonical_figure_is_filled_from_the_reflection(self):
+    def test_a_zero_canonical_figure_is_not_replaced_by_the_reflection(self):
         learners = [{'id': 18, 'completedHours': 0, 'plannedHours': 0}]
         views.apply_reflection_otjh_to_learners(learners, CONTROLLED_REFLECTION)
 
-        self.assertEqual(learners[0]['completedHours'], 2.5)
-        self.assertEqual(learners[0]['plannedHours'], 3)
+        self.assertEqual(learners[0]['completedHours'], 0)
+        self.assertEqual(learners[0]['plannedHours'], 0)
+        self.assertEqual(learners[0]['reflectionActualOtjh'], 2.5)
+        self.assertEqual(learners[0]['reflectionExpectedOtjh'], 3)
 
     def test_a_learner_with_no_reflection_reports_no_reflection_otjh(self):
         learners = [{'id': 4, 'completedHours': 4, 'plannedHours': 52}]

@@ -170,7 +170,11 @@ describe('coach review timeline dialog', () => {
 
     await screen.findByText('Not booked');
     expect(screen.getByRole('note')).toHaveTextContent('Admin View as is read-only. The assigned coach can book this review from their own account.');
-    expect(screen.queryByRole('button', { name: 'Book review' })).not.toBeInTheDocument();
+    const book = screen.getByRole('button', { name: 'Book review' });
+    expect(book).toBeDisabled();
+    expect(book).toHaveAccessibleDescription('Admin View as is read-only. The assigned coach can book this review from their own account.');
+    await userEvent.click(book);
+    expect(screen.queryByRole('dialog', { name: 'Schedule Monthly Coaching Meeting' })).not.toBeInTheDocument();
   });
 
   it('books the Progress Review selected after switching tabs from an MCM', async () => {
@@ -229,17 +233,55 @@ describe('coach review timeline dialog', () => {
     expect(screen.getByRole('dialog', { name: 'Imported review booking' })).toHaveTextContent('support-plan');
     await userEvent.click(screen.getByRole('button', { name: /Internal Review/ }));
     expect(screen.queryByRole('button', { name: 'Book review' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Personal Support Plan/ }));
     rerender(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
       initialCategory="review" initialEventId="support-plan" viewingAsCoach={true}
       onEventUpdated={() => undefined} onClose={() => undefined} />);
+    expect(screen.getByRole('button', { name: 'Book review' })).toBeDisabled();
+  });
+
+  it('shows an unlinked Aptem support plan as in progress and offers its first booking to the coach', async () => {
+    const supportPlan = { ...event('in-progress'), id: 'imported-review:support',
+      eventKey: 'imported-review:support', source: 'progress-review' as const, type: 'review' as const,
+      reviewSource: 'aptem' as const, aptemReviewId: 'support', importedReviewType: 'Personal Support Plan',
+      scheduledDate: undefined, scheduledTime: undefined, meetingLink: undefined, graphWebLink: undefined };
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [supportPlan] });
+    const { rerender } = render(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
+      initialCategory="review" initialEventId={supportPlan.id} viewingAsCoach={false}
+      onEventUpdated={() => undefined} onClose={() => undefined} />);
+
+    expect(await screen.findByText('Imported from Aptem. No confirmed Teams meeting link is available for this Personal Support Plan.')).toBeInTheDocument();
+    expect(screen.getByText('Not booked')).toBeInTheDocument();
+    expect(screen.getAllByText('In Progress').length).toBeGreaterThan(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Book review' }));
+    expect(screen.getByRole('dialog', { name: 'Imported review booking' })).toHaveTextContent(supportPlan.id);
+
+    rerender(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
+      initialCategory="review" initialEventId={supportPlan.id} viewingAsCoach={true}
+      onEventUpdated={() => undefined} onClose={() => undefined} />);
+    expect(screen.getByRole('button', { name: 'Book review' })).toBeDisabled();
+  });
+
+  it('does not offer another booking for an in-progress support plan with a Teams link', async () => {
+    const supportPlan = { ...event('in-progress'), id: 'imported-review:support',
+      eventKey: 'imported-review:support', source: 'progress-review' as const, type: 'review' as const,
+      reviewSource: 'aptem' as const, aptemReviewId: 'support', importedReviewType: 'Personal Support Plan',
+      meetingLink: 'https://example.invalid/meeting' };
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [supportPlan] });
+    render(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
+      initialCategory="review" initialEventId={supportPlan.id} viewingAsCoach={false}
+      onEventUpdated={() => undefined} onClose={() => undefined} />);
+
+    await screen.findByRole('button', { name: 'View details' });
+    expect(screen.queryByText('Imported from Aptem. No confirmed Teams meeting link is available for this Personal Support Plan.')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Book review' })).not.toBeInTheDocument();
   });
 
   it.each([
-    ['mcr', 'mcr'],
-    ['progress-review', 'progress-review'],
-    ['review', 'review'],
-  ] as const)('opens details and an existing form from the %s timeline', async (category, source) => {
+    ['mcr', 'mcr', '/coach/meetings'],
+    ['progress-review', 'progress-review', '/coach/progress-reviews'],
+    ['review', 'review', '/coach/reviews'],
+  ] as const)('opens details and an existing form from the %s timeline', async (category, source, detailPath) => {
     const selected = { ...event('awaiting-signature'), id: 'selected-review', eventKey: 'selected-review',
       source, type: 'review', reviewInstanceId: 'saved-instance' };
     fetchCoachCalendarEvents.mockResolvedValue({ events: [selected] });
@@ -248,7 +290,7 @@ describe('coach review timeline dialog', () => {
       onEventUpdated={() => undefined} onClose={() => undefined} />);
 
     await userEvent.click(await screen.findByRole('button', { name: 'View details' }));
-    expect(navigate).toHaveBeenCalledWith('/coach/meetings/selected-review', {
+    expect(navigate).toHaveBeenCalledWith(`${detailPath}/selected-review`, {
       state: { returnTo: '/coach/progress-reviews?filter=all' },
     });
     await userEvent.click(screen.getByRole('button', { name: 'View form' }));
@@ -256,6 +298,22 @@ describe('coach review timeline dialog', () => {
       state: { event: { learner: null, programme: null }, returnTo: '/coach/progress-reviews?filter=all' },
     });
     expect(openReviewInstanceForEvent).not.toHaveBeenCalled();
+  });
+
+  it('opens an imported Personal Support Plan through review details even when its calendar source is progress-review', async () => {
+    const supportPlan = { ...event('in-progress'), id: 'imported-review:support',
+      eventKey: 'imported-review:support', source: 'progress-review' as const, type: 'review' as const,
+      reviewSource: 'aptem' as const, aptemReviewId: 'support', importedReviewType: 'Personal Support Plan',
+      scheduledDate: undefined, scheduledTime: undefined };
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [supportPlan] });
+    render(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
+      initialCategory="review" initialEventId={supportPlan.id} viewingAsCoach={false}
+      onEventUpdated={() => undefined} onClose={() => undefined} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'View details' }));
+    expect(navigate).toHaveBeenCalledWith('/coach/reviews/imported-review%3Asupport', {
+      state: { returnTo: '/coach/progress-reviews?filter=all' },
+    });
   });
 
   it('opens the selected imported review form even while awaiting signatures', async () => {

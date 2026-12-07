@@ -6,9 +6,11 @@
 // "first-session" row of "Coach".coach_calendar_event — past, cancelled and
 // failed-to-sync bookings included — and ties each to its enrolment learner.
 // ============================================================================
+import { systemDateParts } from '@/lib/format';
 
 export type FirstSessionState =
   | 'scheduled'
+  | 'past'
   | 'requested'
   | 'in-progress'
   | 'awaiting-signature'
@@ -105,6 +107,25 @@ export function caseOwnerOptions(bookings: FirstSessionBooking[]): { value: stri
     if (value && !options.has(value)) options.set(value, booking.caseOwner.name.trim() || booking.caseOwner.email.trim());
   }
   return [...options].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** Today's date in the business time zone (UK), YYYY-MM-DD — never the browser's own day. */
+export function businessToday(now: Date = new Date()): string {
+  const parts = systemDateParts(now);
+  if (!parts) return now.toISOString().slice(0, 10);
+  return `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
+}
+
+/**
+ * The state the page shows. A booking still recorded as scheduled whose UK
+ * session day is before `today` reads 'past': nothing marks a first session
+ * as held, so "Scheduled" on a date gone by would claim it is still to come.
+ * Display only — the stored status is untouched, and it is not 'completed',
+ * because nothing records that the session took place. Every other state
+ * (sync failed, cancelled, …) is shown as recorded, past or not.
+ */
+export function displayState(booking: Pick<FirstSessionBooking, 'state' | 'sessionDate'>, today: string): FirstSessionState {
+  return booking.state === 'scheduled' && booking.sessionDate && booking.sessionDate < today ? 'past' : booking.state;
 }
 
 export function programmeOptions(bookings: FirstSessionBooking[]): string[] {

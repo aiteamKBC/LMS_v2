@@ -14,9 +14,9 @@ import { useAuth } from '@/hooks/useAuth';
 import { useListQueryState } from '@/hooks/useListQueryState';
 import { roleNavMap } from '@/mocks/navigation';
 import { fetchEnrolmentUsers, STATUS_OPTIONS, TYPE_OPTIONS, PROGRAMME_STATUS_OPTIONS } from '@/api/enrolmentUsers';
-import type { StaffUserRow } from '@/api/staffUsers';
+import { fetchStaffUsers, type StaffUserRow } from '@/api/staffUsers';
 import { fetchProgrammes, fetchCohorts, fetchGroups } from '@/api/curriculum';
-import type { EmployerRow } from '@/api/employers';
+import { listEmployers, type EmployerRow } from '@/api/employers';
 import { fetchAttendanceModes, type SavedAttendanceMode } from '@/api/attendanceLectures';
 import { exportUsersCsv } from './directoryExport';
 import type { UserListRow, UsersFilter } from './types';
@@ -200,6 +200,7 @@ export default function UsersListPage() {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [createAdminOpen, setCreateAdminOpen] = useState(false);
   const [createTutorOpen, setCreateTutorOpen] = useState(false);
+  const [createCoachOpen, setCreateCoachOpen] = useState(false);
   const [createEmployerOpen, setCreateEmployerOpen] = useState(false);
   const [createOrgOpen, setCreateOrgOpen] = useState(false);
 
@@ -252,6 +253,28 @@ export default function UsersListPage() {
   const refreshInPlace = () => fetchRows(false);
 
   useEffect(load, []);
+
+  // Staff and employers are not rows in this learner directory, so their cards
+  // count their own tables. Duplicate staff rows share an email, so people are
+  // counted once. null = still loading; 'failed' = the count is unavailable.
+  const [staffCount, setStaffCount] = useState<number | 'failed' | null>(null);
+  const [employerTotal, setEmployerTotal] = useState<number | 'failed' | null>(null);
+  const loadPeopleCounts = () => {
+    fetchStaffUsers()
+      .then((staff) => setStaffCount(new Set(
+        staff.map((s) => (s.email ?? '').trim().toLowerCase()).filter(Boolean),
+      ).size))
+      .catch(() => setStaffCount('failed'));
+    listEmployers()
+      .then((page) => setEmployerTotal(page.count))
+      .catch(() => setEmployerTotal('failed'));
+  };
+  useEffect(loadPeopleCounts, []);
+  const countValue = (count: number | 'failed' | null) => (count === null ? '…' : count === 'failed' ? '—' : count);
+  // Accounts and the employer list are Super Admin pages; only an admin gets the link.
+  const openAccounts = () => navigate('/admin/users');
+  const staffCreatedAction = isAdmin ? () => ({ label: 'Open Accounts', onClick: openAccounts }) : undefined;
+  const employerCreatedAction = (saved: EmployerRow) => ({ label: 'Open employer', onClick: () => navigate(`/employers/${saved.id}`) });
 
   // Fetched beside the directory, not inside it: a failure only blanks this
   // column. Reloaded after the bulk window so its changes show at once.
@@ -380,8 +403,6 @@ export default function UsersListPage() {
 
   // Every row originates in Created_users; summary counts use its Type.
   const learners = directoryRows.filter((r) => directoryCategory(r) === 'learners').length;
-  const admins = directoryRows.filter((r) => directoryCategory(r) === 'admins').length;
-  const employerCount = directoryRows.filter((r) => directoryCategory(r) === 'employers').length;
   const active = directoryRows.filter((r) => r.programmeStatus === 'Active').length;
 
   // Choosing a programme or cohort invalidates the levels below it, so a stale
@@ -475,7 +496,8 @@ export default function UsersListPage() {
                   return <>
                     <button type="button" className="w-full cursor-pointer rounded-lg px-3 py-2 text-left text-[13px] text-foreground-700 hover:bg-background-100" onClick={pick(setCreateModalOpen)}><AppIcon className="ri-user-add-line mr-2 text-foreground-400" />Create user</button>
                     <button type="button" className="w-full cursor-pointer rounded-lg px-3 py-2 text-left text-[13px] text-foreground-700 hover:bg-background-100" onClick={pick(setCreateAdminOpen)}><AppIcon className="ri-shield-user-line mr-2 text-foreground-400" />Create admin</button>
-                    <button type="button" className="w-full cursor-pointer rounded-lg px-3 py-2 text-left text-[13px] text-foreground-700 hover:bg-background-100" onClick={pick(setCreateTutorOpen)}><AppIcon className="ri-presentation-line mr-2 text-foreground-400" />Create tutor</button>
+                    {isAdmin && <button type="button" className="w-full cursor-pointer rounded-lg px-3 py-2 text-left text-[13px] text-foreground-700 hover:bg-background-100" onClick={pick(setCreateTutorOpen)}><AppIcon className="ri-presentation-line mr-2 text-foreground-400" />Create tutor</button>}
+                    {isAdmin && <button type="button" className="w-full cursor-pointer rounded-lg px-3 py-2 text-left text-[13px] text-foreground-700 hover:bg-background-100" onClick={pick(setCreateCoachOpen)}><AppIcon className="ri-user-star-line mr-2 text-foreground-400" />Create coach</button>}
                     <button type="button" className="w-full cursor-pointer rounded-lg px-3 py-2 text-left text-[13px] text-foreground-700 hover:bg-background-100" onClick={pick(setCreateEmployerOpen)}><AppIcon className="ri-briefcase-line mr-2 text-foreground-400" />Create employer profile</button>
                     <button type="button" className="w-full cursor-pointer rounded-lg px-3 py-2 text-left text-[13px] text-foreground-700 hover:bg-background-100" onClick={pick(setCreateOrgOpen)}><AppIcon className="ri-building-line mr-2 text-foreground-400" />Create organisation profile</button>
                   </>;
@@ -507,10 +529,10 @@ export default function UsersListPage() {
         </div>
 
         <div aria-label="User totals" className={design.metrics}>
-          <UserMetricCard icon="ri-group-line" label="Total users" value={directoryRows.length} detail={archiveView ? 'Archived learners' : 'Across all roles'} active={summaryFilter === 'all'} onClick={() => selectSummary('all')} />
+          <UserMetricCard icon="ri-group-line" label="Total users" value={directoryRows.length} detail={archiveView ? 'Archived learners' : 'Learner records'} active={summaryFilter === 'all'} onClick={() => selectSummary('all')} />
           <UserMetricCard icon="ri-graduation-cap-line" label="Learners" value={learners} detail={`${directoryRows.length ? Math.round((learners / directoryRows.length) * 100) : 0}% of total`} active={summaryFilter === 'learners'} onClick={() => selectSummary('learners')} />
-          <UserMetricCard icon={<ShieldUser size={18} />} label="Admins" value={admins} detail={`${directoryRows.length ? Math.round((admins / directoryRows.length) * 100) : 0}% of total`} active={summaryFilter === 'admins'} onClick={() => selectSummary('admins')} />
-          <UserMetricCard icon={<Building2 size={18} />} label="Employers" value={employerCount} detail={`${directoryRows.length ? Math.round((employerCount / directoryRows.length) * 100) : 0}% of total`} active={summaryFilter === 'employers'} onClick={() => selectSummary('employers')} />
+          <UserMetricCard icon={<ShieldUser size={18} />} label="Staff" value={countValue(staffCount)} detail={staffCount === 'failed' ? 'Could not load the staff count' : isAdmin ? 'Admins, tutors and coaches · open Accounts' : 'Admins, tutors and coaches'} onClick={isAdmin ? openAccounts : undefined} />
+          <UserMetricCard icon={<Building2 size={18} />} label="Employers" value={countValue(employerTotal)} detail={employerTotal === 'failed' ? 'Could not load the employer count' : isAdmin ? 'Employer contacts · open the list' : 'Employer contacts'} onClick={isAdmin ? () => navigate('/workspace/admin/employers') : undefined} />
           <ActiveProgrammeCard active={active} total={directoryRows.length} selected={summaryFilter === 'active'} onClick={() => selectSummary('active')} />
         </div>
 
@@ -839,8 +861,9 @@ export default function UsersListPage() {
       {importModalOpen && <ImportLearnersModal onClose={() => setImportModalOpen(false)} onImported={applyLearnerImport} />}
       {bulkOpen && <BulkAttendanceModeModal rows={rows.filter(row => !isArchived(row))} onClose={() => { setBulkOpen(false); loadAttendanceModes(); }} />}
       {archiveAction && <UserArchiveModal row={archiveAction.row} action={archiveAction.action} onClose={() => setArchiveAction(null)} onSaved={load} />}
-      {createAdminOpen && <CreateStaffModal variant="admin" onClose={() => setCreateAdminOpen(false)} onCreated={load} />}
-      {createTutorOpen && <CreateStaffModal variant="tutor" onClose={() => setCreateTutorOpen(false)} onCreated={load} />}
+      {createAdminOpen && <CreateStaffModal variant="admin" onClose={() => setCreateAdminOpen(false)} onCreated={loadPeopleCounts} createdAction={staffCreatedAction} />}
+      {createTutorOpen && <CreateStaffModal variant="tutor" onClose={() => setCreateTutorOpen(false)} onCreated={loadPeopleCounts} createdAction={staffCreatedAction} />}
+      {createCoachOpen && <CreateStaffModal variant="coach" onClose={() => setCreateCoachOpen(false)} onCreated={loadPeopleCounts} createdAction={staffCreatedAction} />}
       {editStaff && <EditStaffModal row={editStaff} onClose={() => setEditStaff(null)} onSaved={applyStaffUpdate} />}
       {/* The create form again, in edit mode — one form per record, so the
           fields cannot drift apart between adding a learner and correcting one. */}
@@ -875,7 +898,7 @@ export default function UsersListPage() {
       {/* Organisations are companies rather than people, so they don't belong in
           a directory of users — creating one just confirms and closes. Employers
           are people and do get listed. */}
-      {createEmployerOpen && <CreateEmployerModal onClose={() => setCreateEmployerOpen(false)} onCreated={load} />}
+      {createEmployerOpen && <CreateEmployerModal onClose={() => setCreateEmployerOpen(false)} onCreated={loadPeopleCounts} createdAction={employerCreatedAction} />}
       {createOrgOpen && <CreateOrganisationModal onClose={() => setCreateOrgOpen(false)} onCreated={() => {}} />}
       {editEmployer && (
         <CreateEmployerModal

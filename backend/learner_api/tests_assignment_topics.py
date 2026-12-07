@@ -8,6 +8,9 @@ from .assignment_topics import aggregate_statuses, definitions, prepare_topic_sa
 
 
 class AssignmentTopicTests(SimpleTestCase):
+    def setUp(self):
+        self.enterContext(patch('learner_api.live_session_access.access_refusal', return_value=None))
+
     def payload(self, kind="commercial", identity="2"):
         return {"learnerKind": kind, "learnerId": "synthetic-1", "activityId": "COMP-TOPICS",
                 "activityType": "assignment", "assignmentTopicId": identity, "submissionMode": "draft"}
@@ -126,14 +129,16 @@ class AssignmentTopicTests(SimpleTestCase):
             {"activityType": "assignment", "activityId": "A", "status": "accepted", "submissionCount": 2},
             {"activityType": "assignment", "activityId": "B", "status": "draft", "submissionCount": 0}])
 
-    def test_topic_save_targets_its_own_row_and_preserves_legacy_payload_order(self):
+    @patch('learner_api.reflection_submissions._learner_profile_ids_for_source', return_value=[901])
+    def test_topic_save_targets_its_own_row_and_preserves_legacy_payload_order(self, _owner):
         from .reflection_submissions import _submit_reflection
         for kind in ("commercial", "apprenticeship"):
             payload = self.payload(kind)
             cursor = MagicMock()
             cursor.fetchone.side_effect = [None, ("submission-topic-2",)]
             with patch("learner_api.reflection_submissions.connections") as connection, patch("learner_api.reflection_submissions.transaction.atomic"), patch("learner_api.reflection_submissions._reflection_lineage", return_value={}), patch("learner_api.reflection_submissions.record_submission_row"), patch("learner_api.assignment_topics.prepare_topic_save") as prepare:
-                def authorise(cur, data):
+                def authorise(cur, data, *, owner_id):
+                    self.assertEqual(owner_id, 901)
                     data.update(assignmentTopicName="Planning", assignmentQuestion="Question two")
                     return "2"
                 prepare.side_effect = authorise
@@ -141,22 +146,23 @@ class AssignmentTopicTests(SimpleTestCase):
                 response = unwrap(_submit_reflection)(RequestFactory().post("/", json.dumps(payload), content_type="application/json"))
             self.assertEqual(response.status_code, 201)
             sql, params = cursor.execute.call_args.args
-            self.assertEqual(params[11], "draft")
+            self.assertEqual(params[10], "draft")
             self.assertEqual(params[-1], "2")
             self.assertIn("assignment_topic_id", sql)
-            self.assertEqual(cursor.execute.call_args_list[1].args[1], [kind, "synthetic-1", "assignment", "COMP-TOPICS", "2"])
-            saved = json.loads(params[30])
+            self.assertEqual(cursor.execute.call_args_list[1].args[1], [kind, 901, "assignment", "COMP-TOPICS", "2"])
+            saved = json.loads(params[29])
             self.assertEqual(saved["assignmentQuestion"], "Question two")
             self.assertEqual(saved["assignmentTopicId"], "2")
 
-    def test_late_selection_retry_does_not_replace_the_saved_topic(self):
+    @patch('learner_api.reflection_submissions._learner_profile_ids_for_source', return_value=[901])
+    def test_late_selection_retry_does_not_replace_the_saved_topic(self, _owner):
         from .reflection_submissions import _submit_reflection
         payload = {**self.payload(), "selectAssignmentTopic": True}
         for status, expected in (("draft", 200), ("submitted_for_tutor_review", 409), ("accepted", 409), ("partial", 409)):
             cursor = MagicMock()
             cursor.fetchone.return_value = (status, {"assignmentAnswer": "Keep my saved answer"}, None, None, None, None)
             with patch("learner_api.reflection_submissions.connections") as connection, patch("learner_api.reflection_submissions.transaction.atomic"), patch("learner_api.reflection_submissions._reflection_lineage", return_value={}), patch("learner_api.assignment_topics.prepare_topic_save") as prepare:
-                prepare.side_effect = lambda cur, data: data.update(assignmentTopicName="Planning", assignmentQuestion="Question")
+                prepare.side_effect = lambda cur, data, **kw: data.update(assignmentTopicName="Planning", assignmentQuestion="Question")
                 connection.__getitem__.return_value.cursor.return_value.__enter__.return_value = cursor
                 response = unwrap(_submit_reflection)(RequestFactory().post("/", json.dumps(payload), content_type="application/json"))
             self.assertEqual(response.status_code, expected)
@@ -229,6 +235,9 @@ class AssignmentTopicTests(SimpleTestCase):
 
 
 class SharedTopicCoachingTests(SimpleTestCase):
+    def setUp(self):
+        self.enterContext(patch('learner_api.live_session_access.access_refusal', return_value=None))
+
     payload = AssignmentTopicTests.payload
     cursor = AssignmentTopicTests.cursor
     # Reuse fixtures only; tests below exercise actual topic save and read code.
@@ -345,7 +354,8 @@ class SharedTopicCoachingTests(SimpleTestCase):
         self.assertEqual(json.loads(response.content)["topics"][0]["meetingKey"], "shared-mcm")
         self.assertEqual(cursor.execute.call_args.args[1], ["commercial", 901, "COMP-TOPICS"])
 
-    def test_new_topic_selection_persists_inherited_booking_in_its_draft(self):
+    @patch('learner_api.reflection_submissions._learner_profile_ids_for_source', return_value=[901])
+    def test_new_topic_selection_persists_inherited_booking_in_its_draft(self, _owner):
         from .reflection_submissions import _submit_reflection
         cursor = self.booked_cursor()
         cursor.fetchone.side_effect = [cursor.fetchone.return_value, None, ("new-topic",)]
@@ -358,7 +368,7 @@ class SharedTopicCoachingTests(SimpleTestCase):
             connections.__getitem__.return_value.cursor.return_value.__enter__.return_value = cursor
             response = unwrap(_submit_reflection)(RequestFactory().post("/", json.dumps(payload), content_type="application/json"))
         self.assertEqual(response.status_code, 201, response.content)
-        saved = json.loads(cursor.execute.call_args.args[1][30])
+        saved = json.loads(cursor.execute.call_args.args[1][29])
         self.assertEqual(saved["monthlyAssignment"]["meetingKey"], "shared-mcm")
         self.assertEqual(saved["assignmentTopicId"], "2")
         self.assertEqual(saved["monthlyAssignment"]["reflection"], "Keep this answer")

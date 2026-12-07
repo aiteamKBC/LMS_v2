@@ -80,6 +80,28 @@ class CanonicalFreeCourseCatalogueTests(SimpleTestCase):
         self.assertEqual(cursor.execute.call_count, 2)
         cursor.nextset.assert_not_called()
 
+    def test_batch_derives_course_hours_without_selecting_retired_column(self):
+        database = mock.MagicMock(vendor='postgresql')
+        cursor = database.cursor.return_value.__enter__.return_value
+        with mock.patch.object(rows_store, 'connection', database), \
+             mock.patch.object(rows_store.schema_gate, 'require_tables'), \
+             mock.patch.object(rows_store, '_rows', return_value=[{'id': 'FREE-1', 'course_name': 'Course'}]), \
+             mock.patch.object(rows_store, '_course_week_hours', return_value={'FREE-1': 3.75}) as hours:
+            result = catalogue.fetch_many([('free_courses', '', [], 'display_order, id', None)])
+        sql = cursor.execute.call_args.args[0]
+        self.assertNotIn('"total_otjh"', sql)
+        self.assertEqual(result[0][0]['total_otjh'], 3.75)
+        hours.assert_called_once_with(['FREE-1'])
+
+    def test_batch_keeps_canonical_week_hours_in_the_week_projection(self):
+        database = mock.MagicMock(vendor='postgresql')
+        cursor = database.cursor.return_value.__enter__.return_value
+        with mock.patch.object(rows_store, 'connection', database), \
+             mock.patch.object(rows_store.schema_gate, 'require_tables'), \
+             mock.patch.object(rows_store, '_rows', return_value=[]):
+            catalogue.fetch_many([('free_course_weeks', '', [], 'display_order, id', None)])
+        self.assertIn('"total_otjh"', cursor.execute.call_args.args[0])
+
     def test_selectors_read_only_the_three_canonical_tables(self):
         cursor = mock.MagicMock()
         cursor.description = []

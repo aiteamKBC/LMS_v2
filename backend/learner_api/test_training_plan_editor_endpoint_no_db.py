@@ -4,11 +4,12 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from django.test import SimpleTestCase
+from django.test import RequestFactory, SimpleTestCase
 from django.urls import resolve
 
 from learner_api import learning_plan
 from learner_api.training_plan_writes import empty_training_plan_version
+from learner_api.training_plan_writes import TrainingPlanAuthorizationError
 
 
 MODULE = {
@@ -26,6 +27,50 @@ MODULE = {
 
 
 class CanonicalTrainingPlanEditorNoDatabaseTests(SimpleTestCase):
+    def test_editor_authorization_uses_authenticated_source_identity(self):
+        profile = SimpleNamespace(id=501)
+        for role, subject, allowed in (
+            ("learner", 101, True), ("learner", 102, False),
+            ("staff", None, True), ("admin", None, True), ("employer", 101, False),
+        ):
+            request = SimpleNamespace(login_account=SimpleNamespace(role=role, subject_id=subject))
+            with self.subTest(role=role, subject=subject):
+                if allowed:
+                    learning_plan._editor_authorization(request, profile, 101).assert_can_manage(501)
+                else:
+                    with self.assertRaises(TrainingPlanAuthorizationError):
+                        learning_plan._editor_authorization(request, profile, 101)
+
+    def test_patch_passes_version_preserves_order_and_does_not_advance(self):
+        request = RequestFactory().patch('/learner_api/learning-plan/101/',
+            data=json.dumps({'modules': ['M-OLD', 'M-NEW'], 'expectedPlanVersion': 'v1'}),
+            content_type='application/json')
+        request.login_account = SimpleNamespace(role='admin')
+        manager = MagicMock()
+        manager.using.return_value.defer.return_value.get.return_value = self.learner()
+        result = SimpleNamespace(plan=(), plan_version='v2')
+        with patch.object(learning_plan.EnrolmentUser, 'all_learners', manager), patch.object(
+            learning_plan, '_canonical_profile_for', return_value=SimpleNamespace(id=501)
+        ), patch.object(learning_plan, 'reconcile_canonical_module_selection',
+            return_value=(None, result, [])) as reconcile, patch.object(
+            learning_plan, '_serialize', return_value={'planVersion': 'v2'}
+        ), patch('learner_api.learner_progression.advance_learner') as advance:
+            response = inspect.unwrap(learning_plan.canonical_learning_plan)(request, 101)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(reconcile.call_args.kwargs['expected_version'], 'v1')
+        self.assertFalse(reconcile.call_args.kwargs['reorder'])
+        reconcile.call_args.kwargs['authorization'].assert_can_manage(501)
+        advance.assert_not_called()
+        manager.using.return_value.defer.assert_called_once_with(
+            'learning_plan', 'training_plan', 'modules', 'weeks', 'components')
+
+    def test_deferred_source_query_excludes_all_retired_physical_columns(self):
+        query = learning_plan.EnrolmentUser.all_learners.defer(
+            'learning_plan', 'training_plan', 'modules', 'weeks', 'components').filter(pk=101)
+        sql = str(query.query)
+        for column in ('Learning_plan', 'Training_plan', 'Modules', 'Weeks', 'Components'):
+            self.assertNotIn('"' + column + '"', sql)
+
     def learner(self, kind="apprenticeship"):
         return SimpleNamespace(
             id=101,
@@ -80,12 +125,13 @@ class CanonicalTrainingPlanEditorNoDatabaseTests(SimpleTestCase):
         )
         self.assertNotIn("assignmentMode", projection[0])
 
-    def test_canonical_writer_preserves_progression_without_destructive_mirror(self):
+    def test_canonical_writer_keeps_lifecycle_separate_without_destructive_mirror(self):
         source = inspect.getsource(learning_plan.canonical_learning_plan)
         self.assertIn("reconcile_canonical_module_selection(", source)
         self.assertIn("expected_version=editor_request.expected_plan_version", source)
         self.assertNotIn("sync_learning_plan_mirror(", source)
-        self.assertIn("advance_learner(learner)", source)
+        self.assertNotIn("advance_learner(learner)", source)
+        self.assertIn("reorder=False", source)
         self.assertNotIn("stored_training_plan(", source)
 
     def test_canonical_writer_is_the_active_route(self):

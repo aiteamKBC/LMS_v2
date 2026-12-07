@@ -571,6 +571,10 @@ class CoachAbsenceReport(models.Model):
         (STATUS_DECLINED, "Declined"),
     ]
 
+    # 0005 created a bigint identity. Declare it explicitly so this model does
+    # not drift back to the project's legacy implicit AutoField default.
+    id = models.BigAutoField(primary_key=True)
+
     _canonical_owner_identity_key = "coach_id"
     _canonical_owner_identity_attribute = "coach"
     _canonical_learner_identity_key = "learner_id"

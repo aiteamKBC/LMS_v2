@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { lectureProgressFixture } from '@/test/lectureProgressFixture';
+import { lectureProgressFixture, lectureSummaryFixture } from '@/test/lectureProgressFixture';
 import { dashboardOverviewFixture } from '@/test/dashboardOverviewFixture';
 import { programmeLectureProgress } from '../attendance/lectureProgress';
 import { ProgressCard } from './ProgressCard';
@@ -11,7 +11,7 @@ import type { HomeProgress } from '@/api/learnerOverview';
 
 afterEach(cleanup);
 const workspace = lectureProgressFixture();
-const read = () => ({ data: workspace, progress: programmeLectureProgress(workspace), loading: false, isFetching: false, error: '', refresh: vi.fn() });
+const read = () => ({ data: lectureSummaryFixture(workspace), progress: programmeLectureProgress(workspace), loading: false, isFetching: false, error: '', refresh: vi.fn() });
 const home: HomeProgress = { period: { start: '2026-01-01', end: '2026-12-06' },
   otjh: { actual: 10, submitted: 0, planned: 20, percent: 50, missingPlannedActivities: 0 },
   activities: { completed: 1, total: 2 }, assignments: { completed: 0, total: 1 },
@@ -22,7 +22,7 @@ describe('learner lecture progress cards', () => {
   it('shows full-plan counts in Home rather than the old period-limited totals', () => {
     render(<ProgressCard data={home} loading={false} error="" refresh={vi.fn()} dashboardHref="/dashboard"
       lectureRead={read()} link={href => `${href}/commercial/123`} />, { wrapper });
-    const link = screen.getByRole('link', { name: /Lecture progress/ });
+    const link = screen.getByRole('link', { name: /Lectures attended/ });
     expect(link).toHaveTextContent('11 of 16');
     expect(link).toHaveTextContent('68.8% attended');
     expect(link).toHaveTextContent('Whole programme');
@@ -34,56 +34,56 @@ describe('learner lecture progress cards', () => {
 
   it('uses the same programme counts in the dashboard and preserves learner links', () => {
     render(<DashboardLectureProgress read={read()} href="/learner/attendance/apprenticeship/123" />, { wrapper });
-    expect(screen.getByRole('img', { name: 'Lecture progress: 68.8%' })).toBeVisible();
+    expect(screen.getByRole('img', { name: 'Attendance: 68.8%' })).toBeVisible();
     expect(screen.getByRole('link')).toHaveTextContent('11 / 16 lectures attended');
     expect(screen.getByRole('link')).toHaveAttribute('href', '/learner/attendance/apprenticeship/123');
     expect(screen.getByText(/2 absent · 3 upcoming/)).toBeVisible();
   });
 
   it('uses the same selected-module register in Overview, without changing activity progress', () => {
-    render(<OverviewCharts payload={dashboardOverviewFixture()} lectureWorkspace={workspace} />, { wrapper });
+    render(<OverviewCharts payload={dashboardOverviewFixture()} lectureSummary={lectureSummaryFixture(workspace)} />, { wrapper });
     fireEvent.change(screen.getByRole('combobox', { name: 'Select module' }), { target: { value: 'current:M1' } });
     const module = within(screen.getByRole('region', { name: 'Module progress' }));
-    expect(module.getByRole('img', { name: 'Lecture progress: 68.8%' })).toBeVisible();
+    expect(module.getByRole('img', { name: 'Attendance: 68.8%' })).toBeVisible();
     expect(module.getByText('2 absent · 3 upcoming')).toBeVisible();
     expect(module.getByRole('img', { name: 'Activities: 50%' })).toBeVisible();
   });
 
   it('does not substitute old attendance ratios while the shared register is unavailable', () => {
-    render(<OverviewCharts payload={dashboardOverviewFixture()} lectureWorkspace={null} />, { wrapper });
+    render(<OverviewCharts payload={dashboardOverviewFixture()} lectureSummary={null} />, { wrapper });
     fireEvent.change(screen.getByRole('combobox', { name: 'Select module' }), { target: { value: 'current:M1' } });
-    expect(screen.getByRole('img', { name: 'Lecture progress: N/A' })).toBeVisible();
-    expect(screen.queryByRole('img', { name: /Attendance:/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Attendance: N/A' })).toBeVisible();
+    expect(screen.queryByRole('img', { name: /Attendance: \d/ })).not.toBeInTheDocument();
   });
 
   it('renders previous learning through its explicit catalogue link rather than showing N/A', () => {
     const payload = dashboardOverviewFixture();
     payload.modules[0] = { ...payload.modules[0], id: 'legacy:subject-7', title: 'Previous title', moduleId: 'M1' };
-    render(<OverviewCharts payload={payload} lectureWorkspace={workspace} />, { wrapper });
+    render(<OverviewCharts payload={payload} lectureSummary={lectureSummaryFixture(workspace)} />, { wrapper });
     fireEvent.change(screen.getByRole('combobox', { name: 'Select module' }), { target: { value: 'legacy:subject-7' } });
     const module = within(screen.getByRole('region', { name: 'Module progress' }));
-    expect(module.getByRole('img', { name: 'Lecture progress: 68.8%' })).toBeVisible();
+    expect(module.getByRole('img', { name: 'Attendance: 68.8%' })).toBeVisible();
     expect(module.getByText('11 / 16')).toBeVisible();
-    expect(module.queryByText('Lecture progress unavailable')).not.toBeInTheDocument();
+    expect(module.queryByText('Attendance unavailable')).not.toBeInTheDocument();
   });
 
   it('shows the fourteen required lectures after excluding two non-lecture sessions', () => {
     const data = lectureProgressFixture();
     data.lectures[0].countsTowardLectureProgress = false;
     data.lectures[11].countsTowardLectureProgress = false;
-    const lectureRead = { ...read(), data, progress: programmeLectureProgress(data) };
+    const lectureRead = { ...read(), data: lectureSummaryFixture(data), progress: programmeLectureProgress(data) };
     render(<><ProgressCard data={home} loading={false} error="" refresh={vi.fn()} dashboardHref="/dashboard" lectureRead={lectureRead}/>
-      <OverviewCharts payload={dashboardOverviewFixture()} lectureWorkspace={data}/></>, { wrapper });
-    expect(screen.getByRole('link', { name: /Lecture progress/ })).toHaveTextContent('10 of 14');
+      <OverviewCharts payload={dashboardOverviewFixture()} lectureSummary={lectureSummaryFixture(data)}/></>, { wrapper });
+    expect(screen.getByRole('link', { name: /Lectures attended/ })).toHaveTextContent('10 of 14');
     fireEvent.change(screen.getByRole('combobox', { name: 'Select module' }), { target: { value: 'current:M1' } });
-    expect(screen.getByRole('img', { name: 'Lecture progress: 71.4%' })).toBeVisible();
+    expect(screen.getByRole('img', { name: 'Attendance: 71.4%' })).toBeVisible();
     expect(screen.getByText('10 / 14')).toBeVisible();
   });
 
   it('shows an independent lecture error and retry without hiding the other home metrics', () => {
     const failed = { ...read(), progress: null, error: 'Unavailable' };
     render(<ProgressCard data={home} loading={false} error="" refresh={vi.fn()} dashboardHref="/dashboard" lectureRead={failed} />, { wrapper });
-    expect(screen.getByRole('alert')).toHaveTextContent('Lecture progress unavailable');
+    expect(screen.getByRole('alert')).toHaveTextContent('Lecture attendance unavailable');
     fireEvent.click(screen.getByRole('button', { name: 'Retry lecture attendance' }));
     expect(failed.refresh).toHaveBeenCalledOnce();
     expect(screen.queryByText('38 of 43')).not.toBeInTheDocument();

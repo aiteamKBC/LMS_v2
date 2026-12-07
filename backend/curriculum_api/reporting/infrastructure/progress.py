@@ -80,7 +80,11 @@ def achieved_outcome_predicate(cursor, learner_ids, *, progress_counts_as_achiev
     return f'({sql})', [value for pair in pairs for value in pair]
 
 
-def progress_consumption_rows(learner_ids, codes=None, scope_predicate=None, achieved_only=False, *, achieved_outcome_predicate, and_not_excluded, connection, rows_as_dicts):
+def progress_consumption_rows(
+    learner_ids, codes=None, scope_predicate=None, achieved_only=False,
+    activity_only=False, exclude_progress_ids=(), *,
+    achieved_outcome_predicate, and_not_excluded, connection, rows_as_dicts,
+):
     """One row per (progress entry, KSB code), as learner_progress_ksb_consumption reads them.
 
     One query, one row per progress entry, its KSB codes folded into arrays and
@@ -101,6 +105,50 @@ def progress_consumption_rows(learner_ids, codes=None, scope_predicate=None, ach
     that count as achieved and leaves the reflection text (``feedback``)
     behind -- for a caller reading neither.
     """
+    # The programme summary already reads every progress entry carrying a
+    # relevant KSB. Its OTJH projection also needs completed entries without a
+    # relevant KSB, but not another pass through the standards joins. Return
+    # those remaining entries once, with the same resolved activity fields and
+    # an empty KSB, so the canonical Python completion/deduplication rule below
+    # remains the only rule.
+    if activity_only:
+        scope_sql, scope_params = (
+            (f' and {scope_predicate[0]}', list(scope_predicate[1]))
+            if scope_predicate else ('', [])
+        )
+        excluded_ids = [int(value) for value in exclude_progress_ids if str(value).isdigit()]
+        excluded_sql = ' and not (p.id = any(%s))' if excluded_ids else ''
+        with connection.cursor() as cursor:
+            cursor.execute(
+                '''
+                select p.learner_id, p.id as progress_id, p.kind,
+                       ''' + progress_component_sql('p') + ''' as component_ref,
+                       p.curriculum_component_fk as component_fk,
+                       p.component_type, p.quiz_ref, p.submitted_at,
+                       p.reported_time, p.feedback, p.passed,
+                       p.programme_ref, p.cohort_ref, p.group_ref,
+                       p.module_ref, p.week_ref,
+                       p.expected_otjh as progress_expected_otjh,
+                       c.expected_otjh as component_expected_otjh,
+                       coalesce(nullif(c.title, ''), nullif(p.component_title, ''), '') as resolved_component_title,
+                       case when btrim(coalesce(m.title, '')) <> '' then m.title else p.module_title end as live_module_title,
+                       case when btrim(coalesce(w.title, '')) <> '' then w.title else p.week_title end as live_week_title,
+                       m.module_catalogue_id as live_module_catalogue_id,
+                       (m.module_catalogue_id is not null) as module_found,
+                       coalesce(m.status in ('inactive', 'archived'), false) as module_deleted,
+                       null::text as ksb_code, 0::numeric as weight, 'soft'::text as weight_class
+                  from "Learner"."learner_progress_entries" p
+                  left join curriculum.components c on c.id = ''' + progress_component_sql('p') + '''
+                  left join curriculum.weeks w on w.id = c.week_id
+                  left join curriculum.modules m
+                         on m.module_catalogue_id = coalesce(c.module_catalogue_id, w.module_catalogue_id)
+                 where p.learner_id = any(%s)''' + scope_sql + excluded_sql + '''
+                 order by p.submitted_at desc nulls last, p.id desc
+                ''',
+                [learner_ids, *scope_params, *([excluded_ids] if excluded_ids else [])],
+            )
+            return rows_as_dicts(cursor)
+
     # The KSB arrays come from the staged official links (see
     # official_progress_link_ctes), not a lateral over the official relation per
     # entry. and_not_excluded is not applied: it re-finds each official row by

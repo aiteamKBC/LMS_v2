@@ -86,6 +86,7 @@ class KsbCorrectionTests(SimpleTestCase):
     def test_new_foreign_programme_claim_is_rejected_before_any_write(self, _gate, _lineage, catalogue):
         from learner_api import reflection_submissions as view
         cursor = MagicMock(); cursor.fetchone.return_value = None
+        cursor.fetchall.return_value = [(901,)]
         connection = MagicMock(); connection.cursor.return_value.__enter__.return_value = cursor
         request = RequestFactory().post('/reflection', data=json.dumps(dict(learnerKind='commercial',
             learnerId='101', activityType='video', activityId='component', learningReflection='Learner text',

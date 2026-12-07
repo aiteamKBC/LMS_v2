@@ -2820,7 +2820,11 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
     # Read before resolution: the resolver may link an email-matched profile
     # during this request, which must not count as a verified link.
     linked_profile_ids = _linked_profile_ids(pk)
-    learner_profile = _active_profile_for_source(source, pk, **({'heal': False} if activity_component_id else {}))
+    learner_profile = _active_profile_for_source(
+        source,
+        pk,
+        **({'heal': False} if read_only or activity_component_id else {}),
+    )
     if (activity_component_id and learner_profile is not None
             and len(linked_profile_ids) == 1
             and str(linked_profile_ids[0]) == str(learner_profile.pk)
@@ -3085,7 +3089,12 @@ def learner_detail(request, kind, pk):
             response = JsonResponse(detail)
             response['Cache-Control'] = 'private, no-store'
             return response
-        options = {"compact": True, "read_only": True} if request.GET.get("content") == "summary" else {}
+        # GET is a projection only. Activation, identity repair, KSB refresh and
+        # OTJH snapshot persistence belong to the explicit progression/repair
+        # services, not to opening a learner page.
+        options = {"read_only": True}
+        if request.GET.get("content") == "summary":
+            options["compact"] = True
         if request.GET.get("content") == "quiz":
             options = {"compact": True, "read_only": True, "quiz_view": True}
         with measure_projection(

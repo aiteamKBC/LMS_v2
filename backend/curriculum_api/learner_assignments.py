@@ -247,7 +247,9 @@ def _handle(request, scope, identifier):
         if set(target['moduleIds']) - catalogue.keys():
             return JsonResponse({'error': 'The module list changed. Reload and try again.'}, status=409)
         alias = plans.TRAINING_PLAN_DATABASE
-        sources = EnrolmentUser.all_learners.using(alias)
+        sources = EnrolmentUser.all_learners.using(alias).defer(
+            "learning_plan", "training_plan", "modules", "weeks", "components"
+        )
         if sources.filter(pk__in=ids).count() != len(ids):
             return JsonResponse({'error': 'One or more selected learners no longer exist.'}, status=400)
         changed = 0

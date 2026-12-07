@@ -40,6 +40,13 @@ export const ADMIN_POSITION = 'Admin';
  */
 export const TUTOR_POSITION = 'Tutor';
 
+/**
+ * The position the Create coach form sends. There is no 'Coach' position:
+ * coaches are recorded as Admin with `access: 'coach'`, as existing coaches
+ * are, which also keeps them in the Case owner dropdown (CASE_OWNER_POSITIONS).
+ */
+export const COACH_POSITION = 'Admin';
+
 /** Supported access grants. Mirrors ACCESS_CHOICES in learner_api/constants.py. */
 export type StaffAccess = 'enrolment' | 'curriculum' | 'coach' | 'tutor' | 'record-monitor' | 'integrations' | 'advanced-admin' | 'super-admin' | 'support';
 
@@ -176,6 +183,29 @@ export interface StaffUserRow extends UserListRow {
   referenceNumber: string;
   // `invitation` is inherited from UserListRow — present on create, where an
   // invitation is always issued.
+  /** The curriculum.tutors / curriculum.coaches record ensured for a tutor or
+   *  coach grant. Present on create, and on an edit that changes access. */
+  curriculumProfile?: StaffCurriculumProfile;
+  /** The email/name edit carried onto the curriculum tutor/coach record.
+   *  Present on an edit that changes email or name. */
+  curriculumSync?: StaffCurriculumSync;
+}
+
+export interface StaffCurriculumSync {
+  /** The curriculum tables whose record was updated ('tutors' / 'coaches'). */
+  updated: string[];
+  /** Why part of the change was not carried over; the staff account still saved. */
+  skipped: string[];
+  error: string | null;
+}
+
+export interface StaffCurriculumProfile {
+  tutorId: string | null;
+  coachId: string | null;
+  /** The curriculum tables a new row was added to ('tutors' / 'coaches'). */
+  created: string[];
+  /** Set when the record could not be ensured; the staff account still saved. */
+  error: string | null;
 }
 
 async function request<T>(url: string, init?: globalThis.RequestInit): Promise<T> {

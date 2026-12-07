@@ -64,14 +64,14 @@ class CanonicalTrainingPlanWriterRoutingTests(SimpleTestCase):
         self.assertEqual(plan, [{"moduleId": "M-CANONICAL"}])
         read.assert_called_once_with(91, using=learning_plan.TRAINING_PLAN_DATABASE)
 
-    def test_canonical_selection_projects_only_after_reconciliation(self):
+    def test_canonical_selection_never_writes_retired_projection(self):
         learner = SimpleNamespace(pk=19)
         profile = SimpleNamespace(id=91)
         snapshot = SimpleNamespace(
             plan_version="v1", plan=({"moduleId": "M-OLD", "weeks": []},)
         )
         result = SimpleNamespace(
-            plan_version="v2",
+            plan_version="v2", changed=True,
             plan=({"moduleId": "M-NEW", "weeks": []},),
         )
         events = []
@@ -104,10 +104,10 @@ class CanonicalTrainingPlanWriterRoutingTests(SimpleTestCase):
                 expected_version="v1",
                 reorder=True,
             )
-        self.assertEqual(events, ["canonical", "projection"])
+        self.assertEqual(events, ["canonical"])
         reconcile.assert_called_once()
         self.assertEqual(reconcile.call_args.kwargs["expected_version"], "v1")
-        compatibility.assert_called_once_with(learner, list(result.plan))
+        compatibility.assert_not_called()
 
 
 class CanonicalModuleRosterBatchTests(SimpleTestCase):
@@ -160,7 +160,7 @@ class CanonicalModuleRosterBatchTests(SimpleTestCase):
             learning_plan,
             "reconcile_canonical_module_selection",
             side_effect=[(object(), success, []), failure],
-        ), patch.object(learning_plan, "advance_learner"):
+        ), patch("learner_api.learner_progression.advance_learner"):
             response = learning_plan.canonical_module_learners(
                 self.request(), "M-NEW"
             )
@@ -183,7 +183,7 @@ class CanonicalModuleRosterBatchTests(SimpleTestCase):
             learning_plan,
             "reconcile_canonical_module_selection",
             side_effect=failure,
-        ), patch.object(learning_plan, "advance_learner"):
+        ), patch("learner_api.learner_progression.advance_learner"):
             response = learning_plan.canonical_module_learners(
                 self.request(), "M-NEW"
             )

@@ -241,8 +241,20 @@ class FreeCourseWriterParity(unittest.TestCase):
             read_structure=lambda ident: deepcopy(source) if ident == 'MOD' else None, create=create), 'saved')
         self.assertEqual(len(captured), 1)
         self.assertEqual(captured[0][0]['weeks'][0]['legacyCopiedFromWeekId'], 'W')
-        self.assertEqual(captured[0][0]['weeks'][0]['components'][0]['settings'], {'readingContent': 'Keep'})
+        self.assertEqual(captured[0][0]['weeks'][0]['components'][0]['settings'], {
+            'readingContent': 'Keep',
+            'lmsMigrationLineage': {
+                'kind': 'module_to_free_course',
+                'moduleCatalogueId': 'MOD',
+                'weekId': 'W',
+                'componentId': 'C',
+            },
+        })
         self.assertEqual(source['weekStructure'][0]['components'][0]['id'], 'C')
+        self.assertEqual(
+            source['weekStructure'][0]['components'][0]['settings'],
+            {'readingContent': 'Keep'},
+        )
 
     def test_validation_preserves_blank_idempotency_and_linked_quiz_failures(self):
         for value in (None, '', 'short', 'bad key:12345'):

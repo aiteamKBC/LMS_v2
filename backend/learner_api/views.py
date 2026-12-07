@@ -21,6 +21,7 @@ import json
 import logging
 
 from django.db import DatabaseError, IntegrityError, transaction
+from django.db.models import Prefetch, Q
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -49,6 +50,7 @@ from .directory import learner_directory_queryset, to_directory_row
 from .placement_links import with_placements, placement_input, placement_payload, validate_placement, placement_profile
 from .learner_progression import ACTIVE_STATUS, advance_learner
 from login.services import sync_account
+from login.identity import parse_access_list
 
 #: Fields on a learner row that the login account keeps a copy of. A change to
 #: any of them has to be pushed to that copy — see login.identity.ensure_account.
@@ -79,8 +81,18 @@ from .mappers import (
     validate_learner_dates,
     write_staff_fields,
 )
-from .models import CommercialUser, Employer, EnrolmentUser, LearnerProfile, LearnerTrainingPlanModule, StaffUser
+from .models import (
+    CommercialUser,
+    Employer,
+    EnrolmentUser,
+    LearnerProfile,
+    LearnerTrainingPlanComponent,
+    LearnerTrainingPlanModule,
+    LearnerTrainingPlanWeek,
+    StaffUser,
+)
 from .constants import ACCESS_TUTOR
+from .staff_curriculum_profiles import ensure_staff_curriculum_profiles, sync_staff_curriculum_profiles
 from .progress_rules import progress_record_counts_as_achieved
 from .teams_attendance import fetch_verified_teams_attendance_rows
 
@@ -89,8 +101,54 @@ logger = logging.getLogger(__name__)
 
 def _learner_profiles_with_plan():
     """Load a learner list and its nested plan in four queries, not one per row."""
-    return LearnerProfile.objects.prefetch_related(
-        'plan_modules__weeks__components',
+    components = LearnerTrainingPlanComponent.objects.select_related('curriculum_component')
+    weeks = LearnerTrainingPlanWeek.objects.select_related('curriculum_week').prefetch_related(
+        Prefetch('components', queryset=components),
+    )
+    modules = LearnerTrainingPlanModule.objects.select_related('curriculum_module').prefetch_related(
+        Prefetch('weeks', queryset=weeks),
+    )
+    return LearnerProfile.objects.select_related(
+        'programme_record', 'cohort_record', 'group_record',
+    ).prefetch_related(
+        Prefetch('plan_modules', queryset=modules),
+    )
+
+
+def _commercial_profile_predicate():
+    """The stored learner type plus the established legacy fallback."""
+    untyped = Q(learner_type__isnull=True) | Q(learner_type__regex=r"^\s*$")
+    typed_commercial = (
+        ~untyped
+        & ~Q(learner_type__iregex=r"^\s*apprenticeship\s*$")
+    )
+    non_apprenticeship_programme = (
+        Q(programme_record__isnull=True)
+        | (
+            ~Q(programme_record__name__icontains="apprentice")
+            & ~Q(programme_record__name__iregex=r"^\s*apm")
+        )
+    )
+    untyped_commercial = (
+        untyped
+        & non_apprenticeship_programme
+        & ~Q(lifecycle_status__iregex=r"^\s*onboarding\s*$")
+    )
+    return typed_commercial | untyped_commercial
+
+
+def _commercial_profiles_with_plan():
+    """Exclude apprentices before prefetching their complete plans."""
+    return _learner_profiles_with_plan().filter(_commercial_profile_predicate())
+
+
+def _commercial_profiles_summary():
+    """Directory projection without every nested week and component."""
+    modules = LearnerTrainingPlanModule.objects.select_related("curriculum_module")
+    return LearnerProfile.objects.select_related(
+        "programme_record", "cohort_record", "group_record",
+    ).filter(_commercial_profile_predicate()).prefetch_related(
+        Prefetch("plan_modules", queryset=modules),
     )
 
 
@@ -447,8 +505,7 @@ def _profile_is_apprenticeship(profile):
     return "apprentice" in programme or programme.startswith("apm") or lifecycle == "onboarding"
 
 
-def _profile_commercial_row(profile):
-    training_plan = profile.training_plan
+def _profile_commercial_base(profile):
     return {
         **placement_payload(profile),
         "id": str(profile.id),
@@ -462,10 +519,28 @@ def _profile_commercial_row(profile):
         "programme": profile.programme or "",
         "cohort": profile.cohort or "",
         "group": profile.group_name or "",
+    }
+
+
+def _profile_commercial_row(profile):
+    training_plan = profile.training_plan
+    return {
+        **_profile_commercial_base(profile),
         "modules": ", ".join(item.get("moduleTitle", "") for item in training_plan if item.get("moduleTitle")),
         "weeks": "",
         "components": "",
         "trainingPlan": training_plan,
+    }
+
+
+def _profile_commercial_summary_row(profile):
+    """Scalar directory fields and module labels; full plan is deliberately omitted."""
+    module_titles = [module.module_title for module in profile.plan_modules.all() if module.module_title]
+    return {
+        **_profile_commercial_base(profile),
+        "modules": ", ".join(module_titles),
+        "weeks": "",
+        "components": "",
     }
 
 
@@ -1120,14 +1195,40 @@ def enrolment_user_finish(request, pk):
 def commercial_users(request):
     if request.method == "GET":
         try:
+            summary = request.GET.get("view") == "summary"
+            profiles = (
+                _commercial_profiles_summary() if summary else _commercial_profiles_with_plan()
+            ).order_by("id")
+            page_value = request.GET.get("page")
+            page_size_value = request.GET.get("page_size")
+            paginated = page_value is not None or page_size_value is not None
+            if paginated:
+                try:
+                    page = int(page_value or 1)
+                    page_size = int(page_size_value or 25)
+                except (TypeError, ValueError):
+                    return _error("page and page_size must be integers.", 400)
+                if page < 1 or page_size < 1 or page_size > 100:
+                    return _error("page must be positive and page_size must be between 1 and 100.", 400)
+                count = profiles.count()
+                start = (page - 1) * page_size
+                profiles = profiles[start:start + page_size]
             rows = [
-                _profile_commercial_row(profile)
-                for profile in _learner_profiles_with_plan().order_by("id")
-                if not _profile_is_apprenticeship(profile)
+                _profile_commercial_summary_row(profile) if summary else _profile_commercial_row(profile)
+                for profile in profiles
             ]
         except DatabaseError as exc:
             return _error(f"Database error: {exc}", 502)
-        return JsonResponse({"count": len(rows), "results": rows})
+        response = {"count": count if paginated else len(rows), "results": rows}
+        if paginated:
+            response.update({
+                "page": page,
+                "pageSize": page_size,
+                "hasNext": start + len(rows) < count,
+            })
+        if summary:
+            response["view"] = "summary"
+        return JsonResponse(response)
 
     if request.method == "POST":
         try:
@@ -1140,6 +1241,27 @@ def commercial_users(request):
         return JsonResponse(_profile_commercial_row(profile), status=201)
 
     return _error("Method not allowed.", 405)
+
+
+def _access_grant_create_refusal(request, fields):
+    """403 when a non-administrator creates a staff account holding any access.
+
+    `staff_only` lets any staff account create colleagues, and the row is saved
+    before the invitation's own admin check runs — so without this a staff
+    member could store a granted row (super-admin or any other access) at an
+    address they control and wait for the account to be provisioned. Checked
+    before anything is written: granting access is an admin-only act, the same
+    rule the PATCH path applies to changing it. A staff member may still create
+    an account with no access; an administrator grants it later.
+    """
+    granted = {fields.get("access") or "", *parse_access_list(fields.get("access_extra"))}
+    granted.discard("")
+    if not granted:
+        return None
+    actor = getattr(request, "login_account", None)
+    if actor is not None and actor.role == "admin":
+        return None
+    return _error("Only an administrator can grant access to an account.", 403)
 
 
 @csrf_exempt
@@ -1168,6 +1290,10 @@ def staff_users(request):
         except ValidationError as exc:
             return _error(str(exc), 400)
 
+        refusal = _access_grant_create_refusal(request, fields)
+        if refusal is not None:
+            return refusal
+
         # As on the learner form: creating a colleague invites them, and the
         # column records that rather than a choice — see enrolment_users.
         fields["invite_to_platform"] = True
@@ -1183,6 +1309,9 @@ def staff_users(request):
         # creating an Admin gets a refused account reported on the row — the
         # record saves, the credential does not.
         row["invitation"] = _send_platform_invitation(request, "staff", user.id, subject=user)
+        # A tutor or coach is also a curriculum record: modules, groups, learners
+        # and the coach workspace key them by curriculum.tutors/coaches id.
+        row["curriculumProfile"] = ensure_staff_curriculum_profiles(user)
         return JsonResponse(row, status=201)
 
     return _error("Method not allowed.", 405)
@@ -1213,7 +1342,7 @@ def staff_user_detail(request, pk):
         # row, so without this a curriculum- or coach-access user could PATCH
         # their own record to access='super-admin' and take the whole platform —
         # the escalation this mechanism exists to prevent.
-        if "access" in fields:
+        if "access" in fields or "access_extra" in fields:
             actor = getattr(request, "login_account", None)
             if actor is None or actor.role != "admin":
                 return _error(
@@ -1229,12 +1358,15 @@ def staff_user_detail(request, pk):
                 # Access recorded, so refusing every self-change would leave them
                 # permanently unable to record the access they already exercise.
                 # It grants nothing new either way — they are already an admin.
-                if fields["access"] != ACCESS_SUPER_ADMIN:
+                if fields.get("access", user.access) != ACCESS_SUPER_ADMIN:
                     return _error(
                         "You cannot reduce your own access. Ask another administrator.",
                         400,
                     )
 
+        # Captured before the edit: the curriculum rows are found by the old email.
+        old_email = user.email
+        old_name = (user.username or "").strip() or (user.preferred_name or "").strip()
         if fields:
             for attr, value in fields.items():
                 setattr(user, attr, value)
@@ -1248,7 +1380,19 @@ def staff_user_detail(request, pk):
             # reach the account that enforces it.
             if any(field in fields for field in STAFF_IDENTITY_FIELDS):
                 sync_account("staff", user.pk, subject=user)
-        return JsonResponse(to_staff_row(user))
+        row = to_staff_row(user)
+        # A tutor/coach's curriculum record carries their email and name too;
+        # the coach workspace signs them in by that email, so it must follow.
+        if any(field in fields for field in ("email", "username", "preferred_name")):
+            row["curriculumSync"] = sync_staff_curriculum_profiles(
+                user, old_email=old_email, old_name=old_name
+            )
+        # Granting tutor/coach access later gives the curriculum record then;
+        # revoking leaves it, since history and foreign keys still point at it.
+        # After an email change too, in case the old record could not move.
+        if "access" in fields or "access_extra" in fields or "email" in fields:
+            row["curriculumProfile"] = ensure_staff_curriculum_profiles(user)
+        return JsonResponse(row)
 
     return _error("Method not allowed.", 405)
 

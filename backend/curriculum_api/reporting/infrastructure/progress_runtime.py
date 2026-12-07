@@ -60,17 +60,26 @@ def achieved_outcome_predicate(cursor, learner_ids):
     )
 
 
-def progress_consumption_rows(learner_ids, codes=None, scope_predicate=None, achieved_only=False):
+def progress_consumption_rows(
+    learner_ids, codes=None, scope_predicate=None, achieved_only=False,
+    activity_only=False, exclude_progress_ids=(),
+):
     """Compatibility entry point for the curriculum reporting read boundary."""
     from curriculum_api.reporting.infrastructure.progress import progress_consumption_rows as read
     return read(
         learner_ids, codes, scope_predicate, achieved_only,
+        activity_only, exclude_progress_ids,
         achieved_outcome_predicate=achieved_outcome_predicate, and_not_excluded=and_not_excluded, connection=connection,
         rows_as_dicts=rows_as_dicts,
     )
 
 
-def learner_progress_ksb_consumption(learner_ids, programme_ksb_codes, component_ids=(), include_unattributed=True, restrict_to_components=False, scope='', scope_identifier='', codes_only=False, in_scope_only=False, achievement_rows_only=False):
+def learner_progress_ksb_consumption(
+    learner_ids, programme_ksb_codes, component_ids=(), include_unattributed=True,
+    restrict_to_components=False, scope='', scope_identifier='', codes_only=False,
+    in_scope_only=False, achievement_rows_only=False, activity_only=False,
+    exclude_progress_ids=(),
+):
     """Compatibility entry point for the curriculum reporting read boundary."""
     from curriculum_api.reporting.application.consumption import learner_progress_ksb_consumption as read
     from functools import partial
@@ -78,7 +87,9 @@ def learner_progress_ksb_consumption(learner_ids, programme_ksb_codes, component
 
     progress_source_available = partial(progress_source_available, connection=connection, learner_schema_table_exists=learner_schema_table_exists)
     return read(
-        learner_ids, programme_ksb_codes, component_ids, include_unattributed, restrict_to_components, scope, scope_identifier, codes_only, in_scope_only, achievement_rows_only,
+        learner_ids, programme_ksb_codes, component_ids, include_unattributed,
+        restrict_to_components, scope, scope_identifier, codes_only,
+        in_scope_only, achievement_rows_only, activity_only, exclude_progress_ids,
         PROGRESS_LINEAGE_COLUMN_BY_SCOPE=PROGRESS_LINEAGE_COLUMN_BY_SCOPE, clean_str=clean_str, coverage_normalise_code=coverage_normalise_code,
         float_weight=float_weight, otjh_number=otjh_number, progress_achievement_status=progress_achievement_status,
         progress_consumption_rows=progress_consumption_rows, progress_counts_as_achieved=progress_counts_as_achieved, progress_scope_predicate=progress_scope_predicate,
