@@ -127,7 +127,7 @@ export default function AttendanceLectureList({ lectures, moduleId, onModuleChan
         <span className={styles.headingRule} aria-hidden="true" />
         <Link to="/learner/my-learning">View all modules <span aria-hidden="true">→</span></Link>
       </div>
-      {hasAdditionalSessions && <p className={styles.rateDescription}>The register and its filters include additional sessions. Lecture progress excludes them.</p>}
+      {hasAdditionalSessions && <p className={styles.rateDescription}>The register and its filters include additional sessions. Lecture attendance totals exclude them.</p>}
       <details className={styles.filterPanel}>
         <summary><AppIcon className="ri-filter-3-line" />Search &amp; filters{hasFilters && <span className={styles.activeFilter}>Filters applied</span>}</summary>
       <div className={styles.controls}>
@@ -256,7 +256,7 @@ function LectureRow({ now, row, onOpen, onReport, onCatchup }: { now: number; ro
     <div className={styles.lectureInfo}>
       <span className={styles.lectureIcon} aria-hidden="true"><AppIcon className={row.source === 'microsoft-teams' ? 'ri-vidicon-line' : 'ri-book-open-line'} /></span>
       <div><h4 id={titleId}>{row.title}</h4><p className={styles.moduleName}>{row.module}</p>
-        {row.countsTowardLectureProgress === false && <p className={styles.additionalSession}>Additional session — excluded from lecture progress</p>}
+        {row.countsTowardLectureProgress === false && <p className={styles.additionalSession}>Additional session — excluded from lecture attendance totals</p>}
       </div>
     </div>
     <div className={styles.lectureDate} data-label="Date & Time">

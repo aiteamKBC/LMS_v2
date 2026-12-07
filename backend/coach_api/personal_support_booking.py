@@ -14,6 +14,11 @@ def is_personal_support_plan(review_type):
     return str(review_type or "").strip().casefold() == "personal support plan"
 
 
+def _active_support_status(status):
+    return bool(initial_local_status(status) or
+                str(status or "").strip().casefold().replace(" ", "-") == "in-progress")
+
+
 def booking_state(owner, learner, review, overlay=None, *, preview_only=False, lock=False):
     from . import views as v
 
@@ -27,18 +32,24 @@ def booking_state(owner, learner, review, overlay=None, *, preview_only=False, l
                  and not record.review_instance_id and not record.review_template_id)
     conflict = conflict or bool(record and not valid)
     active = bool(is_personal_support_plan(review.get("type"))
-                  and initial_local_status(review.get("status")) and not review.get("completedDate")
-                  and (not overlay or (initial_local_status(overlay.status) and not overlay.completed_at)))
+                  and _active_support_status(review.get("status")) and not review.get("completedDate")
+                  and (not overlay or (_active_support_status(overlay.status) and not overlay.completed_at)))
     verified = bool(valid and record.graph_event_id and v.calendar_record_has_launch_url(record)
                     and record.sync_state == CoachCalendarEvent.SYNC_SYNCED)
+    existing_meeting = bool(valid and record.graph_event_id)
+    # An Aptem plan may already be in progress before its first LMS meeting.
+    # Permit that first booking, but do not turn a started plan into a general
+    # rescheduling path once a Teams meeting exists.
+    started = bool(str(review.get("status") or "").strip().casefold().replace(" ", "-") == "in-progress"
+                   or (overlay and overlay.status == "in-progress"))
     mutable = bool(active and not preview_only and not conflict
+                   and (not started or not existing_meeting)
                    and (not record or (record.status == CoachCalendarEvent.STATUS_SCHEDULED
                         and record.sync_state in {CoachCalendarEvent.SYNC_PENDING,
                                                   CoachCalendarEvent.SYNC_SYNCED,
                                                   CoachCalendarEvent.SYNC_FAILED})))
-    existing_meeting = bool(valid and record.graph_event_id)
     status = (overlay.status if overlay else review.get("status")) or "not-scheduled"
-    if verified and active:
+    if verified and active and not started:
         status = record.status
     from .booking_reservations import review_occupies_slot
     return record, {

@@ -1,7 +1,7 @@
 import { reviewDisplayTitle, reviewDisplayLabel } from '@/lib/reviewDisplay';
 import { LoadingControl, LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { ukOffsetForDate } from '@/lib/timeZones';
-import { canRescheduleReconciledReview, isImportedPersonalSupportPlan } from '../shared/resolvedReviewRows';
+import { canRescheduleReconciledReview, isImportedPersonalSupportPlan, reviewActionMatrix } from '../shared/resolvedReviewRows';
 import ImportedReviewBookingDialog from '../shared/ImportedReviewBookingDialog';
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
@@ -804,7 +804,7 @@ function isSelectableScheduleEvent(event: TimetableEvent) {
 
 function canEditScheduleEvent(event: TimetableEvent | null | undefined): event is TimetableEvent {
   if (event?.bookingOnly) return false;
-  if (event && isImportedPersonalSupportPlan(event)) return ['not-scheduled', 'scheduled'].includes(event.status);
+  if (event && isImportedPersonalSupportPlan(event)) return Boolean(reviewActionMatrix(event).schedule);
   if (event?.reviewSource === 'aptem') return canRescheduleReconciledReview(event);
   if (!event || !isSchedulableSource(event.source)) return false;
   return !['completed', 'confirmed', 'in-progress', 'awaiting-signature'].includes(event.status);
@@ -917,6 +917,7 @@ export default function CoachTimetablePage() {
   const [createSessionNotes, setCreateSessionNotes] = useState('');
   const [createSessionBusy, setCreateSessionBusy] = useState(false);
   const [createSessionError, setCreateSessionError] = useState<string | null>(null);
+  const createSessionBookingIntentRef = useRef('');
   // Learner-specific additional Review (Create session -> Review). A
   // dedicated canonical occurrence for ONE learner -- see
   // createLearnerReviewAddition -- never a standalone calendar row.
@@ -1575,6 +1576,8 @@ export default function CoachTimetablePage() {
     setCreateSessionReviewTargetDate('');
     setCreateSessionReviewReasonCode('');
     setCreateSessionReviewReason('');
+    createSessionBookingIntentRef.current = globalThis.crypto?.randomUUID?.()
+      ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setCreateSessionOpen(true);
   }, [coachWorkspaceReadOnly, createSessionLearnerOptions, getDefaultCreateSessionDate, selectedEvent]);
 
@@ -1744,7 +1747,7 @@ export default function CoachTimetablePage() {
         durationMinutes: createSessionDuration,
         timezoneOffsetMinutes: ukOffsetForDate(createSessionDate),
         notes: createSessionNotes,
-      });
+      }, createSessionBookingIntentRef.current);
 
       const createdEvent = data.event as TimetableEvent;
       updateSingleEvent(createdEvent);

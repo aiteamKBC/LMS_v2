@@ -31,7 +31,7 @@ export function ProgressCard({ data, loading, error, refresh, dashboardHref, lin
   const rows = [
     { icon: ListChecks, value: progress?.activities, label: 'Activities completed', href: '/learner/my-learning' },
     { icon: FileText, value: progress?.assignments, label: 'Assignments completed', href: '/learner/monthly-submission' },
-    { icon: CalendarCheck2, value: lectures ? { completed: lectures.attended, total: lectures.total } : null, label: 'Lecture progress', href: '/learner/attendance' },
+    { icon: CalendarCheck2, value: lectures ? { completed: lectures.attended, total: lectures.total } : null, label: 'Lectures attended', href: '/learner/attendance' },
     { icon: BookOpen, value: progress?.modules, label: 'Modules completed', href: '/learner/my-learning' },
   ];
   return <aside className={`${styles.card} ${styles.progress}`} aria-labelledby="home-progress-heading" aria-busy={loading}>
@@ -70,6 +70,6 @@ export function ProgressCard({ data, loading, error, refresh, dashboardHref, lin
     {progress && !progress.period.start && <p className={styles.progressNote}>A programme start date is needed for activity and assignment period totals.</p>}
     {!!progress?.undatedActivities && <p className={styles.progressNote}>{numeric.format(progress.undatedActivities)} undated activities excluded from period totals.</p>}
     {!!otjh?.missingPlannedActivities && <p className={styles.progressNote}>Planned hours missing for {numeric.format(otjh.missingPlannedActivities)} activities.</p>}
-    {lectureRead.error && <p className={styles.progressNote} role="alert">Lecture progress unavailable. <button className={styles.retry} onClick={lectureRead.refresh}>Retry lecture attendance</button></p>}
+    {lectureRead.error && <p className={styles.progressNote} role="alert">Lecture attendance unavailable. <button className={styles.retry} onClick={lectureRead.refresh}>Retry lecture attendance</button></p>}
   </aside>;
 }
