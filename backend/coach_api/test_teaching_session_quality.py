@@ -38,8 +38,9 @@ class SQLiteAdapter:
 
     def execute(self, sql, params=()):
         sql = sql.replace('lms_quality.', '').replace(' FOR UPDATE', '').replace(' ~* ', ' REGEXP ')
-        if 'LEFT JOIN LATERAL jsonb_each(' in sql:
+        if 'jsonb_each(' in sql:
             sql = (sql.replace('LEFT JOIN LATERAL jsonb_each(', 'LEFT JOIN json_each(')
+                   .replace('jsonb_each(', 'json_each(')
                    .replace(' AS criterion(key,value)', ' AS criterion')
                    .replace("'{}'::jsonb", "'{}'").replace('jsonb_build_object(', 'json_object('))
         params = list(params)
