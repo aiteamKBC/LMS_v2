@@ -59,6 +59,8 @@ class CoachEffectivenessTests(SimpleTestCase):
         self.assertIn("r.status='completed'",connection.statement)
         self.assertIn("'scope','coaching'",connection.statement)
         self.assertIn('ORDER BY r.starts_at,r.id',connection.statement)
+        self.assertIn("jsonb_build_object('rating', criterion.value->>'rating')",connection.statement)
+        self.assertNotIn("r.payload->'form'->'criteria' AS criteria",connection.statement)
 
     def test_endpoint_requires_curriculum_access_and_rejects_invalid_paging(self):
         staff = SimpleNamespace(id=7,username='Reviewer',email='reviewer@example.invalid',access='curriculum',access_extra='')

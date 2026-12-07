@@ -165,6 +165,12 @@
 .users { gap: 1rem; }
 .users > .hero { margin-bottom: .5rem; }
 .users .heroCopy { gap: .5rem; }
+/* Keep directory actions with the copy, clear of the decorative portrait. */
+.users .heroActions { grid-column: 1; grid-row: auto; align-self: start; margin-top: .5rem; }
+.users .heroActions :is(.heroSecondary,.heroPrimary,.heroToolsTrigger) { border-color: #e2d4ee; background: #f5eff9; color: #30213a; box-shadow: 0 2px 6px #170a2926; }
+.users .heroActions .heroPrimary { border-color: #d8b9f0; background: #5d2e88; color: #fff; }
+.users .heroActions :is(button,a):hover:not(:disabled) { background: #e9dcf3; color: #30213a; }
+.users .heroActions .heroPrimary:hover:not(:disabled) { background: #49216e; color: #fff; }
 .users .heroBreadcrumbs > button { display: none; }
 .users .eyebrow > svg { display: none; }
 .users .eyebrow::before { width: .375rem; height: .375rem; border-radius: 50%; background: #e8c458; content: ''; }

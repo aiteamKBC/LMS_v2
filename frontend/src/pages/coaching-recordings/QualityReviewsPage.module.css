@@ -8,12 +8,12 @@
   --checks-accent: #71339c;
   --checks-soft: #f6f1fc;
   display: grid;
-  gap: 20px;
+  gap: var(--quality-page-gap, 20px);
   min-width: 0;
   width: 100%;
   max-width: none;
-  padding: 16px;
-  background: #faf8fd;
+  padding: 0;
+  background: transparent;
   color: var(--checks-text);
   font-family: 'Recordings Roboto', Roboto, system-ui, sans-serif;
   container-type: inline-size;
@@ -143,6 +143,4 @@
 @container (max-width: 360px) {
   .extraFilters { grid-template-columns: minmax(0, 1fr); }
 }
-@media (min-width: 640px) { .page { padding: 20px; } }
-@media (min-width: 1024px) { .page { padding: 24px; } }
 @media (max-width: 639px) { .page { gap: 14px; } .filters { padding: 16px; } }

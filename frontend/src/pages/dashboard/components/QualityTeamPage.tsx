@@ -1,3 +1,4 @@
+import { QualityPageHeader } from '@/pages/quality/QualityPageHeader';
 import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useMemo, useState } from "react";
 import { QUALITY_TEAM } from "@/mocks/team";
@@ -64,21 +65,16 @@ export default function QualityTeamPage({ onToast }: { onToast: (text: string) =
 
   return (
     <div className="flex flex-col gap-4">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-foreground-400">Management</p>
-          <h2 className="mt-1 font-heading text-[19px] font-semibold leading-tight text-foreground-950">Quality team</h2>
-          <p className="mt-1 text-[12px] text-foreground-500">Reviewer performance, capacity and RAG ratings across the quality function.</p>
-        </div>
-        <RecordingButton variant="primary"
+      <QualityPageHeader title="Quality team" eyebrow="Management"
+        description="Reviewer performance, capacity and RAG ratings across the quality function."
+        actions={<RecordingButton variant="primary"
           type="button"
           onClick={() => setInviteOpen((prev) => !prev)}
           className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md bg-primary-500 px-3 py-2 text-[12px] font-semibold text-background-50 transition-colors hover:bg-primary-600"
         >
           <i className="ri-user-add-line text-[15px]" aria-hidden />
           Invite reviewer
-        </RecordingButton>
-      </header>
+        </RecordingButton>} />
 
       {inviteOpen ? (
         <div className="qa-rise rounded-lg border border-primary-200 bg-primary-50 p-3.5">

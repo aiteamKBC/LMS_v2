@@ -1,9 +1,10 @@
+import { QualityPageHeader } from '@/pages/quality/QualityPageHeader';
 import { RecordingLink, RecordingButton } from '@/components/feature/RecordingControls';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, ArrowUp, Eye, Plus, Save, Send, Trash2 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
-import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
+import { QualityWorkspace } from '@/pages/quality/QualityWorkspace';
 import { curriculumNavItems } from '@/mocks/navigation';
 import { qualityDefinition, createQualityForm, saveQualityDefinition, invalidateQualityReviews, type QualityField, type QualityFieldType, type QualityTemplate, type QualityTemplateState, type QualityReviewType } from '@/api/coachingQualityReviews';
 import QualityModal from './QualityModal';
@@ -98,8 +99,11 @@ export default function QualityFormsPage() {
     } catch (reason) { if (alive.current) setError(reason instanceof Error ? reason.message : 'The definition could not be saved. Your changes are still here.'); }
     finally { if (alive.current) setBusy(false); }
   };
-  return <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" workspaceLabel="Curriculum Studio" pageTitle="Quality forms" pageSubtitle="Create and publish the questions used to review coach meetings" navItems={curriculumNavItems}>
-    <main className="mx-auto w-full max-w-[1500px] space-y-5 p-3 sm:p-6">
+  return <QualityWorkspace role="curriculum" roleLabel="Curriculum Designer" workspaceLabel="Curriculum Studio" pageTitle="Quality forms" pageSubtitle="Create and publish the questions used to review coach meetings" navItems={curriculumNavItems}>
+    <main className="flex min-w-0 w-full flex-col gap-5">
+      <QualityPageHeader title="Quality forms"
+        description="Save changes as a draft, preview them, then publish for new meeting reviews. Existing reviews keep their original questions."
+        actions={<div className="flex flex-wrap gap-2"><RecordingButton className={button} disabled={!definition || loading || busy} onClick={() => setPreview(true)}><Eye size={16} />Preview form</RecordingButton><RecordingButton className={button} disabled={!definition || loading || busy} onClick={() => void save(false)}><Save size={16} />Save draft</RecordingButton><RecordingButton variant="primary" className={`${button} bg-primary-600 text-white`} disabled={!definition || loading || busy} onClick={() => void save(true)}><Send size={16} />Publish form</RecordingButton></div>} />
       <RecordingLink to="/curriculum/quality" className="inline-flex items-center gap-2 text-sm font-semibold text-primary-700"><ArrowLeft size={16} />Curriculum quality</RecordingLink>
       <section aria-label="Form library" className="space-y-3 rounded-xl border border-background-200 bg-white p-4">
         <details key={kind || 'library'} open={!kind}><summary className="cursor-pointer text-sm font-bold text-primary-800"><span>Choose a form</span>{definition && <span className="ml-2 font-normal text-foreground-500">· {definition.title}</span>}</summary><div className="mt-4">
@@ -110,7 +114,7 @@ export default function QualityFormsPage() {
         <p className="text-xs text-foreground-500">Edit and publish each form separately. New reviews use its published questions; saved reviews keep their original form version.</p>
         <form className="flex flex-wrap items-end gap-3 border-t border-background-200 pt-4" onSubmit={event => { event.preventDefault(); void createForm(); }}><label className="grid min-w-0 flex-1 gap-1 text-xs font-semibold">New form name<input maxLength={160} value={newTitle} onChange={event => setNewTitle(event.target.value)} className={qualityControl} placeholder="e.g. Employer support review" /></label><RecordingButton className={button} disabled={busy || !newTitle.trim()}><Plus size={15} />Create form type</RecordingButton></form>
       </section>
-      <header className="flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-2xl font-bold">Quality forms</h1><p className="mt-2 max-w-2xl text-sm text-foreground-600">Save changes as a draft, preview them, then publish for new meeting reviews. Existing reviews keep their original questions.</p></div><div className="flex flex-wrap gap-2"><RecordingButton className={button} disabled={!definition || loading || busy} onClick={() => setPreview(true)}><Eye size={16} />Preview form</RecordingButton><RecordingButton className={button} disabled={!definition || loading || busy} onClick={() => void save(false)}><Save size={16} />Save draft</RecordingButton><RecordingButton variant="primary" className={`${button} bg-primary-600 text-white`} disabled={!definition || loading || busy} onClick={() => void save(true)}><Send size={16} />Publish form</RecordingButton></div></header>
+
       <p  className="text-xs text-foreground-500">{loading ? <LoadingSkeleton label="Loading form definition…" variant="text" /> : busy ? 'Saving form…' : message || (dirty ? 'Unsaved definition changes' : `Published form version ${saved?.published.version ?? 1} · saved revision ${saved?.revision ?? 0}`)}</p>
       {error && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">{error}<RecordingButton className={`${button} ml-3`} disabled={busy} onClick={() => { if (!dirty || window.confirm('Replace your changes with the saved definition?')) { invalidateQualityReviews(); setReload(value => value + 1); } }}>Reload saved form</RecordingButton></div>}
       {definition && !loading && <fieldset disabled={busy} className="min-w-0 space-y-5">
@@ -133,5 +137,5 @@ export default function QualityFormsPage() {
       </fieldset>}
       {preview && definition && <FormPreview definition={definition} onClose={() => setPreview(false)} />}
     </main>
-  </WorkspaceShell>;
+  </QualityWorkspace>;
 }
