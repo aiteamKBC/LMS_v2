@@ -29,3 +29,48 @@ def approved_wide_share(asset, source_sha256):
             and len(str(source_sha256)) == 64 and instant(value.get('approved_at')) is not None
             and config.get('enabled') is True and bool(config.get('task_definition'))
             and value.get('task_definition') == config['task_definition'])
+
+
+def inherit_reviewed_layout(previous, replacement, task_definition):
+    """An explicit rebuild may reuse only its already reviewed original bytes."""
+    import hashlib
+    import re
+    from django.utils import timezone
+    from .bunny_stream import VideoImportError
+    from .live_recording_migration import checked_previous
+    from .models import CurriculumVideoImport
+    from .tutor_video_jobs import configuration
+    from .tutor_video_rebuild import processed_source
+    receipt = previous.scope.get('tutor_video_receipt') or {}
+    if receipt.get('layout_profile') != WIDE_SHARE:
+        return
+    review = CurriculumVideoImport.objects.filter(pk=approval_id(previous), target_kind=KIND,
+        target_id=str(previous.pk), component_id=previous.component_id, status='reserved').first()
+    value = review.scope if review and isinstance(review.scope, dict) else {}
+    config = configuration() or {}
+    owner = checked_previous(replacement)
+    task_pattern = r'arn:aws:ecs:[a-z0-9-]+:\d{12}:task-definition/[\w-]+:[1-9]\d*'
+    reviewed_task = value.get('task_definition') or ''
+    if (not processed_source(previous) or owner is None or owner.pk != previous.pk
+            or value.get('version') != 1 or value.get('profile') != WIDE_SHARE
+            or value.get('binding') != binding(previous)
+            or value.get('source_sha256') != receipt.get('source_sha256')
+            or instant(value.get('approved_at')) is None
+            or not isinstance(reviewed_task, str) or not re.fullmatch(task_pattern, reviewed_task)
+            or not re.fullmatch(task_pattern, task_definition)
+            or reviewed_task.rsplit(':',1)[0] != task_definition.rsplit(':',1)[0]
+            or config.get('enabled') is not True or config.get('task_definition') != task_definition):
+        raise VideoImportError('The wide presentation source review cannot be carried to this rebuild.')
+    inherited = {'version':1, 'profile':WIDE_SHARE, 'binding':binding(replacement),
+        'source_sha256':receipt['source_sha256'], 'task_definition':task_definition,
+        'inherited_from_import_id':str(previous.pk), 'approved_at':timezone.now().isoformat()}
+    saved, created = CurriculumVideoImport.objects.get_or_create(pk=approval_id(replacement), defaults={
+        'target_kind':KIND, 'target_id':str(replacement.pk), 'component_id':replacement.component_id,
+        'fingerprint':hashlib.sha256(('lms:tutor-wide-share:v1:'+str(replacement.pk)).encode()).hexdigest(),
+        'title':'Reviewed source-bound wide presentation', 'status':'reserved', 'scope':inherited})
+    if not created and (saved.target_kind != KIND or saved.target_id != str(replacement.pk)
+            or saved.component_id != replacement.component_id or saved.status != 'reserved'
+            or not isinstance(saved.scope, dict)
+            or {k:v for k,v in saved.scope.items() if k!='approved_at'} != {k:v for k,v in inherited.items() if k!='approved_at'}
+            or instant(saved.scope.get('approved_at')) is None):
+        raise VideoImportError('Another source review already owns this visual replacement.')

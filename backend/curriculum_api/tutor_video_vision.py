@@ -204,6 +204,9 @@ class CameraTracker:
         if expected and expected not in names.values():
             detected = self.name_reader.detect(frame, self.layout['labels'])
             names.update(detected)
+            if expected not in names.values():
+                retry = self.name_reader.read_grayscale(frame, self.layout['labels'])
+                names.update({slot: name for slot, name in retry.items() if name == expected})
         self.ocr = self.name_reader.engine
         self.stats['ocr_passes'] += self.name_reader.passes-before
         return names
@@ -444,6 +447,8 @@ class WideShareTracker(CameraTracker):
         before = reader.passes
         try:
             names = reader.read(frame, [label])
+            if names.get(0) != expected:
+                names = reader.read_grayscale(frame, [label])
         except (RuntimeError, ValueError):
             return False
         self.stats['ocr_passes'] += reader.passes-before
