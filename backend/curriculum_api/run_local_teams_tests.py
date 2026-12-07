@@ -21,6 +21,7 @@ from unittest.mock import patch
 SUITES = (
     'curriculum_api.tests.TeamsMultiDayRecurrenceTests',
     'curriculum_api.tests.TeamsAttendanceRosterTests',
+    'curriculum_api.test_attendance_run_assignment',
     'curriculum_api.tests.CurriculumTeamsMeetingTests',
     'curriculum_api.tests.TeamsCalendarSyncVerdictTests',
     'curriculum_api.test_session_artifact_recovery',

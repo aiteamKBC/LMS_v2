@@ -61,6 +61,17 @@ describe('Coach calendar booking idempotency', () => {
 
     expect(second).not.toBe(first);
   });
+
+  it('uses a new key for a separate booking intent with the same details', async () => {
+    const { bookCoachCalendarEvent } = await import('./calendarEvents');
+    await bookCoachCalendarEvent(booking, 'intent-one');
+    await bookCoachCalendarEvent(booking, 'intent-one');
+    await bookCoachCalendarEvent(booking, 'intent-two');
+
+    const keys = coachFetch.mock.calls.map(call => new Headers(call[1].headers).get('Idempotency-Key'));
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
 });
 
 describe('Coach calendar time labels', () => {

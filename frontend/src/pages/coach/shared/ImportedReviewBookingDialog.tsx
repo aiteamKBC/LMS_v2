@@ -102,6 +102,7 @@ export default function ImportedReviewBookingDialog({ event, viewingAsCoach, onC
     || Boolean(definition?.instance.completedAt)
     || ['completed', 'awaiting-signature', 'cancelled'].includes(booking?.status || definition?.localStatus || definition?.instance.status || '')
     || ((booking?.status || definition?.localStatus || definition?.instance.status) === 'in-progress'
+      && !(booking?.canBook && event.importedReviewType?.trim().toLowerCase() === 'personal support plan')
       && (!booking?.canReschedule || !['mcr', 'progress-review'].includes(reviewCategory(event))
         || event.importedReviewType?.trim().toLowerCase() === 'personal support plan'));
   const eligible = Boolean(definition?.source === 'aptem' && (definition.migratedForm || independentBooking) && booking && !locked

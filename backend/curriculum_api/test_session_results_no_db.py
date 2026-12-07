@@ -2236,6 +2236,7 @@ class ArchiveWorkerTests(unittest.TestCase):
             'transaction': types.SimpleNamespace(atomic=nullcontext), 'archive_series': Mock(return_value=[]),
             'reconcile_component_links': Mock(return_value=0),
             'sync_post_lecture_feedback': Mock(),
+            'sync_unmatched_attendance': Mock(),
             'RequestFactory': lambda: types.SimpleNamespace(post=lambda path: types.SimpleNamespace())}
         tree = ast.parse((ROOT / 'management/commands/process_session_results.py').read_text(encoding='utf-8'))
         node = next(n for n in tree.body if isinstance(n, ast.ClassDef))
@@ -2277,6 +2278,7 @@ class ArchiveWorkerTests(unittest.TestCase):
         self.assertTrue(self.views.curriculum_teams_meeting_artifacts.call_args.args[0].session_result_force)
         ns['archive_series'].assert_called_once_with('S', lease_id=queries[1].args[1][0])
         ns['reconcile_component_links'].assert_called_once_with('S')
+        ns['sync_unmatched_attendance'].assert_called_once_with('S')
 
     def test_targeted_worker_limits_both_queued_and_expired_jobs_to_requested_series(self):
         command, ns, cursor = self.worker()

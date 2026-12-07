@@ -25,6 +25,15 @@ def sync_post_lecture_feedback(series_id):
         )
 
 
+def sync_unmatched_attendance(series_id):
+    """Email/configuration failures must not change a meeting's sync verdict."""
+    try:
+        from coach_api.unmatched_notifications import sync_series
+        sync_series(series_id)
+    except Exception as failure:
+        logging.getLogger(__name__).warning('Coach attendance notice unavailable (%s).', type(failure).__name__)
+
+
 class Command(BaseCommand):
     help = 'Process saved session sync jobs. Schedule every five minutes; never run on a web request.'
 
@@ -190,6 +199,8 @@ class Command(BaseCommand):
                 errors = self._sync_error_summary(result)
                 if response.status_code >= 300:
                     errors.append('Teams sync could not complete.')
+                if response.status_code < 300:
+                    sync_unmatched_attendance(series_id)
                 phase = 'archive'
                 archive = archive_series(series_id, lease_id=lease)
                 errors.extend(archive)

@@ -27,13 +27,17 @@ export function programmeLectureProgress(workspace: AttendanceWorkspace): Lectur
   return lectureProgress(attendanceLecturesForDisplay(workspace.lectures, workspace.modules));
 }
 
-export function moduleLectureProgress(workspace: AttendanceWorkspace, module: { id: string; title: string; moduleId?: string | null }): LectureProgress | null {
-  const groups = attendanceModuleGroups(workspace.modules);
+export function lectureProgressModuleIdentity(module: { id: string; title: string; moduleId?: string | null }): string {
   // A previous-learning subject may explicitly link to a current catalogue
   // module. Keep that verified link ahead of legacy title-key compatibility.
-  const identity = module.moduleId ? `native:${module.moduleId}`
+  return module.moduleId ? `native:${module.moduleId}`
     : module.id.startsWith('current:') ? `native:${module.id.slice(8)}`
     : module.id.startsWith('legacy:') ? `legacy:${module.title.trim().replace(/\s+/g, ' ').toLowerCase()}` : module.id;
+}
+
+export function moduleLectureProgress(workspace: AttendanceWorkspace, module: { id: string; title: string; moduleId?: string | null }): LectureProgress | null {
+  const groups = attendanceModuleGroups(workspace.modules);
+  const identity = lectureProgressModuleIdentity(module);
   const group = groups.find(item => item.moduleIds.includes(identity));
   // Never combine same-name deliveries or guess a historical-to-current link.
   if (!group) return null;

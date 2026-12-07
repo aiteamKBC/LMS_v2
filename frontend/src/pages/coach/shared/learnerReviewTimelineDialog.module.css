@@ -41,9 +41,10 @@
 .detailsButton { background: #fff; color: #5e348e; }
 .formButton, .book { background: #5e348e; color: #fff; }
 .detailsButton:hover { background: #f0e8fa; }
-.formButton:hover, .book:hover { border-color: #4d287a; background: #4d287a; }
+.formButton:hover, .book:not(:disabled):hover { border-color: #4d287a; background: #4d287a; }
 .detailsButton:focus-visible, .formButton:focus-visible, .book:focus-visible { outline: 3px solid #9b75c7; outline-offset: 2px; }
 .formButton:disabled { cursor: wait; opacity: .6; }
+.book:disabled { cursor: not-allowed; opacity: .55; }
 @media (max-width: 640px) { .dialog { width: calc(100vw - 1rem); max-height: 92vh; } .content { max-height: 92vh; } .header, .body { padding: 1rem; } .dateGrid { grid-template-columns: 1fr; } }
 :global(:is(.dark, [data-theme="dark"])) .dialog { border-color: #35465f; background: #152338; color: #e3eaf5; }
 :global(:is(.dark, [data-theme="dark"])) .header { border-color: #35465f; }
@@ -62,4 +63,4 @@
 :global(:is(.dark, [data-theme="dark"])) .detailsButton { border-color: #b58aec; background: #213049; color: #e3eaf5; }
 :global(:is(.dark, [data-theme="dark"])) .detailsButton:hover { background: #35465f; }
 :global(:is(.dark, [data-theme="dark"])) :is(.formButton, .book) { border-color: #b58aec; background: #583786; color: #fff; }
-:global(:is(.dark, [data-theme="dark"])) :is(.formButton, .book):hover { background: #71499e; color: #fff; }
+:global(:is(.dark, [data-theme="dark"])) .formButton:hover, :global(:is(.dark, [data-theme="dark"])) .book:not(:disabled):hover { background: #71499e; color: #fff; }
