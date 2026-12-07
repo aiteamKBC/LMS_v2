@@ -71,12 +71,15 @@ describe('Coach Effectiveness page', () => {
     render(<MemoryRouter><CoachEffectivenessPage /></MemoryRouter>);
     const trend = await screen.findByRole('region', { name: 'Coach improvement trend chart' });
     expect(screen.getByRole('heading', { name: 'Improvement and decline' })).toBeInTheDocument();
-    expect(within(trend).getByText('Latest month (Feb 2026): 1 of 2 improved (50%), 1 of 2 declined (50%).')).toBeInTheDocument();
+    const trendData = within(trend).getByRole('table', { name: 'Monthly improvement and decline data' });
+    expect(within(trendData).getByRole('row', { name: 'Feb 2026 2 1 (50%) 1 (50%) 0 (0.0%)' })).toBeInTheDocument();
+    expect(within(trend).queryByText(/Each pie represents/)).not.toBeInTheDocument();
+    expect(within(trend).queryByText(/Latest month/)).not.toBeInTheDocument();
     expect(screen.getByText(/Each bar combines assessed criteria from all selected coach meetings in that month/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'View Coach Two coach analysis' }));
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Coach' })).toHaveValue('two@example.invalid'));
     expect(screen.getByRole('combobox', { name: 'Coach' })).toHaveValue('two@example.invalid');
-    expect(within(trend).getByText('Latest month (Feb 2026): 0 of 1 improved (0%), 1 of 1 declined (100%).')).toBeInTheDocument();
+    expect(within(trendData).getByRole('row', { name: 'Feb 2026 1 0 (0%) 1 (100%) 0 (0.0%)' })).toBeInTheDocument();
   });
 
   it('combines separate meetings on the same day into one monthly count bar', async () => {
@@ -116,7 +119,7 @@ describe('Coach Effectiveness page', () => {
     await waitFor(() => expect(within(summary).getByText('Meetings reviewed').parentElement).toHaveTextContent('2'));
     expect(within(summary).getByText('Red ratings').parentElement).toHaveTextContent('1');
     expect(within(summary).getByText('Amber ratings').parentElement).toHaveTextContent('1');
-    expect(screen.getByText('Latest month (Apr 2026): 1 of 1 improved (100%), 0 of 1 declined (0%).')).toBeInTheDocument();
+    expect(within(screen.getByRole('table', { name: 'Monthly improvement and decline data' })).getByRole('row', { name: 'Apr 2026 1 1 (100%) 0 (0%) 0 (0.0%)' })).toBeInTheDocument();
     const table = screen.getByRole('table', { name: 'Coaches to support' });
     expect(within(table).getAllByRole('row')).toHaveLength(3);
     expect(within(table).getAllByRole('row')[1]).toHaveTextContent('Coach Two');
@@ -222,10 +225,11 @@ describe('Coach Effectiveness page', () => {
     vi.mocked(coachEffectivenessReviews).mockResolvedValue(records);
     render(<MemoryRouter><CoachEffectivenessPage /></MemoryRouter>);
     const trend = await screen.findByRole('region', { name: 'Coach improvement trend chart' });
-    const monthlySummary = 'Latest month (Feb 2026): 1 of 2 improved (50%), 1 of 2 declined (50%).';
-    expect(within(trend).getByText(monthlySummary)).toBeInTheDocument();
+    const trendData = within(trend).getByRole('table', { name: 'Monthly improvement and decline data' });
+    const monthlyRow = 'Feb 2026 2 1 (50%) 1 (50%) 0 (0.0%)';
+    expect(within(trendData).getByRole('row', { name: monthlyRow })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Open red ratings details/ }));
-    expect(within(trend).getByText(monthlySummary)).toBeInTheDocument();
+    expect(within(trendData).getByRole('row', { name: monthlyRow })).toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Red ratings details' })).toBeInTheDocument();
   });
 
@@ -248,7 +252,8 @@ describe('Coach Effectiveness page', () => {
     expect(within(summary).getByText('Red ratings').parentElement).toHaveTextContent('0');
     expect(within(summary).getByText('Amber ratings').parentElement).toHaveTextContent('1');
     expect(within(summary).getByText('Recurring issues').parentElement).toHaveTextContent('1');
-    expect(screen.getByText('Latest month (Feb 2026): 1 of 1 improved (100%), 0 of 1 declined (0%).')).toBeInTheDocument();
+    const trendData = screen.getByRole('table', { name: 'Monthly improvement and decline data' });
+    expect(within(trendData).getByRole('row', { name: 'Feb 2026 1 1 (100%) 0 (0%) 0 (0.0%)' })).toBeInTheDocument();
     const febTickets = await screen.findByRole('table', { name: 'Quality ticket reviews' });
     expect(within(febTickets).getAllByRole('row')).toHaveLength(2);
     expect(febTickets).toHaveTextContent('T-FEB · Open');
@@ -259,7 +264,7 @@ describe('Coach Effectiveness page', () => {
       expect.objectContaining({ month: 'Feb 2026' }),
     ));
     await user.selectOptions(month, '2026-03');
-    expect(screen.getByText('Latest month (Mar 2026): 0 of 1 improved (0%), 1 of 1 declined (100%).')).toBeInTheDocument();
+    expect(within(trendData).getByRole('row', { name: 'Mar 2026 1 0 (0%) 1 (100%) 0 (0.0%)' })).toBeInTheDocument();
     await user.selectOptions(month, '');
     expect(within(summary).getByText('Meetings reviewed').parentElement).toHaveTextContent('3');
   });

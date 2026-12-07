@@ -39,7 +39,9 @@ class SQLiteAdapter:
     def execute(self, sql, params=()):
         sql = sql.replace('lms_quality.', '').replace(' FOR UPDATE', '').replace(' ~* ', ' REGEXP ')
         if 'jsonb_each(' in sql:
-            sql = (sql.replace('LEFT JOIN LATERAL jsonb_each(', 'LEFT JOIN json_each(')
+            # Review lists aggregate ratings in a scalar subquery as well as
+            # lateral joins. Translate both forms for this isolated SQLite DB.
+            sql = (sql.replace('LEFT JOIN LATERAL ', 'LEFT JOIN ')
                    .replace('jsonb_each(', 'json_each(')
                    .replace(' AS criterion(key,value)', ' AS criterion')
                    .replace("'{}'::jsonb", "'{}'").replace('jsonb_build_object(', 'json_object('))
@@ -169,6 +171,10 @@ class TeachingSessionQualityTests(SimpleTestCase):
         rows, _ = store.list_reviews('2026-11-01', '2026-12-01', review_type='FORM_TEACHING')
         self.assertEqual([str(row['id']) for row in meeting_rows], [first['id']])
         self.assertEqual([str(row['id']) for row in rows], [first['id']])
+        self.assertEqual(rows[0]['review_type'], 'FORM_TEACHING')
+        self.assertEqual(json.loads(rows[0]['rating_counts']), {
+            'gold': 0, 'green': len(first['form']['criteria']), 'amber': 0, 'red': 0, 'na': 0,
+        })
         for row in meeting_rows:
             row['updated_at'] = datetime.fromisoformat(row['updated_at'])
         with patch.object(store, 'reviews_for_meeting', return_value=(meeting_rows, None)):

@@ -235,7 +235,6 @@ function CoachEffectivenessContent() {
   const criteriaStart = (currentCriteriaPage - 1) * criteriaPageSize;
   const visibleCriteria = recurringCriteria.slice(criteriaStart, criteriaStart + criteriaPageSize);
   const performancePoints = useMemo(() => improvementTrend(analysis.meetings, selectedCoach), [analysis.meetings, selectedCoach]);
-  const latestPerformance = performancePoints.at(-1);
   // One load of every Quality ticket; the table lists only reviews that actually have one.
   useEffect(() => {
     const controller = new AbortController();
@@ -434,8 +433,6 @@ function CoachEffectivenessContent() {
                   <span><i style={{ backgroundColor: performanceColours.declined }} aria-hidden="true" /><strong>Declined</strong> · Amber → Red</span>
                   <span><i style={{ backgroundColor: performanceColours.unchanged }} aria-hidden="true" /><strong>Unchanged</strong> · Same Red or Amber rating</span>
                 </div>
-                <p className="mt-2 text-xs text-foreground-500">Each pie represents all compared criteria in that month. Unchanged criteria kept the same Red or Amber rating.</p>
-                {latestPerformance && <p className="mt-2 text-xs text-foreground-600">Latest month ({monthLabel(latestPerformance.month)}): {latestPerformance.improved} of {latestPerformance.compared} improved ({latestPerformance.performance}%), {latestPerformance.declined} of {latestPerformance.compared} declined ({latestPerformance.declination}%).</p>}
                 <div className="sr-only"><table aria-label="Monthly improvement and decline data"><thead><tr><th>Month</th><th>Compared criteria</th><th>Improved</th><th>Declined</th><th>Unchanged</th></tr></thead>
                   <tbody>{performancePoints.map((point) => <tr key={point.month}><th>{monthLabel(point.month)}</th><td>{point.compared}</td><td>{point.improved} ({point.performance}%)</td><td>{point.declined} ({point.declination}%)</td><td>{point.compared - point.improved - point.declined} ({percentage(point.compared - point.improved - point.declined, point.compared)})</td></tr>)}</tbody></table></div>
               </div>}

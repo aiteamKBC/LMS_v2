@@ -5,13 +5,13 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { allQualityReviewTickets, coachEffectivenessReviews, type CoachEffectivenessReview } from '@/api/coachingQualityReviews';
 import CoachEffectivenessPage from './page';
+import { downloadCoachEffectivenessReportPdf } from './reportPdf';
 
-const renders = vi.hoisted(() => ({ shell: 0, bars: 0, lines: 0 }));
+const renders = vi.hoisted(() => ({ shell: 0, bars: 0, pies: 0 }));
 vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: PropsWithChildren) => <div>{children}</div>,
   BarChart: ({ children }: PropsWithChildren) => { renders.bars += 1; return <div>{children}</div>; },
-  LineChart: ({ children }: PropsWithChildren) => { renders.lines += 1; return <div>{children}</div>; },
-  PieChart: ({ children }: PropsWithChildren) => <div>{children}</div>, Pie: ({ children }: PropsWithChildren) => <div>{children}</div>,
+  PieChart: ({ children }: PropsWithChildren) => { renders.pies += 1; return <div>{children}</div>; }, Pie: ({ children }: PropsWithChildren) => <div>{children}</div>,
   CartesianGrid: () => null, Cell: () => null, Line: () => null, Bar: () => null,
   Tooltip: () => null, XAxis: () => null, YAxis: () => null,
 }));
@@ -24,7 +24,7 @@ vi.mock('@/api/coachingQualityReviews', async () => {
 });
 vi.mock('./reportPdf', () => ({ downloadCoachEffectivenessReportPdf: vi.fn() }));
 
-beforeEach(() => { renders.shell = 0; renders.bars = 0; renders.lines = 0; });
+beforeEach(() => { renders.shell = 0; renders.bars = 0; renders.pies = 0; vi.mocked(downloadCoachEffectivenessReportPdf).mockClear(); });
 
 it('does not redraw the charts when opening and closing a report or exporting a PDF', async () => {
   const reviews: CoachEffectivenessReview[] = [
@@ -38,20 +38,23 @@ it('does not redraw the charts when opening and closing a report or exporting a 
   const user = userEvent.setup();
   render(<MemoryRouter><CoachEffectivenessPage /></MemoryRouter>);
   await screen.findByRole('region', { name: 'Coach improvement trend chart' });
-  await waitFor(() => expect(renders).toEqual({ shell: 1, bars: 2, lines: 1 }));
+  // Monthly ratings now use HTML bars; improvement uses a pie instead of a line.
+  // Keep tracking both Recharts charts to detect redraws during modal actions.
+  await waitFor(() => expect(renders).toEqual({ shell: 1, bars: 1, pies: 1 }));
 
   await user.click(screen.getByRole('button', { name: /Open recurring issues report/ }));
   expect(screen.getByRole('dialog', { name: 'Recurring issues report' })).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Close Recurring issues report' }));
   await user.click(screen.getByRole('button', { name: 'Export report' }));
 
-  expect(renders).toEqual({ shell: 1, bars: 2, lines: 1 });
+  expect(downloadCoachEffectivenessReportPdf).toHaveBeenCalledTimes(1);
+  expect(renders).toEqual({ shell: 1, bars: 1, pies: 1 });
   await user.click(screen.getByRole('button', { name: /Open red ratings details/ }));
   expect(screen.getByRole('dialog', { name: 'Red ratings details' })).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Red, Amber and Green by month' })).toBeInTheDocument();
-  expect(renders).toEqual({ shell: 1, bars: 2, lines: 1 });
+  expect(renders).toEqual({ shell: 1, bars: 1, pies: 1 });
   await user.click(screen.getByRole('button', { name: 'Close Red ratings details' }));
-  expect(renders).toEqual({ shell: 1, bars: 2, lines: 1 });
+  expect(renders).toEqual({ shell: 1, bars: 1, pies: 1 });
   expect(coachEffectivenessReviews).toHaveBeenCalledTimes(1);
 });
 
