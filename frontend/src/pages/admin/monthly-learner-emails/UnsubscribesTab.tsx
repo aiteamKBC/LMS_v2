@@ -3,7 +3,7 @@
 import { useCallback, useState } from 'react';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { useToast } from '@/hooks/useToast';
-import { DataPanel, Pager, SourceNote } from '../_shared/AdminPage';
+import { DataPanel, Pager } from '../_shared/AdminPage';
 import { useAdminData } from '../_shared/useAdminData';
 import {
   exportMonthlyEmailUnsubscribes, fetchMonthlyEmailUnsubscribes, type SegmentQuery, type UnsubscribeQuery,
@@ -43,7 +43,7 @@ export function UnsubscribesTab({ segment, refreshKey }: { segment: SegmentQuery
     setExporting(true);
     try {
       await exportMonthlyEmailUnsubscribes(query);
-      toast.success('Export ready', `${count(data?.count ?? 0)} current unsubscribe records exported to CSV.`);
+      toast.success('Export ready', `${count(data?.count ?? 0)} current unsubscribes exported to CSV.`);
     } catch (err) {
       toast.error('Could not export unsubscribes', err instanceof Error ? err.message : 'Unexpected error');
     } finally {
@@ -57,25 +57,25 @@ export function UnsubscribesTab({ segment, refreshKey }: { segment: SegmentQuery
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 gap-3 md:gap-4 sm:grid-cols-3">
-        <MetricTile label="Current unsubscribe records (all)" value={count(data?.totalCurrent)} icon="ri-user-unfollow-line"
-          sub="Every retained record, before filters; records, not people" />
+        <MetricTile label="Current unsubscribes (all)" value={count(data?.totalCurrent)} icon="ri-user-unfollow-line"
+          sub="Across all months, unaffected by filters" />
         <MetricTile label="Matching these filters" value={count(data?.count)} icon="ri-filter-3-line" />
-        <MetricTile label="Without a canonical learner ID" value={count(data?.unmappedCurrent)} icon="ri-alert-line"
-          sub="Legacy identities that could not be mapped" />
+        <MetricTile label="No matching learner" value={count(data?.unmappedCurrent)} icon="ri-alert-line"
+          sub="Older email addresses not linked to a learner record" />
       </div>
 
       {/* A by-month chart only says something once records span two or more months. */}
       {data && data.trend.length >= 2 && (
         <SectionCard
           title="Unsubscribes by month"
-          description="Retained records by the month (Europe/London) they were made. Resubscribed learners drop out, so this is not a full history."
+          description="Current unsubscribes by the month (UK time) they were made. Learners who later resubscribed are not included."
         >
           <UnsubscribeTrendChart trend={data.trend} />
         </SectionCard>
       )}
       {data && data.trend.length === 1 && (
         <p className="px-1 text-[11px] text-foreground-500">
-          All {count(data.trend[0].count)} matching records were made in {monthLabel(data.trend[0].month, 'long')}.
+          All {count(data.trend[0].count)} matching unsubscribes were made in {monthLabel(data.trend[0].month, 'long')}.
         </p>
       )}
 
@@ -108,7 +108,7 @@ export function UnsubscribesTab({ segment, refreshKey }: { segment: SegmentQuery
                   <SortHeader label="Learner" sortKey="learner" sort={sort} onSort={setSort} />
                   <SortHeader label="Unsubscribed email" sortKey="email" sort={sort} onSort={setSort} />
                   <SortHeader label="Unsubscribed at" sortKey="unsubscribedAt" sort={sort} onSort={setSort} />
-                  <SortHeader label="Identity source" sortKey="identitySource" sort={sort} onSort={setSort} />
+                  <SortHeader label="Learner match" sortKey="identitySource" sort={sort} onSort={setSort} />
                   <SortHeader label="Current programme / cohort" sortKey="programme" sort={sort} onSort={setSort} />
                   <SortHeader label="Current type" sortKey="learnerType" sort={sort} onSort={setSort} />
                 </tr>
@@ -118,7 +118,7 @@ export function UnsubscribesTab({ segment, refreshKey }: { segment: SegmentQuery
                   <tr key={`${row.email}-${row.learnerId ?? 'unmapped'}`} className="border-b border-background-100/50 transition-smooth hover:bg-primary-50/40">
                     <td className="px-4 py-2.5">
                       {row.learnerId == null ? (
-                        <p className="font-medium italic text-foreground-500">Unmapped historical identity</p>
+                        <p className="font-medium italic text-foreground-500">No matching learner</p>
                       ) : (
                         <>
                           <p className="max-w-[220px] truncate font-medium text-foreground-800">{row.learnerName || '—'}</p>
@@ -142,10 +142,6 @@ export function UnsubscribesTab({ segment, refreshKey }: { segment: SegmentQuery
           <Pager page={page} pageSize={PAGE_SIZE} count={data?.count ?? 0} onPage={setPage} />
         </div>
       </DataPanel>
-
-      <SourceNote>
-        Current preferences as n8n keeps them, separate from campaign delivery outcomes. Managed by n8n only; nothing here changes them.
-      </SourceNote>
     </div>
   );
 }

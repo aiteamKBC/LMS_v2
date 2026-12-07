@@ -1,3 +1,39 @@
+-- Historical migration 0080 bridge. Never provision this bridge on the current
+-- normalized schema: the replacement baselines require its columns, functions
+-- and triggers to stay absent. The preflight is deliberately the first
+-- executable statement so an incompatible invocation cannot make a partial
+-- schema change. A genuine pre-cutover migration state still has every required
+-- source column and continues through the original, frozen bridge definition.
+DO $historical_free_course_bridge_guard$
+DECLARE
+    missing_requirements text;
+BEGIN
+    SELECT string_agg(requirement, ', ' ORDER BY requirement)
+      INTO missing_requirements
+      FROM (VALUES
+          ('curriculum.modules.total_otjh', 'modules', 'total_otjh'),
+          ('curriculum.modules.deleted_at', 'modules', 'deleted_at'),
+          ('curriculum.weeks.deleted_at', 'weeks', 'deleted_at'),
+          ('curriculum.components.deleted_at', 'components', 'deleted_at')
+      ) required(requirement, table_name, column_name)
+     WHERE NOT EXISTS (
+         SELECT 1
+           FROM information_schema.columns present
+          WHERE present.table_schema = 'curriculum'
+            AND present.table_name = required.table_name
+            AND present.column_name = required.column_name
+     );
+
+    IF missing_requirements IS NOT NULL THEN
+        RAISE EXCEPTION USING
+            ERRCODE = '55000',
+            MESSAGE = 'Historical free-course bridge refused on normalized schema',
+            DETAIL = 'Missing pre-cutover requirements: ' || missing_requirements,
+            HINT = 'Use the active replacement baselines; do not recreate retired bridge objects.';
+    END IF;
+END
+$historical_free_course_bridge_guard$;
+
 -- Additive catalogue bridge. Shared runtime identities and learner ledgers stay intact.
 CREATE TABLE IF NOT EXISTS curriculum.free_courses (
     id varchar(128) PRIMARY KEY, course_name text NOT NULL DEFAULT '', description text,

@@ -777,8 +777,10 @@ function ReviewInstanceContent({
   const bookingReadOnly = independentBooking
     ? Boolean(isViewingAsCoach || definition?.previewOnly || templateSyncConflict || definition?.booking?.conflict
       || isSignatureStage || definition?.instance.completedAt
-      || ['in-progress', 'awaiting-signature', 'completed', 'cancelled'].includes(
-        definition?.booking?.status || definition?.localStatus || definition?.instance.status || ''))
+      || ['awaiting-signature', 'completed', 'cancelled'].includes(
+        definition?.booking?.status || definition?.localStatus || definition?.instance.status || '')
+      || ((definition?.booking?.status || definition?.localStatus || definition?.instance.status) === 'in-progress'
+        && !definition?.booking?.canBook))
     : formReadOnly;
   const displayedReviewStatus = independentBooking
     ? definition?.booking?.status || definition?.localStatus || definition?.instance.status

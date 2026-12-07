@@ -256,6 +256,9 @@ class LectureReflectionTimeTests(SimpleTestCase):
 
 
 class ReflectionTimeSubmissionTests(SimpleTestCase):
+    def setUp(self):
+        self.enterContext(patch('learner_api.reflection_submissions._learner_profile_ids_for_source', return_value=[901]))
+
     def submit(self, *, existing=None, addition=None, forged=False, old_client=False, operation=None, mode='submit', manual_draft=False, time_locked=False):
         from . import reflection_submissions as view
         from django.http import JsonResponse

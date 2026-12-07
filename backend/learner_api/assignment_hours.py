@@ -58,12 +58,12 @@ def daily_limit_error(entries, existing=None):
     return ""
 
 
-def validate_saved_daily_hours(cur, payload):
+def validate_saved_daily_hours(cur, payload, *, owner_id=None):
     monthly = payload.get("monthlyAssignment")
     entries = monthly.get("timeEntries") if isinstance(monthly, dict) else None
     if not daily_totals(entries):
         return
-    existing = saved_daily_totals(cur, payload["learnerKind"], payload["learnerId"],
+    existing = saved_daily_totals(cur, payload["learnerKind"], owner_id if owner_id is not None else payload["learnerId"],
                                  payload["activityId"], payload.get("assignmentTopicId"))
     error = daily_limit_error(entries, existing)
     if error:

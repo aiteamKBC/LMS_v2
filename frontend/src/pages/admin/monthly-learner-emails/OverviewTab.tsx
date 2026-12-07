@@ -1,4 +1,3 @@
-import { SourceNote } from '../_shared/AdminPage';
 import type { CampaignMetrics, DeliveryOutcome, OverviewResponse } from '@/api/monthlyLearnerEmails';
 import { Funnel, TrendChart, TrendTable } from './charts';
 import {
@@ -42,20 +41,19 @@ export function OverviewTab({ data }: { data: OverviewResponse }) {
 
       {/* Primary KPIs */}
       <div className="grid grid-cols-2 gap-3 md:gap-4 lg:grid-cols-4">
-        <MetricTile label="Campaign recipients" value={count(metrics.recipients)} icon="ri-group-line"
-          sub={`${count(metrics.mapped)} mapped learner IDs · ${count(metrics.unmapped)} unmapped`} />
+        <MetricTile label="Campaign recipients" value={count(metrics.recipients)} icon="ri-group-line" />
         <MetricTile label="Accepted by Gmail" value={count(metrics.sent)} icon="ri-mail-send-line" tone="ok"
-          sub="Accepted by the Gmail API, not confirmed inbox delivery" />
+          sub="Accepted for sending; not confirmed inbox delivery" />
         <MetricTile label="Send success rate" value={percent(metrics.sendSuccessRate)} icon="ri-checkbox-circle-line"
           tone={metrics.sendSuccessRate != null && metrics.sendSuccessRate < 100 ? 'warn' : 'ok'}
-          sub="Accepted ÷ (accepted + final failures + uncertain); scheduled retries excluded"
+          info="Accepted ÷ (accepted + final failures + uncertain). Emails waiting for a scheduled retry are not counted yet."
           unavailable={metrics.sendSuccessRate == null ? 'No outcomes yet' : undefined} />
         <MetricTile label="Recipients currently unsubscribed" value={count(metrics.recipientsCurrentlyUnsubscribed)}
           icon="ri-user-unfollow-line"
           sub={<>
-            Of this month&rsquo;s filtered recipients.{' '}
+            Of this month&rsquo;s recipients matching the filters.{' '}
             <span data-testid="global-unsubscribe-records">
-              {count(data.currentUnsubscribes)} unsubscribe records in total (all months, unfiltered; records, not people).
+              {count(data.currentUnsubscribes)} unsubscribes in total across all months, unaffected by filters.
             </span>
           </>} />
       </div>
@@ -65,24 +63,24 @@ export function OverviewTab({ data }: { data: OverviewResponse }) {
       {/* Engagement: shown only when the month has tracking records. */}
       {!tracked && metrics.sent > 0 && (
         <UnavailableNote title={`Open tracking not available for ${monthLabel(data.month, 'long')}`}>
-          No tracking record matches an accepted email in this month, so open metrics are not shown. They are unavailable, not zero.
+          Opens were not tracked for this month&rsquo;s emails, so open metrics are not shown. They are unavailable, not zero.
         </UnavailableNote>
       )}
       {tracked && (
         <section aria-label="Email engagement" className="space-y-3">
           {metrics.trackingState === 'partial' && (
             <UnavailableNote title="Open tracking is partial for this month">
-              {count(metrics.untrackedSent)} of {count(metrics.sent)} accepted emails have no tracking record. The open rate uses only the {count(metrics.trackedSent)} tracked emails.
+              Opens were not tracked for {count(metrics.untrackedSent)} of {count(metrics.sent)} accepted emails. The open rate uses only the {count(metrics.trackedSent)} tracked emails.
             </UnavailableNote>
           )}
           <div className="grid grid-cols-2 gap-3 md:gap-4 lg:grid-cols-4">
-            <MetricTile label="Tracked sent emails" value={count(metrics.trackedSent)} icon="ri-database-2-line" />
+            <MetricTile label="Tracked sent emails" value={count(metrics.trackedSent)} icon="ri-mail-check-line" />
             <MetricTile label="Unique opened emails" value={count(metrics.uniqueOpened)} icon="ri-mail-open-line"
-              sub="At least one recorded pixel request" />
+              sub="Opened at least once" />
             <MetricTile label="Unique open rate" value={percent(metrics.uniqueOpenRate)} icon="ri-pie-chart-2-line"
               sub="Unique opened ÷ tracked sent" />
             <MetricTile label="Total recorded opens" value={count(metrics.totalOpens)} icon="ri-eye-line"
-              sub="Includes repeat and proxy loads" />
+              sub="Includes repeat opens and automatic opens by some email apps" />
           </div>
         </section>
       )}
@@ -93,7 +91,7 @@ export function OverviewTab({ data }: { data: OverviewResponse }) {
             <div className={tracked ? 'xl:col-span-3' : ''}>
               <SectionCard
                 title="Monthly campaign performance"
-                description="Send success and unique open rate by campaign month. Months without tracking are gaps, not zero."
+                description="Send success and unique open rate by campaign month. Months without open tracking show a gap, not zero."
               >
                 <TrendChart trends={data.trends} />
                 <details className="mt-3">
@@ -107,7 +105,7 @@ export function OverviewTab({ data }: { data: OverviewResponse }) {
             <div className={showTrend ? 'xl:col-span-2' : ''}>
               <SectionCard
                 title="Email engagement funnel"
-                description="A recorded open is a tracking-pixel request, not proof the email was read."
+                description="An open means the email was loaded; it does not prove it was read."
               >
                 <Funnel stages={data.funnel} />
               </SectionCard>
@@ -118,14 +116,10 @@ export function OverviewTab({ data }: { data: OverviewResponse }) {
 
       <SectionCard
         title="Programme comparison"
-        description={<>By each learner&rsquo;s <strong>current</strong> programme; the programme at the time of sending is not recorded.</>}
+        description={<>By each learner&rsquo;s <strong>current</strong> programme; the programme at the time of sending is not available.</>}
       >
         <ProgrammeTable data={data} />
       </SectionCard>
-
-      <SourceNote>
-        Read-only. n8n sends this email, records opens and manages unsubscribes; the LMS only reads its records.
-      </SourceNote>
     </div>
   );
 }
@@ -133,10 +127,15 @@ export function OverviewTab({ data }: { data: OverviewResponse }) {
 const OUTCOME_ORDER: DeliveryOutcome[] = ['sent', 'retry_scheduled', 'failed', 'uncertain', 'skipped', 'pending', 'processing'];
 
 const OUTCOME_HINT: Partial<Record<DeliveryOutcome, string>> = {
-  retry_scheduled: 'Failed attempt; n8n will try again',
+  retry_scheduled: 'Will be retried automatically',
   failed: 'No further attempt will be made',
   uncertain: 'Not retried automatically',
 };
+
+/** Recipients with no matching learner keep a plain-language name. */
+function programmeName(row: { key: string; name: string }): string {
+  return row.key === '__unmapped__' ? 'No matching learner (historical)' : row.name;
+}
 
 const BAR_TONE: Record<Tone, string> = {
   ok: 'bg-emerald-500',
@@ -216,7 +215,7 @@ function ProgrammeTable({ data }: { data: OverviewResponse }) {
             const untracked = row.trackedSent == null;
             return (
               <tr key={row.key} className="border-b border-background-100/50 hover:bg-primary-50/40">
-                <th scope="row" className={`px-3 py-2 text-left font-medium ${row.key.startsWith('__') ? 'italic text-foreground-500' : 'text-foreground-800'}`}>{row.name}</th>
+                <th scope="row" className={`px-3 py-2 text-left font-medium ${row.key.startsWith('__') ? 'italic text-foreground-500' : 'text-foreground-800'}`}>{programmeName(row)}</th>
                 <td className="px-3 py-2">
                   <div className="flex items-center gap-2">
                     <span className="w-10 text-right tabular-nums">{count(row.recipients)}</span>

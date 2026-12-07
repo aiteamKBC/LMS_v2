@@ -10,7 +10,7 @@ import { coachLearnerTimeline, type CoachTimelineCategory } from './coachLearner
 import type { CoachCalendarEvent } from './calendarEvents';
 import { CoachNextReviewBookingDialog } from './CoachNextReviewBookingDialog';
 import ImportedReviewBookingDialog from './ImportedReviewBookingDialog';
-import { normalizeResolvedReview, reviewActionMatrix } from './resolvedReviewRows';
+import { isImportedPersonalSupportPlan, normalizeResolvedReview, reviewActionMatrix } from './resolvedReviewRows';
 import { reviewInstancePath, reviewInstanceRouteState } from './reviewInstanceNavigation';
 import { useImportedMeetingJoin } from './useImportedMeetingJoin';
 import styles from './learnerReviewTimelineDialog.module.css';
@@ -56,6 +56,7 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
   const bodyRef = useRef<HTMLDivElement>(null);
   const detailsRef = useRef<HTMLElement>(null);
   const titleId = useId();
+  const bookingReadOnlyId = useId();
   const [category, setCategory] = useState<CoachTimelineCategory>(initialCategory);
   const [selectedId, setSelectedId] = useState(initialEventId);
   const [events, setEvents] = useState<CoachCalendarEvent[]>([]);
@@ -109,8 +110,12 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
     && eventIdentity(event) === selected.id) : null;
   const selectedActions = selectedEvent ? reviewActionMatrix(selectedEvent) : null;
   const bookingAction = selectedActions?.schedule;
-  const canOpenBooking = Boolean(bookingAction && !viewingAsCoach && selectedEvent
+  const supportPlanWithoutTeams = Boolean(selectedEvent && isImportedPersonalSupportPlan(selectedEvent)
+    && selectedEvent.status === 'in-progress'
+    && !selectedEvent.meetingLink && !selectedEvent.graphWebLink);
+  const showBooking = Boolean(bookingAction && selectedEvent
     && (selectedEvent.eventKey || selectedEvent.reviewSource === 'aptem' || selectedEvent.aptemReviewId));
+  const canOpenBooking = showBooking && !viewingAsCoach;
   const importedFormId = selectedEvent && (selectedEvent.reviewSource === 'aptem' || selectedEvent.aptemReviewId)
     ? selectedEvent.formEventKey || eventIdentity(selectedEvent) : null;
   const directFormId = selectedEvent?.reviewInstanceId || importedFormId;
@@ -134,7 +139,9 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
 
   const openDetails = () => {
     if (!selectedEvent) return;
-    navigate(`/coach/meetings/${encodeURIComponent(eventIdentity(selectedEvent))}`, { state: { returnTo } });
+    const detailPath = category === 'mcr' ? '/coach/meetings'
+      : category === 'progress-review' ? '/coach/progress-reviews' : '/coach/reviews';
+    navigate(`${detailPath}/${encodeURIComponent(eventIdentity(selectedEvent))}`, { state: { returnTo } });
   };
   const openForm = async () => {
     if (!selectedEvent || !canOpenForm || openingForm) return;
@@ -223,10 +230,11 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
                 </div>
                 {bookedInAnotherMonth && <p className={styles.contextNote}>Booked in {bookedMonth}; this review still belongs to the {plannedMonth} plan.</p>}
                 {selectedEvent?.reviewerName && <p className={styles.extraDetail}>Reviewer: {selectedEvent.reviewerName}</p>}
+                {supportPlanWithoutTeams && <p role="status" className={styles.contextNote}>Imported from Aptem. No confirmed Teams meeting link is available for this Personal Support Plan.</p>}
                 {(selectedEvent?.syncWarning || selectedEvent?.syncState === 'failed' || selectedEvent?.syncState === 'reconciliation')
                   && <p role="status" className={styles.syncWarning}>Meeting sync needs attention{selectedEvent.syncWarning ? `: ${selectedEvent.syncWarning}` : '.'}</p>}
                 {canOpenBooking && bookingAction === 'Schedule' && <p className={styles.nextStep}>Next step: choose a date and time for this review.</p>}
-                {bookingAction && viewingAsCoach && <p role="note" className={styles.bookingReadOnly}>
+                {showBooking && viewingAsCoach && <p id={bookingReadOnlyId} role="note" className={styles.bookingReadOnly}>
                   Admin View as is read-only. The assigned coach can book this review from their own account.
                 </p>}
                 {navigationError && <p role="alert" className={styles.navigationError}>{navigationError}</p>}
@@ -235,7 +243,9 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
                   {canOpenForm && <button type="button" className={styles.formButton} onClick={() => { void openForm(); }} disabled={openingForm}>
                     {openingForm ? 'Opening form…' : 'View form'}
                   </button>}
-                  {canOpenBooking && <button type="button" className={styles.book} onClick={() => { setBookingNotice(null); setBookingEvent(selectedEvent); }}>
+                  {showBooking && <button type="button" className={styles.book} disabled={viewingAsCoach}
+                    aria-describedby={viewingAsCoach ? bookingReadOnlyId : undefined}
+                    onClick={() => { setBookingNotice(null); setBookingEvent(selectedEvent); }}>
                     {bookingAction === 'Reschedule' ? 'Reschedule review' : 'Book review'}
                   </button>}
                   {canJoin && joinEvent && <button type="button" className={styles.formButton} onClick={() => joinMeeting(joinEvent)}>

@@ -183,7 +183,7 @@ export default function AttendancePage() {
               <div className={styles.moduleSummary}>
                 <h2>Module Overview</h2>
                 <p className={styles.selectedModule}>{moduleOptions.find(module => module.id === selectedModule)?.title || 'All modules'}</p>
-                <p>{progress.percent == null ? 'No lectures scheduled' : `${progress.percent}% lecture progress`}</p>
+                <p>{progress.percent == null ? 'No lectures scheduled' : `${progress.percent}% attendance`}</p>
                 <p>{lectureProgressBreakdown(progress)}</p>
               </div>
               <div className={styles.metrics} role="group" aria-label="Lecture statistics">

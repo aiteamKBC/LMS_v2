@@ -84,7 +84,7 @@ export function DeliveriesTab({ segment, refreshKey }: { segment: SegmentQuery; 
           {' · '}Export includes every matching delivery, not only this page.
         </p>
         <p className="text-[11px] text-foreground-400">
-          &ldquo;Currently unsubscribed&rdquo; matches this historical address or the learner ID, as n8n does. Eligibility for a future campaign is checked against the learner&rsquo;s current email, which may differ.
+          &ldquo;Currently unsubscribed&rdquo; shows whether this recipient has opted out of the monthly email today. Future emails go to the learner&rsquo;s current address, which may differ from the one shown.
         </p>
       </div>
 
@@ -133,8 +133,8 @@ function DeliveryTableRow({ row }: { row: DeliveryRow }) {
       <td className="px-4 py-2.5">
         {unmapped ? (
           <>
-            <p className="font-medium italic text-foreground-500">Unmapped historical delivery</p>
-            <p className="text-[10px] text-foreground-400">No canonical learner ID · {IDENTITY_LABEL[row.identitySource]}</p>
+            <p className="font-medium italic text-foreground-500">No matching learner</p>
+            <p className="text-[10px] text-foreground-400">{IDENTITY_LABEL[row.identitySource]}</p>
           </>
         ) : (
           <>
@@ -159,7 +159,7 @@ function DeliveryTableRow({ row }: { row: DeliveryRow }) {
       <td className="px-4 py-2.5 text-right text-[11px] tabular-nums text-foreground-600">{row.attemptCount}</td>
       <td className="px-4 py-2.5">
         <Badge label={OPEN_LABEL[row.openState]} tone={OPEN_TONE[row.openState]} />
-        {row.openCount != null && <p className="mt-0.5 text-[10px] text-foreground-400">{count(row.openCount)} recorded</p>}
+        {row.openCount != null && <p className="mt-0.5 text-[10px] text-foreground-400">{count(row.openCount)} {row.openCount === 1 ? 'open' : 'opens'}</p>}
       </td>
       <td className="whitespace-nowrap px-4 py-2.5 text-[11px] text-foreground-500">
         {row.openCount == null ? '—' : (

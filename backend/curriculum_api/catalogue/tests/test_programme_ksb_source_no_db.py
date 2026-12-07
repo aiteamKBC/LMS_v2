@@ -185,6 +185,15 @@ class AchievementSourceTests(SimpleTestCase):
         ])
         self.assertEqual((source['type'], source['id'], source['label']), ('framework', 'KSBP-BESPOKE', 'Bespoke data profile'))
 
-    def test_achievement_reports_no_source_only_when_none_is_stored(self):
-        source = self.projection(('', ''), [{'code': 'K1', 'source_type': 'framework', 'source_id': 'KSBP-EMPTY'}])
-        self.assertEqual((source['id'], source['definitionCount']), ('', 0))
+    def test_achievement_fails_closed_when_no_canonical_standard_is_stored(self):
+        payload = {'coverage': {'items': [
+            {'code': 'K1', 'source_type': 'framework', 'source_id': 'KSBP-EMPTY'},
+        ], 'components': [], 'modules': []}, 'assignedLearners': [], 'consumptionSources': {'progress': []}}
+        request = RequestFactory().get('/curriculum_api/curriculum/programmes/PROG-PCP-L6/ksb-achievement/')
+        with composition_fixture(views, 'programme_achievement_inputs', return_value=(payload, None)), \
+             composition_fixture(views, 'programme_row_ksb_source', return_value=('', '')):
+            projection, error = views._achievement_projection(request, 'PROG-PCP-L6')
+        self.assertIsNone(projection)
+        self.assertEqual(error, (
+            'KSB achievement is unavailable until this programme has a standard with defined outcomes.', 409,
+        ))

@@ -57,7 +57,6 @@ from login.permissions import learner_self_or_staff, staff_only
 
 from .constants import DELIVERY_PROGRAMME_STATUS
 from .free_course_selectors import assignment_version, assigned_course_ids, canonical_learner
-from .learner_progression import advance_learner
 from .mappers import ValidationError, _s, get_training_plan, stored_training_plan, training_plan_field
 from .models import EnrolmentUser, LearnerProfile, LearnerTrainingPlanModule
 from .placement_links import placement_ids, placement_payload
@@ -1189,7 +1188,11 @@ def reconcile_canonical_module_selection(
     reorder=False,
     reason="training-plan-mutation",
 ):
-    """Atomically mutate normalized ownership then derive compatibility JSON."""
+    """Reconcile normalized ownership without writing retired JSON columns.
+
+    The third return value retains the adapter's tuple contract; it is the
+    canonical tree, not a rehydration of historical Curriculum placements.
+    """
     profile = _canonical_profile_for(learner)
     if profile is None:
         raise TrainingPlanConflict(
@@ -1212,13 +1215,12 @@ def reconcile_canonical_module_selection(
             reorder=reorder,
             using=TRAINING_PLAN_DATABASE,
         )
-        projection = _compatibility_projection(result.plan)
-        _write_compatibility_projection(learner, projection)
-        transaction.on_commit(
-            lambda: _invalidate_training_plan_caches(learner, reason=reason),
-            using=TRAINING_PLAN_DATABASE,
-        )
-    return profile, result, projection
+        if result.changed:
+            transaction.on_commit(
+                lambda: _invalidate_training_plan_caches(learner, reason=reason),
+                using=TRAINING_PLAN_DATABASE,
+            )
+    return profile, result, list(result.plan)
 
 
 def _legacy_serialize(learner):
@@ -1408,7 +1410,9 @@ def _serialize(learner, *, canonical_plan, plan_version):
 def learning_plan(request, pk):
     """GET the learner's plan (with preset + pickable modules), or PATCH to save."""
     try:
-        learner = EnrolmentUser.all_learners.get(pk=pk)
+        learner = EnrolmentUser.all_learners.defer(
+            "learning_plan", "training_plan", "modules", "weeks", "components"
+        ).get(pk=pk)
     except EnrolmentUser.DoesNotExist:
         return _error("Learner not found.", 404)
     except DatabaseError as exc:
@@ -1434,7 +1438,7 @@ def canonical_learning_plan(request, pk):
     try:
         learner = EnrolmentUser.all_learners.using(
             TRAINING_PLAN_DATABASE
-        ).get(pk=pk)
+        ).defer("learning_plan", "training_plan", "modules", "weeks", "components").get(pk=pk)
     except EnrolmentUser.DoesNotExist:
         return _error("Learner not found.", 404)
     except DatabaseError:
@@ -1492,10 +1496,9 @@ def canonical_learning_plan(request, pk):
             editor_request.module_ids,
             authorization=authorization,
             expected_version=editor_request.expected_plan_version,
-            reorder=True,
+            reorder=False,
             reason="training-plan-editor",
         )
-        advance_learner(learner)
         response_payload = _serialize(
             learner,
             canonical_plan=result.plan,
@@ -1643,16 +1646,10 @@ def _module_learners_payload(module, learners, canonical_plans):
 
 
 def _picker_learners():
-    """Every learner in enrolment."Created_users", both kinds, by name.
-
-    Whole rows, not ``.only(*_PICKER_FIELDS)``. A save runs advance_learner
-    on each learner it touches, and that reads columns the picker itself
-    never shows -- the delivery dates, the apprenticeship window. On a
-    deferred instance each of those reads is its own query, so narrowing the
-    select traded one wide read for dozens of narrow ones, and left the write
-    depending on which columns a caller happened to list.
-    """
-    return list(EnrolmentUser.all_learners.order_by("username", "id"))
+    """Read both learner kinds without the retired plan projection columns."""
+    return list(EnrolmentUser.all_learners.using(TRAINING_PLAN_DATABASE).defer(
+        "learning_plan", "training_plan", "modules", "weeks", "components"
+    ).order_by("username", "id"))
 
 
 @ensure_csrf_cookie
@@ -1747,7 +1744,6 @@ def canonical_module_learners(request, module_id):
                 reason="module-learner-assignment",
             )
             changed += int(result.changed)
-            advance_learner(learner)
         except (TrainingPlanWriteError, DatabaseError):
             logger.exception(
                 "module_learners: canonical save failed for learner %s", learner.pk

@@ -42,12 +42,12 @@ describe('Attendance lecture progress and additional sessions', () => {
     expectStat('Covered Missed', 0);
     expect(within(summary()).getByText('3 upcoming')).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Module Overview' })).toBeVisible();
-    expect(screen.getByText('64.3% lecture progress')).toBeVisible();
+    expect(screen.getByText('64.3% attendance')).toBeVisible();
     expect(within(summary()).queryByText('Upcoming')).not.toBeInTheDocument();
     expect(within(summary()).getByText('3 upcoming').parentElement).toHaveTextContent('14Total Lectures');
     expect(screen.queryByText('85% attendance')).not.toBeInTheDocument();
     expect(screen.getByText('14 lectures · 2 additional sessions · 1 month')).toBeVisible();
-    expect(screen.getAllByText('Additional session — excluded from lecture progress')).toHaveLength(2);
+    expect(screen.getAllByText('Additional session — excluded from lecture attendance totals')).toHaveLength(2);
     for (const name of ['Programme expectations', 'Subject masterclass']) {
       const row = within(screen.getByRole('article', { name }));
       expect(row.getByText('Attended')).toBeVisible();
@@ -71,7 +71,7 @@ describe('Attendance lecture progress and additional sessions', () => {
     expectStat('Attended', 1);
     expectStat('Covered Missed', 0);
     expect(within(summary()).getByText('0 upcoming')).toBeVisible();
-    expect(screen.getByText('100% lecture progress')).toBeVisible();
+    expect(screen.getByText('100% attendance')).toBeVisible();
     expect(screen.queryByText(/Additional session —/)).not.toBeInTheDocument();
     expect(screen.queryByText(/listed below and excluded/)).not.toBeInTheDocument();
   });

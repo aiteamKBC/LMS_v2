@@ -93,6 +93,7 @@ class AssignmentHoursTests(SimpleTestCase):
 
 class AssignmentHoursPersistenceTests(SimpleTestCase):
     def setUp(self):
+        self.enterContext(patch('learner_api.reflection_submissions._learner_profile_ids_for_source', return_value=[901]))
         # The authored activity in these persistence fixtures is an assignment.
         metadata = patch('learner_api.live_session_access._read', return_value=[{'type': 'assignment'}])
         metadata.start()
@@ -133,7 +134,7 @@ class AssignmentHoursPersistenceTests(SimpleTestCase):
         response, cur = self.post(1, [[entry(6)]])
         self.assertEqual(response.status_code, 201)
         lookup = next(call for call in cur.execute.call_args_list if "SELECT full_submission #>" in call.args[0])
-        self.assertEqual(lookup.args[1], ["commercial", "1", "A", ""])
+        self.assertEqual(lookup.args[1], ["commercial", "901", "A", ""])
         self.assertIn("AND NOT (activity_id = %s AND assignment_topic_id = %s)", lookup.args[0])
 
     def test_completion_rechecks_after_taking_the_same_learner_lock(self):
@@ -163,7 +164,7 @@ class AssignmentHoursPersistenceTests(SimpleTestCase):
             conn.__getitem__.return_value.cursor.return_value.__enter__.return_value = cur
             response = unwrap(_submit_reflection)(RequestFactory().post("/", json.dumps(payload), content_type="application/json"))
         self.assertEqual(response.status_code, 201)
-        saved = json.loads(cur.execute.call_args.args[1][30])
+        saved = json.loads(cur.execute.call_args.args[1][29])
         self.assertEqual(saved["monthlyAssignment"]["timeEntries"], [entry(6)])
         self.assertEqual(saved["monthlyAssignment"]["actionPlan"], "Updated")
 

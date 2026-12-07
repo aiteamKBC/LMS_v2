@@ -66,8 +66,8 @@ class HierarchyCommandsPostgreSQL(unittest.TestCase):
                 patch.object(views.calendar_holidays, 'store_cohort_choices'),
                 patch.object(views.group_coaches, 'store'),
                 composition_fixture(views, 'logger'),
-                composition_fixture(views, 'cohort_authoring_payload', side_effect=lambda *a: {'cohort_id': 'C', 'cohort_name': 'After', 'epa_months': None}),
-                composition_fixture(views, 'group_authoring_payload', side_effect=lambda *a: {'group_id': 'G', 'group_name': 'After', 'cohort_id': 'MISSING' if fail else 'C'}),
+                composition_fixture(views, 'cohort_authoring_payload', side_effect=lambda *a, **kw: {'cohort_id': 'C', 'cohort_name': 'After', 'epa_months': None}),
+                composition_fixture(views, 'group_authoring_payload', side_effect=lambda *a, **kw: {'group_id': 'G', 'group_name': 'After', 'cohort_id': 'MISSING' if fail else 'C'}),
             )
             for patcher in patches:
                 stack.enter_context(patcher)

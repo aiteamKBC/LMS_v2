@@ -18,6 +18,12 @@ class RuntimeOwnershipParity(SimpleTestCase):
     def test_compatibility_exports_reference_actual_owners(self):
         for name, module in MANIFEST['functions'].items():
             owner = importlib.import_module('curriculum_api.' + module)
+            if not hasattr(owner, name):
+                # A removed compatibility adapter must disappear from both the
+                # owner and the facade; the frozen manifest still records the
+                # pre-removal ownership boundary.
+                self.assertFalse(hasattr(views, name), name)
+                continue
             self.assertIs(getattr(views, name), getattr(owner, name), name)
         for facade, owner, names in (
             (cache_scope, scoped_epochs, ('scope_epochs', 'bump_scopes', '_STATE', '_INDEX', '_STATE_LOCK')),

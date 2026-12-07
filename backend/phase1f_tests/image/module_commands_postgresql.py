@@ -45,9 +45,12 @@ class ModuleCommandsPostgreSQL(unittest.TestCase):
                 cursor.execute('INSERT INTO phase1f_module_commands.writes(kind,payload) VALUES (%s,%s::jsonb)', [kind, json.dumps(payload, default=str)])
         def upsert(table, keys, payload, **kwargs):
             if original and table == views.AUTHORING_MODULES_TABLE:
-                # Reviewed dev addition for this legacy fixture: persisted
-                # layout is explicitly null. Current output is not rewritten.
-                payload = {**payload, 'week_boundary_mode': None}
+                # Normalize the frozen payload to the current module schema:
+                # the week-boundary marker is stored explicitly while the
+                # retired programme KSB source column no longer exists.
+                payload = {key: value for key, value in payload.items()
+                           if key != 'ksb_profile_source_id'}
+                payload['week_boundary_mode'] = None
             persist(table, payload)
             return payload
         def bulk(table, keys, payloads):
