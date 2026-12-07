@@ -34,7 +34,11 @@ import curriculum_api.review_management.infrastructure.template_rows as review_i
 import curriculum_api.review_management.infrastructure.type_rows as review_infrastructure_type_rows
 
 from .calendar import _generated_cycle_events, _serialize_event, learner_calendar_event_review, learner_progress_review_sign
-from .tests_learner_review_pages import LearnerReviewPageTestCase, PROGRAMME_ID
+from .tests_learner_review_pages import (
+    LearnerReviewPageTestCase,
+    PROGRAMME_ID,
+    with_canonical_review_summary,
+)
 
 # One section with a required text field and a conditional block, so "the form
 # came from Curriculum" is provable rather than merely plausible.
@@ -59,9 +63,19 @@ class LearnerReviewFormAccessTestCase(LearnerReviewPageTestCase):
 
     databases = {'default', 'enrolment'}
 
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch('coach_api.review_sources.require_native_review_creation'))
+
     def _authored_template(self, *, name, review_type_id, interval=4, unit='weeks'):
         """A Review the way Curriculum authors one: named, classified, and
         carrying real sections and fields."""
+        review_type = review_infrastructure_type_rows.get_review_type(review_type_id)
+        sections = (
+            with_canonical_review_summary(CURRICULUM_SECTIONS)
+            if review_type and review_type.get('code') in {'mcm', 'progress_review'}
+            else CURRICULUM_SECTIONS
+        )
         review_id, errors = review_api_commands.create_review(PROGRAMME_ID, {
             'name': name,
             'enabled': True,
@@ -74,7 +88,7 @@ class LearnerReviewFormAccessTestCase(LearnerReviewPageTestCase):
             },
             'visibleTo': {'advisor': True, 'employer': True, 'participant': True, 'referrer': True},
             'notifications': {'employer': False, 'participant': False},
-            'sections': CURRICULUM_SECTIONS,
+            'sections': sections,
         }, actor='test')
         self.assertIsNone(errors, errors)
         return review_infrastructure_template_rows.get_review_template_row(review_id)
@@ -97,9 +111,8 @@ class LearnerReviewFormAccessTestCase(LearnerReviewPageTestCase):
     def _stored_row(self, occurrence, **overrides):
         fields = {
             'event_key': occurrence['eventKey'],
-            'owner_email': 'coach@example.com',
-            'owner_name': 'Coach One',
-            'learner_id': LEARNER_MIRROR_ID,
+            'owner_coach': self.review_coach,
+            'learner_profile_id': LEARNER_MIRROR_ID,
             'learner_email': 'learner@example.com',
             'event_type': occurrence['source'],
             'sequence': occurrence['sequence'],

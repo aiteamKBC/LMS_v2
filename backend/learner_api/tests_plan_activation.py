@@ -63,7 +63,7 @@ class PlanSaveAdvancesLearnerTests(SimpleTestCase):
             if any(item.get("moduleId") == "MOD-ELSEWHERE" for item in body.get("modules", []))
             else (profile, result, [])
         )
-        with patch("learner_api.learning_plan.advance_learner") as advance, \
+        with patch("learner_api.learner_progression.advance_learner") as advance, \
                 patch("learner_api.learning_plan.EnrolmentUser") as model, \
                 patch("learner_api.learning_plan._canonical_profile_for", return_value=profile), \
                 patch("learner_api.learning_plan.reconcile_canonical_module_selection", side_effect=(
@@ -74,7 +74,7 @@ class PlanSaveAdvancesLearnerTests(SimpleTestCase):
             response = view(request, 101)
         return response, advance
 
-    def test_saving_a_plan_re_runs_progression(self):
+    def test_saving_a_normalized_plan_does_not_call_the_retired_progression_hook(self):
         learner = _learner()
 
         response, advance = self._patch(learner, {
@@ -82,7 +82,7 @@ class PlanSaveAdvancesLearnerTests(SimpleTestCase):
         })
 
         self.assertEqual(response.status_code, 200)
-        advance.assert_called_once_with(learner)
+        advance.assert_not_called()
 
     def test_a_rejected_save_does_not_advance_anyone(self):
         learner = _learner()
@@ -102,7 +102,7 @@ class PlanSaveAdvancesLearnerTests(SimpleTestCase):
         view = canonical_learning_plan
         while hasattr(view, "__wrapped__"):
             view = view.__wrapped__
-        with patch("learner_api.learning_plan.advance_learner") as advance, \
+        with patch("learner_api.learner_progression.advance_learner") as advance, \
                 patch("learner_api.learning_plan.EnrolmentUser") as model, \
                 patch("learner_api.learning_plan._canonical_profile_for", return_value=None), \
                 patch("learner_api.learning_plan._serialize", return_value={}):

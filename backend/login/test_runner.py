@@ -28,7 +28,7 @@ from django.db.backends.signals import connection_created
 from django.test.runner import DiscoverRunner
 
 #: Schemas needed by managed models created through run-syncdb in isolated tests.
-_SYNCDB_SCHEMAS = ("Coach", "Learner", "curriculum", "enrolment")
+_SYNCDB_SCHEMAS = ("Coach", "Learner", "curriculum", "enrolment", "login")
 
 
 def _ensure_syncdb_schemas(sender, connection, **kwargs):
@@ -110,6 +110,23 @@ def _ensure_syncdb_schemas(sender, connection, **kwargs):
                 )''')
                 cursor.execute('''CREATE TABLE IF NOT EXISTS "enrolment"."Created_users" (
                     id bigint PRIMARY KEY
+                )''')
+                cursor.execute('''CREATE TABLE IF NOT EXISTS "login"."Login_accounts" (
+                    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    "Subject_type" text NOT NULL,
+                    "Subject_id" bigint NOT NULL,
+                    "Email" text NOT NULL,
+                    "Display_name" text,
+                    "Role" text NOT NULL,
+                    "Password_hash" text NOT NULL DEFAULT '',
+                    "Password_set_at" timestamptz,
+                    "Is_active" boolean NOT NULL DEFAULT true,
+                    "Failed_attempts" integer NOT NULL DEFAULT 0,
+                    "Locked_until" timestamptz,
+                    "Last_login_at" timestamptz,
+                    "Last_login_ip" text,
+                    "Created_at" timestamptz NOT NULL DEFAULT now(),
+                    "Updated_at" timestamptz NOT NULL DEFAULT now()
                 )''')
 
 #: DDL commands to run against the freshly created test database, in order.
@@ -258,6 +275,10 @@ class EnrolmentTestRunner(DiscoverRunner):
             # proven before it is allowed to start.
             _verify_security_test_branch(settings)
 
+        # Ensure the schema guard runs when Django opens the test connection.
+        # The connection may have been opened during discovery, before the
+        # connection_created handler was registered.
+        connections.close_all()
         old_config = super().setup_databases(**kwargs)
 
         if branch_mode:
@@ -326,6 +347,17 @@ class EnrolmentTestRunner(DiscoverRunner):
                 # not stop the whole suite, and the failing tests will say
                 # exactly which relation is absent.
                 self.log(f"WARNING: {command} failed against the test database: {exc}")
+
+        from curriculum_api.catalogue.infrastructure.authoring_schema_runtime import (
+            provision_module_authoring_tables,
+            reset_ready_flag,
+        )
+        reset_ready_flag()
+        provision_module_authoring_tables()
+        from curriculum_api.review_management.infrastructure.instance_schema import (
+            _provision_learner_review_additions_table,
+        )
+        _provision_learner_review_additions_table()
 
         return old_config
 

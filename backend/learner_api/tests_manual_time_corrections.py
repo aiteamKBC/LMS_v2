@@ -13,6 +13,7 @@ from old_otjh.service import ServiceError
 from . import manual_time_corrections as edits, monthly_logs as logs
 from .active_users import completed_hours_value_from_progress
 from .current_learning import project_current
+from .finalization_locks import ISOLATION_SQL, LOCK_SQL
 
 
 @override_settings(READ_MODEL_OUTBOX_ENABLED=False)
@@ -37,7 +38,8 @@ class ManualTimeCorrectionTests(SimpleTestCase):
                 actual_seconds,actual_basis,source_payload,submitted_at,declared_completed_at,
                 reporting_month,deleted_at,time_tracking_source,feed_detail,ssot_updated_at,
                 verified_seconds,server_session_seconds,time_tracking_session_ref,time_tracking_calculation,
-                started_at,accepted,passed,achieved_score,total_score,feedback);
+                started_at,accepted,passed,achieved_score,total_score,feedback,
+                free_component_ref,free_course_ref);
             CREATE TABLE Learner.learner_activity_reporting_segments(id,progress_id,learner_id,reporting_month,actual_seconds);
             CREATE TABLE Learner.learning_reflection_submissions(id,progress_entry_id,learner_id,learner_kind,status,activity_type,actual_time_hours,full_submission,coach_feedback);
             CREATE TABLE Learner.learner_monthly_targets(id INTEGER PRIMARY KEY,learner_id,report_month,
@@ -56,7 +58,7 @@ class ManualTimeCorrectionTests(SimpleTestCase):
                    time_tracking_calculation='original-calculation', started_at='2026-10-01T09:50:00Z',
                    accepted=True, passed=None, achieved_score=8, total_score=10, feedback='Original feedback')
         self.db.execute(f'INSERT INTO Learner.learner_progress_entries({",".join(row)}) VALUES({",".join("?" for _ in row)})', list(row.values()))
-        self.db.execute('INSERT INTO Learner.learner_progress_entries SELECT 2,71,component_ref,component_type,kind,source_system,component_link_source,claimed_seconds,reported_time,time_taken,actual_seconds,actual_basis,source_payload,submitted_at,declared_completed_at,reporting_month,deleted_at,time_tracking_source,feed_detail,ssot_updated_at,verified_seconds,server_session_seconds,time_tracking_session_ref,time_tracking_calculation,started_at,accepted,passed,achieved_score,total_score,feedback FROM Learner.learner_progress_entries WHERE id=1')
+        self.db.execute('INSERT INTO Learner.learner_progress_entries SELECT 2,71,component_ref,component_type,kind,source_system,component_link_source,claimed_seconds,reported_time,time_taken,actual_seconds,actual_basis,source_payload,submitted_at,declared_completed_at,reporting_month,deleted_at,time_tracking_source,feed_detail,ssot_updated_at,verified_seconds,server_session_seconds,time_tracking_session_ref,time_tracking_calculation,started_at,accepted,passed,achieved_score,total_score,feedback,free_component_ref,free_course_ref FROM Learner.learner_progress_entries WHERE id=1')
         self.db.commit()
         self.owner = dict(id=70, enrolment_id=7, aptem_id=42, learner_type='apprenticeship', coach_email='coach@example.test')
         self.learner = {'id': 7, '_profile': self.owner}
@@ -67,6 +69,10 @@ class ManualTimeCorrectionTests(SimpleTestCase):
 
     def query(self, sql, params=()):
         self.statements.append(sql)
+        if sql == ISOLATION_SQL:
+            return [{'isolation': 'read committed'}]
+        if sql == LOCK_SQL:
+            return []
         sql = sql.replace('actual_seconds::text', 'CAST(actual_seconds AS TEXT)')
         sql = sql.replace('s.id::text', 'CAST(s.id AS TEXT)')
         sql = sql.replace('jsonb_build_object', 'json_object')
@@ -304,7 +310,7 @@ class ManualTimeCorrectionTests(SimpleTestCase):
     def test_linked_reflection_changes_only_time_and_preserves_marking_and_answers(self):
         content = {'actualTimeHours': '30', 'assignmentAnswer': 'Original answer', 'ksbCodes': ['K1']}
         self.db.execute('INSERT INTO Learner.learning_reflection_submissions VALUES(?,?,?,?,?,?,?,?,?)',
-                        ['R1', 1, '7', 'apprenticeship', 'accepted', 'reading', '30', json.dumps(content), 'Keep feedback'])
+                        ['R1', 1, 70, 'apprenticeship', 'accepted', 'reading', '30', json.dumps(content), 'Keep feedback'])
         self.db.commit()
         with self.assertRaises(ServiceError): self.correct()
         self.correct(role='coach')
@@ -318,7 +324,7 @@ class ManualTimeCorrectionTests(SimpleTestCase):
 
     def test_dated_assignment_or_ambiguous_segments_require_review(self):
         self.db.execute('INSERT INTO Learner.learning_reflection_submissions VALUES(?,?,?,?,?,?,?,?,?)',
-                        ['R1', 1, '7', 'apprenticeship', 'draft', 'assignment', '30',
+                        ['R1', 1, 70, 'apprenticeship', 'draft', 'assignment', '30',
                          json.dumps({'monthlyAssignment': {'timeEntries': [{'date': '2026-10-01', 'hours': 30}]}}), 'Keep feedback'])
         self.db.commit()
         before = self.row()
@@ -369,7 +375,7 @@ class ManualTimeCorrectionTests(SimpleTestCase):
 
     def test_already_amended_reflection_can_be_reconciled_without_a_new_attempt(self):
         self.db.execute('INSERT INTO Learner.learning_reflection_submissions VALUES(?,?,?,?,?,?,?,?,?)',
-                        ['R1', 1, '7', 'apprenticeship', 'submitted_for_tutor_review', 'reading', '0.5',
+                        ['R1', 1, 70, 'apprenticeship', 'submitted_for_tutor_review', 'reading', '0.5',
                          json.dumps({'actualTimeHours': '0.5', 'learningReflection': 'Keep original work'}), 'Keep feedback'])
         self.db.commit()
         self.correct()
@@ -380,7 +386,7 @@ class ManualTimeCorrectionTests(SimpleTestCase):
 
     def test_different_submission_time_is_not_overwritten_by_an_ambiguous_link(self):
         self.db.execute('INSERT INTO Learner.learning_reflection_submissions VALUES(?,?,?,?,?,?,?,?,?)',
-                        ['R1', 1, '7', 'apprenticeship', 'draft', 'reading', '2',
+                        ['R1', 1, 70, 'apprenticeship', 'draft', 'reading', '2',
                          json.dumps({'actualTimeHours': '2'}), 'Keep feedback'])
         self.db.commit()
         before = self.row()

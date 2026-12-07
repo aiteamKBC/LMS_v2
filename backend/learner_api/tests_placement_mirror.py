@@ -45,7 +45,7 @@ def _profile(**kwargs):
 class MirrorLearnerPlacementTests(SimpleTestCase):
     def _mirror(self, source, profile, programme_id='PROG-1', window=WINDOW,
                 placement_ids=('COHORT-1', 'GROUP-1')):
-        with patch('learner_api.active_users.learner_profile_for_source', return_value=profile), \
+        with patch('learner_api.identity.learner_profile_for_source', return_value=profile), \
                 patch('learner_api.active_users.cohort_dates', return_value=window), \
                 patch('learner_api.active_users._resolve_linkable_programme_id',
                       return_value=programme_id), \
@@ -128,7 +128,7 @@ class MirrorLearnerPlacementTests(SimpleTestCase):
 
     def test_a_learner_with_no_profile_yet_is_left_alone(self):
         # Activation creates it from the record as it stands then.
-        with patch('learner_api.active_users.learner_profile_for_source', return_value=None):
+        with patch('learner_api.identity.learner_profile_for_source', return_value=None):
             self.assertIsNone(mirror_learner_placement(_source()))
 
     def test_a_mirror_failure_never_fails_the_edit_that_triggered_it(self):

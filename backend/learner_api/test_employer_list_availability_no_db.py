@@ -6,10 +6,19 @@ from unittest.mock import MagicMock, patch
 from django.test import SimpleTestCase
 
 from learner_api import canonical_learning, employer_portal, training_plan_dashboard as schedule
+from learner_api.models import LearnerProfile
 from old_otjh.service import ServiceError
 
 
 class EmployerListAvailabilityTests(SimpleTestCase):
+    def test_profile_projection_uses_actual_learner_profile_fields(self):
+        queryset = LearnerProfile.objects.filter(enrolment_id__in=[101]).values(
+            'id', 'enrolment_id', 'programme_id', 'programme_record__name',
+        )
+        sql = str(queryset.query)
+        self.assertIn('programme_id', sql)
+        self.assertIn('curriculum"."programmes', sql)
+
     @contextmanager
     def fixture(self, metrics=None, profiles=None):
         learner = SimpleNamespace(pk=101, email='learner@example.test', aptem_id='42')
@@ -115,7 +124,9 @@ class EmployerListAvailabilityTests(SimpleTestCase):
                      patch.object(schedule, 'plan_module_ids', return_value=(['M1'], {})), \
                      patch.object(schedule, 'rows', return_value=[{
                          'id': 'M1', 'total_otjh': 160.4, 'weeks_number': 10, 'source_type': 'mba-legacy'}]):
-                    profiles.return_value.values.side_effect = lambda *fields: [{key: owner[key] for key in fields}]
+                    projected = {**owner, 'programme_id': 'programme-id',
+                                 'programme_record__name': owner['programme']}
+                    profiles.return_value.values.side_effect = lambda *fields: [{key: projected[key] for key in fields}]
                     fallback.return_value = {'otjh': {'actual': 12.5, 'planned': None}}
                     plan.side_effect = read_plan
                     progress = self.attach(learner)['otjhProgress']
@@ -140,7 +151,9 @@ class EmployerListAvailabilityTests(SimpleTestCase):
                 models = stack.enter_context(patch.object(employer_portal, 'SOURCE_MODELS'))
                 models.__getitem__.return_value.all_learners.filter.return_value.only.return_value = [learner]
                 profiles = stack.enter_context(patch.object(employer_portal.LearnerProfile.objects, 'filter'))
-                profiles.return_value.values.side_effect = lambda *fields: [{key: owner[key] for key in fields}]
+                projected = {**owner, 'programme_id': 'programme-id',
+                             'programme_record__name': owner['programme']}
+                profiles.return_value.values.side_effect = lambda *fields: [{key: projected[key] for key in fields}]
                 stack.enter_context(patch.object(canonical_learning, 'metrics_bulk',
                     return_value={101: {'otjh': {'actual': 12.5, 'planned': None}}}))
                 stack.enter_context(patch.object(schedule, 'connections', {'enrolment': MagicMock()}))

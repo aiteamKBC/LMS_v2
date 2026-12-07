@@ -303,17 +303,35 @@ def close_feedback_ticket(*, ticket_id, enrolment_id, actor_name):
         return 'closed', 'Closed'
 
 
-def detail(request, account, body, ticket_id, *, staff):
-    with files.upload_session() as staged, transaction.atomic(using='enrolment'), connections['enrolment'].cursor() as cursor:
-        where, params = ('', []) if staff else (' AND t.owner_account_id=%s', [account.pk])
+def _detail_ticket_row(cursor, account, ticket_id, *, staff, lock):
+    where, params = ('', []) if staff else (' AND t.owner_account_id=%s', [account.pk])
+    if lock:
         owner, join = owner_enrolment_sql()
-        cursor.execute(f'SELECT t.data,{owner} FROM {TABLE} t{join} WHERE t.id=%s{where} FOR UPDATE OF t', [str(ticket_id), *params])
-        row = cursor.fetchone()
-        if not row:
-            raise TicketError('Ticket not found.', 404)
-        ticket = unpack(row)
-        if request.method == 'GET':
-            return {'ticket': ticket}
+        columns, lock_clause = f't.data,{owner}', ' FOR UPDATE OF t'
+    else:
+        columns, join, lock_clause = 't.data', '', ''
+    cursor.execute(
+        f'SELECT {columns} FROM {TABLE} t{join} WHERE t.id=%s{where}{lock_clause}',
+        [str(ticket_id), *params],
+    )
+    row = cursor.fetchone()
+    if not row:
+        raise TicketError('Ticket not found.', 404)
+    return unpack(row), row
+
+
+def detail(request, account, body, ticket_id, *, staff):
+    if request.method == 'GET':
+        with connections['enrolment'].cursor() as cursor:
+            ticket, _ = _detail_ticket_row(
+                cursor, account, ticket_id, staff=staff, lock=False,
+            )
+        return {'ticket': ticket}
+
+    with files.upload_session() as staged, transaction.atomic(using='enrolment'), connections['enrolment'].cursor() as cursor:
+        ticket, row = _detail_ticket_row(
+            cursor, account, ticket_id, staff=staff, lock=True,
+        )
         action = body.get('action')
         if request.FILES and action != 'reply':
             raise TicketError('Attachments can only be added to a reply.')

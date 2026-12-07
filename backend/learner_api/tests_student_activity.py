@@ -44,30 +44,27 @@ class StudentActivityTests(SimpleTestCase):
         model = MagicMock()
         model.all_learners.only.return_value.get.return_value = SimpleNamespace(aptem_id='4176', email='')
         url = 'https://kentbusinesscollege.org/wp-json/kbc-lms/v1/material/10/embed?attachment_id=9'
-        stored = {'title': 'Podcast', 'learner_name': 'Anna', 'audio_url': url,
-                  '_source': {'activity_id': 10}}
         schema = {'component_type': 'lesson', 'content_type': 'podcast', 'iframe_url': url,
                   'source': {'attachments': [{'attachment_id': 9, 'content_type': 'audio'}]}}
-        for live in (True, False):
-            for archive in ('_legacy_files/9/podcast.mp3', ''):
-                with self.subTest(live=live, archive=archive), \
-                     patch('learner_api.student_activity.SOURCE_MODELS', {'commercial': model}), \
-                     patch('learner_api.student_activity._connection'), \
-                     patch('learner_api.student_activity.read_student_material', return_value=stored), \
-                     patch('learner_api.student_activity.authenticate_request', return_value=account), \
-                     patch('learner_api.student_activity.material_schema', return_value=schema,
-                           side_effect=None if live else ContentUnavailable('Source unavailable')), \
-                     patch('learner_api.media_proxy._legacy_attachment_upload_path', return_value=archive) as resolve:
-                    response = student_activity(self.factory.get('/', {'group_id': 1, 'activity_id': 10}),
-                                                kind='commercial', pk=132)
-                    self.assertEqual(response.status_code, 200)
-                    payload = json.loads(response.content)
-                    self.assertTrue(payload['available'])
-                    self.assertEqual(payload['media'][0]['url'],
-                                     '/curriculum_api/curriculum/uploads/' + archive if archive else url)
-                    if not archive:
-                        self.assertEqual(payload['media'][0]['kind'], 'embed')
-                    resolve.assert_called_once_with('9')
+        stored = {'title': 'Podcast', 'learner_name': 'Anna', 'audio_url': url,
+                  '_source': {'activity_id': 10, '_material_schema': schema}}
+        for archive in ('_legacy_files/9/podcast.mp3', ''):
+            with self.subTest(archive=archive), \
+                 patch('learner_api.student_activity.SOURCE_MODELS', {'commercial': model}), \
+                 patch('learner_api.student_activity._connection'), \
+                 patch('learner_api.student_activity.read_student_material', return_value=stored), \
+                 patch('learner_api.student_activity.authenticate_request', return_value=account), \
+                 patch('learner_api.media_proxy._legacy_attachment_upload_path', return_value=archive) as resolve:
+                response = student_activity(self.factory.get('/', {'group_id': 1, 'activity_id': 10}),
+                                            kind='commercial', pk=132)
+                self.assertEqual(response.status_code, 200)
+                payload = json.loads(response.content)
+                self.assertTrue(payload['available'])
+                self.assertEqual(payload['media'][0]['url'],
+                                 '/curriculum_api/curriculum/uploads/' + archive if archive else url)
+                if not archive:
+                    self.assertEqual(payload['media'][0]['kind'], 'embed')
+                resolve.assert_called_once_with('9')
 
     def test_fractional_pass_mark_is_checked_before_display_rounding(self):
         definition = {'quiz': {'ready': True, 'passing_percent': 1 / 3 * 100,

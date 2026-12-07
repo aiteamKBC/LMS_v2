@@ -1010,6 +1010,8 @@ class AttendanceAbsenceTests(SimpleTestCase):
         source = SimpleNamespace(id=12, username='Learner', email='learner@example.test')
         with patch('learner_api.absence_reports._source_learner', return_value=source), \
              patch('learner_api.absence_reports._resolve_absent_attendance', return_value=(123, '')), \
+             patch('learner_api.absence_reports.learner_profile_for_source',
+                   return_value=SimpleNamespace(id=99)), \
              patch('learner_api.absence_reports.CoachAbsenceReport.objects') as manager, \
              patch('learner_api.absence_reports._serialize', side_effect=lambda report: {'id': report.id}), \
              patch('learner_api.absence_reports._send_after_commit') as notify:
@@ -1021,12 +1023,12 @@ class AttendanceAbsenceTests(SimpleTestCase):
         return response
 
     def test_duplicate_report_for_another_learner_is_rejected_before_writing(self):
-        response = self.submit_duplicate(SimpleNamespace(id=7, enrolment_id=99))
+        response = self.submit_duplicate(SimpleNamespace(id=7, learner_profile_id=98))
         self.assertEqual(response.status_code, 409)
 
     def test_retried_report_returns_the_learners_saved_report(self):
         # The first attempt was saved after the proxy had timed out the request.
-        response = self.submit_duplicate(SimpleNamespace(id=7, enrolment_id=12))
+        response = self.submit_duplicate(SimpleNamespace(id=7, learner_profile_id=99))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.content), {'id': 7})
 
