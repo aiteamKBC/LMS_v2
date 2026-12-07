@@ -21,6 +21,7 @@ import { useQualityNotifications } from "@/pages/dashboard/useQualityNotificatio
 import { useAuth } from "@/hooks/useAuth";
 import type { HeaderNotification } from "@/components/feature/Header";
 import styles from "./QualityShell.module.css";
+import layout from "@/pages/quality/QualityLayout.module.css";
 import { isQualityDashboardHiddenFormName } from "@/lib/qualityDashboardFeedback";
 
 const STATUS_RANK: Record<string, number> = { Pending: 0, "In Review": 1, "Needs Correction": 2, Approved: 3, Rejected: 4 };
@@ -28,6 +29,7 @@ const STATUS_RANK: Record<string, number> = { Pending: 0, "In Review": 1, "Needs
 const ExecutiveOverview = lazy(() => import("@/pages/executive/page"));
 const QualityTeamPage = lazy(() => import("@/pages/dashboard/components/QualityTeamPage"));
 const FeedbacksPage = lazy(() => import("@/pages/dashboard/components/FeedbacksPage"));
+const QualityTicketsPage = lazy(() => import("@/pages/curriculum/quality-tickets/page"));
 const DeepDivePage = lazy(() => import("@/pages/dashboard/components/DeepDivePage"));
 
 const VIEW_META: Record<string, { title: string; section: string }> = {
@@ -38,6 +40,7 @@ const VIEW_META: Record<string, { title: string; section: string }> = {
   analytics: { title: "Analytics", section: "Quality Assurance" },
   "quality-team": { title: "Quality Team", section: "Management" },
   feedbacks: { title: "Feedbacks", section: "Voice of the customer" },
+  tickets: { title: "Quality Tickets", section: "Quality Assurance" },
   "deep-dive": { title: "Deep Dive", section: "Quality Assurance" },
 };
 
@@ -49,6 +52,7 @@ const QUALITY_VIEW_NAV = [
   { id: "analytics", label: "Analytics", icon: "ri-pie-chart-2-line" },
   { id: "quality-team", label: "Quality Team", icon: "ri-team-line" },
   { id: "feedbacks", label: "Feedbacks", icon: "ri-chat-smile-2-line" },
+  { id: "tickets", label: "Quality Tickets", icon: "ri-ticket-2-line" },
   { id: "deep-dive", label: "Deep Dive", icon: "ri-file-chart-line" },
 ] as const;
 
@@ -251,7 +255,7 @@ export default function QualityAssurancePage() {
     setSidebarOpen(false);
     setSearchParams({ view: id }, { replace: true });
     const meta = VIEW_META[id];
-    const isStandaloneView = id === "overview" || id === "quality-team" || id === "feedbacks" || id === "forms";
+    const isStandaloneView = id === "overview" || id === "quality-team" || id === "feedbacks" || id === "tickets" || id === "forms";
 
     if (isStandaloneView) {
       setActive(id);
@@ -266,7 +270,7 @@ export default function QualityAssurancePage() {
       return;
     }
 
-    const wasStandalone = active === "overview" || active === "quality-team" || active === "feedbacks" || active === "forms";
+    const wasStandalone = active === "overview" || active === "quality-team" || active === "feedbacks" || active === "tickets" || active === "forms";
     setActive(id);
     if (id === "checks") setTab("forms");
     if (id === "checks-feedback") setTab("feedback");
@@ -300,9 +304,10 @@ export default function QualityAssurancePage() {
   const isOverview = active === "overview";
   const isTeamView = active === "quality-team";
   const isFeedbacksView = active === "feedbacks";
+  const isTicketsView = active === "tickets";
   const isCalendarView = active === "checks";
   const isDeepDiveView = active === "deep-dive";
-  const showWorkspace = !isOverview && !isTeamView && !isFeedbacksView && !isCalendarView && !isDeepDiveView;
+  const showWorkspace = !isOverview && !isTeamView && !isFeedbacksView && !isTicketsView && !isCalendarView && !isDeepDiveView;
   const topMeta = VIEW_META[active] ?? VIEW_META.overview;
   const qualitySelection: Record<string, boolean> = {
     'curriculum-quality-assurance': !isDeepDiveView && !isCalendarView,
@@ -321,7 +326,7 @@ export default function QualityAssurancePage() {
   }
 
   return (
-    <div className={`quality-demo dashboard-theme workspace-shell bg-background-100 ${styles.shell}`} data-workspace-role="curriculum" style={{ '--kbc-sidebar-width': `${WORKSPACE_SIDEBAR_WIDTH}px` } as CSSProperties}>
+    <div className={`quality-demo dashboard-theme workspace-shell bg-background-100 ${styles.shell} ${layout.workspace}`} data-workspace-role="curriculum" style={{ '--kbc-sidebar-width': `${WORKSPACE_SIDEBAR_WIDTH}px` } as CSSProperties}>
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[80] focus:rounded-md focus:bg-primary-500 focus:px-3 focus:py-2 focus:text-[12px] focus:font-semibold focus:text-background-50"
@@ -348,12 +353,13 @@ export default function QualityAssurancePage() {
       <div className="workspace-content flex min-w-0 flex-1 flex-col">
         <Topbar onMenu={() => setSidebarOpen(true)} title={topMeta.title} section={topMeta.section} notifications={headerNotifications} notificationsLoading={qualityNotifications.loading} notificationsError={qualityNotifications.error} onNotificationClick={selectNotification} />
 
-        <div className={styles.body}>
-        <main id="main-content" tabIndex={-1} className="flex w-full flex-col gap-4 py-4 md:py-5">
+        <div className={`workspace-main ${styles.body}`}>
+        <main id="main-content" tabIndex={-1} className={layout.content}>
           <Suspense fallback={<p role="status" className="rounded-xl bg-background-50 p-6 text-sm text-foreground-600">Loading quality page…</p>}>
             {isOverview ? <ExecutiveOverview attentionPanel={<NeedsAttentionCard notifications={headerNotifications} onNotificationClick={selectNotification} loading={qualityNotifications.loading} error={qualityNotifications.error} onRefresh={qualityNotifications.refresh} />} /> : null}
             {isTeamView ? <QualityTeamPage onToast={notify} /> : null}
             {isFeedbacksView ? <FeedbacksPage /> : null}
+            {isTicketsView ? <QualityTicketsPage /> : null}
             {isDeepDiveView ? <DeepDivePage /> : null}
           </Suspense>
           {showWorkspace ? (

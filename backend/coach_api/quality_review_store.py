@@ -115,11 +115,15 @@ def needs_quality_ticket(form):
     criteria = (form or {}).get('criteria') if isinstance(form, dict) else None
     if not isinstance(criteria, dict):
         return False
-    return any(item.get('rating') in {'red', 'amber'} for item in criteria.values() if isinstance(item, dict))
+    return any(item.get('rating') in TICKET_RATINGS for item in criteria.values() if isinstance(item, dict))
+
+
+# Any Red or Amber criterion needs Quality Team follow-up.
+TICKET_RATINGS = frozenset({'red', 'amber'})
 
 
 def queues_quality_ticket(saved):
-    """A completed coaching review with any Red or Amber rating has one ticket."""
+    """A completed coaching review with a Red or Amber rating has one ticket."""
     return (saved.get('status') == 'completed' and (saved.get('scope') or 'coaching') == 'coaching'
             and needs_quality_ticket(saved.get('form')))
 
@@ -186,7 +190,7 @@ def save_review(snapshot, *, expected, request_id, actor):
         connection.execute('''INSERT INTO lms_quality.revision (review_id,version,request_id,request_hash,actor,payload)
           VALUES (%s,%s,%s,%s,%s,%s)''', [review_id,saved['version'],request_id,request_hash,actor,Jsonb(saved)])
         # Any completed coaching save with a Red or Amber rating gets one ticket
-        # job if it has none yet (also when a concern is added later). Existing
+        # job if it has none yet (also when such a rating is added later). Existing
         # tickets are never closed, reopened or recreated here.
         if queues_quality_ticket(saved) and _ticket_queue_ready(connection):
             ticket_id = uuid.uuid5(uuid.NAMESPACE_URL, f'lms-quality-review:{review_id}')
@@ -228,17 +232,15 @@ def list_reviews(start,end,coach='',status='',offset=0,search='',review_type='',
           paged.payload->'meeting'->>'title' AS title,paged.payload->'coach'->>'name' AS coach_name,paged.payload->'definition'->>'title' AS form_title,
           paged.payload->'reviewer'->>'name' AS reviewer_name,
           jsonb_array_length(paged.payload->'form'->'actions') AS action_count,'''+type_sql('paged')+''' AS review_type,
-          jsonb_build_object(
+          (SELECT jsonb_build_object(
             'gold', count(*) FILTER (WHERE criterion.value->>'rating'='gold'),
             'green', count(*) FILTER (WHERE criterion.value->>'rating'='green'),
             'amber', count(*) FILTER (WHERE criterion.value->>'rating'='amber'),
             'red', count(*) FILTER (WHERE criterion.value->>'rating'='red'),
             'na', count(*) FILTER (WHERE criterion.value->>'rating'='na')
-          ) AS rating_counts,
+          ) FROM jsonb_each(COALESCE(paged.payload->'form'->'criteria','{}'::jsonb)) AS criterion(key,value)) AS rating_counts,
           (SELECT max(d.version) FROM lms_quality.document d WHERE d.review_id=paged.id) AS pdf_version
           FROM paged
-          LEFT JOIN LATERAL jsonb_each(COALESCE(paged.payload->'form'->'criteria','{}'::jsonb)) AS criterion(key,value) ON TRUE
-          GROUP BY paged.id,paged.coach_email,paged.learner_id,paged.learner_name,paged.starts_at,paged.status,paged.version,paged.updated_at,paged.payload
           ORDER BY paged.starts_at DESC,paged.id''', [*params,page_size+1,offset]).fetchall()
     return rows[:page_size], offset+page_size if len(rows)>page_size else None
 
@@ -254,7 +256,9 @@ def effectiveness_reviews(offset=0, page_size=500):
           r.payload->'definition'->>'id' AS definition_id,
           r.payload->'definition'->>'title' AS form_title,
           r.payload->'definition'->'sections' AS sections,
-          r.payload->'form'->'criteria' AS criteria,
+          (SELECT jsonb_object_agg(criterion.key, jsonb_build_object('rating', criterion.value->>'rating'))
+           FROM jsonb_each(COALESCE(r.payload->'form'->'criteria','{}'::jsonb)) AS criterion(key,value)
+           WHERE criterion.value->>'rating' IN ('gold','green','amber','red')) AS criteria,
           ''' + type_sql('r') + ''' AS review_type
           FROM lms_quality.review r
           WHERE r.status='completed' AND COALESCE(r.payload->>'scope','coaching')='coaching'

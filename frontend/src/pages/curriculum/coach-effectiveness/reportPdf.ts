@@ -46,7 +46,7 @@ export function buildCoachEffectivenessReportPdf(sections: RatingReportSection[]
   doc.setTextColor(255, 255, 255);
   doc.text('Meeting Quality Review Report', margin, 17);
   doc.setFontSize(8);
-  doc.text('Coach Effectiveness', margin, 24);
+  doc.text('Coach Quality', margin, 24);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
