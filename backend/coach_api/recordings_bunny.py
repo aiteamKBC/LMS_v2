@@ -484,7 +484,7 @@ def run_pending(limit=10):
         options = {'not_before': _instant(start)}
         if index % 5 == 4:
             options['prefer_overdue'] = True
-        if run_one(('calendar', 'evidence'), **options) is None:
+        if run_one(('calendar', 'evidence', 'attendance'), **options) is None:
             break
     checked = retry_recordings(limit=limit, kinds=(KIND,))
     captions = caption_candidates(limit=limit, now=now)

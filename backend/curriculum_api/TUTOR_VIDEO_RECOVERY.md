@@ -118,6 +118,37 @@ the review. Projection retries perform no additional encoding or upload.
 
 ## Release and resumption
 
+### Reviewed wide presentation
+
+Visual revision `shared-and-verified-speaker-6` adds the wide presentation pane
+with a single column of camera tiles. This geometry also occurs in speaker
+views, so it is **not** an automatic fallback for unknown frames. Review the
+original privately and approve its exact hash only after releasing the fixed
+processor:
+
+```sh
+python manage.py approve_tutor_recording_layout \
+  --import-id <held-import> --source-sha256 <reviewed-original-sha256> \
+  --task-definition <active-fixed-processor-ARN> --confirm-wide-share
+```
+
+The reserved journal binds the source, original scope, and exact processor. It
+does not render, upload, change a player or release a privacy hold. Approve the
+existing `shared_content_not_confirmed` revision recovery separately, as below.
+The scheduled worker then re-downloads and verifies the source hash, checks
+the main presenter's name against the trusted teaching speaker, rejects faces
+in the ambiguous main pane on every distinct detector-input frame, and copies
+only a separately face-verified teacher tile with all name overlays cropped.
+Changed boundaries, a different presenter, source, destination or processor
+cannot reuse this approval. Existing share layouts keep their previous policy.
+
+Archived artifacts filed under two occurrences are retained with their original
+IDs, archive text and blob paths. The sync worker marks only the wrong occurrence
+projection as a retained duplicate; current session lists, PDFs, caption matching
+and archive work exclude it. Historical authorized file URLs remain readable.
+
+### Processor rollout
+
 1. Merge the reviewed application PR after recording, coach, archive and
    applicable Teams checks pass. Deploy through normal main CI/CD.
 2. Release the exact immutable application image through the existing scoped
