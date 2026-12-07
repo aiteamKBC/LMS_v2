@@ -10,16 +10,31 @@ export interface ToastItem {
   title: string;
   message?: string;
   duration?: number;
+  /** One follow-up step, shown as a labelled button under the message. */
+  action?: ToastAction;
+}
+
+
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+
+/** Optional extras for the shorthand helpers; omitted, they behave as before. */
+export interface ToastExtras {
+  action?: ToastAction;
+  duration?: number;
 }
 
 
 export interface ToastContextValue {
   toasts: ToastItem[];
   toast: (opts: Omit<ToastItem, 'id'>) => void;
-  success: (title: string, message?: string) => void;
-  error: (title: string, message?: string) => void;
-  warning: (title: string, message?: string) => void;
-  info: (title: string, message?: string) => void;
+  success: (title: string, message?: string, extras?: ToastExtras) => void;
+  error: (title: string, message?: string, extras?: ToastExtras) => void;
+  warning: (title: string, message?: string, extras?: ToastExtras) => void;
+  info: (title: string, message?: string, extras?: ToastExtras) => void;
   dismiss: (id: string) => void;
 }
 

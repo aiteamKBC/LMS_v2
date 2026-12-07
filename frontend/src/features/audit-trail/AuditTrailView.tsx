@@ -9,6 +9,7 @@ import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { WorkspaceHeroBanner } from '@/components/feature/WorkspaceHeroBanner';
 import { auditEventHref, auditFieldLabel, auditFieldValueLabel, auditValueLabel, auditValueTitle, clockLabel, durationLabel, spanLabel, stampLabel, timeMetaLabel } from './activityTime';
 import { useAuditRecordNames } from './auditNames';
+import { scheduleValueLabel, visibleAuditChanges } from './scheduleFields';
 import { actionMeaning, changeStory } from './changeStory';
 import {
   DEFAULT_WINDOW_DAYS, changeWindowLimitFor, changeWindowOptionsFor, personHref, windowLimitFor, windowOptionsFor,
@@ -245,8 +246,9 @@ function auditSortValue(event: CurriculumAuditEvent, key: AuditSortKey): string 
  */
 function changeSummarySentence(event: CurriculumAuditEvent, snapshotCount: number): string {
   const subject = (event.entityLabel || 'record').toLowerCase();
-  if (event.changes.length) {
-    const labels = event.changes.map(change => auditFieldLabel(change.label));
+  const changes = visibleAuditChanges(event.changes);
+  if (changes.length) {
+    const labels = changes.map(change => auditFieldLabel(change.label));
     const named = labels.length === 1
       ? labels[0]
       : labels.length <= 3
@@ -1868,8 +1870,9 @@ function AuditRow({ event, names, withDate, relatedEvents }: {
   // The chevron's accessible name. A bare "expand" would make every row in the
   // log announce identically, and the one thing worth knowing before opening a
   // row is how much is inside it.
-  const expandLabel = event.changes.length
-    ? `${event.changes.length} changed ${event.changes.length === 1 ? 'field' : 'fields'}`
+  const shownChanges = visibleAuditChanges(event.changes);
+  const expandLabel = shownChanges.length
+    ? `${shownChanges.length} changed ${shownChanges.length === 1 ? 'field' : 'fields'}`
     : event.action === 'deleted' ? 'What was deleted'
     : snapshotEntries.length ? 'What was created'
     : recovered ? 'How this was recovered'
@@ -2214,14 +2217,19 @@ function AuditRowDetails({ event, names, story, metadataEntries, snapshotEntries
         )}
 
         <p className="mt-3 border-t border-background-200 pt-2 text-[10px] text-foreground-400">
-          Event type: <span className="font-mono">{event.action}</span>
-          {event.provenanceLabel && <> · {event.provenanceLabel}</>}
-          {event.revisionNo > 0 && <> · revision {event.revisionNo}</>}
-          {event.actorTypeLabel && <> · {event.actorTypeLabel}</>}
-          {event.sourceLabel && <> · via {event.sourceLabel}</>}
-          {event.reason && <> · handler <span className="font-mono">{event.reason}</span></>}
-          {event.actorEmail && <> · {event.actorEmail}</>}
-          {event.triggeredByEmail && <> · triggered by {event.triggeredByEmail}</>}
+          {/* Plain words for who saved it and which save of the record this
+              was. The action is already the row's badge and "Person" is
+              already the user column, so neither is repeated here; the
+              handler code stays, labelled, for whoever traces a save. */}
+          {[
+            event.actorEmail ? `Saved by ${event.actorEmail}` : '',
+            event.triggeredByEmail ? `while carrying out ${event.triggeredByEmail}’s save` : '',
+            event.actorType && event.actorType !== 'user' ? event.actorTypeLabel : '',
+            event.revisionNo > 0 ? `Save ${event.revisionNo} of this record` : '',
+            event.sourceLabel ? `via ${event.sourceLabel}` : '',
+            event.provenance === 'timestamps' ? event.provenanceLabel || '' : '',
+          ].filter(Boolean).join(' · ')}
+          {event.reason && <> · technical reference <span className="font-mono">{event.reason}</span></>}
         </p>
       </div>
     </div>
@@ -2241,6 +2249,11 @@ function ChangedFieldsCard({ event, names }: {
   names: ReadonlyMap<string, string>;
 }) {
   const [showDetails, setShowDetails] = useState(true);
+  const changes = visibleAuditChanges(event.changes);
+  const valueLabel = (change: CurriculumAuditEvent['changes'][number], side: 'before' | 'after') => (
+    scheduleValueLabel(change.field, change[side])
+      ?? auditFieldValueLabel(change.label, change[side], event.changes, side, names)
+  );
   return (
     <div className="mt-2 rounded-xl border border-sky-100 bg-sky-50/70 p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -2251,11 +2264,11 @@ function ChangedFieldsCard({ event, names }: {
           <p className="mt-0.5 text-[11px] text-foreground-500">{event.context || event.entityLabel || 'Record'}</p>
         </div>
         <span className="shrink-0 rounded-md border border-sky-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold tabular-nums text-sky-800">
-          {event.changes.length} {event.changes.length === 1 ? 'field' : 'fields'}
+          {changes.length} {changes.length === 1 ? 'field' : 'fields'}
         </span>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        {event.changes.map(change => (
+        {changes.map(change => (
           <span
             key={change.field}
             className="rounded-md border border-sky-200 bg-background-50 px-2 py-0.5 text-[11px] font-bold text-foreground-700"
@@ -2275,17 +2288,17 @@ function ChangedFieldsCard({ event, names }: {
       </div>
       {showDetails && (
         <dl className="mt-3 grid gap-2 sm:grid-cols-2">
-          {event.changes.map(change => (
+          {changes.map(change => (
             <div key={change.field} className="rounded-lg border border-background-200 bg-background-50 px-3 py-2">
               <dt className="text-[10px] font-bold uppercase tracking-wide text-foreground-500">{auditFieldLabel(change.label)}</dt>
               <dd className="mt-1 space-y-1">
                 <p className="min-w-0 break-words rounded bg-rose-50 px-2 py-1 text-[11px] text-rose-800">
                   <span className="font-bold">Before:</span>{' '}
-                  <span title={auditValueTitle(change.before)}>{auditFieldValueLabel(change.label, change.before, event.changes, 'before', names)}</span>
+                  <span title={auditValueTitle(change.before)}>{valueLabel(change, 'before')}</span>
                 </p>
                 <p className="min-w-0 break-words rounded bg-emerald-50 px-2 py-1 text-[11px] text-emerald-800">
                   <span className="font-bold">After:</span>{' '}
-                  <span title={auditValueTitle(change.after)}>{auditFieldValueLabel(change.label, change.after, event.changes, 'after', names)}</span>
+                  <span title={auditValueTitle(change.after)}>{valueLabel(change, 'after')}</span>
                 </p>
               </dd>
               {change.truncated && (

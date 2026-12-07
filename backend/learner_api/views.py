@@ -50,6 +50,7 @@ from .directory import learner_directory_queryset, to_directory_row
 from .placement_links import with_placements, placement_input, placement_payload, validate_placement, placement_profile
 from .learner_progression import ACTIVE_STATUS, advance_learner
 from login.services import sync_account
+from login.identity import parse_access_list
 
 #: Fields on a learner row that the login account keeps a copy of. A change to
 #: any of them has to be pushed to that copy — see login.identity.ensure_account.
@@ -91,6 +92,7 @@ from .models import (
     StaffUser,
 )
 from .constants import ACCESS_TUTOR
+from .staff_curriculum_profiles import ensure_staff_curriculum_profiles, sync_staff_curriculum_profiles
 from .progress_rules import progress_record_counts_as_achieved
 from .teams_attendance import fetch_verified_teams_attendance_rows
 
@@ -1241,6 +1243,27 @@ def commercial_users(request):
     return _error("Method not allowed.", 405)
 
 
+def _access_grant_create_refusal(request, fields):
+    """403 when a non-administrator creates a staff account holding any access.
+
+    `staff_only` lets any staff account create colleagues, and the row is saved
+    before the invitation's own admin check runs — so without this a staff
+    member could store a granted row (super-admin or any other access) at an
+    address they control and wait for the account to be provisioned. Checked
+    before anything is written: granting access is an admin-only act, the same
+    rule the PATCH path applies to changing it. A staff member may still create
+    an account with no access; an administrator grants it later.
+    """
+    granted = {fields.get("access") or "", *parse_access_list(fields.get("access_extra"))}
+    granted.discard("")
+    if not granted:
+        return None
+    actor = getattr(request, "login_account", None)
+    if actor is not None and actor.role == "admin":
+        return None
+    return _error("Only an administrator can grant access to an account.", 403)
+
+
 @csrf_exempt
 @staff_only()  # A4: staff directory leaks access grants — staff/admin only, reads too.
 def staff_users(request):
@@ -1267,6 +1290,10 @@ def staff_users(request):
         except ValidationError as exc:
             return _error(str(exc), 400)
 
+        refusal = _access_grant_create_refusal(request, fields)
+        if refusal is not None:
+            return refusal
+
         # As on the learner form: creating a colleague invites them, and the
         # column records that rather than a choice — see enrolment_users.
         fields["invite_to_platform"] = True
@@ -1282,6 +1309,9 @@ def staff_users(request):
         # creating an Admin gets a refused account reported on the row — the
         # record saves, the credential does not.
         row["invitation"] = _send_platform_invitation(request, "staff", user.id, subject=user)
+        # A tutor or coach is also a curriculum record: modules, groups, learners
+        # and the coach workspace key them by curriculum.tutors/coaches id.
+        row["curriculumProfile"] = ensure_staff_curriculum_profiles(user)
         return JsonResponse(row, status=201)
 
     return _error("Method not allowed.", 405)
@@ -1312,7 +1342,7 @@ def staff_user_detail(request, pk):
         # row, so without this a curriculum- or coach-access user could PATCH
         # their own record to access='super-admin' and take the whole platform —
         # the escalation this mechanism exists to prevent.
-        if "access" in fields:
+        if "access" in fields or "access_extra" in fields:
             actor = getattr(request, "login_account", None)
             if actor is None or actor.role != "admin":
                 return _error(
@@ -1328,12 +1358,15 @@ def staff_user_detail(request, pk):
                 # Access recorded, so refusing every self-change would leave them
                 # permanently unable to record the access they already exercise.
                 # It grants nothing new either way — they are already an admin.
-                if fields["access"] != ACCESS_SUPER_ADMIN:
+                if fields.get("access", user.access) != ACCESS_SUPER_ADMIN:
                     return _error(
                         "You cannot reduce your own access. Ask another administrator.",
                         400,
                     )
 
+        # Captured before the edit: the curriculum rows are found by the old email.
+        old_email = user.email
+        old_name = (user.username or "").strip() or (user.preferred_name or "").strip()
         if fields:
             for attr, value in fields.items():
                 setattr(user, attr, value)
@@ -1347,7 +1380,19 @@ def staff_user_detail(request, pk):
             # reach the account that enforces it.
             if any(field in fields for field in STAFF_IDENTITY_FIELDS):
                 sync_account("staff", user.pk, subject=user)
-        return JsonResponse(to_staff_row(user))
+        row = to_staff_row(user)
+        # A tutor/coach's curriculum record carries their email and name too;
+        # the coach workspace signs them in by that email, so it must follow.
+        if any(field in fields for field in ("email", "username", "preferred_name")):
+            row["curriculumSync"] = sync_staff_curriculum_profiles(
+                user, old_email=old_email, old_name=old_name
+            )
+        # Granting tutor/coach access later gives the curriculum record then;
+        # revoking leaves it, since history and foreign keys still point at it.
+        # After an email change too, in case the old record could not move.
+        if "access" in fields or "access_extra" in fields or "email" in fields:
+            row["curriculumProfile"] = ensure_staff_curriculum_profiles(user)
+        return JsonResponse(row)
 
     return _error("Method not allowed.", 405)
 

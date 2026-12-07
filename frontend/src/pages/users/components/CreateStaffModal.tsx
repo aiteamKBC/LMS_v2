@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { AppIcon } from '@/components/feature/AppIcon';
-import { useToast } from "@/hooks/useToast";
-import { ADMIN_POSITION, TUTOR_POSITION, createStaffUser } from '@/api/staffUsers';
+import { useToast, type ToastAction } from "@/hooks/useToast";
+import { ADMIN_POSITION, COACH_POSITION, TUTOR_POSITION, createStaffUser } from '@/api/staffUsers';
 import type { StaffAccess, StaffUserRow } from '@/api/staffUsers';
 import { Modal } from './Modal';
 import { inputClass, btnPrimary, btnSecondary } from './ui';
@@ -22,7 +22,7 @@ import { inputClass, btnPrimary, btnSecondary } from './ui';
 // those branches drift.
 // ============================================================================
 
-export type StaffVariant = 'admin' | 'tutor';
+export type StaffVariant = 'admin' | 'tutor' | 'coach';
 
 interface VariantConfig {
   /** Shown in the fixed "User type" row and in the toasts. */
@@ -59,6 +59,15 @@ const VARIANTS: Record<StaffVariant, VariantConfig> = {
     access: 'tutor',
     landsOn: 'the Tutor workspace',
   },
+  // Same reasoning as tutor: 'Coach access' is what the coach workspace
+  // requires, and the backend adds the person to curriculum.coaches for it.
+  coach: {
+    noun: 'Coach',
+    icon: 'ri-user-star-line',
+    position: COACH_POSITION,
+    access: 'coach',
+    landsOn: 'the Coach workspace',
+  },
 };
 
 type FieldType = 'text' | 'email' | 'tel' | 'date' | 'radio';
@@ -89,10 +98,12 @@ const FIELDS: FieldDef[] = [
   { name: 'organization', label: 'Organisation', type: 'text', placeholder: 'e.g. Kent Business College' },
 ];
 
-export function CreateStaffModal({ variant, onClose, onCreated }: {
+export function CreateStaffModal({ variant, onClose, onCreated, createdAction }: {
   variant: StaffVariant;
   onClose: () => void;
   onCreated: (row: StaffUserRow) => void;
+  /** A follow-up link for the success message, e.g. where the new person is listed. */
+  createdAction?: (row: StaffUserRow) => ToastAction | undefined;
 }) {
   const config = VARIANTS[variant];
   const { success, error } = useToast();
@@ -139,15 +150,18 @@ export function CreateStaffModal({ variant, onClose, onCreated }: {
       // exists either way, and the failures differ — "no account" means nobody
       // can sign in at all, while a mail failure leaves a link that can still
       // be re-sent.
+      // The success message carries the caller's follow-up link, when it has one.
+      const action = createdAction?.(row);
+      const ok = (title: string, message: string) => (action ? success(title, message, { action }) : success(title, message));
       const invite = row.invitation;
       const label = `${config.noun} created`;
       const created = `${row.name || name} was created as a ${config.noun}.`;
       if (!invite) {
-        success(label, created);
+        ok(label, created);
       } else if (invite.forbidden) {
         // No login account exists. Say so plainly rather than implying a
         // transient mail problem — somebody with the right role must re-invite.
-        success(label, created);
+        ok(label, created);
         error(
           'Not permitted to invite',
           invite.error || 'You do not have permission to invite this person.',
@@ -156,27 +170,33 @@ export function CreateStaffModal({ variant, onClose, onCreated }: {
         // The account exists but nobody has been emailed. That is the intended
         // outcome of creating somebody: an administrator sends the invitation
         // from Accounts once the record has been checked.
-        success(
+        ok(
           label,
           `${created} Send their invitation from Accounts in the Super Admin workspace when you are ready.`,
         );
       } else if (!invite.invited) {
-        success(label, created);
+        ok(label, created);
         error(
           'No account created',
           invite.error || 'They have no sign-in account yet, so they cannot log in.',
         );
       } else if (!invite.emailSent) {
-        success(label, created);
+        ok(label, created);
         error(
           'Invitation email not sent',
           invite.error || 'The invitation exists and can be re-sent, but the email did not go out.',
         );
       } else {
-        success(
+        ok(
           `${config.noun} created and invited`,
           `${row.name || name} was emailed a link to set their password.`,
         );
+      }
+      // The staff record saved; the curriculum record is reported beside it,
+      // because without it the person cannot be assigned in curriculum or open
+      // the coach workspace.
+      if (row.curriculumProfile?.error) {
+        error('Curriculum record not created', row.curriculumProfile.error);
       }
       onCreated(row);
       onClose();
@@ -289,7 +309,7 @@ export function CreateStaffModal({ variant, onClose, onCreated }: {
               <p className="text-[12px] text-foreground-500 mt-2 flex items-start gap-1.5">
                 <AppIcon className="ri-arrow-right-circle-line text-primary-500 mt-0.5 shrink-0" />
                 <span>
-                  They are granted <strong className="font-semibold text-foreground-700">Tutor access</strong> and
+                  They are granted <strong className="font-semibold text-foreground-700">{config.noun} access</strong> and
                   will land in {config.landsOn}. Change it any time from the Accounts page.
                 </span>
               </p>
