@@ -282,6 +282,10 @@ class EnrolmentTestRunner(DiscoverRunner):
             # proven before it is allowed to start.
             _verify_security_test_branch(settings)
 
+        # Ensure the schema guard runs when Django opens the test connection.
+        # The connection may have been opened during discovery, before the
+        # connection_created handler was registered.
+        connections.close_all()
         old_config = super().setup_databases(**kwargs)
 
         if branch_mode:
