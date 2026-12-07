@@ -240,7 +240,7 @@ export default function ExecutiveOverview({ attentionPanel }: { attentionPanel?:
 
       <OverviewKpis records={records} forms={forms} availability={live.availability} onOpenAuditTypes={openAuditTypes} />
 
-      {auditTypesOpen ? <MeetingTypesModal records={records} onClose={() => setAuditTypesOpen(false)} onReviewSaved={() => setRetry(value => value + 1)} /> : null}
+      {auditTypesOpen ? <MeetingTypesModal records={records} onClose={() => setAuditTypesOpen(false)} /> : null}
 
       <QualityDonuts records={records} selectedCoach={appliedFilters.coach} selectedTutor={appliedFilters.tutor} feedbackAvailable={live.availability.feedbackScores} />
 

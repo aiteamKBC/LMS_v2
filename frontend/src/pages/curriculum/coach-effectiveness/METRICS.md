@@ -16,6 +16,9 @@ boundaries use the LMS business time zone. A date range includes both end dates.
   meetings for that coach in the selected period.
 - **Ratings by month:** each colour is its count divided by all assessed criteria
   in that month. A month with zero assessments has no percentage bar.
+- **Red, Amber and Green by month:** one stacked bar per business-time-zone month
+  adds the rated-criterion counts from all selected meetings in that month.
+  This chart shows counts, while Ratings by month shows percentages.
 - **Next review outcomes:** compares a previously Red or Amber criterion with its
   next rated meeting for the same coach, form, and criterion. Red to Amber is
   Improved; Amber to Red is Worsened; Red/Amber to Green/Gold is Resolved;

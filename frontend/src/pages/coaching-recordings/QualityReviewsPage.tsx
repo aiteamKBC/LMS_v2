@@ -4,8 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { ArrowLeft, ArrowRight, CalendarDays, ChevronDown, CircleCheck, Clock3, ClipboardCheck, FileCheck2, FileText, Layers3, RefreshCw, Search, SlidersHorizontal, UserRound, UsersRound } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { qualityReviews, qualityForms, qualityReviewTickets, qualityTicketBucket, invalidateQualityReviews, type QualityReviewTicket, type QualitySummary, type ReviewList, type QualityFormCard } from '@/api/coachingQualityReviews';
-import FeedbackTicketPanel from '@/pages/dashboard/components/FeedbackTicketPanel';
-import QualityModal from './QualityModal';
+import { qualityTicketHref } from '@/pages/curriculum/quality-tickets/links';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import RecordingSelect from './RecordingSelect';
 import { curriculumNavItems } from '@/mocks/navigation';
@@ -25,7 +24,7 @@ function ticketSummary(ticket?: QualityReviewTicket) {
   if (qualityTicketBucket(ticket) === 'unavailable') return 'Ticket unavailable';
   const notes = `${ticket.notesCount} internal note${ticket.notesCount === 1 ? '' : 's'}`;
   return `${ticket.publicId || 'Sync pending'} · ${ticket.status} · ${notes}${ticket.assignedTo ? ` · ${ticket.assignedTo}` : ''}`
-    + (ticket.concernCleared ? ' · Audit no longer has a Red or Amber rating' : '');
+    + (ticket.concernCleared ? ' · Review currently has no Red or Amber rating; existing ticket remains' : '');
 }
 
 export default function QualityReviewsPage({ embedded = false }: { embedded?: boolean } = {}) {
@@ -54,8 +53,6 @@ export default function QualityReviewsPage({ embedded = false }: { embedded?: bo
   const idsKey = rows.map(row => row.id).sort().join(',');
   const [ticketState, setTicketState] = useState<{ key: string; tickets: Record<string, QualityReviewTicket>; error: string } | null>(null);
   const [ticketEpoch, setTicketEpoch] = useState(0);
-  const [selectedTicket, setSelectedTicket] = useState<string | null>(null);
-  const [ticketDirty, setTicketDirty] = useState(false), [ticketBusy, setTicketBusy] = useState(false);
   useEffect(() => {
     if (!idsKey) return;
     let active = true;
@@ -183,16 +180,12 @@ export default function QualityReviewsPage({ embedded = false }: { embedded?: bo
             <p className={`${styles.evidence} ${row.status === 'draft' ? styles.evidencePending : ''}`}>{row.status === 'draft' ? <Clock3 size={14} aria-hidden="true" /> : <FileCheck2 size={14} aria-hidden="true" />}{row.pdfVersion ? `PDF saved · v${row.pdfVersion}` : row.status === 'completed' ? 'Completed · PDF can be prepared' : 'Draft · Continue the review to complete it'}</p>
             {(row.status === 'completed' || tickets?.[row.id]) && <p className={styles.ticket}>Quality ticket: {!tickets ? ticketState?.error ? 'Unavailable' : 'Loading…' : ticketSummary(tickets[row.id])}</p>}
           </div>
-          <div className={styles.reviewActions}>{tickets?.[row.id] && <RecordingButton type="button" className={button} onClick={() => { setTicketDirty(false); setSelectedTicket(row.id); }}>Manage ticket</RecordingButton>}{(row.pdfVersion || row.status === 'completed') && <QualityPdfActions key={`${row.id}:${row.status === 'completed' ? row.version : row.pdfVersion}`} reviewId={row.id} version={row.status === 'completed' ? row.version : row.pdfVersion!} />}<RecordingLink className={button} aria-label={`Open review for ${row.learnerName}`} to={{ search: writeLocation(applied, row.id).toString() }}>View details<ArrowRight size={15} aria-hidden="true" /></RecordingLink></div>
+          <div className={styles.reviewActions}>{tickets?.[row.id] && <RecordingLink className={button} to={qualityTicketHref(row.id)}>Manage ticket</RecordingLink>}{(row.pdfVersion || row.status === 'completed') && <QualityPdfActions key={`${row.id}:${row.status === 'completed' ? row.version : row.pdfVersion}`} reviewId={row.id} version={row.status === 'completed' ? row.version : row.pdfVersion!} />}<RecordingLink className={button} aria-label={`Open review for ${row.learnerName}`} to={{ search: writeLocation(applied, row.id).toString() }}>View details<ArrowRight size={15} aria-hidden="true" /></RecordingLink></div>
         </article>)}
         {next !== null && <div className={styles.loadMore}><RecordingButton className={button} disabled={loading} onClick={() => setPage({ key: listKey, offset: next })}>Load more reviews<ChevronDown size={15} aria-hidden="true" /></RecordingButton></div>}
       </section>
       {selected && <Suspense fallback={<p role="status">Opening saved review…</p>}><QualityReviewDialog key={selected} reviewId={selected} timeZone={applied.timeZone} onDirtyChange={reportDirty} onBusyChange={reportBusy}
         onClose={() => { dirty.current = false; setParams(writeLocation(applied)); }} onSaved={() => { dirty.current = false; refresh(); }} /></Suspense>}
-      {selectedTicket && <QualityModal title="Quality ticket" onClose={() => { if (!ticketBusy && (!ticketDirty || window.confirm('Discard unsaved ticket changes?'))) setSelectedTicket(null); }}>
-        <FeedbackTicketPanel key={selectedTicket} reviewId={selectedTicket} onDirtyChange={setTicketDirty} onBusyChange={setTicketBusy}
-          onSaved={ticket => setTicketState(current => current?.key === idsKey ? { ...current, tickets: { ...current.tickets, [selectedTicket]: { ...current.tickets[selectedTicket], ...ticket } } } : current)} />
-      </QualityModal>}
     </main>;
   if (embedded) return content;
   return <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" workspaceLabel="Curriculum Studio"

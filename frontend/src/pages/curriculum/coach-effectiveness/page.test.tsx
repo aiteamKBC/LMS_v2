@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import type { PropsWithChildren } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { coachEffectivenessReviews, qualityReviewTickets, type CoachEffectivenessReview, type QualityReviewTicket } from '@/api/coachingQualityReviews';
+import { allQualityReviewTickets, coachEffectivenessReviews, type CoachEffectivenessReview, type QualityReviewTicket, type QualityReviewTicketListItem } from '@/api/coachingQualityReviews';
 import { curriculumNavItems } from '@/mocks/navigation';
 import routes from '@/router/config';
 import CoachEffectivenessPage from './page';
@@ -14,14 +14,17 @@ vi.mock('@/components/feature/WorkspaceShell', () => ({
 }));
 vi.mock('@/api/coachingQualityReviews', async () => {
   const actual = await vi.importActual<typeof import('@/api/coachingQualityReviews')>('@/api/coachingQualityReviews');
-  return { ...actual, coachEffectivenessReviews: vi.fn(), qualityReviewTickets: vi.fn(), invalidateQualityReviews: vi.fn() };
+  return { ...actual, coachEffectivenessReviews: vi.fn(), allQualityReviewTickets: vi.fn(), invalidateQualityReviews: vi.fn() };
 });
-vi.mock('@/pages/dashboard/components/FeedbackTicketPanel', () => ({
-  default: ({ reviewId }: { reviewId: string }) => <p>Ticket panel for {reviewId}</p>,
-}));
 vi.mock('./reportPdf', () => ({ downloadCoachEffectivenessReportPdf: vi.fn() }));
 
-beforeEach(() => { vi.mocked(qualityReviewTickets).mockResolvedValue({}); vi.mocked(downloadCoachEffectivenessReportPdf).mockClear(); });
+const ticket = (id: string): QualityReviewTicket => ({ id, publicId: id, status: 'Open', assignedTo: '',
+  assignedAccountId: null, notesCount: 0, notes: [], lastUpdate: '', version: 'v', syncPending: false });
+const ticketed = (...entries: Array<[string, string]>): QualityReviewTicketListItem[] => entries.map(([reviewId, publicId]) => ({
+  reviewId, formTitle: 'MCM', coachName: 'Coach One', learnerName: 'Synthetic Learner', meetingStartsAt: null,
+  requestedAt: '2026-01-01T10:00:00Z', ticket: ticket(publicId) }));
+
+beforeEach(() => { vi.mocked(allQualityReviewTickets).mockResolvedValue([]); vi.mocked(downloadCoachEffectivenessReportPdf).mockClear(); });
 
 describe('Coach Effectiveness page', () => {
   it('has a protected Recording Quality destination and renders the page', () => {
@@ -69,11 +72,31 @@ describe('Coach Effectiveness page', () => {
     const trend = await screen.findByRole('region', { name: 'Coach improvement trend chart' });
     expect(screen.getByRole('heading', { name: 'Improvement and decline' })).toBeInTheDocument();
     expect(within(trend).getByText('Latest month (Feb 2026): 1 of 2 improved (50%), 1 of 2 declined (50%).')).toBeInTheDocument();
-    expect(screen.getByText(/Each bar is one coach meeting; repeated dates are separate meetings/)).toBeInTheDocument();
+    expect(screen.getByText(/Each bar combines assessed criteria from all selected coach meetings in that month/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'View Coach Two coach analysis' }));
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Coach' })).toHaveValue('two@example.invalid'));
     expect(screen.getByRole('combobox', { name: 'Coach' })).toHaveValue('two@example.invalid');
     expect(within(trend).getByText('Latest month (Feb 2026): 0 of 1 improved (0%), 1 of 1 declined (100%).')).toBeInTheDocument();
+  });
+
+  it('combines separate meetings on the same day into one monthly count bar', async () => {
+    const user = userEvent.setup();
+    const records: CoachEffectivenessReview[] = [
+      { id: 'jan-one', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-01-12T09:00:00Z', meetingKey: 'm1', formKey: 'MCM', formTitle: 'MCM', criteria: [{ id: 'planning', label: 'Planning', rating: 'red' }] },
+      { id: 'jan-two', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-01-12T11:00:00Z', meetingKey: 'm2', formKey: 'MCM', formTitle: 'MCM', criteria: [{ id: 'planning', label: 'Planning', rating: 'amber' }] },
+      { id: 'feb', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-02-12T09:00:00Z', meetingKey: 'm3', formKey: 'MCM', formTitle: 'MCM', criteria: [{ id: 'planning', label: 'Planning', rating: 'green' }] },
+    ];
+    vi.mocked(coachEffectivenessReviews).mockResolvedValue(records);
+    render(<MemoryRouter><CoachEffectivenessPage /></MemoryRouter>);
+
+    const counts = await screen.findByRole('table', { name: 'Monthly Red Amber and Green counts' });
+    expect(within(counts).getAllByRole('row')).toHaveLength(3);
+    expect(within(counts).getByRole('row', { name: 'Jan 2026 1 1 0' })).toBeInTheDocument();
+    expect(within(counts).getByRole('row', { name: 'Feb 2026 0 0 1' })).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Month' }), '2026-01');
+    await waitFor(() => expect(within(counts).getAllByRole('row')).toHaveLength(2));
+    expect(within(counts).getByRole('row', { name: 'Jan 2026 1 1 0' })).toBeInTheDocument();
   });
 
   it('filters the dashboard and PDF by inclusive dates and sorts coach rows', async () => {
@@ -151,15 +174,16 @@ describe('Coach Effectiveness page', () => {
     render(<MemoryRouter><CoachEffectivenessPage /></MemoryRouter>);
     const red = await screen.findByRole('button', { name: /Open red ratings details/ });
     const amber = screen.getByRole('button', { name: /Open amber ratings details/ });
-    expect(screen.getByRole('heading', { name: 'Red, Amber and Green by meeting' })).toBeInTheDocument();
-    expect(screen.getAllByText('Green')).toHaveLength(2);
+    expect(screen.getByRole('heading', { name: 'Red, Amber and Green by month' })).toBeInTheDocument();
+    const monthlyCounts = screen.getByRole('table', { name: 'Monthly Red Amber and Green counts' });
+    expect(within(monthlyCounts).getByRole('row', { name: 'Mar 2026 0 1 1' })).toBeInTheDocument();
 
     await user.click(red);
     const redDialog = screen.getByRole('dialog', { name: 'Red ratings details' });
     expect(within(redDialog).getByText(/MCM: 2 of 6 assessed/)).toBeInTheDocument();
     expect(within(redDialog).getByRole('table', { name: 'Rating details by month' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Red, Amber and Green by meeting' })).toBeInTheDocument();
-    expect(screen.getAllByText('Green')).toHaveLength(2);
+    expect(screen.getByRole('heading', { name: 'Red, Amber and Green by month' })).toBeInTheDocument();
+    expect(within(monthlyCounts).getByRole('row', { name: 'Mar 2026 0 1 1' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Close Red ratings details' }));
     await user.click(screen.getByRole('button', { name: /Open recurring issues report/ }));
     const recurringTable = within(screen.getByRole('dialog', { name: 'Recurring issues report' })).getByRole('table', { name: 'Recurring criteria' });
@@ -181,8 +205,8 @@ describe('Coach Effectiveness page', () => {
       [expect.objectContaining({ rating: 'Red' }), expect.objectContaining({ rating: 'Amber' })],
       expect.objectContaining({ rating: 'Red and Amber separately' }),
     ));
-    expect(screen.getByRole('heading', { name: 'Red, Amber and Green by meeting' })).toBeInTheDocument();
-    expect(screen.getAllByText('Green')).toHaveLength(2);
+    expect(screen.getByRole('heading', { name: 'Red, Amber and Green by month' })).toBeInTheDocument();
+    expect(within(monthlyCounts).getByRole('row', { name: 'Mar 2026 0 1 1' })).toBeInTheDocument();
   });
 
   it('keeps Amber to Red declines in the monthly trend when Red details are open', async () => {
@@ -213,6 +237,7 @@ describe('Coach Effectiveness page', () => {
       { id: 'mar', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-03-01T10:00:00Z', meetingKey: 'm3', formKey: 'MCM', formTitle: 'MCM', criteria: [{ id: 'planning', label: 'Planning', rating: 'red' }] },
     ];
     vi.mocked(coachEffectivenessReviews).mockResolvedValue(records);
+    vi.mocked(allQualityReviewTickets).mockResolvedValue(ticketed(['jan', 'T-JAN'], ['feb', 'T-FEB'], ['mar', 'T-MAR']));
     render(<MemoryRouter><CoachEffectivenessPage /></MemoryRouter>);
     const summary = await screen.findByRole('region', { name: 'Coach effectiveness summary' });
     const month = screen.getByRole('combobox', { name: 'Month' });
@@ -224,8 +249,9 @@ describe('Coach Effectiveness page', () => {
     expect(within(summary).getByText('Amber ratings').parentElement).toHaveTextContent('1');
     expect(within(summary).getByText('Recurring issues').parentElement).toHaveTextContent('1');
     expect(screen.getByText('Latest month (Feb 2026): 1 of 1 improved (100%), 0 of 1 declined (0%).')).toBeInTheDocument();
-    expect(within(screen.getByRole('table', { name: 'Quality ticket reviews' })).getAllByRole('row')).toHaveLength(2);
-    expect(qualityReviewTickets).toHaveBeenLastCalledWith(['feb']);
+    const febTickets = await screen.findByRole('table', { name: 'Quality ticket reviews' });
+    expect(within(febTickets).getAllByRole('row')).toHaveLength(2);
+    expect(febTickets).toHaveTextContent('T-FEB · Open');
     await user.click(screen.getByRole('button', { name: 'Export report' }));
     await waitFor(() => expect(downloadCoachEffectivenessReportPdf).toHaveBeenLastCalledWith(
       [expect.objectContaining({ rating: 'Red', report: expect.objectContaining({ meetings: 1, flagged: 0 }) }),
@@ -255,6 +281,7 @@ describe('Coach Effectiveness page', () => {
       ] },
     ];
     vi.mocked(coachEffectivenessReviews).mockResolvedValue(records);
+    vi.mocked(allQualityReviewTickets).mockResolvedValue(ticketed(['mcm-1', 'T-1'], ['mcm-2', 'T-2'], ['other-1', 'T-3']));
     render(<MemoryRouter><CoachEffectivenessPage /></MemoryRouter>);
 
     const summary = await screen.findByRole('region', { name: 'Coach effectiveness summary' });
@@ -346,27 +373,27 @@ describe('Coach Effectiveness page', () => {
     expect(within(table).getByText('Other criterion')).toBeInTheDocument();
   });
 
-  it('shows one linked ticket per flagged review and opens its management panel', async () => {
+  it('lists only flagged reviews that have a ticket and links to each ticket page', async () => {
     const user = userEvent.setup();
     const records: CoachEffectivenessReview[] = [
+      { id: 'untracked-red', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-04-01T10:00:00Z', meetingKey: 'm4', formKey: 'MCM', formTitle: 'MCM', criteria: [{ id: 'planning', label: 'Planning', rating: 'red' }] },
       { id: 'red-review', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-01-01T10:00:00Z', meetingKey: 'm1', formKey: 'MCM', formTitle: 'MCM', criteria: [{ id: 'planning', label: 'Planning', rating: 'red' }] },
       { id: 'amber-review', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-02-01T10:00:00Z', meetingKey: 'm2', formKey: 'MCM', formTitle: 'MCM', criteria: [{ id: 'planning', label: 'Planning', rating: 'amber' }] },
       { id: 'green-review', coachEmail: 'one@example.invalid', coachName: 'Coach One', startsAt: '2026-03-01T10:00:00Z', meetingKey: 'm3', formKey: 'MCM', formTitle: 'MCM', criteria: [{ id: 'planning', label: 'Planning', rating: 'green' }] },
     ];
-    const ticket = (id: string): QualityReviewTicket => ({ id, publicId: id, status: 'Open', assignedTo: '',
-      assignedAccountId: null, notesCount: 0, notes: [], lastUpdate: '', version: 'v', syncPending: false });
     vi.mocked(coachEffectivenessReviews).mockResolvedValue(records);
-    vi.mocked(qualityReviewTickets).mockResolvedValue({ 'red-review': ticket('RED-1'), 'amber-review': ticket('AMBER-1') });
+    vi.mocked(allQualityReviewTickets).mockResolvedValue(ticketed(['red-review', 'RED-1'], ['amber-review', 'AMBER-1']));
     render(<MemoryRouter><CoachEffectivenessPage /></MemoryRouter>);
 
     const table = await screen.findByRole('table', { name: 'Quality ticket reviews' });
     await waitFor(() => expect(within(table).getByText('AMBER-1 · Open')).toBeInTheDocument());
+    // The Red review without a ticket is not listed.
     expect(within(table).getAllByRole('row')).toHaveLength(3);
-    expect(qualityReviewTickets).toHaveBeenCalledWith(['amber-review', 'red-review']);
+    expect(within(table).queryByText('No ticket')).not.toBeInTheDocument();
+    expect(allQualityReviewTickets).toHaveBeenCalled();
     expect(screen.getByRole('region', { name: 'Coach improvement trend chart' })).toBeInTheDocument();
-    await user.click(within(table).getAllByRole('button', { name: 'Manage ticket' })[0]);
-    expect(screen.getByRole('dialog', { name: 'Quality ticket' })).toHaveTextContent('Ticket panel for amber-review');
-    await user.click(screen.getByRole('button', { name: 'Close Quality ticket' }));
+    expect(within(table).getAllByRole('link', { name: 'Manage ticket' })[0])
+      .toHaveAttribute('href', '/curriculum/quality-demo?view=tickets&review=amber-review');
     await user.click(screen.getByRole('button', { name: /Open red ratings details/ }));
     expect(screen.getByRole('dialog', { name: 'Red ratings details' })).toBeInTheDocument();
     expect(within(table).getAllByRole('row')).toHaveLength(3);
