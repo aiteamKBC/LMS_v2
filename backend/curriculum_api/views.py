@@ -4956,6 +4956,7 @@ def upsert_live_session_artifact(occurrence, artifact_type, artifact):
         metadata.pop('lmsHiddenFromLearners', None)
         metadata.pop('lmsTranscriptTimeline', None)
         metadata.pop('lmsBunnyRecording', None)
+        metadata.pop('lmsRetainedDuplicate', None)
         same_recording = None if existing else _same_artifact_under_new_graph_id(cursor, lock, payload)
         if same_recording:
             # Teams re-issued the id of an artifact already saved (same call and
@@ -5026,7 +5027,7 @@ def _same_artifact_under_new_graph_id(cursor, lock, payload):
 
 
 def remove_artifact_from_wrong_occurrences(occurrences, target_occurrence, artifact_type, artifact):
-    """Remove an earlier date-heuristic copy when launch tracking remaps an artifact."""
+    """Retire a wrong-week projection without deleting an archived evidence ID."""
     graph_id = clean_str(artifact.get('id'))
     target_id = clean_str(target_occurrence.get('id'))
     occurrence_ids = {clean_str(row.get('id')) for row in occurrences}
@@ -5040,7 +5041,11 @@ def remove_artifact_from_wrong_occurrences(occurrences, target_occurrence, artif
     for row in matches:
         occurrence_id = clean_str(row.get('occurrence_id'))
         if occurrence_id in occurrence_ids and occurrence_id != target_id:
-            authoring_delete(LIVE_SESSION_ARTIFACTS_TABLE, 'id = %s', [row['id']])
+            metadata = parse_json_value(row.get('metadata'), {})
+            marker = {'version': 1, 'targetOccurrenceId': target_id}
+            if metadata.get('lmsRetainedDuplicate') != marker:
+                update_authoring_rows(LIVE_SESSION_ARTIFACTS_TABLE, 'id = %s', [row['id']],
+                                      {'metadata': json_db_value({**metadata, 'lmsRetainedDuplicate': marker})})
 
 
 @csrf_exempt
@@ -5140,6 +5145,8 @@ def curriculum_teams_meeting_artifacts(request, live_session_id):
             occurrence['artifacts'] = authoring_fetch_all(
                 LIVE_SESSION_ARTIFACTS_TABLE, 'occurrence_id = %s', [occurrence['id']], 'artifact_type asc'
             )
+            from .session_media_policy import active_artifacts
+            occurrence['artifacts'] = active_artifacts(occurrence['artifacts'])
             for artifact in occurrence['artifacts']:
                 artifact['metadata'] = parse_json_value(artifact.get('metadata'), {})
         return JsonResponse({
@@ -5419,16 +5426,23 @@ def curriculum_teams_meeting_artifacts(request, live_session_id):
                     timestamp = parse_graph_datetime(artifact.get(primary_time)) or parse_graph_datetime(artifact.get(fallback_time))
                     existing_artifacts = authoring_fetch_all(LIVE_SESSION_ARTIFACTS_TABLE,
                         'artifact_type = %s AND graph_artifact_id = %s', [artifact_type, clean_str(artifact.get('id'))])
+                    from .session_media_policy import active_artifacts
+                    existing_artifacts = active_artifacts(existing_artifacts)
                     existing_ids = {row['occurrence_id'] for row in existing_artifacts}
-                    stored = next((row for row in group if row['id'] in existing_ids), None)
+                    stored_matches = [row for row in group if row['id'] in existing_ids]
+                    stored = (stored_matches[0] if len(stored_matches) == 1
+                              else overlapping_artifact_occurrence(artifact, stored_matches))
                     correlation = clean_str(artifact.get('contentCorrelationId'))
                     if not stored and correlation:
                         # The same recording saved before under another Graph id stays
                         # on the session it was filed under.
                         same = authoring_fetch_all(LIVE_SESSION_ARTIFACTS_TABLE,
                             'artifact_type = %s AND content_correlation_id = %s', [artifact_type, correlation])
+                        same = active_artifacts(same)
                         same_ids = {row['occurrence_id'] for row in same}
-                        stored = next((row for row in group if row['id'] in same_ids), None)
+                        same_matches = [row for row in group if row['id'] in same_ids]
+                        stored = (same_matches[0] if len(same_matches) == 1
+                                  else overlapping_artifact_occurrence(artifact, same_matches))
                     occurrence, launch = (stored, None) if stored else launch_linked_live_occurrence(group, timestamp, launches)
                     if (occurrence and not stored
                             and not recording_matches_occurrence(artifact, occurrence, linked_by_launch=bool(launch))):
@@ -5451,9 +5465,12 @@ def curriculum_teams_meeting_artifacts(request, live_session_id):
                                     artifact_type, clean_str(artifact.get('id'))[-12:])
                         continue
                     linked_artifact = graph_item_with_occurrence_link(artifact, occurrence, launch) if occurrence else artifact
+                    saved_artifact = False
                     if occurrence:
-                        remove_artifact_from_wrong_occurrences(group, occurrence, artifact_type, linked_artifact)
-                    if occurrence and upsert_live_session_artifact(occurrence, artifact_type, linked_artifact):
+                        with transaction.atomic():
+                            remove_artifact_from_wrong_occurrences(group, occurrence, artifact_type, linked_artifact)
+                            saved_artifact = upsert_live_session_artifact(occurrence, artifact_type, linked_artifact)
+                    if saved_artifact:
                         synced[f'{artifact_type}s'] += 1
                         update_authoring_rows(
                             LIVE_SESSION_OCCURRENCES_TABLE,

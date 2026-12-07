@@ -226,6 +226,83 @@ class TutorVideoVisionTests(unittest.TestCase):
         with self.assertRaises(PrivacyReview):
             geometry(1280, 1024)
 
+    def wide_frame(self):
+        from .tutor_video_vision import wide_geometry
+        frame = np.zeros((540, 960, 3), np.uint8)
+        layout = wide_geometry(960, 540)
+        x, y, w, h = layout['screen']
+        frame[y:y+h, x:x+w] = 220
+        for x, y, w, h in layout['cameras']:
+            frame[y:y+h, x:x+w] = (10, 120, 240)
+        return frame, layout
+
+    def test_wide_presentation_is_never_a_global_layout_fallback(self):
+        tracker = self.tracker()
+        frame, _ = self.wide_frame()
+        self.assertFalse(shared_layout(frame, tracker.layout))
+        output = tracker.compose(frame, None, '', 0, camera_enabled=False)
+        self.assertFalse(np.any(np.all(output == 220, axis=2)))
+
+    def test_source_approved_wide_share_copies_only_content_and_verified_teacher_cell(self):
+        tracker = self.tracker()
+        tracker.layout['approved_wide_share'] = True
+        frame, layout = self.wide_frame()
+        x, y, w, h = layout['cameras'][2]
+        frame[y:y+h, x:x+w] = (50, 100, 150)
+        x, y, w, h = layout['labels'][2]
+        frame[y:y+8, x:x+w] = (200, 50, 100)
+        from types import SimpleNamespace
+        tracker.wide_view = SimpleNamespace(layout=layout, locate=Mock(return_value=2),
+            presenter_matches=Mock(return_value=True), content_without_faces=Mock(return_value=True))
+        self.assertTrue(shared_layout(frame, tracker.layout))
+        output = tracker.compose(frame, 'teacher', 'Known Teacher', 0, camera_enabled=True)
+        self.assertTrue(np.array_equal(crop(output, layout['screen']), crop(frame, layout['screen'])))
+        self.assertTrue(np.any(np.all(output == (50, 100, 150), axis=2)))
+        self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
+        self.assertFalse(np.any(np.all(output == (200, 50, 100), axis=2)))
+        tracker.locate.assert_not_called()
+        self.assertEqual(tracker.stats['camera_frames'], 1)
+
+    def test_wide_approval_still_rejects_a_speaker_name_footer_or_changed_bounds(self):
+        for changed in ('footer', 'top'):
+            tracker = self.tracker()
+            tracker.layout['approved_wide_share'] = True
+            frame, _ = self.wide_frame()
+            if changed == 'footer':
+                frame[518:523, 180:220] = 230
+            else:
+                frame[0:25, :837] = 220
+            self.assertFalse(shared_layout(frame, tracker.layout))
+            output = tracker.compose(frame, None, '', 0, camera_enabled=False)
+            self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
+
+    def test_wide_share_with_a_different_presenter_never_exposes_main_pixels(self):
+        tracker = self.tracker()
+        tracker.layout['approved_wide_share'] = True
+        frame, layout = self.wide_frame()
+        from types import SimpleNamespace
+        tracker.wide_view = SimpleNamespace(layout=layout, locate=Mock(), presenter_matches=Mock(return_value=False))
+        # Independent speaker/gallery paths remain guarded by their own tests.
+        tracker.speaker_view = SimpleNamespace(compose_verified=Mock(return_value=None))
+        tracker.gallery_view = SimpleNamespace(compose_verified=Mock(return_value=None))
+        output = tracker.compose(frame, 'teacher', 'Known Teacher', 0, camera_enabled=True)
+        self.assertFalse(np.any(np.all(output == 220, axis=2)))
+        self.assertFalse(np.any(np.all(output == (10, 120, 240), axis=2)))
+        tracker.wide_view.locate.assert_not_called()
+
+    def test_wide_speaker_transition_with_a_stale_teacher_name_cannot_bypass_face_verification(self):
+        tracker = self.tracker()
+        tracker.layout['approved_wide_share'] = True
+        frame, layout = self.wide_frame()
+        from types import SimpleNamespace
+        tracker.wide_view = SimpleNamespace(layout=layout, locate=Mock(),
+            presenter_matches=Mock(return_value=True), content_without_faces=Mock(return_value=False))
+        tracker.speaker_view = SimpleNamespace(compose_verified=Mock(return_value=None))
+        tracker.gallery_view = SimpleNamespace(compose_verified=Mock(return_value=None))
+        output = tracker.compose(frame, 'teacher', 'Known Teacher', 0, camera_enabled=True)
+        self.assertFalse(np.any(np.all(output == 220, axis=2)))
+        tracker.wide_view.locate.assert_not_called()
+
     def test_shared_slide_portrait_is_held_by_default(self):
         tracker = self.tracker()
         tracker.shared_contains_face = Mock(return_value=True)
