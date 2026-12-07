@@ -142,6 +142,22 @@ only a separately face-verified teacher tile with all name overlays cropped.
 Changed boundaries, a different presenter, source, destination or processor
 cannot reuse this approval. Existing share layouts keep their previous policy.
 
+Visual revision `shared-and-verified-speaker-7` retries difficult teaching names
+using the same located text band with grayscale strokes preserved. Binarization
+can erase a dim letter crossbar and reject the correct presenter. The retry
+still requires the exact trusted name and the existing OCR confidence; it does
+not accept approximate names. Its separate bounded cache uses exact input
+pixels. Main-pane face rejection and independent teacher-face checks remain.
+
+An explicit `rebuild_tutor_recording` operation may carry an already reviewed
+wide-source approval to its visual replacement in the same transaction. It
+requires the completed source receipt, exact original hash, verified ownership
+chain and original review. The new journal binds the replacement and current
+processor in the same ECS family. Missing or changed reviews stop the queue;
+unknown sources still need their original held-layout review. The current ready
+player remains in place until the worker verifies the replacement's publication
+and protected playback. A renderer release alone never rebuilds ready files.
+
 Archived artifacts filed under two occurrences are retained with their original
 IDs, archive text and blob paths. The sync worker marks only the wrong occurrence
 projection as a retained duplicate; current session lists, PDFs, caption matching

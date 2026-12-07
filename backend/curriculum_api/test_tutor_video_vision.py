@@ -12,6 +12,31 @@ from .tutor_video_vision import (
 
 
 class TutorVideoVisionTests(unittest.TestCase):
+    def test_wide_presenter_retry_requires_an_exact_independent_read_of_the_same_name_band(self):
+        from types import SimpleNamespace
+        from .tutor_video_vision import WideShareTracker
+        parent = self.tracker()
+        parent.stats['ocr_passes'] = 0
+        parent.name_reader = SimpleNamespace(passes=0, read=Mock(return_value={0: 'knownteacber'}),
+            read_grayscale=Mock(return_value={0: 'knownteacher'}))
+        tracker = WideShareTracker(parent)
+        self.assertTrue(tracker.presenter_matches(self.frame(), 'Known Teacher'))
+        parent.name_reader.read_grayscale.return_value = {0: 'otherteacher'}
+        self.assertFalse(tracker.presenter_matches(self.frame(), 'Known Teacher'))
+        parent.name_reader.read_grayscale.return_value = {}
+        self.assertFalse(tracker.presenter_matches(self.frame(), 'Known Teacher'))
+        self.assertFalse(tracker.presenter_matches(self.frame(), ''))
+
+    def test_camera_name_retry_cannot_rename_another_participant_or_expand_the_bands(self):
+        from types import SimpleNamespace
+        tracker = self.tracker(); tracker.expected_name = 'Known Teacher'; tracker.ocr = None
+        tracker.stats['ocr_passes'] = 0
+        tracker.name_reader = SimpleNamespace(passes=0, read=Mock(return_value={0: 'knownteacber', 1: 'student'}),
+            detect=Mock(return_value={0: 'knownteacber', 1: 'student'}),
+            read_grayscale=Mock(return_value={0: 'knownteacher', 1: 'otherperson'}), engine=None)
+        self.assertEqual(tracker.read_names(self.frame()), {0: 'knownteacher', 1: 'student'})
+        self.assertEqual(tracker.name_reader.read_grayscale.call_args.args[1], tracker.layout['labels'])
+
     def test_one_transient_named_face_cannot_poison_the_later_teacher_reference(self):
         tracker = CameraTracker.__new__(CameraTracker)
         tracker.cv, tracker.np = cv2, np
