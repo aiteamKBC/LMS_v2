@@ -273,23 +273,30 @@ describe('post-lecture feedback delivery scope', () => {
 
   it('builds categories, mixed questions and a fixed closing answer entirely on screen', async () => {
     const user = userEvent.setup();
+    // This scenario verifies structure and the saved payload. Paste full question
+    // text through the UI so its duration does not scale with each character's
+    // jsdom render; the focused editing scenarios below retain keyboard typing.
+    const enterQuestion = async (text: string) => {
+      await user.click(screen.getByRole('textbox', { name: 'Question text' }));
+      await user.paste(text);
+    };
     const createForm = vi.spyOn(feedbackApi, 'createForm').mockResolvedValue({ form: { id: 999, version: 1 } as FeedbackForm });
     render(<MemoryRouter><FormBuilder /></MemoryRouter>);
     await user.type(screen.getByRole('textbox', { name: 'Form Name' }), 'Weekly feedback');
     await user.clear(screen.getByRole('textbox', { name: 'Section 1 title' }));
     await user.type(screen.getByRole('textbox', { name: 'Section 1 title' }), 'Teaching');
-    await user.type(screen.getByRole('textbox', { name: 'Question text' }), 'Was the explanation clear?');
+    await enterQuestion('Was the explanation clear?');
     await user.click(screen.getByRole('button', { name: '+ Add Question to section 1' }));
-    await user.type(screen.getByRole('textbox', { name: 'Question text' }), 'Were the objectives clear?');
+    await enterQuestion('Were the objectives clear?');
     await user.selectOptions(screen.getByRole('combobox', { name: 'Question 2 type' }), 'yes_no');
     await user.selectOptions(screen.getByRole('combobox', { name: 'Section 1 questions per lecture' }), '1');
     await user.click(screen.getByRole('button', { name: 'Add closing question' }));
-    await user.type(screen.getByRole('textbox', { name: 'Question text' }), 'What could we improve?');
+    await enterQuestion('What could we improve?');
     // A later category is inserted before the closing question, not after it.
     await user.click(screen.getByRole('button', { name: '+ Add Section' }));
     await user.clear(screen.getByRole('textbox', { name: 'Section 2 title' }));
     await user.type(screen.getByRole('textbox', { name: 'Section 2 title' }), 'Activities');
-    await user.type(screen.getByRole('textbox', { name: 'Question text' }), 'Which activity helped?');
+    await enterQuestion('Which activity helped?');
     await user.selectOptions(screen.getByRole('combobox', { name: 'Question 1 type' }), 'single_choice');
     for (const [number, answer] of [[1, 'Discussion'], [2, 'Practice']] as const) {
       const option = screen.getByRole('textbox', { name: `Answer option ${number}` });
@@ -307,8 +314,8 @@ describe('post-lecture feedback delivery scope', () => {
     expect(createForm.mock.calls[0][0]).toMatchObject({
       title: 'Weekly feedback', formType: 'post_lecture', deliveryScope: 'all_modules',
       sections: [
-        { title: 'Teaching', questionsPerDelivery: 1, questions: [{ text: 'Was the explanation clear?', type: 'rating', config: { display: 'stars', max: 5 } }, { type: 'yes_no' }] },
-        { title: 'Activities', questionsPerDelivery: 1, questions: [{ type: 'single_choice', config: { options: ['Discussion', 'Practice'] } }] },
+        { title: 'Teaching', questionsPerDelivery: 1, questions: [{ text: 'Was the explanation clear?', type: 'rating', config: { display: 'stars', max: 5 } }, { text: 'Were the objectives clear?', type: 'yes_no' }] },
+        { title: 'Activities', questionsPerDelivery: 1, questions: [{ text: 'Which activity helped?', type: 'single_choice', config: { options: ['Discussion', 'Practice'] } }] },
         { title: 'General comments', questionsPerDelivery: null, questions: [{ type: 'long_text', text: 'What could we improve?' }] },
       ],
     });

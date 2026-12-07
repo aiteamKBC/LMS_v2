@@ -54,6 +54,8 @@ class AttendanceCommitTests(SimpleTestCase):
                                            return_value=rows if rows is not None else [self.row]))
         self.enterContext(mock.patch.object(reporting, '_verified_occurrence_ids', return_value=['OCC-1']))
         self.enterContext(mock.patch.object(reporting, '_award_attendance_points'))
+        self.enterContext(mock.patch('curriculum_api.attendance.infrastructure.shared_register.shared_register_rows', return_value=[]))
+        self.enterContext(mock.patch('curriculum_api.parallel_attendance_register.reconcile_parallel_attendance'))
         return cursor
 
     def manual_mocks(self):
@@ -66,6 +68,7 @@ class AttendanceCommitTests(SimpleTestCase):
         query.select_for_update.return_value.filter.return_value.values.return_value = []
         self.enterContext(mock.patch.object(manual.LiveSessionLearnerAttendance.objects, 'using', return_value=query))
         self.enterContext(mock.patch.object(manual, 'connections', {'enrolment': mock.MagicMock()}))
+        self.enterContext(mock.patch('curriculum_api.parallel_attendance_register.reconcile_parallel_attendance'))
         return self.enterContext(mock.patch.object(manual, 'upsert_live_session_register'))
 
     def manual_request(self):
@@ -88,7 +91,7 @@ class AttendanceCommitTests(SimpleTestCase):
             self.assertEqual(response.status_code, 200)
             writer.assert_called_once()
             self.sync.assert_not_called()
-        self.sync.assert_called_once_with(occurrence_ids=['OCC-1'])
+        self.sync.assert_called_once_with(occurrence_ids=['OCC-1'], use_learner_profiles=True)
 
     def test_reporting_outer_rollback_never_assigns_feedback(self):
         self.reporting_mocks()
@@ -185,11 +188,11 @@ class LateRecipientReconciliationTests(SimpleTestCase):
         original = recipients['7']
         recipient_query = mock.Mock()
 
-        def exclude(*, learner_id__in):
+        def exclude(*, enrolment_id__in):
             def revoke(**values):
                 changed = 0
                 for identifier, record in recipients.items():
-                    if identifier not in learner_id__in and record['revoked_at'] is None:
+                    if identifier not in enrolment_id__in and record['revoked_at'] is None:
                         record['revoked_at'] = values['revoked_at']
                         changed += 1
                 return changed
@@ -197,10 +200,10 @@ class LateRecipientReconciliationTests(SimpleTestCase):
 
         recipient_query.exclude.side_effect = exclude
 
-        def assign(*, delivery, learner_id, defaults):
-            created = learner_id not in recipients
-            recipients.setdefault(learner_id, {'id': len(recipients) + 10}).update(defaults)
-            return recipients[learner_id], created
+        def assign(*, delivery, enrolment_id, defaults):
+            created = enrolment_id not in recipients
+            recipients.setdefault(enrolment_id, {'id': len(recipients) + 10}).update(defaults)
+            return recipients[enrolment_id], created
 
         with (
             mock.patch.object(feedback_delivery, 'connection', SimpleNamespace(cursor=lambda: cursor)),
