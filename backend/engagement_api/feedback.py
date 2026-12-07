@@ -27,6 +27,7 @@ from django.utils.dateparse import parse_date, parse_datetime
 from django.middleware.csrf import get_token
 
 from learner_api.models import EnrolmentUser
+from learner_api.placement_links import with_placements
 from learner_api import support_tickets
 from login.identity import account_for_subject
 from learner_api import evidence_storage
@@ -1526,12 +1527,13 @@ def _form_recipient_rows(form):
     learner_ids.update(str(item.enrolment_id) for item in review_deliveries)
     all_assignment = next((item for item in manual_assignments if item.target_type == 'all_learners'), None)
     # Created_users contains many large JSON/document columns.  The recipient
-    # report only needs these four scalar fields; selecting the full model for
+    # report only needs these three scalar fields; selecting the full model for
     # a busy lecture form can exceed the database statement timeout.
-    learners_query = EnrolmentUser.all_learners.only('id', 'username', 'email', 'programme')
+    # Programme is a canonical placement property, not an enrolment column.
+    learners_query = EnrolmentUser.all_learners.only('id', 'username', 'email')
     if all_assignment is None:
         learners_query = learners_query.filter(id__in=learner_ids)
-    learners = {str(item.id): item for item in learners_query}
+    learners = {str(item.id): item for item in with_placements(learners_query)}
 
     responses = list(FeedbackResponse.objects.filter(form_id__in=family_ids))
     delivery_status = {
