@@ -17,6 +17,7 @@ class ImportedMeetingResourceTests(SimpleTestCase):
     def setUp(self):
         self.account = SimpleNamespace(role="learner", subject_id=71)
         self.record = SimpleNamespace(event_key="calendar:71", status="scheduled", event_type="mcr",
+                                      learner_profile_id=71,
                                       _imported_review_event={"reviewSource": "aptem", "reviewId": "901"})
         self.snapshot = {
             "artifacts": [{"artifact_type": "recording", "graph_artifact_id": "rec-1"},
@@ -304,7 +305,7 @@ class ImportedMeetingResourceTests(SimpleTestCase):
         self.learner.email = "learner@example.test"
         self.model.all_learners.filter.return_value.first.return_value = self.learner
         profile = SimpleNamespace(id=800, email=self.learner.email)
-        self.record.learner_id = 800
+        self.record.learner_profile_id = 800
         self.record.review_instance_id = None
         self.record.review_template_id = None
         self.record.event_type = "progress-review"

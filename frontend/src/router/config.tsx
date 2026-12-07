@@ -163,6 +163,12 @@ const HRSystemWorkspace = lazyRoute(() => import("../pages/workspace/hr-system/p
 const FlashCardsPage = lazyRoute(() => import("../pages/engagement/flash-cards/page"));
 const ForgotPasswordPage = lazyRoute(() => import("../pages/forgot-password/page"));
 const LoginPage = lazyRoute(() => import("../pages/login/page"));
+const LearningViewPage = lazyRoute(() => import("../features/learning-view/LearningViewPage"));
+const StudioLayout = lazyRoute(() => import("../features/studio/shell/StudioLayout"));
+const StudioHomePage = lazyRoute(() => import("../features/studio/home/StudioHomePage"));
+const StudioWeekPage = lazyRoute(() => import("../features/studio/week/StudioWeekPage"));
+const StudioPointPage = lazyRoute(() => import("../features/studio/point/StudioPointPage"));
+const StudioUnavailablePage = lazyRoute(() => import("../features/studio/shared/StudioUnavailablePage"));
 const OldOtjhPage = lazyRoute(() => import("../features/old-otjh/page"));
 const AccessRequiredPage = lazyRoute(() => import("../pages/access-required/page"));
 const ChooseWorkspacePage = lazyRoute(() => import("../pages/choose-workspace/page"));
@@ -394,6 +400,69 @@ const routes: RouteObject[] = [
     // stays inside RequireAuth with everything else below.
     path: "/choose-workspace",
     element: <ChooseWorkspacePage />,
+  },
+  {
+    // Learner-only choice between the established portal and Studio. Protected
+    // by RequireAuth and the learner-only route rule.
+    path: "/learning-view",
+    element: <LearningViewPage />,
+  },
+  {
+    path: "/studio",
+    element: <StudioLayout />,
+    children: [
+      {
+        index: true,
+        element: <StudioHomePage />,
+      },
+      {
+        path: "week/:moduleId/:weekId",
+        element: <StudioWeekPage />,
+      },
+      {
+        path: "week/:moduleId/:weekId/point/:pointId",
+        element: <StudioPointPage />,
+      },
+      {
+        path: "my-learning",
+        element: <StudioUnavailablePage
+          title="My Learning"
+          description="Your current assigned week is available on Studio Home. The full learning catalogue remains available in Tab View."
+          tabDestination="/learner/my-learning"
+          tabLabel="Continue to My Learning in Tab View"
+        />,
+      },
+      {
+        path: "calendar",
+        element: <StudioUnavailablePage
+          title="Calendar"
+          description="Studio calendar integration is not part of this release."
+          tabDestination="/learner/calendar"
+          tabLabel="Continue to Calendar in Tab View"
+        />,
+      },
+      {
+        path: "reminders",
+        element: <StudioUnavailablePage
+          title="Reminders"
+          description="Studio reminder delivery is planned for a future release."
+        />,
+      },
+      {
+        path: "learning-assistant",
+        element: <StudioUnavailablePage
+          title="Learning Assistant"
+          description="The Learning Assistant is not implemented in this release."
+        />,
+      },
+      {
+        path: "learning-record",
+        element: <StudioUnavailablePage
+          title="Learning Record"
+          description="Studio learning records will be introduced with an approved learner-data integration."
+        />,
+      },
+    ],
   },
   {
     path: "/forgot-password",

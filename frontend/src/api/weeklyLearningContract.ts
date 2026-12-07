@@ -14,6 +14,8 @@ export type CanonicalWeek = {
 };
 export type CanonicalSelectedWeek = {
   weekId: string;
+  introduction?: string;
+  learningOutcomes?: string[];
   summary: { ksbCount: number; achievedKsbCount: number; otjhHours: number | null;
     plannedOtjhHours: number; untimedActivities: number };
   liveSession: { id: string; title: string; date: string; startTime: string; start: string; durationMinutes: number | null;
@@ -49,7 +51,11 @@ export function validateWeeklyLearning(response: WeeklyLearningResponse, actions
       || !Number.isFinite(week.progress) || !Number.isInteger(week.totalActivities) || !Number.isInteger(week.completedActivities)) invalid();
   }
   const selected = response.selectedWeek;
-  if (selected && (!selectedNavigation(response) || !selected.summary || selected.liveSession === undefined || !Array.isArray(selected.activities)
+  if (selected && (!selectedNavigation(response)
+    || (selected.introduction !== undefined && typeof selected.introduction !== 'string')
+    || (selected.learningOutcomes !== undefined && (!Array.isArray(selected.learningOutcomes)
+      || selected.learningOutcomes.some(outcome => typeof outcome !== 'string')))
+    || !selected.summary || selected.liveSession === undefined || !Array.isArray(selected.activities)
     || selected.activities.some(activity => typeof activity.id !== 'string' || !['completed', 'in-progress', 'not-started'].includes(activity.status)
       || (actions && (typeof activity.contentAvailable !== 'boolean' || (activity.isQuiz && typeof activity.quizId !== 'number')))))) invalid();
   return response;

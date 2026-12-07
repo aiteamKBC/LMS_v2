@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CHOOSE_WORKSPACE_ROUTE,
+  LEARNING_VIEW_ROUTE,
   homeRouteFor,
   isBareLearnerWorkspacePath,
   mayAccessRoute,
@@ -99,6 +100,16 @@ describe('mayAccessRoute', () => {
     }
   });
 
+  it('keeps the learning view chooser and Studio learner-only', () => {
+    for (const path of ['/learning-view', '/studio', '/studio/calendar', '/studio/week/M1/slot:M1:2',
+      '/studio/week/M1/slot:M1:2/point/P1']) {
+      expect(mayAccessRoute(path, as('learner')), path).toBe(true);
+      for (const role of ['admin', 'staff', 'employer'] as const) {
+        expect(mayAccessRoute(path, as(role)), `${path} ${role}`).toBe(false);
+      }
+    }
+  });
+
   it('lets employers and staff open the employer portal, but not learners', () => {
     for (const path of ['/workspace/employer', '/employer/apprentices', '/employers/7']) {
       expect(mayAccessRoute(path, as('employer')), path).toBe(true);
@@ -166,18 +177,18 @@ describe('homeRouteFor', () => {
 });
 
 describe('postLoginRouteFor', () => {
-  it('defaults both new and imported learners to Student Home even with an old home value', () => {
+  it('sends both new and imported learners to the view chooser even with an old home value', () => {
     for (const hasLegacyRecord of [false, true]) {
       const account = { role: 'learner' as const, subjectId: 42, hasLegacyRecord, accessHome: '/old-otjh' };
       expect(homeRouteFor(account)).toBe('/learner/home');
-      expect(postLoginRouteFor(account)).toBe('/learner/home');
-      expect(postLoginRouteFor(account, '/workspace/learner')).toBe('/learner/home');
+      expect(postLoginRouteFor(account)).toBe(LEARNING_VIEW_ROUTE);
+      expect(postLoginRouteFor(account, '/workspace/learner')).toBe(LEARNING_VIEW_ROUTE);
     }
   });
 
-  it('starts imported learners at Student Home before following learning or signing links', () => {
+  it('starts imported learners at the chooser before following stale learning links', () => {
     for (const requested of ['/learner/attendance', '/old-otjh/months/2026-07', '/workspace/learner?tab=attendance']) {
-      expect(postLoginRouteFor({ role: 'learner', subjectId: 42, hasLegacyRecord: true }, requested)).toBe('/learner/home');
+      expect(postLoginRouteFor({ role: 'learner', subjectId: 42, hasLegacyRecord: true }, requested)).toBe(LEARNING_VIEW_ROUTE);
     }
   });
 
@@ -190,7 +201,7 @@ describe('postLoginRouteFor', () => {
   it('replaces a remembered learner Dashboard with Student Home after login', () => {
     expect(
       postLoginRouteFor({ role: 'learner', accessHome: null, subjectId: 42 }, '/workspace/learner'),
-    ).toBe('/learner/home');
+    ).toBe(LEARNING_VIEW_ROUTE);
   });
 
   it('sends staff away from a stale bare learner workspace return target', () => {

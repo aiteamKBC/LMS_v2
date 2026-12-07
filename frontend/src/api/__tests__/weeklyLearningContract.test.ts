@@ -12,7 +12,8 @@ const resource: WeeklyLearningResponse = {
   weeks: [{ id: 'M1:2', moduleId: 'M1', weekId: 'W1', weekNumber: 1, slotNumber: 2,
     kind: 'live-session', title: 'Week 1', startDate: '2026-10-20', endDate: '2026-10-26', status: 'upcoming',
     progress: 100, completedActivities: 1, totalActivities: 1, attendance: 'unmarked', sessionState: 'unscheduled', holidayNote: '', holidays: [] }],
-  selectedWeek: { weekId: 'M1:2', summary: { ksbCount: 1, achievedKsbCount: 1, otjhHours: 0.3333, plannedOtjhHours: 1, untimedActivities: 0 }, liveSession: null,
+  selectedWeek: { weekId: 'M1:2', introduction: 'Canonical week introduction', learningOutcomes: ['Apply the outcome'],
+    summary: { ksbCount: 1, achievedKsbCount: 1, otjhHours: 0.3333, plannedOtjhHours: 1, untimedActivities: 0 }, liveSession: null,
     activities: [{ id: 'Q1', title: 'Quiz', type: 'quiz', status: 'completed', isQuiz: true,
       quizId: 8, expectedHours: 1, actualHours: 0.3333, durationMinutes: null, quizDuration: 60,
       quizTimeUnit: 'mins', ksbCodes: ['K1'], contentAvailable: true }] },
@@ -40,6 +41,7 @@ describe('single canonical Weekly resource', () => {
     const data = await fetchWeeklyLearning('commercial', '265');
     expect(data.weeks[0].attendance).toBe(attendance);
     expect(data.selectedWeek?.summary).toEqual(week.summary);
+    expect(data.selectedWeek).toMatchObject({ introduction: 'Canonical week introduction', learningOutcomes: ['Apply the outcome'] });
     expect(data).not.toHaveProperty('version');
     expect(data).not.toHaveProperty('components');
     primeWeeklyLearningWeek('commercial', '265', data);
@@ -53,6 +55,10 @@ describe('single canonical Weekly resource', () => {
   });
   it('does not turn an incomplete response into a successful empty programme', () => {
     expect(() => validateWeeklyLearning({} as WeeklyLearningResponse)).toThrow('incomplete');
+  });
+  it('rejects malformed optional week content without weakening legacy-compatible responses', () => {
+    expect(validateWeeklyLearning({ ...resource, selectedWeek: { ...week, introduction: undefined, learningOutcomes: undefined } })).toBeTruthy();
+    expect(() => validateWeeklyLearning({ ...resource, selectedWeek: { ...week, learningOutcomes: [1] } as never })).toThrow('incomplete');
   });
   it('preserves canonical summary while priming the initial slot, without inventing attempt history', () => {
     const data = weeklyResourceFixture(resource, '265');

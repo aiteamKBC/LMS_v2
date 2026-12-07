@@ -36,6 +36,9 @@ const ADMIN: readonly Role[] = ['admin'];
 /** Any signed-in account, whoever they are. */
 const ANYONE: readonly Role[] = ['admin', 'staff', 'employer', 'learner'];
 
+/** The view chooser and Studio are personal learner experiences. */
+const LEARNER_ONLY: readonly Role[] = ['learner'];
+
 /**
  * A learner's own pages, which staff also open to review them. The API keeps
  * them apart where it matters: `learner_self_only` gives staff 403 on progress
@@ -60,6 +63,8 @@ const EMPLOYER_AND_STAFF: readonly Role[] = ['admin', 'staff', 'employer'];
  * fallback below safe to close.
  */
 const RULES: ReadonlyArray<readonly [string, readonly Role[]]> = [
+  ['/learning-view', LEARNER_ONLY],
+  ['/studio', LEARNER_ONLY],
   ['/users/my-courses', ADMIN],
   ['/my-courses', ADMIN],
   ['/old-otjh/coach', STAFF],
@@ -198,6 +203,9 @@ export function isBareLearnerWorkspacePath(path: string | null | undefined): boo
 /** Where the workspace chooser lives. */
 export const CHOOSE_WORKSPACE_ROUTE = '/choose-workspace';
 
+/** Where a learner chooses between the established portal and Studio. */
+export const LEARNING_VIEW_ROUTE = '/learning-view';
+
 /**
  * The workspaces this account may open, as the server described them.
  *
@@ -245,6 +253,7 @@ export function postLoginRouteFor(
   _requestedPath?: string | null,
 ): string {
   if (shouldChooseWorkspace(account)) return CHOOSE_WORKSPACE_ROUTE;
+  if (account.role === 'learner') return LEARNING_VIEW_ROUTE;
   return homeRouteFor(account);
 }
 

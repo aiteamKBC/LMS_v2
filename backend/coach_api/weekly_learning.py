@@ -148,7 +148,7 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
     from learner_api import canonical_learning
     from learner_api.training_plan_dashboard import rows, attach_curriculum_slots, plan_session
     from learner_api.learner_detail import _display_component_title, _display_quiz_title, _component_ksb_items, _RESOURCE_URL_KEYS
-    from learner_api.subject_content import clean_text
+    from learner_api.subject_content import as_list, clean_text
 
     source = context.source
     if source is None:
@@ -206,7 +206,8 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
             cur.execute('''SELECT plan_week.curriculum_week_id AS id,
                 module.curriculum_module_id AS module_catalogue_id,
                 coalesce(authored.week_number,plan_week.position) AS week_number,
-                authored.title,authored.holiday_note_enabled,authored.holiday_note,
+                authored.title,authored.summary,authored.learning_outcomes,
+                authored.holiday_note_enabled,authored.holiday_note,
                 plan_week.position AS display_order
                 FROM "Learner".learner_training_plan_modules module
                 JOIN "Learner".learner_training_plan_weeks plan_week
@@ -216,16 +217,23 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
                 ORDER BY module.position,module.id,plan_week.position,plan_week.id''',
                 [owner['id'], schedule_ids])
         else:
-            cur.execute(f'''SELECT id,module_catalogue_id,week_number,title,holiday_note_enabled,holiday_note,display_order
+            cur.execute(f'''SELECT id,module_catalogue_id,week_number,title,summary,learning_outcomes,
+                holiday_note_enabled,holiday_note,display_order
                 FROM curriculum.weeks WHERE module_catalogue_id=ANY(%s) AND {VISIBLE_WEEK}
                 ORDER BY display_order,week_number,id''', [schedule_ids])
-        counts, authored = defaultdict(int), {}
+        counts, authored, authored_metadata = defaultdict(int), {}, {}
         authored_rows = rows(cur)
         for row in authored_rows:
             mid = row['module_catalogue_id']
             counts[mid] += 1
+            outcomes = [clean_text(value) for value in as_list(row.get('learning_outcomes'))
+                        if isinstance(value, str) and clean_text(value)]
+            authored_metadata[str(row['id'])] = {
+                'introduction': clean_text(row.get('summary')),
+                'learningOutcomes': outcomes,
+            }
             authored.setdefault((mid, row['week_number']), {
-                'id': row['id'], 'title': clean_text(row['title']), 'learningOutcomes': [],
+                'id': row['id'], 'title': clean_text(row['title']), 'learningOutcomes': outcomes,
                 'holidayNote': clean_text(row['holiday_note']) if row['holiday_note_enabled'] else ''})
         spine = {row['id']: {'id': row['id'], 'title': clean_text(row['title']),
                              'endDate': str(row['end_date'])[:10] if row.get('end_date') else None}
@@ -550,11 +558,14 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
     hours_by_component = activity_hours_index(module_hours, module_components)
     for activity in activities:
         activity['actualHours'] = round(hours_by_component[str(activity['id'])], 4)
+    metadata = authored_metadata.get(str(selected.get('weekId') or ''), {})
     result = compact_weekly(weeks=navigation_weeks if include_weeks else (selected_navigation,), selected=selected_navigation,
         summary={'ksbCount': len(codes), 'achievedKsbCount': len(achieved),
                  'otjhHours': completed_hours, 'plannedOtjhHours': planned,
                  'untimedActivities': sum(item['expectedHours'] is None for item in activities)},
-        live_session=live, activities=activities)
+        live_session=live, activities=activities,
+        introduction=metadata.get('introduction', ''),
+        learning_outcomes=metadata.get('learningOutcomes', ()))
     if module_navigation and include_weeks:
         result['weeks'] = [week for week in result['weeks'] if week['moduleId'] == selected['moduleId']]
     return result

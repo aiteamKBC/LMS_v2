@@ -1,0 +1,113 @@
+import type { LearnerKind } from '@/api/learnerDetail';
+import type {
+  CanonicalSelectedWeek,
+  CanonicalWeek,
+  WeeklyLearningResponse,
+} from '@/api/weeklyLearning';
+import { studentWeekId } from '@/api/weeklyLearning';
+import { selectedNavigation } from '@/api/weeklyLearningContract';
+import type { WebPoint, WebPointPlan } from '@/api/webWeekPoints';
+import { webPointGroups } from '@/utils/webPointActivities';
+
+export type StudioActivity = CanonicalSelectedWeek['activities'][number] & {
+  componentId: string;
+  expectedOtjh: number | null;
+  moduleId: string;
+  weekId: string | null;
+};
+
+export interface StudioPointGroup {
+  point: WebPoint | null;
+  activities: StudioActivity[];
+}
+
+export function studioSelectedWeek(plan: WeeklyLearningResponse | null): CanonicalWeek | null {
+  return plan ? selectedNavigation(plan) ?? null : null;
+}
+
+export function studioWeekGroups(
+  week: CanonicalWeek,
+  selected: CanonicalSelectedWeek,
+  points: WebPointPlan | null,
+): StudioPointGroup[] {
+  const activities: StudioActivity[] = selected.activities.map(activity => ({
+    ...activity,
+    componentId: activity.id,
+    expectedOtjh: activity.expectedHours,
+    moduleId: week.moduleId,
+    weekId: week.weekId ?? null,
+  }));
+  return webPointGroups(activities, points, activity => activity.componentId, true).map(group => ({
+    point: group.point,
+    activities: group.components,
+  })).filter(group => group.point || group.activities.length > 0);
+}
+
+export function studioWeekHref(week: CanonicalWeek): string {
+  return `/studio/week/${encodeURIComponent(week.moduleId)}/${encodeURIComponent(studentWeekId(week))}`;
+}
+
+export function studioPointHref(week: CanonicalWeek, pointId: string): string {
+  return `${studioWeekHref(week)}/point/${encodeURIComponent(pointId)}`;
+}
+
+export function adjacentStudioPoints(
+  groups: readonly StudioPointGroup[],
+  pointId: string,
+): { previous: StudioPointGroup | null; next: StudioPointGroup | null } {
+  const points = groups.filter(group => group.point);
+  const index = points.findIndex(group => group.point?.id === pointId);
+  if (index < 0) return { previous: null, next: null };
+  return { previous: points[index - 1] ?? null, next: points[index + 1] ?? null };
+}
+
+export function adjacentStudioWeeks(
+  weeks: readonly CanonicalWeek[],
+  moduleId: string,
+  routeWeekId: string,
+): { previous: CanonicalWeek | null; next: CanonicalWeek | null } {
+  const moduleWeeks = weeks.filter(week => week.moduleId === moduleId);
+  const index = moduleWeeks.findIndex(week => studentWeekId(week) === routeWeekId);
+  if (index < 0) return { previous: null, next: null };
+  return {
+    previous: moduleWeeks[index - 1] ?? null,
+    next: moduleWeeks[index + 1] ?? null,
+  };
+}
+
+export function studioActivityHref(
+  kind: LearnerKind,
+  learnerId: string,
+  activity: CanonicalSelectedWeek['activities'][number],
+  weekTitle: string,
+): string | null {
+  if (!activity.contentAvailable) return null;
+  const scope = `?week=${encodeURIComponent(weekTitle)}`;
+  if (activity.isQuiz && activity.quizId != null) {
+    return `/learner/quiz/${encodeURIComponent(kind)}/${encodeURIComponent(learnerId)}/${activity.quizId}${scope}`;
+  }
+  const route = activity.type === 'video' && activity.videoUrl ? 'video' : 'component';
+  return `/learner/${route}/${encodeURIComponent(kind)}/${encodeURIComponent(learnerId)}/${encodeURIComponent(activity.id)}${scope}`;
+}
+
+export function studioActivityType(type: string, isQuiz: boolean): string {
+  if (isQuiz) return 'Quiz';
+  return type.replace(/[_-]+/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase());
+}
+
+export function formatStudioWeekRange(startDate: string, endDate: string): string {
+  const start = new Date(`${startDate}T12:00:00Z`);
+  const end = new Date(`${endDate}T12:00:00Z`);
+  if (Number.isNaN(start.valueOf()) || Number.isNaN(end.valueOf())) return '';
+  const format = (date: Date, includeYear: boolean) => new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    ...(includeYear ? { year: 'numeric' } : {}),
+    timeZone: 'Europe/London',
+  }).format(date);
+  return `${format(start, start.getUTCFullYear() !== end.getUTCFullYear())} – ${format(end, true)}`;
+}
+
+export function studioStatusLabel(status: CanonicalSelectedWeek['activities'][number]['status']): string {
+  return status === 'completed' ? 'Completed' : status === 'in-progress' ? 'In progress' : 'Not started';
+}

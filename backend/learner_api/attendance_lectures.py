@@ -422,9 +422,12 @@ def lecture_register(
     if (credit_projection or teams_only) and records is None:
         if scheduled is None:
             scheduled = projection_call('attendance_schedule', read_native_occurrences, source, module_ids=module_ids, occurrence_ids=occurrence_ids) if preloaded is None else preloaded['scheduled']
+        # Completion credit is owned by the saved live register and verified
+        # Teams evidence. Legacy KBC rows are displayed by attendance views but
+        # are never eligible in ``project_live_credits``; loading them here made
+        # unrelated learning/progress reads depend on the external KBC database.
         records = projection_call('attendance_sources', combined_attendance_rows, source,
-            credit_projection=True, register_schedule=scheduled,
-            **({'teams_only': True} if teams_only else {}))
+            credit_projection=True, register_schedule=scheduled, teams_only=True)
     else:
         records = combined_attendance_rows(source) if records is None else records
     if scheduled is None:

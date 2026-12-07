@@ -20,6 +20,7 @@ import type { ReactNode } from 'react';
 import { createCachedResource, clearAllCachedResources } from '@/api/cachedRequest';
 import { getRememberedLearner, rememberLearner, rememberSignedInLearner } from '../useMyLearner';
 import { rememberPersonalLearning, readPersonalLearning } from '@/lib/personalLearning';
+import { readLearningViewSelection, rememberLearningViewSelection } from '@/features/learning-view/session';
 
 const apiMe = vi.fn();
 const apiLogin = vi.fn();
@@ -75,11 +76,13 @@ beforeEach(() => {
   apiLogin.mockReset();
   apiLogout.mockReset().mockResolvedValue(undefined);
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 afterEach(() => {
   rememberSignedInLearner(undefined, undefined);
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 describe('learner identity lifecycle', () => {
@@ -216,6 +219,14 @@ describe('hydration from the session cookie', () => {
 });
 
 describe('login', () => {
+  it('clears the previous learner view when a new login starts a session', async () => {
+    rememberLearningViewSelection(2, 'studio');
+    apiLogin.mockResolvedValue(LEARNER);
+    const { result } = await renderAuth();
+    await act(async () => { await result.current.login('l@kbc.test', 'pw'); });
+    expect(readLearningViewSelection(2)).toBeNull();
+  });
+
   it('adopts the account the server returns', async () => {
     apiLogin.mockResolvedValue(ADMIN);
     const { result } = await renderAuth();
@@ -298,6 +309,14 @@ describe('role mapping', () => {
 });
 
 describe('logout', () => {
+  it('clears the learner view preference', async () => {
+    apiMe.mockResolvedValue(LEARNER);
+    const { result } = await renderAuth();
+    rememberLearningViewSelection(LEARNER.id, 'tab');
+    act(() => result.current.logout());
+    expect(readLearningViewSelection(LEARNER.id)).toBeNull();
+  });
+
   it('drops learner snapshots when signing out or switching accounts', async () => {
     apiMe.mockResolvedValue(ADMIN);
     const { result } = await renderAuth();

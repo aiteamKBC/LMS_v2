@@ -1,0 +1,21 @@
+.theme {
+  --studio-accent-surface: #F1EAF8;
+  --studio-accent-strong: #755298;
+  --studio-accent-ink: #563a73;
+  --studio-canvas: #faf8f4;
+  --studio-surface: #ffffff;
+  --studio-surface-muted: #f5f2ed;
+  --studio-text: #29262d;
+  --studio-text-muted: #69636c;
+  --studio-border: #e4dfd8;
+  --studio-border-strong: #d7cddd;
+  --studio-sage-surface: #e8f0df;
+  --studio-sage-ink: #496b35;
+  --studio-shadow: 0 16px 40px rgba(45, 38, 50, 0.06);
+  --studio-radius-sm: 0.75rem;
+  --studio-radius-md: 1rem;
+  --studio-radius-lg: 1.35rem;
+  --studio-content-width: 92rem;
+  --studio-sidebar-width: 15.5rem;
+  --studio-focus: #8a65ad;
+}

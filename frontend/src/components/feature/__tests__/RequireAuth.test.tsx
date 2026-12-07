@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { RequireAuth } from '../RequireAuth';
 
 const session = vi.hoisted(() => ({
-  auth: { account: null, isAuthenticated: false },
+  auth: { account: null as null | { role: 'learner' | 'staff'; access?: string; accessHome?: string; subjectId?: number }, isAuthenticated: false },
   isInitialized: false,
   initializationError: null as string | null,
   retryInitialization: vi.fn(),
@@ -15,10 +15,21 @@ vi.mock("@/hooks/useAuth", () => ({ useAuth: () => session }));
 vi.mock('@/features/old-otjh/hooks', () => ({
   OldOtjhGate: ({ children }: { children: ReactNode }) => children,
 }));
+vi.mock('../LearnerProgrammeGate', () => ({
+  LearnerProgrammeGate: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock('../FirstSessionGate', () => ({
+  FirstSessionGate: ({ children }: { children: ReactNode }) => children,
+}));
 
 function LoginDestination() {
   const location = useLocation();
   return <><h1>Login destination</h1><output data-testid="login-state">{JSON.stringify(location.state)}</output></>;
+}
+
+function ProtectedContent() {
+  const location = useLocation();
+  return <><h1>Protected content</h1><output data-testid="protected-path">{location.pathname}</output></>;
 }
 
 function renderGate(path: string) {
@@ -26,7 +37,7 @@ function renderGate(path: string) {
     <Routes>
       <Route path="/login" element={<LoginDestination />} />
       <Route element={<RequireAuth />}>
-        <Route path="*" element={<h1>Protected content</h1>} />
+        <Route path="*" element={<ProtectedContent />} />
       </Route>
     </Routes>
   </MemoryRouter>);
@@ -34,9 +45,11 @@ function renderGate(path: string) {
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   session.isInitialized = false;
   session.initializationError = null;
   session.auth.isAuthenticated = false;
+  session.auth.account = null;
   session.retryInitialization.mockClear();
 });
 
@@ -87,5 +100,28 @@ describe('RequireAuth after integrating the record loading shell', () => {
     expect(screen.getByRole('heading')).toHaveTextContent('Login destination');
     expect(screen.getByTestId('login-state')).toHaveTextContent('null');
     expect(screen.queryByText('Protected content')).toBeNull();
+  });
+
+  it('allows a learner to open Studio directly', () => {
+    session.isInitialized = true;
+    session.auth.account = { role: 'learner', subjectId: 42 };
+    renderGate('/studio/calendar');
+    expect(screen.getByTestId('protected-path')).toHaveTextContent('/studio/calendar');
+  });
+
+  it('allows an authenticated learner activity destination when a new tab has no view selection', () => {
+    session.isInitialized = true;
+    session.auth.account = { role: 'learner', subjectId: 42 };
+    expect(sessionStorage.getItem('kbc.learning-view')).toBeNull();
+    renderGate('/learner/component/commercial/42/READ-1');
+    expect(screen.getByTestId('protected-path')).toHaveTextContent('/learner/component/commercial/42/READ-1');
+    expect(sessionStorage.getItem('kbc.learning-view')).toBeNull();
+  });
+
+  it('redirects a non-learner away from Studio without a loop', () => {
+    session.isInitialized = true;
+    session.auth.account = { role: 'staff', subjectId: 1, access: 'coach', accessHome: '/workspace/coach' };
+    renderGate('/studio');
+    expect(screen.getByTestId('protected-path')).toHaveTextContent('/workspace/coach');
   });
 });

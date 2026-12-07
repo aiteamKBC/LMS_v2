@@ -495,7 +495,17 @@ export function Sidebar({
           <ExpandedLink key={item.id} item={item} isActive={isActive} onNavigate={onCloseMobile} presentation="row" />
         ))}
       </nav>
-      <div className="kbc-sidebar-theme-footer relative z-10 flex shrink-0 items-center border-t border-white/15 px-2 py-2">
+      <div className="kbc-sidebar-theme-footer relative z-10 flex shrink-0 flex-col items-center border-t border-white/15 px-2 py-2">
+        {auth?.account?.role === 'learner' && (
+          <Link
+            to="/learning-view"
+            onClick={onCloseMobile}
+            className="flex min-h-12 w-full items-center gap-3 px-3 py-2 text-left text-sm font-medium text-white transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f5c94f] focus-visible:ring-inset"
+          >
+            <RefreshCw aria-hidden="true" size={21} strokeWidth={1.8} />
+            <span>Switch learning view</span>
+          </Link>
+        )}
         <button
           type="button"
           onClick={() => setSignOutOpen(true)}

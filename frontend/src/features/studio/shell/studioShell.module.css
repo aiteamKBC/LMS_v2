@@ -1,0 +1,321 @@
+.shell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: var(--studio-sidebar-width) minmax(0, 1fr);
+  color: var(--studio-text);
+  background: var(--studio-canvas);
+}
+
+.skipLink {
+  position: fixed;
+  z-index: 100;
+  top: 0.75rem;
+  left: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--studio-radius-sm);
+  color: var(--studio-text);
+  background: var(--studio-surface);
+  box-shadow: var(--studio-shadow);
+  transform: translateY(-180%);
+}
+
+.skipLink:focus { transform: translateY(0); }
+
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  min-height: 38rem;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--studio-border);
+  background: var(--studio-surface);
+}
+
+.logo {
+  min-height: 7.5rem;
+  display: grid;
+  justify-items: start;
+  gap: 0.65rem;
+  padding: 1.15rem 1.35rem 1rem;
+  border-bottom: 1px solid var(--studio-border);
+  color: var(--studio-text);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+
+.logo img {
+  width: 9rem;
+  height: 3.6rem;
+  object-fit: contain;
+  object-position: left center;
+}
+
+.navigationFrame {
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 1.25rem 0.9rem 1rem;
+}
+
+.navigation { display: grid; gap: 0.35rem; }
+
+.navigationLink,
+.switchButton {
+  width: 100%;
+  min-height: 3rem;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid transparent;
+  border-radius: var(--studio-radius-sm);
+  color: var(--studio-text);
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 700;
+  text-align: left;
+  text-decoration: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.navigationLink svg,
+.switchButton svg {
+  width: 1.2rem;
+  height: 1.2rem;
+  flex: none;
+  stroke-width: 1.8;
+}
+
+.navigationLink:hover,
+.switchButton:hover {
+  border-color: var(--studio-border);
+  background: var(--studio-surface-muted);
+}
+
+.navigationLinkActive {
+  color: var(--studio-accent-ink);
+  background: var(--studio-accent-surface);
+}
+
+.switchButton {
+  margin-top: auto;
+  border-top: 1px solid var(--studio-border);
+  border-radius: 0;
+}
+
+.workspace { min-width: 0; }
+
+.header {
+  position: sticky;
+  z-index: 20;
+  top: 0;
+  min-height: 4.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  padding: 0.75rem clamp(1.25rem, 3vw, 3rem);
+  border-bottom: 1px solid var(--studio-border);
+  background: rgba(255, 255, 255, 0.96);
+}
+
+.breadcrumbs {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: var(--studio-text-muted);
+  font-size: 0.88rem;
+  font-weight: 650;
+}
+
+.breadcrumbs a {
+  overflow: hidden;
+  color: var(--studio-text);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account { position: relative; flex: none; }
+
+.accountButton {
+  min-height: 2.85rem;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.35rem 0.55rem 0.35rem 0.4rem;
+  border: 1px solid var(--studio-border);
+  border-radius: 999px;
+  color: var(--studio-text);
+  font: inherit;
+  font-weight: 700;
+  background: var(--studio-surface);
+  cursor: pointer;
+}
+
+.accountButton > svg { width: 1rem; }
+
+.avatar {
+  width: 2rem;
+  height: 2rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--studio-accent-ink);
+  font-size: 0.72rem;
+  background: var(--studio-accent-surface);
+}
+
+.accountMenu {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 0.55rem);
+  right: 0;
+  width: min(19rem, calc(100vw - 2rem));
+  overflow: hidden;
+  padding: 0.45rem;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-md);
+  background: var(--studio-surface);
+  box-shadow: var(--studio-shadow);
+}
+
+.accountIdentity {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.7rem 0.75rem 0.85rem;
+  border-bottom: 1px solid var(--studio-border);
+}
+
+.accountIdentity span {
+  overflow: hidden;
+  color: var(--studio-text-muted);
+  font-size: 0.8rem;
+  text-overflow: ellipsis;
+}
+
+.accountMenu a,
+.accountMenu button {
+  width: 100%;
+  min-height: 2.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.65rem 0.75rem;
+  border: 0;
+  border-radius: 0.65rem;
+  color: var(--studio-text);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 650;
+  text-decoration: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.accountMenu a:hover,
+.accountMenu button:hover { background: var(--studio-accent-surface); }
+.accountMenu svg { width: 1.1rem; }
+
+.main {
+  width: min(100%, var(--studio-content-width));
+  margin-inline: auto;
+  padding: clamp(1.5rem, 4vw, 4rem);
+  outline: none;
+}
+
+.mobileBrand,
+.mobileOverlay { display: none; }
+
+.shell :is(a, button):focus-visible {
+  outline: 3px solid var(--studio-focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 1050px) {
+  .shell { --studio-sidebar-width: 13.5rem; }
+  .logo img { width: 8rem; }
+  .navigationLink,
+  .switchButton { font-size: 0.84rem; }
+}
+
+@media (max-width: 860px) {
+  .shell { display: block; }
+  .sidebar { display: none; }
+  .header {
+    min-height: 4.25rem;
+    padding: 0.55rem 1rem;
+  }
+  .mobileBrand {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+  }
+  .mobileBrand img {
+    width: 6.8rem;
+    height: 2.75rem;
+    object-fit: contain;
+  }
+  .mobileMenuButton,
+  .mobileDrawerHeader button {
+    width: 2.6rem;
+    height: 2.6rem;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--studio-border);
+    border-radius: 0.7rem;
+    color: var(--studio-text);
+    background: var(--studio-surface);
+  }
+  .breadcrumbs { display: none; }
+  .accountName { display: none; }
+  .main { padding: 1.5rem 1rem 3rem; }
+  .mobileOverlay {
+    position: fixed;
+    z-index: 80;
+    inset: 0;
+    display: block;
+  }
+  .mobileBackdrop {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    border: 0;
+    background: rgba(37, 31, 39, 0.38);
+  }
+  .mobileDrawer {
+    position: relative;
+    width: min(21rem, 88vw);
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--studio-surface);
+    box-shadow: var(--studio-shadow);
+  }
+  .mobileDrawerHeader {
+    min-height: 5rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--studio-border);
+  }
+  .mobileDrawerHeader img {
+    width: 8rem;
+    height: 3rem;
+    object-fit: contain;
+  }
+}
+
+@media (max-width: 430px) {
+  .mobileBrand img { width: 5.9rem; }
+  .header { gap: 0.5rem; }
+  .accountButton { padding-right: 0.4rem; }
+}

@@ -1,6 +1,7 @@
 """Pure and mocked topic persistence checks; no live database or services."""
 import json
 from inspect import unwrap
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from django.test import SimpleTestCase, RequestFactory
 
@@ -223,6 +224,8 @@ class AssignmentTopicTests(SimpleTestCase):
             cursor = database.cursor()
 
             class CurriculumCursor:
+                db = SimpleNamespace(vendor="sqlite")
+
                 def execute(self, sql, params):
                     cursor.execute(sql.replace("%s", "?"), params)
 
