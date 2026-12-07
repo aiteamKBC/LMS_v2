@@ -35,6 +35,8 @@ class SignedActivityTimeMonthsTests(SimpleTestCase):
 
     def query(self, sql, params=()):
         self.statements.append(sql)
+        if 'current_setting' in sql:
+            return [{'isolation': 'read committed'}]
         cursor = self.db.execute(sql.replace('%s', '?'), params)
         return [dict(row) for row in cursor.fetchall()] if cursor.description else []
 

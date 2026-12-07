@@ -93,9 +93,9 @@ class EmployerReadOnlyTests(SimpleTestCase):
 
 
 class CommercialDirectoryPerformanceTests(SimpleTestCase):
-    def test_typed_apprentices_are_filtered_before_plan_prefetch(self):
+    def test_typed_apprentices_are_filtered_before_bulk_plan_projection(self):
         queryset = MagicMock()
-        with patch.object(views, "_learner_profiles_with_plan", return_value=queryset):
+        with patch.object(views, "_commercial_profiles_base", return_value=queryset):
             self.assertIs(views._commercial_profiles_with_plan(), queryset.filter.return_value)
         queryset.filter.assert_called_once()
 
@@ -106,8 +106,11 @@ class CommercialDirectoryPerformanceTests(SimpleTestCase):
         profiles = [SimpleNamespace(id=index) for index in range(10)]
         ordered.__getitem__.return_value = profiles
         request = RequestFactory().get("/learner_api/commercial-users/", {"page": 2, "page_size": 10})
+        plans = {index: [] for index in range(10)}
         with patch.object(views, "_commercial_profiles_with_plan", return_value=queryset), patch.object(
-            views, "_profile_commercial_row", side_effect=lambda profile: {"id": str(profile.id)}
+            views, "_commercial_training_plans", return_value=plans
+        ) as project_plans, patch.object(
+            views, "_profile_commercial_row", side_effect=lambda profile, plan: {"id": str(profile.id)}
         ) as project:
             response = inspect.unwrap(views.commercial_users)(request)
         self.assertEqual(response.status_code, 200)
@@ -119,6 +122,7 @@ class CommercialDirectoryPerformanceTests(SimpleTestCase):
             "hasNext": True,
         })
         ordered.__getitem__.assert_called_once_with(slice(10, 20, None))
+        project_plans.assert_called_once_with(list(range(10)), using="enrolment")
         self.assertEqual(project.call_count, 10)
 
     def test_summary_view_does_not_project_nested_training_plans(self):
@@ -130,6 +134,8 @@ class CommercialDirectoryPerformanceTests(SimpleTestCase):
             views, "_profile_commercial_summary_row", return_value={"id": "7"}
         ) as summary, patch.object(
             views, "_profile_commercial_row", side_effect=AssertionError("loaded full plan")
+        ), patch.object(
+            views, "_commercial_training_plans", side_effect=AssertionError("loaded nested plan")
         ):
             response = inspect.unwrap(views.commercial_users)(request)
         self.assertEqual(json.loads(response.content), {

@@ -8,6 +8,8 @@ from unittest.mock import MagicMock, patch
 from django.test import RequestFactory, SimpleTestCase
 from django.utils import timezone as django_timezone
 
+from curriculum_api.schema_compat import active_condition
+from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
 from . import lecture_progress as progress
 from .attendance_lectures import build_lectures, session_key
 from .attendance_rules import attendance_outcome
@@ -134,7 +136,13 @@ class LectureProgressSummaryTests(SimpleTestCase):
         sql, parameters = cursor.execute.call_args.args
         self.assertEqual(parameters, [['M1']])
         self.assertIn("c.type='live_session'", sql)
-        for field in ('c.title', 'c.description', 'c.ksb_mappings', 'progress_entries'):
+        self.assertIn(visible_child_sql('c'), sql)
+        self.assertIn(visible_week_sql('w'), sql)
+        self.assertIn(active_condition('p'), sql)
+        self.assertIn('JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id', sql)
+        self.assertIn('JOIN curriculum.programmes p ON p.programme_id=m.programme_id', sql)
+        for field in ('c.deleted_at', 'w.deleted_at', 'is_programme_deleted',
+                      'c.title', 'c.description', 'c.ksb_mappings', 'progress_entries'):
             self.assertNotIn(field, sql)
 
 
@@ -154,15 +162,15 @@ class LectureProgressEndpointTests(SimpleTestCase):
              patch.dict(progress.SOURCE_MODELS, {'commercial': model, 'apprenticeship': model}), \
              patch('learner_api.catchup_outcomes.sync_catchup_outcomes') as sync, \
              patch.object(progress, 'read_lecture_progress', return_value={'programme': {}, 'modules': []}, side_effect=error) as read, \
-             patch.object(progress.log, 'exception'):
+             patch.object(progress.log, 'exception') as logged:
             response = progress.lecture_progress(request, kind=kind, learner_id=101)
-        return response, model, read, sync
+        return response, model, read, sync, logged
 
     def test_self_staff_admin_for_both_learner_types(self):
         for kind in ('commercial', 'apprenticeship'):
             for role, subject in [('learner', 101), ('staff', 7), ('admin', 8)]:
                 with self.subTest(kind=kind, role=role):
-                    response, model, read, sync = self.call(kind=kind, role=role, subject=subject)
+                    response, model, read, sync, _ = self.call(kind=kind, role=role, subject=subject)
                     self.assertEqual(response.status_code, 200)
                     self.assertEqual(response['Cache-Control'], 'private, no-store')
                     self.assertEqual(set(json.loads(response.content)), {'programme', 'modules'})
@@ -172,7 +180,7 @@ class LectureProgressEndpointTests(SimpleTestCase):
 
     def test_other_learner_employer_and_signed_out_are_denied_before_reads(self):
         for role, subject, status in [('learner', 102, 404), ('employer', 101, 403), (None, 101, 401)]:
-            response, model, read, sync = self.call(role=role, subject=subject)
+            response, model, read, sync, _ = self.call(role=role, subject=subject)
             self.assertEqual(response.status_code, status)
             model.all_learners.filter.assert_not_called()
             read.assert_not_called()
@@ -181,10 +189,13 @@ class LectureProgressEndpointTests(SimpleTestCase):
     def test_missing_unknown_post_and_read_failure(self):
         for kwargs, status in [({'missing': True}, 404), ({'kind': 'unknown'}, 404),
                                ({'method': 'post'}, 405), ({'error': RuntimeError('Read failed')}, 502)]:
-            response, _, _, _ = self.call(**kwargs)
+            response, _, _, _, logged = self.call(**kwargs)
             self.assertEqual(response.status_code, status)
             if status == 502:
                 self.assertNotIn('programme', json.loads(response.content))
+                logged.assert_called_once_with(
+                    'Could not read lecture progress for learner %s', 101,
+                )
 
     def test_route_resolves_to_protected_summary_view(self):
         from django.urls import resolve

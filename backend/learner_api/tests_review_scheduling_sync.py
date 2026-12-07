@@ -15,10 +15,12 @@ is no per-Review-type scheduling code to test separately, which is itself one
 of the things asserted below.
 """
 import json
+import uuid
 from datetime import date, time, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.db import connection
 from django.test import RequestFactory
 from django.utils import timezone
 
@@ -33,7 +35,12 @@ import curriculum_api.review_management.infrastructure.type_rows as review_infra
 
 from . import calendar as learner_calendar
 from .booking_calendar import booking_date_restriction
-from .tests_learner_review_pages import LearnerReviewPageTestCase, LEARNER_START, PROGRAMME_ID
+from .tests_learner_review_pages import (
+    LearnerReviewPageTestCase,
+    LEARNER_START,
+    PROGRAMME_ID,
+    canonical_review_sections,
+)
 
 MIRROR_ID = 248
 COACH_EMAIL = 'coach@example.com'
@@ -105,6 +112,26 @@ class ReviewSchedulingSyncTestCase(LearnerReviewPageTestCase):
         super().setUp()
         review_infrastructure_instance_schema.provision_review_instance_tables()
         CoachCalendarEvent.objects.all().delete()
+        with connection.cursor() as cursor:
+            cursor.executemany(
+                '''INSERT INTO curriculum.coaches (id, name, email, status)
+                   VALUES (%s, %s, %s, %s) ON CONFLICT (id) DO NOTHING''',
+                [
+                    ('review-sync-coach', 'Coach One', COACH_EMAIL, 'active'),
+                    ('review-sync-other-coach', 'Other Coach', OTHER_COACH_EMAIL, 'active'),
+                ],
+            )
+            cursor.execute(
+                '''INSERT INTO "Learner".learners
+                   (id, uuid, full_name, email, phone_number, lifecycle_status,
+                    programme_status, otjh_status, accepted_assignments,
+                    rejected_assignments, accepted_reflections, rejected_reflections,
+                    created_at, updated_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (id) DO NOTHING''',
+                [MIRROR_ID, uuid.uuid4(), 'Test Learner', LEARNER_EMAIL, '', 'active',
+                 'Active', 'active', 0, 0, 0, 0, timezone.now(), timezone.now()],
+            )
         self.factory = RequestFactory()
         self.learner = enrolment_row()
         self.mirror = profile_row()
@@ -130,6 +157,14 @@ class ReviewSchedulingSyncTestCase(LearnerReviewPageTestCase):
             type_row, errors = review_api_commands.create_review_type(type_name, actor='test')
             self.assertIsNone(errors, errors)
             review_type_id = type_row['id']
+        sections = (
+            canonical_review_sections()
+            if type_code in {
+                review_domain_classification.REVIEW_TYPE_CODE_MCM,
+                review_domain_classification.REVIEW_TYPE_CODE_PROGRESS_REVIEW,
+            }
+            else []
+        )
         review_id, errors = review_api_commands.create_review(PROGRAMME_ID, {
             'name': name, 'enabled': True, 'reviewTypeId': review_type_id,
             'recurrence': {'interval': interval, 'unit': unit},
@@ -137,7 +172,7 @@ class ReviewSchedulingSyncTestCase(LearnerReviewPageTestCase):
             'signatures': {'advisor': False, 'employer': False, 'participant': False, 'referrer': False},
             'visibleTo': {'advisor': True, 'employer': True, 'participant': True, 'referrer': True},
             'notifications': {'employer': False, 'participant': False},
-            'sections': [],
+            'sections': sections,
         }, actor='test')
         self.assertIsNone(errors, errors)
         return review_infrastructure_template_rows.get_review_template_row(review_id)

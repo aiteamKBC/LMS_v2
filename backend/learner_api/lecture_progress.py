@@ -9,6 +9,8 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_GET
 
+from curriculum_api.schema_compat import active_condition
+from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
 from login.permissions import learner_self_or_staff
 from . import journal_sources
 from .attendance_lectures import (
@@ -39,21 +41,23 @@ def read_classifications(module_ids):
     if not module_ids:
         return []
     with connections['enrolment'].cursor() as cursor:
-        cursor.execute('''SELECT c.id,c.module_catalogue_id,c.type,
+        cursor.execute(f'''SELECT c.id,c.module_catalogue_id,c.type,
             jsonb_build_object(
                 'teamsOccurrenceId',c.settings_json->'teamsOccurrenceId',
                 'teamsLiveSessionId',c.settings_json->'teamsLiveSessionId',
                 'sessionDate',c.settings_json->'sessionDate',
                 'countsTowardLectureProgress',c.settings_json->'countsTowardLectureProgress',
                 'legacySettings',CASE WHEN jsonb_typeof(c.settings_json->'legacySettings')='object'
-                    THEN jsonb_build_object('teamsOccurrenceId',c.settings_json #> '{legacySettings,teamsOccurrenceId}')
+                    THEN jsonb_build_object('teamsOccurrenceId',c.settings_json #> '{{legacySettings,teamsOccurrenceId}}')
                     ELSE c.settings_json->'legacySettings' END
             ) AS settings_json
             FROM curriculum.components c
             LEFT JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
+            JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id
+            JOIN curriculum.programmes p ON p.programme_id=m.programme_id
             WHERE c.module_catalogue_id=ANY(%s) AND c.type='live_session'
-              AND c.deleted_at IS NULL AND NOT c.is_programme_deleted
-              AND (w.id IS NULL OR (w.deleted_at IS NULL AND NOT w.is_programme_deleted))
+              AND {visible_child_sql('c')} AND {active_condition('p')}
+              AND (w.id IS NULL OR {visible_week_sql('w')})
             ORDER BY c.display_order,c.id''', [module_ids])
         components = dict_rows(cursor)
     for component in components:

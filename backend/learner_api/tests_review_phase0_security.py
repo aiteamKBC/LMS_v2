@@ -56,6 +56,7 @@ import curriculum_api.review_management.infrastructure.template_schema as review
 import curriculum_api.review_management.infrastructure.type_rows as review_infrastructure_type_rows
 import curriculum_api.review_management.infrastructure.type_schema as review_infrastructure_type_schema
 from curriculum_api import views as curriculum_views
+from .tests_learner_review_pages import with_canonical_review_summary
 from curriculum_api.review_management.domain.pdf_policy import pdf_availability
 
 from . import calendar as learner_calendar
@@ -168,13 +169,13 @@ class Phase0ReviewTestCase(TestCase):
             'signatures': signatures or ALL_SIGNERS,
             'visibleTo': visible_to or ALL_VISIBLE,
             'notifications': {'employer': False, 'participant': False},
-            'sections': [{'title': 'General', 'fields': [
+            'sections': with_canonical_review_summary([{'title': 'General', 'fields': [
                 {'title': 'Coach notes', 'fieldType': 'text_multiline', 'required': True},
                 {'title': 'Learner comment', 'fieldType': 'text', 'required': False,
                  'configuration': {'respondentRoles': ['participant']}},
                 {'title': 'Employer comment', 'fieldType': 'text', 'required': False,
                  'configuration': {'respondentRoles': ['employer']}},
-            ]}],
+            ]}]),
         }, actor='test')
         self.assertIsNone(errors, errors)
         return review_id
@@ -870,8 +871,8 @@ class F12SignatureConfigurationTests(Phase0ReviewTestCase):
         learner, profile = self._learner(created_users_id=5141, profile_id=6141, email='learner-f12@example.test', employer_id=7201)
         payload = self._payload('employer', signature=True, visible=False)
         payload['reviewTypeId'] = review_infrastructure_type_rows.get_review_type_by_code('mcm')['id']
-        payload['sections'] = [{'title': 'General', 'fields': [
-            {'title': 'Coach notes', 'fieldType': 'text_multiline', 'required': True}]}]
+        payload['sections'] = with_canonical_review_summary([{'title': 'General', 'fields': [
+            {'title': 'Coach notes', 'fieldType': 'text_multiline', 'required': True}]}])
         template_id, errors = review_api_commands.create_review(PROGRAMME_ID, payload, actor='test')
         if errors:
             return  # target behaviour: the impossible template never exists

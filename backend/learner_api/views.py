@@ -20,7 +20,7 @@ import json
 
 import logging
 
-from django.db import DatabaseError, IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, connections, transaction
 from django.db.models import Prefetch, Q
 from django.http import JsonResponse
 from django.utils import timezone
@@ -115,6 +115,22 @@ def _learner_profiles_with_plan():
     )
 
 
+def _commercial_profiles_base():
+    """Only the scalar fields and placement labels returned by this directory."""
+    # LearnerProfile.objects adds two coach aliases to every query. This endpoint
+    # never returns either value, so use the model's plain read manager and keep
+    # the select list to the public directory contract.
+    return LearnerProfile._base_manager.select_related(
+        "programme_record", "cohort_record", "group_record",
+    ).only(
+        "id", "full_name", "email", "phone_number", "programme_status",
+        "learner_type", "lifecycle_status",
+        "programme_record", "programme_record__name",
+        "cohort_record", "cohort_record__cohort_name",
+        "group_record", "group_record__group_name",
+    )
+
+
 def _commercial_profile_predicate():
     """The stored learner type plus the established legacy fallback."""
     untyped = Q(learner_type__isnull=True) | Q(learner_type__regex=r"^\s*$")
@@ -138,18 +154,128 @@ def _commercial_profile_predicate():
 
 
 def _commercial_profiles_with_plan():
-    """Exclude apprentices before prefetching their complete plans."""
-    return _learner_profiles_with_plan().filter(_commercial_profile_predicate())
+    """Exclude apprentices before the bounded bulk plan projection."""
+    return _commercial_profiles_base().filter(_commercial_profile_predicate())
 
 
 def _commercial_profiles_summary():
     """Directory projection without every nested week and component."""
     modules = LearnerTrainingPlanModule.objects.select_related("curriculum_module")
-    return LearnerProfile.objects.select_related(
-        "programme_record", "cohort_record", "group_record",
-    ).filter(_commercial_profile_predicate()).prefetch_related(
+    return _commercial_profiles_base().filter(_commercial_profile_predicate()).prefetch_related(
         Prefetch("plan_modules", queryset=modules),
     )
+
+
+def _commercial_training_plans(profile_ids, *, using="enrolment"):
+    """Project full normalized plans without half a million component models.
+
+    The previous nested prefetch generated a 29k-value week ``IN`` predicate
+    and instantiated one plan and Curriculum model for every component. Group
+    exact ordered component-id arrays by equality instead: repeated plan weeks
+    share one read-only projection in memory, while distinct learner-owned
+    subsets and ordering remain distinct. Curriculum reads select only the IDs
+    and titles present in the existing response.
+    """
+    profile_ids = list(dict.fromkeys(profile_ids))
+    plans = {profile_id: [] for profile_id in profile_ids}
+    if not profile_ids:
+        return plans
+
+    with connections[using].cursor() as cursor:
+        cursor.execute('''
+            SELECT plan_module.learner_id,
+                   plan_module.id,plan_module.curriculum_module_id,
+                   plan_week.id,plan_week.curriculum_week_id
+            FROM "Learner".learner_training_plan_modules plan_module
+            LEFT JOIN "Learner".learner_training_plan_weeks plan_week
+              ON plan_week.plan_module_id=plan_module.id
+            WHERE plan_module.learner_id=ANY(%s)
+            ORDER BY plan_module.learner_id,
+                     plan_module.position,plan_module.id,
+                     plan_week.position,plan_week.id
+        ''', [profile_ids])
+        structure = cursor.fetchall()
+
+        cursor.execute('''
+            WITH selected_weeks AS MATERIALIZED (
+                SELECT plan_week.id
+                FROM "Learner".learner_training_plan_weeks plan_week
+                JOIN "Learner".learner_training_plan_modules plan_module
+                  ON plan_module.id=plan_week.plan_module_id
+                WHERE plan_module.learner_id=ANY(%s)
+            ), week_components AS MATERIALIZED (
+                SELECT plan_component.plan_week_id,
+                       array_agg(plan_component.curriculum_component_id
+                           ORDER BY plan_component.position,plan_component.id) AS component_ids,
+                       array_agg(coalesce(component.title,'')
+                           ORDER BY plan_component.position,plan_component.id) AS component_titles
+                FROM "Learner".learner_training_plan_components plan_component
+                JOIN selected_weeks ON selected_weeks.id=plan_component.plan_week_id
+                LEFT JOIN curriculum.components component
+                  ON component.id=plan_component.curriculum_component_id
+                GROUP BY plan_component.plan_week_id
+            )
+            SELECT component_ids,max(component_titles),
+                   array_agg(plan_week_id ORDER BY plan_week_id)
+            FROM week_components
+            GROUP BY component_ids
+        ''', [profile_ids])
+        component_patterns = cursor.fetchall()
+
+        cursor.execute('''
+            SELECT 'module',module.module_catalogue_id,module.title
+            FROM curriculum.modules module
+            JOIN (
+                SELECT DISTINCT plan_module.curriculum_module_id AS id
+                FROM "Learner".learner_training_plan_modules plan_module
+                WHERE plan_module.learner_id=ANY(%s)
+            ) selected ON selected.id=module.module_catalogue_id
+            UNION ALL
+            SELECT 'week',week.id,week.title
+            FROM curriculum.weeks week
+            JOIN (
+                SELECT DISTINCT plan_week.curriculum_week_id AS id
+                FROM "Learner".learner_training_plan_weeks plan_week
+                JOIN "Learner".learner_training_plan_modules plan_module
+                  ON plan_module.id=plan_week.plan_module_id
+                WHERE plan_module.learner_id=ANY(%s)
+            ) selected ON selected.id=week.id
+        ''', [profile_ids, profile_ids])
+        titles = {(kind, str(ref)): str(title or '')
+                  for kind, ref, title in cursor.fetchall()}
+
+    components_by_week = {}
+    for component_ids, component_titles, week_ids in component_patterns:
+        components = [{
+            "componentId": component_id,
+            "componentTitle": str(component_title or ""),
+        } for component_id, component_title in zip(component_ids, component_titles)]
+        for week_id in week_ids:
+            components_by_week[week_id] = components
+
+    modules = {}
+    weeks = {}
+    for profile_id, module_pk, module_id, week_pk, week_id in structure:
+        module = modules.get(module_pk)
+        if module is None:
+            module = {
+                "moduleId": module_id,
+                "moduleTitle": titles.get(("module", str(module_id)), "")
+                    if module_id is not None else "",
+                "weeks": [],
+            }
+            modules[module_pk] = module
+            plans[profile_id].append(module)
+        if week_pk is not None and week_pk not in weeks:
+            week = {
+                "weekId": week_id,
+                "weekTitle": titles.get(("week", str(week_id)), "")
+                    if week_id is not None else "",
+                "components": components_by_week.get(week_pk, []),
+            }
+            weeks[week_pk] = week
+            module["weeks"].append(week)
+    return plans
 
 
 def _tutor_number(value):
@@ -522,8 +648,8 @@ def _profile_commercial_base(profile):
     }
 
 
-def _profile_commercial_row(profile):
-    training_plan = profile.training_plan
+def _profile_commercial_row(profile, training_plan=None):
+    training_plan = profile.training_plan if training_plan is None else training_plan
     return {
         **_profile_commercial_base(profile),
         "modules": ", ".join(item.get("moduleTitle", "") for item in training_plan if item.get("moduleTitle")),
@@ -1213,10 +1339,15 @@ def commercial_users(request):
                 count = profiles.count()
                 start = (page - 1) * page_size
                 profiles = profiles[start:start + page_size]
-            rows = [
-                _profile_commercial_summary_row(profile) if summary else _profile_commercial_row(profile)
-                for profile in profiles
-            ]
+            profiles = list(profiles)
+            if summary:
+                rows = [_profile_commercial_summary_row(profile) for profile in profiles]
+            else:
+                using = (getattr(getattr(profiles[0], "_state", None), "db", None)
+                         or "enrolment") if profiles else "enrolment"
+                plans = _commercial_training_plans(
+                    [profile.id for profile in profiles], using=using)
+                rows = [_profile_commercial_row(profile, plans[profile.id]) for profile in profiles]
         except DatabaseError as exc:
             return _error(f"Database error: {exc}", 502)
         response = {"count": count if paginated else len(rows), "results": rows}

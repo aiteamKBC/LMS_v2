@@ -563,8 +563,9 @@ def _attach_learner_otjh_progress(cards, learners):
     # the learner's start date and programme to choose the weekly coefficient.
     profiles_by_learner = {}
     duplicate_profiles = set()
-    profiles = LearnerProfile.objects.filter(enrolment_id__in=learner_ids).values(
-        'id', 'enrolment_id', 'start_date', 'end_date', 'programme', 'email', 'aptem_id', 'otjh_status',
+    profiles = _employer_profile_values(
+        learner_ids,
+        'id', 'enrolment_id', 'start_date', 'end_date', 'email', 'aptem_id', 'otjh_status',
     )
     for profile in profiles:
         enrolment_id = profile['enrolment_id']
@@ -714,6 +715,18 @@ def _dashboard_otjh_risk(value):
     }.get(label, 'unavailable')
 
 
+def _employer_profile_values(learner_ids, *fields):
+    """Canonical profile values with the retained programme-name consumer key."""
+    profiles = list(
+        LearnerProfile.objects.filter(enrolment_id__in=learner_ids).values(
+            *fields, 'programme_id', 'programme_record__name',
+        )
+    )
+    for profile in profiles:
+        profile['programme'] = profile.pop('programme_record__name', '') or ''
+    return profiles
+
+
 def _read_employer_home_progress(source):
     """Read one learner's compact Student Home projection in an isolated worker."""
     from django.db import close_old_connections, connections
@@ -776,8 +789,9 @@ def employer_dashboard_metrics(request, employer_id):
         # Validate all learner identities with one profile read; the progress
         # values below come from the same compact home projection as Student Home.
         profiles = {}
-        saved = LearnerProfile.objects.filter(enrolment_id__in=learner_ids).values(
-            'id', 'enrolment_id', 'email', 'aptem_id', 'otjh_status', 'start_date', 'programme',
+        saved = _employer_profile_values(
+            learner_ids,
+            'id', 'enrolment_id', 'email', 'aptem_id', 'otjh_status', 'start_date',
         ) if learner_ids else []
         for profile in saved:
             if profile['enrolment_id'] in profiles:

@@ -10,6 +10,7 @@ from django.test import SimpleTestCase
 from coach_api import monthly_logs as coach_logs
 from old_otjh.service import ServiceError
 from . import monthly_log_attendance as attendance, monthly_logs as logs
+from . import attendance_otjh
 from .monthly_log_sources import row
 
 
@@ -50,6 +51,8 @@ class MonthlyLogAttendanceTests(SimpleTestCase):
             CREATE TABLE Audit.monthly_audit_signoffs (learner_id text,report_month text,review_confirmed boolean);
         ''')
         self.reader = self.enterContext(patch.object(attendance, 'query', side_effect=self.read))
+        self.enterContext(patch.object(attendance_otjh, 'attendance_capture_projection',
+                                       return_value='signature_data'))
         self.owner = {'id': 70, 'enrolment_id': 7, 'learner_type': 'apprenticeship'}
         self.learner = {'id': 7, 'name': 'Synthetic learner', 'programme': 'Programme',
                         '_canonical_profile': self.owner, '_profile': self.owner, '_view_as': False}
