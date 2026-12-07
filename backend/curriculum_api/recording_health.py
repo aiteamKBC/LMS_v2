@@ -172,6 +172,9 @@ def _live_projections(rows):
             EXISTS(SELECT 1 FROM curriculum.live_session_artifacts t
              JOIN curriculum.session_result_archive tr ON tr.artifact_id=t.id
              WHERE t.occurrence_id=o.id AND t.artifact_type='transcript'
+             AND NOT (coalesce(t.metadata->'lmsRetainedDuplicate'->'version'='1'::jsonb,false)
+              AND jsonb_typeof(t.metadata->'lmsRetainedDuplicate'->'targetOccurrenceId')='string'
+              AND coalesce(t.metadata->'lmsRetainedDuplicate'->>'targetOccurrenceId','') NOT IN ('',t.occurrence_id))
              AND tr.status='ready' AND nullif(tr.transcript_text,'') IS NOT NULL
              AND t.metadata ? 'lmsTranscriptTimeline') AS transcript,
             p.scope->'lmsEnglishCaptions'->>'state' IN ('ready','retained') AS captions,
