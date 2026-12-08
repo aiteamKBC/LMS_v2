@@ -31,6 +31,20 @@ function show(hours: OverviewModule['hoursProgress'], kind = learner.kind, dupli
 }
 
 describe('employer module hours progress', () => {
+  it('hides modules with a name before KSBs while keeping a module named KSBs', () => {
+    const data = dashboardOverviewFixture();
+    data.modules.push({ ...data.modules[0], id: 'ksbs-module', title: 'Marketing Manager Level 6-KsBs' });
+    data.programme.push({ ...data.programme[0], id: 'ksbs-module', title: 'Marketing Manager Level 6-KsBs' });
+    data.modules.push({ ...data.modules[0], id: 'ksbs-only', title: 'KSBs' });
+    data.programme.push({ ...data.programme[0], id: 'ksbs-only', title: 'KSBs' });
+    render(<MemoryRouter><EmployerModuleProgressTable employerId="preview" learners={[learner]}
+      records={{ 'apprenticeship:one': { status: 'ready', data } }} onRetry={() => {}} /></MemoryRouter>);
+    expect(screen.queryByRole('columnheader', { name: /Marketing Manager Level 6-KsBs/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'KSBs' })).toBeVisible();
+    expect(screen.getAllByRole('columnheader')).toHaveLength(3);
+    expect(screen.getByText('2 modules')).toBeVisible();
+  });
+
   it.each(['apprenticeship', 'commercial'] as const)('shows the hours ratio and counts for %s learners', kind => {
     const table = show({ actual: 69, planned: 134 }, kind);
     const cell = table.getByRole('link', { name: /Example Learner.*51.49% hours progress.*69 \/ 134 hours/ });
