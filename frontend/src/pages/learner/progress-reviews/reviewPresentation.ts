@@ -11,6 +11,7 @@ export interface ReviewPresentation {
   status: string;
   date: string | null;
   booked: boolean;
+  sourceScheduled: boolean;
   isToday: boolean;
   past: boolean;
   needsAttention: boolean;
@@ -47,13 +48,15 @@ export function presentReview(session: LearnerCalendarEvent, attendance: Meeting
   const status = effectiveStatus || (cancelled ? 'cancelled' : ['awaiting-signature', 'completed'].includes(submittedStatus || '') ? submittedStatus!
     : ['awaiting-signature', 'completed'].includes(storedStatus) ? storedStatus : bookingStatus);
   const scheduledDate = attendance ? attendance.date : session.scheduledDate;
-  const date = scheduledDate || session.targetDate || session.date || null;
   // Aptem's planned date is not a local appointment. A durable key distinguishes
   // rescheduling from a first booking; completed source history stays read-only.
   const imported = session.importedReview;
   const importedStatus = imported?.status.trim().toLowerCase().replace(/[ _]+/g, '-');
   const importedProgressReview = imported && ['progress review', 'progress review (+ skills radar)'].includes(imported.type.trim().toLowerCase());
   const hasLocalBooking = Boolean(session.calendarEventKey || attendance?.calendarEventKey);
+  const sourceScheduled = Boolean(imported && !hasLocalBooking && !imported.completedDate
+    && status === 'scheduled' && importedStatus === 'scheduled');
+  const date = (sourceScheduled ? imported?.plannedDate : null) || scheduledDate || session.targetDate || session.date || null;
   const canBookImported = importedProgressReview && !hasLocalBooking && !imported.completedDate
     && !attendance?.attendanceConfirmed && ['not-scheduled', 'scheduled'].includes(storedStatus)
     && ![status, storedStatus, bookingStatus, submittedStatus, importedStatus, session.sourceStatus]
@@ -66,7 +69,7 @@ export function presentReview(session: LearnerCalendarEvent, attendance: Meeting
     && !['not-scheduled', 'planned', 'failed', 'unknown'].includes(bookingStatus);
   const isToday = booked && scheduledDate === today;
   const joinUrl = booked ? meetingJoinUrl({ ...session, meetingLink: attendance ? attendance.meetingLink : session.meetingLink }) : null;
-  const base = { session, attendance, status, date, booked, isToday, joinUrl,
+  const base = { session, attendance, status, date, booked, sourceScheduled, isToday, joinUrl,
     // A coach-booked PSP can be joined here; learner booking remains limited to PR.
     canReschedule: booked && (!imported || Boolean(importedProgressReview)) && status === 'scheduled' && !attendance?.attendanceConfirmed
       && ![storedStatus, submittedStatus, session.bookingStatus, importedStatus].includes('in-progress') };
@@ -91,7 +94,9 @@ export function presentReview(session: LearnerCalendarEvent, attendance: Meeting
     if (booked) return result(isToday ? 'Today' : status === 'in-progress' ? 'In progress' : 'Scheduled', 'Review the learner’s progress and agreed next steps.', isToday && joinUrl ? 'join' : 'view', Boolean(date && date < today));
     return result(['not-scheduled', 'planned'].includes(status) ? 'Not scheduled' : 'In preparation', 'The coach is preparing this review. You can read the available details and answer any employer questions.', 'view');
   }
-  if (canBookImported) return result('Not scheduled', 'Choose a date and time with your coach. The target date is not a confirmed appointment.', 'schedule', false, Boolean(date && date < today));
+  if (canBookImported) return result(sourceScheduled ? 'Scheduled' : 'Not scheduled', sourceScheduled
+    ? 'Your review is scheduled in Aptem. Book here only if you need an LMS meeting.'
+    : 'Choose a date and time with your coach. The target date is not a confirmed appointment.', 'schedule', false, Boolean(date && date < today));
   if (session.importedReview && !booked) return result(importedStatusLabels[status] || 'Review record', 'You can read this saved review and its attachments.', 'view', !importedPending);
   if (['awaiting-signature', 'completed'].includes(status)) {
     // Match the existing detail form's signature eligibility. A calendar status
