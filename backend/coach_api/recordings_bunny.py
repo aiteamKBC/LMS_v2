@@ -16,7 +16,9 @@ from django.utils import timezone
 
 from curriculum_api.bunny_stream import BunnyStream, MissingProgrammeCollection, VideoImportError, library_secret
 from curriculum_api.models import CurriculumVideoImport
+from curriculum_api.recordings_external_policy import event_join_url
 from curriculum_api.session_bunny_policy import signed_embed
+from .graph_transport import GraphRequestError
 from .models import CoachingRecordingJob
 from .recordings_calendar import _instant
 from .recordings_calendar_media import calendar_key, calendar_record, event_context
@@ -178,6 +180,22 @@ def publish(asset):
     evict_media(job)
 
 
+def _completed_event(job, context):
+    """A successful original snapshot can identify only its completed occurrence."""
+    try:
+        event = job.result.get('event')
+        if (not isinstance(event, dict) or job.kind != 'evidence'
+                or job.owner_email != context.get('owner') or job.context != context
+                or not job.last_success_at or event.get('isCancelled')
+                or event_context(context['owner'], event) != context
+                or job.last_success_at < _instant(context['start'])
+                or _instant(context['end']) > timezone.now()):
+            return None
+        return event
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
 def transfer(asset):
     from .recordings_api import _coaches
     from .recordings_calendar_sync import graph_target
@@ -196,9 +214,21 @@ def transfer(asset):
     if job.context != context or job.result.get('base') != asset.scope['microsoft_base']:
         raise VideoImportError('The saved coaching meeting identity changed.')
     from curriculum_api.recording_identities import microsoft_user
-    event = microsoft_graph_request('GET', f'users/{quote(microsoft_user(context["owner"]), safe="")}/events/{quote(context["event"], safe="")}'
-        '?$select=id,start,end,organizer,onlineMeeting,onlineMeetingUrl,body,isCancelled',
-        extra_headers={'Prefer': 'outlook.timezone="UTC"'})
+    retained_original = False
+    try:
+        event = microsoft_graph_request('GET', f'users/{quote(microsoft_user(context["owner"]), safe="")}/events/{quote(context["event"], safe="")}'
+            '?$select=id,start,end,organizer,onlineMeeting,onlineMeetingUrl,body,isCancelled',
+            extra_headers={'Prefer': 'outlook.timezone="UTC"'})
+    except GraphRequestError as error:
+        if error.status_code != 404:
+            raise
+        original = _completed_event(job, context)
+        if original is None or not event_join_url(original):
+            raise
+        # A missing calendar item cannot erase completed, saved evidence. The
+        # same Teams target and fresh recording/occurrence checks below still
+        # apply before any provider upload or publication.
+        event, retained_original = original, True
     try:
         current_context = event_context(context['owner'], event)
     except (ValueError, TypeError, KeyError):
@@ -209,16 +239,9 @@ def transfer(asset):
         # A completed call keeps its original occurrence when somebody later
         # moves this same calendar event. Require the previously successful,
         # exact original snapshot; never reinterpret a future/rescheduled slot.
-        try:
-            original = job.result.get('event') or {}
-            historical = (job.last_success_at and not original.get('isCancelled')
-                and event_context(context['owner'], original) == context
-                and job.last_success_at >= _instant(context['start'])
-                and _instant(context['end']) <= timezone.now())
-        except (ValueError, TypeError, KeyError):
-            historical = False
-        if not historical:
+        if _completed_event(job, context) is None:
             raise VideoImportError('The coaching occurrence was cancelled or rescheduled.')
+        retained_original = True
     base, organizer = graph_target(context, event)
     if base != job.result['base']:
         raise VideoImportError('The coaching Teams meeting changed.')
@@ -242,7 +265,7 @@ def transfer(asset):
             belongs = occurrence_parts([current], window, anchors=parts)
     if not belongs:
         raise VideoImportError('Microsoft no longer associates this recording with the saved coaching occurrence.')
-    if current_context != context:
+    if retained_original:
         asset.scope = {**asset.scope, 'original_occurrence_retained': True}
     if shared.is_reference(asset):
         shared.use_reference(asset)
