@@ -121,6 +121,7 @@ import {
   loadModuleStructure,
   loadModuleWeekSessionPlan,
   applyModuleWeekSessionPlan,
+  preserveComponentSessionSchedules,
   // The live-session title each planned date carries, keyed by session number.
   // Read from the weeks in the editor, so the timeline names a session the way
   // the rail behind it does.
@@ -2309,10 +2310,9 @@ function ModuleBuilderContent() {
   // Move to another week. Linked within this module, the live session and all
   // its recordings move there together, from whatever weeks they were in, in
   // one update; unlinked, the component moves alone. A link into another
-  // module never moves anything there. Nothing in the settings changes -- an
-  // unbooked session is re-dated by the week plan like any other, and a booked
-  // one keeps its Teams date with the rail's date notice saying it no longer
-  // matches. Client state only, saved with the module like the copy above.
+  // module never moves anything there. Both unbooked and booked sessions retain
+  // their dates. Moving content retains its original delivery
+  // slot; it does not reschedule the session. Saved with the normal module save.
   const moveComponentToAnotherWeek = useCallback((component: ModuleComponent, targetWeekId: string) => {
     const current = workingModuleRef.current;
     if (!current || workingModuleProgrammeArchived || !current.weekStructure.some(week => week.id === targetWeekId)) return;
@@ -2327,7 +2327,7 @@ function ModuleBuilderContent() {
         ...point, componentIds: point.componentIds.filter(id => !removed.has(id)),
       })));
     }
-    updateWorkingModule(module => ({
+    updateWorkingModule(module => preserveComponentSessionSchedules(module, {
       ...module,
       weekStructure: moveComponentToWeek(module.weekStructure, component.id, targetWeekId, module.catalogueId || module.id),
     }));
@@ -3825,7 +3825,7 @@ function ModuleBuilderContent() {
                 }));
                 setDragState(null);
               }}
-              onComponentsChange={(weekId, components) => updateWorkingModule(module => ({
+              onComponentsChange={(weekId, components) => updateWorkingModule(module => preserveComponentSessionSchedules(module, {
                 ...module,
                 weekStructure: module.weekStructure.map(week => (week.id === weekId ? { ...week, components } : week)),
               }))}

@@ -201,7 +201,65 @@ export interface ModuleMonthGroup {
 export function moduleWeekDeliveryDate(week: ModuleWeek): string {
   if (week.studyWeekStartDate) return week.studyWeekStartDate;
   const primary = week.components.find(component => component.type === 'live-session' && !component.settings?.extraTeamsMeetingUrl);
+  if (primary?.settings.sessionScheduleWeekId && week.sessionDate !== undefined) {
+    return sessionDeliveryDate({ sessionDate: week.sessionDate });
+  }
   return (primary && sessionDeliveryDate(primary.settings || {})) || sessionDeliveryDate({ sessionDate: week.sessionDate });
+}
+
+/** Retain delivery slots when existing components are reordered or moved. */
+export function preserveComponentSessionSchedules(
+  before: ModuleCatalogueItem,
+  after: ModuleCatalogueItem,
+): ModuleCatalogueItem {
+  const previous = new Map<string, { weekId: string; slot: number }>();
+  const beforeIds = new Set(before.weekStructure.flatMap(week => week.components.map(component => component.id)));
+  const afterIds = after.weekStructure.flatMap(week => week.components.map(component => component.id));
+  // Adding/copying/removing content retains its existing planning behavior.
+  if (beforeIds.size !== afterIds.length || afterIds.some(id => !beforeIds.has(id))) return after;
+  before.weekStructure.forEach(week => {
+    week.components.filter(component => component.type === 'live-session').forEach((component, index) => {
+      previous.set(component.id, { weekId: week.id, slot: index + 1 });
+    });
+  });
+  let changed = false;
+  const weekStructure = after.weekStructure.map(week => {
+    let slot = 0;
+    let weekChanged = false;
+    const components = week.components.map(component => {
+      if (component.type !== 'live-session') return component;
+      slot += 1;
+      const original = previous.get(component.id);
+      if (!original || component.settings.sessionScheduleWeekId
+        || (original.weekId === week.id && original.slot === slot)) return component;
+      changed = weekChanged = true;
+      return { ...component, settings: { ...component.settings,
+        sessionScheduleWeekId: original.weekId, sessionScheduleSlot: original.slot } };
+    });
+    return weekChanged ? { ...week, components } : week;
+  });
+  return changed ? { ...after, weekStructure } : after;
+}
+
+function componentScheduleSlot<T>(
+  module: ModuleCatalogueItem, component: ModuleComponent, weekIndex: number, liveIndex: number, slotsByWeek: T[][],
+): T | undefined {
+  const sourceWeekId = trimmed(component.settings.sessionScheduleWeekId);
+  const index = sourceWeekId ? module.weekStructure.findIndex(week => week.id === sourceWeekId) : weekIndex;
+  const offset = sourceWeekId ? Number(component.settings.sessionScheduleSlot) - 1 : liveIndex;
+  return slotsByWeek[index]?.[offset];
+}
+
+function scheduledLiveComponents(module: ModuleCatalogueItem): Map<string, ModuleComponent[]> {
+  const scheduled = new Map<string, Array<{ slot: number; component: ModuleComponent }>>();
+  module.weekStructure.forEach(week => {
+    week.components.filter(component => component.type === 'live-session').forEach((component, index) => {
+      const source = trimmed(component.settings.sessionScheduleWeekId) || week.id;
+      const slot = component.settings.sessionScheduleWeekId ? Number(component.settings.sessionScheduleSlot) : index + 1;
+      scheduled.set(source, [...(scheduled.get(source) || []), { slot, component }]);
+    });
+  });
+  return new Map([...scheduled].map(([id, entries]) => [id, entries.sort((a, b) => a.slot - b.slot).map(entry => entry.component)]));
 }
 
 export function groupWeeksByMonth(weeks: ModuleWeek[]): ModuleMonthGroup[] {
@@ -326,7 +384,8 @@ export function moduleDeliveryDaysPerWeek(module: ModuleCatalogueItem): number {
 /** Imported content may have one row per live session, plus reading-only rows. */
 export function moduleUsesSessionRows(module: ModuleCatalogueItem, plannedSessionCount = module.sessionsNumber || 0): boolean {
   if (module.weekBoundaryMode === 'calendar') return false;
-  const counts = module.weekStructure.map(week => week.components.filter(component => component.type === 'live-session').length);
+  const scheduled = scheduledLiveComponents(module);
+  const counts = module.weekStructure.map(week => scheduled.get(week.id)?.length || 0);
   const days = module.weeklySchedule?.length
     || String(module.deliveryMetadata?.weekDays || '').split(',').filter(day => day.trim()).length
     || moduleDeliveryDaysPerWeek(module);
@@ -384,14 +443,18 @@ export function moduleWeekPlanOffset(module: ModuleCatalogueItem, plan: ModuleWe
       if (!settings.teamsOccurrenceId && !(settings.teamsLiveSessionId && settings.teamsSessionNumber)) continue;
       const number = byDate.get(String(settings.sessionDate || '').slice(0, 10));
       if (number === undefined) return 0;
-      offsets.add(index + 1 - number);
+      const sourceWeekId = trimmed(settings.sessionScheduleWeekId);
+      const sourceIndex = sourceWeekId ? module.weekStructure.findIndex(item => item.id === sourceWeekId) : index;
+      if (sourceIndex < 0) continue;
+      offsets.add(sourceIndex + 1 - number);
       anchoredWeeks.add(number);
     }
   }
   if (offsets.size !== 1 || anchoredWeeks.size < 2) return 0;
   const offset = [...offsets][0];
   if (offset <= 0 || offset >= module.weekStructure.length) return 0;
-  if (module.weekStructure.slice(0, offset).some(week => week.components.some(component => component.type === 'live-session'))) return 0;
+  if (module.weekStructure.slice(0, offset).some(week => week.components.some(component => component.type === 'live-session'
+    && (!component.settings.sessionScheduleWeekId || component.settings.sessionScheduleWeekId === week.id)))) return 0;
   return offset;
 }
 
@@ -401,8 +464,10 @@ export function moduleWeekSessionSlots(
 ): number[] {
   if (!module) return [];
   const weeks = module.weekStructure;
+  const scheduled = scheduledLiveComponents(module);
+  const scheduleCounts = weeks.map(week => scheduled.get(week.id)?.length || 0);
   if (module.weekBoundaryMode === 'calendar' && plannedSessions === undefined) {
-    return weeks.map(week => week.components.filter(component => component.type === 'live-session').length);
+    return scheduleCounts;
   }
   const plan = plannedSessions || [];
   // The plan, counted into the Mon-Sun windows the backend numbered it into.
@@ -425,11 +490,11 @@ export function moduleWeekSessionSlots(
   const perWeek = moduleDeliveryDaysPerWeek(module);
   const total = plan.length || module.sessionsNumber || weeks.length * perWeek;
   if (moduleUsesSessionRows(module, total)) {
-    return weeks.map(week => week.components.filter(component => component.type === 'live-session').length);
+    return scheduleCounts;
   }
   let spare = Math.max(0, total - weeks.length * perWeek);
-  return weeks.map(week => {
-    const authored = (week.components || []).filter(component => component.type === 'live-session').length;
+  return weeks.map((_week, index) => {
+    const authored = scheduleCounts[index];
     const extra = Math.min(Math.max(0, authored - perWeek), spare);
     spare -= extra;
     return perWeek + extra;
@@ -572,15 +637,22 @@ function moduleWeekPlanDates(
   sessions: ModuleWeekSessionPlan['sessions'] | undefined,
   dateOf: (session: ModuleWeekSessionPlan['sessions'][number]) => string | undefined,
 ): string[][] {
+  return moduleWeekPlanSlots(module, sessions).map(slots => slots.map(session => dateOf(session) || '').filter(Boolean));
+}
+
+function moduleWeekPlanSlots(
+  module: ModuleCatalogueItem | null | undefined,
+  sessions: ModuleWeekSessionPlan['sessions'] | undefined,
+): ModuleWeekSessionPlan['sessions'][] {
   const plan = sessions || [];
   if (!module || !plan.length) return [];
   const slotCounts = moduleWeekSessionSlots(module, plan);
   let sessionIndex = 0;
   return module.weekStructure.map((_week, weekIndex) => {
     const slotCount = slotCounts[weekIndex] ?? 1;
-    const dates = plan.slice(sessionIndex, sessionIndex + slotCount).map(session => dateOf(session) || '').filter(Boolean);
+    const slots = plan.slice(sessionIndex, sessionIndex + slotCount);
     sessionIndex += slotCount;
-    return dates;
+    return slots;
   });
 }
 
@@ -717,8 +789,7 @@ export function moduleTeamsPlannedSessions(
   });
   const sessions: ModuleTeamsPlannedSession[] = [];
   (module.weekStructure || []).forEach((week, weekIndex) => {
-    if (closedWeeks.has(week.id) || (!plan && week.liveSessionsClosed)) return;
-    const weekDates = liveDatesByWeek[weekIndex] || [];
+    const closed = closedWeeks.has(week.id) || (!plan && week.liveSessionsClosed);
     const live = (week.components || []).filter(component => component.type === 'live-session');
     // A week owns one planned date per delivery day, and its Nth live session
     // takes the Nth of them -- paired by position in the order the server
@@ -740,10 +811,11 @@ export function moduleTeamsPlannedSessions(
     // and the authored order is the deterministic one both ends already share.
     live.forEach((component, index) => {
       const settings = component.settings || {};
+      if (closed && !settings.sessionScheduleWeekId) return;
       // The component's own stamp answers for a planned session when the plan
       // could not be read at all -- the caller passes `null` on a failed load
       // -- which is the one case where that stamp is the best answer available.
-      const date = weekDates[index] || trimmed(settings.sessionDate);
+      const date = componentScheduleSlot(module, component, weekIndex, index, liveDatesByWeek) || trimmed(settings.sessionDate);
       if (plan?.closedWeeks?.some(window => date >= window.startDate && date <= window.endDate)) return;
       const planned = plan?.sessions.find(session => session.date === date);
       const { startTime, durationMinutes } = liveSessionClock(module, settings, date, week, planned);
@@ -1105,8 +1177,11 @@ export function moduleLiveSessionDateDrift(
         : undefined;
       // An explicit occurrence move still needs synchronization even if its
       // former date happens to be another delivery slot in the same week.
-      const weekDates = !numbered?.rescheduled && positionalDates.includes(storedDate)
-        ? positionalDates : numbered?.date ? [numbered.date] : positionalDates;
+      const scheduleIndex = trimmed(settings.sessionScheduleWeekId)
+        ? module.weekStructure.findIndex(item => item.id === settings.sessionScheduleWeekId) : weekIndex;
+      const scheduleDates = datesByWeek[scheduleIndex] || positionalDates;
+      const weekDates = !numbered?.rescheduled && scheduleDates.includes(storedDate)
+        ? scheduleDates : numbered?.date ? [numbered.date] : scheduleDates;
       if (!weekDates.length) return;
       // An undated session is a different story with its own mark on the rail.
       if (!storedDate || weekDates.includes(storedDate)) return;
@@ -1157,25 +1232,26 @@ export function applyModuleWeekSessionPlan(
   // component at a time instead left an authored week holding a single date, so
   // ten weeks consumed ten of the twenty dates and the back half of the run
   // (the months past the halfway point) belonged to no week at all.
-  const slotCounts = moduleWeekSessionSlots(module, sessions);
+  const slotsByWeek = moduleWeekPlanSlots(module, sessions);
+  const scheduledByWeek = scheduledLiveComponents(module);
   let weeksMoved = false;
-  let sessionIndex = 0;
   const weekStructure = module.weekStructure.map((week, weekIndex) => {
     const window = module.weekBoundaryMode === 'calendar' ? studyWeeks.find(item => item.weekNumber === weekIndex + 1) : undefined;
     const liveSessionsClosed = closedWeeks.has(week.id);
     // Existing confirmed meetings keep their identity/history. An automatically
     // generated or copied unbooked Live never survives a holiday week.
-    const openComponents = liveSessionsClosed ? week.components.filter(component => {
+    const openComponents = week.components.filter(component => {
       if (component.type !== 'live-session') return true;
       const settings = component.settings || {};
+      const scheduleClosed = settings.sessionScheduleWeekId
+        ? closedWeeks.has(trimmed(settings.sessionScheduleWeekId)) : liveSessionsClosed;
+      if (!scheduleClosed) return true;
       return Boolean(settings.teamsOccurrenceId || settings.extraTeamsMeetingUrl
         || (settings.teamsLiveSessionId && Number(settings.teamsSessionNumber || 0) > 0));
-    }) : week.components;
+    });
     let components = openComponents.length === week.components.length ? week.components : openComponents;
     const liveComponents = components.filter(component => component.type === 'live-session');
-    const slotCount = slotCounts[weekIndex] ?? 1;
-    const slots = sessions.slice(sessionIndex, sessionIndex + slotCount);
-    sessionIndex += slotCount;
+    const slots = slotsByWeek[weekIndex] || [];
     const firstSession: ModuleWeekSessionPlan['sessions'][number] | undefined = slots[0];
     // The week runs on the delivered day. The raw plan still carries slotDate
     // for the "this date was closed" explanation, but the structure itself
@@ -1204,7 +1280,7 @@ export function applyModuleWeekSessionPlan(
         const numberedSession = explicitNumber > 0
           ? sessions.find(session => session.sessionNumber === explicitNumber)
           : undefined;
-        plannedByComponentId.set(component.id, numberedSession || slots[offset]);
+        plannedByComponentId.set(component.id, numberedSession || componentScheduleSlot(module, component, weekIndex, offset, slotsByWeek));
       });
       let componentsMoved = false;
       const plannedComponents = components.map(component => {
@@ -1276,28 +1352,28 @@ export function applyModuleWeekSessionPlan(
         };
       });
       if (componentsMoved) components = plannedComponents;
-      const firstLive = components.find(component => component.type === 'live-session'
-        && !trimmed(component.settings?.extraTeamsMeetingUrl)
-        && trimmed(component.settings?.teamsMeetingScope).toLowerCase() !== 'additional');
-      const firstNumber = Number(firstLive?.settings?.teamsSessionNumber || 0);
-      const firstNumberedSession = firstNumber > 0
-        ? sessions.find(session => session.sessionNumber === firstNumber)
-        : undefined;
-      const confirmedDate = trimmed(firstLive?.settings?.teamsLiveSessionId) && firstNumber > 0
-        && !['missing', 'ambiguous', 'unverified'].includes(trimmed(firstLive?.settings?.teamsCalendarBinding))
-        ? trimmed(firstLive?.settings?.sessionDate) : '';
-      const confirmedInDelivery = confirmedDate && /^\d{4}-\d{2}-\d{2}$/.test(confirmedDate)
-        && (!module.startDate || confirmedDate >= module.startDate)
-        && (!module.endDate || confirmedDate <= module.endDate);
-      if (confirmedInDelivery) {
-        // The heading follows the confirmed meeting, whose numbering may
-        // exclude reading weeks. Calendar sync still reports schedule drift.
-        sessionDate = confirmedDate;
-        sessionDay = new Date(`${confirmedDate}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
-      } else if (firstNumberedSession) {
-        sessionDate = firstNumberedSession.date || '';
-        sessionDay = firstNumberedSession.day || '';
-      }
+    }
+    const firstLive = (scheduledByWeek.get(week.id) || []).find(component => component.type === 'live-session'
+      && !trimmed(component.settings?.extraTeamsMeetingUrl)
+      && trimmed(component.settings?.teamsMeetingScope).toLowerCase() !== 'additional');
+    const firstNumber = Number(firstLive?.settings?.teamsSessionNumber || 0);
+    const firstNumberedSession = firstNumber > 0
+      ? sessions.find(session => session.sessionNumber === firstNumber)
+      : undefined;
+    const confirmedDate = trimmed(firstLive?.settings?.teamsLiveSessionId) && firstNumber > 0
+      && !['missing', 'ambiguous', 'unverified'].includes(trimmed(firstLive?.settings?.teamsCalendarBinding))
+      ? trimmed(firstLive?.settings?.sessionDate) : '';
+    const confirmedInDelivery = confirmedDate && /^\d{4}-\d{2}-\d{2}$/.test(confirmedDate)
+      && (!module.startDate || confirmedDate >= module.startDate)
+      && (!module.endDate || confirmedDate <= module.endDate);
+    if (confirmedInDelivery) {
+      // The heading follows the confirmed meeting, whose numbering may
+      // exclude reading weeks. Calendar sync still reports schedule drift.
+      sessionDate = confirmedDate;
+      sessionDay = new Date(`${confirmedDate}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
+    } else if (firstNumberedSession) {
+      sessionDate = firstNumberedSession.date || '';
+      sessionDay = firstNumberedSession.day || '';
     }
     if (
       (!window || (week.studyWeekStartDate === window.startDate && week.studyWeekEndDate === window.endDate && JSON.stringify(week.studyWeekHolidays) === JSON.stringify(window.holidays)))
@@ -1337,8 +1413,9 @@ export function applyModuleWeekSessionPlan(
 export function liveSessionNamesByNumber(module: ModuleCatalogueItem | null | undefined): Array<string | null> {
   const names: Array<string | null> = [];
   const slotCounts = moduleWeekSessionSlots(module);
+  const scheduled = module ? scheduledLiveComponents(module) : new Map<string, ModuleComponent[]>();
   (module?.weekStructure || []).forEach((week, weekIndex) => {
-    const liveComponents = (week.components || []).filter(component => component.type === 'live-session');
+    const liveComponents = scheduled.get(week.id) || [];
     const slotCount = slotCounts[weekIndex] ?? 1;
     // One entry per date the week consumes, not per live session it holds. A
     // Mon+Fri week carrying a single live session still delivers on both days,
@@ -1346,7 +1423,8 @@ export function liveSessionNamesByNumber(module: ModuleCatalogueItem | null | un
     // the same as a content-only week, so the drawer says the week holds no live
     // session for that date rather than dropping it off the end of the list.
     for (let offset = 0; offset < slotCount; offset += 1) {
-      const component = liveComponents[offset];
+      const component = liveComponents.find((candidate, index) => (candidate.settings.sessionScheduleWeekId
+        ? Number(candidate.settings.sessionScheduleSlot) - 1 : index) === offset);
       names.push(component ? String(component.title || '').trim() : null);
     }
   });
@@ -2043,6 +2121,8 @@ function withoutGroupAssignmentSettings(settings: ComponentSettings): ComponentS
 // (`placedCopy*` above), which places a copy deliberately and is stripped here
 // for the same reason.
 export const SESSION_DATE_SETTING_KEYS = [
+  'sessionScheduleWeekId',
+  'sessionScheduleSlot',
   'sessionDate',
   'sessionDay',
   'sessionDateTimeUtc',
@@ -2107,6 +2187,9 @@ export function independentCopySettings(
 ): ComponentSettings {
   const next = withoutGroupAssignmentSettings(settings);
   TEAMS_MEETING_SETTING_KEYS.forEach(key => { delete next[key]; });
+  // A parallel copy can retain dates, but its week ids are independent.
+  delete next.sessionScheduleWeekId;
+  delete next.sessionScheduleSlot;
   if (!options.keepDates) SESSION_DATE_SETTING_KEYS.forEach(key => { delete next[key]; });
   return next;
 }

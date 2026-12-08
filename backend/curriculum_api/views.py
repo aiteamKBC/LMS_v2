@@ -11269,6 +11269,7 @@ def authoring_session_links_by_catalogue(
         holidays_by_cohort=holidays_by_cohort,
     )
 
+    from curriculum_api.component_schedule import component_schedule_slot
     links_by_catalogue = defaultdict(list)
     settings_by_catalogue = defaultdict(list)
     for catalogue_id, module_week_rows in weeks_by_catalogue.items():
@@ -11288,6 +11289,10 @@ def authoring_session_links_by_catalogue(
                         and parse_int(settings.get('teamsSessionNumber'), 0) > 0)
                 )
                 settings_by_catalogue[catalogue_id].append(settings)
+                schedule_slots, schedule_offset = week_slots, offset
+                if clean_str(settings.get('sessionScheduleWeekId')):
+                    planned = component_schedule_slot(settings, week_index, offset, module_week_rows, slots_by_week)
+                    schedule_slots, schedule_offset = ([planned] if planned else []), 0
                 links_by_catalogue[catalogue_id].append({
                     'weekId': week_id,
                     'componentId': clean_str(component.get('id')),
@@ -11301,7 +11306,7 @@ def authoring_session_links_by_catalogue(
                     # neither books it nor should be judged against it.
                     'additionalMeeting': bool(clean_str(settings.get('extraTeamsMeetingUrl'))),
                     'date': resolved_live_session_date(
-                        settings, offset, week_slots, session_plan,
+                        settings, schedule_offset, schedule_slots, session_plan,
                         stored_date=stored_date, booked_at_microsoft=booked_at_microsoft,
                     ),
                     'startTime': clean_str(settings.get('sessionTime')),
@@ -17271,6 +17276,8 @@ COMPONENT_SETTINGS_SCHEMA = {
         'sessionDay': '',
         'sessionTime': '',
         'sessionDateTimeUtc': '',
+        'sessionScheduleWeekId': '',
+        'sessionScheduleSlot': 0,
         'durationMinutes': 60,
         'selectedGroupKeys': [],
         'selectedGroupNames': [],
@@ -19750,6 +19757,8 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
         found = free_occurrence_on(planned_date)
         if found or stored_date or planned_date:
             return found
+        if clean_str(existing_settings.get('sessionScheduleWeekId')):
+            return None
         return next((row for row in occurrence_rows if clean_str(row.get('id')) not in claimed_occurrence_ids), None)
 
     def settings_for_session(slot_index, occurrence, existing_settings=None, existing_link=''):
@@ -19832,10 +19841,12 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
 
     session_index = 0
     sessions_per_week = delivery_days_per_week(module_row)
+    from curriculum_api.component_schedule import component_schedule_slot
     sessions_by_week = defaultdict(list)
     for session in session_plan:
         if parse_int(session.get('weekNumber'), 0) > 0:
             sessions_by_week[parse_int(session['weekNumber'], 0)].append(session)
+    planned_slots_by_week = [sessions_by_week.get(index + 1 - week_offset, []) for index in range(len(week_rows))]
     for week_index, week_row in enumerate(week_rows):
         week_id = clean_str(week_row.get('id'))
         week_slots = sessions_by_week.get(week_index + 1 - week_offset, [])
@@ -19884,8 +19895,7 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
                 continue
             if external_calendar:
                 from .teams_external_calendar import external_calendar_settings
-                slots = external_slots[week_index] if week_index < len(external_slots) else []
-                planned = slots[live_index] if live_index < len(slots) else {}
+                planned = component_schedule_slot(existing_settings, week_index, live_index, week_rows, external_slots)
                 attached = external_calendar_settings(
                     existing_settings, series_row, planned, occurrence_rows, claimed_occurrence_ids,
                     series_settings.get('sessionTimeZone') or graph_timezone_iana({}),
@@ -19906,11 +19916,10 @@ def attach_teams_meeting_to_module_weeks(module_catalogue_id, series_row, series
                         updated += 1
                 continue
             if align_to_week_plan:
-                slots = external_slots[week_index] if week_index < len(external_slots) else []
-                planned = slots[live_index] if live_index < len(slots) else {}
+                planned = component_schedule_slot(existing_settings, week_index, live_index, week_rows, external_slots)
                 occurrence, binding = occurrence_on_planned_slot(planned)
             else:
-                planned = (week_slots[live_index] if live_index < len(week_slots) else {}) if sessions_by_week else None
+                planned = component_schedule_slot(existing_settings, week_index, live_index, week_rows, planned_slots_by_week) if sessions_by_week else None
                 occurrence = occurrence_for_component(existing_settings, session_index, planned)
                 binding = 'matched' if occurrence else 'missing'
             if occurrence:
@@ -21019,7 +21028,9 @@ def module_structure_uses_session_rows(weeks, session_count, delivery_day_count)
     planned session to be authored leaves partial and empty week shells on the
     existing calendar-week mapping.
     """
-    counts = module_structure_live_session_counts(weeks)
+    from curriculum_api.component_schedule import scheduled_live_components
+    scheduled = scheduled_live_components(weeks or [])
+    counts = [len(scheduled.get(clean_str(week.get('id')) or index) or []) for index, week in enumerate(weeks or [])]
     count = max(0, parse_int(session_count, 0))
     per_week = max(1, parse_int(delivery_day_count, 1))
     return (
@@ -21093,6 +21104,8 @@ def apply_module_session_plan_to_weeks(module, group_row, weeks, *, holidays=Non
         for week in weeks:
             week['calendarError'] = str(exc)
         return
+    from curriculum_api.component_schedule import component_schedule_slot, scheduled_live_components
+    scheduled_by_week = scheduled_live_components(weeks)
     session_start_time, _session_end_time, session_duration = module_session_clock(module, group_row)
     for week_index, week in enumerate(weeks):
         if week_index < len(study_windows):
@@ -21140,7 +21153,7 @@ def apply_module_session_plan_to_weeks(module, group_row, weeks, *, holidays=Non
                 # does not deliver again that week, so there is no planned date
                 # to give it and the `continue` below leaves it on whatever its
                 # author stored -- which may be nothing at all.
-                planned = slots[offset] if offset < len(slots) else {}
+                planned = component_schedule_slot(settings, week_index, offset, weeks, slots_by_week)
                 # A component that already names a session number is matched to
                 # THAT session rather than to its position in the week, so a
                 # booked session keeps hold of its own plan entry when the weeks
@@ -21184,7 +21197,9 @@ def apply_module_session_plan_to_weeks(module, group_row, weeks, *, holidays=Non
                 if planned_rescheduled:
                     planned_settings['sessionRescheduled'] = True
                 component['settings'] = planned_settings
-            first_main = next((component for component in live_components
+        heading_components = scheduled_by_week.get(clean_str(week.get('id')) or week_index) or []
+        if heading_components:
+            first_main = next((component for component in heading_components
                                if not clean_str((component.get('settings') or {}).get('extraTeamsMeetingUrl'))
                                and clean_str((component.get('settings') or {}).get('teamsMeetingScope')).lower() != 'additional'), None)
             first_settings = (first_main or {}).get('settings')
@@ -24372,7 +24387,7 @@ def save_module_authoring_structure(
         except ValueError as exc:
             raise ModuleAuthoringValidationError([{'path': 'calendarPolicy', 'message': str(exc)}]) from exc
     # A stale builder or copied week must not introduce Live components into
-    # closed weeks. Only stored Live identities in the same week are historical.
+    # closed weeks. Existing content may move while retaining its stored delivery.
     from curriculum_api.calendar_policy import merge_policy
     from curriculum_api.live_holiday_policy import without_new_closed_live
     closure_module = {**existing_module_row, 'module_catalogue_id': module_catalogue_id,

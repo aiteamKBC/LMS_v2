@@ -112,7 +112,11 @@ def main():
         import django
         django.setup()
         from django.db.backends.signals import connection_created
-        from learner_api.models import EnrolmentUser, LearnerProfile, LearnerProgressEntry, LearnerQuizAnswer
+        from learner_api.models import (
+            EnrolmentUser, LearnerProfile, LearnerProgressEntry, LearnerQuizAnswer,
+            LearnerTrainingPlanModule, LearnerTrainingPlanWeek, LearnerTrainingPlanComponent,
+            PlacementCoach,
+        )
         # Coach attendance's real cross-schema FKs need these unmanaged parents
         # before syncdb. Use current ORM definitions, including generated columns.
         provisioned = set()
@@ -120,6 +124,7 @@ def main():
             target = connection.settings_dict['NAME']
             if target != 'test_' + name or target in provisioned:
                 return
+            provisioned.add(target)
             # Django installs mirrors after migrations; cross-alias migration
             # preflights must already see the same verified test database.
             from django.db import connections
@@ -128,12 +133,8 @@ def main():
             with connection.cursor() as cursor:
                 cursor.execute('CREATE SCHEMA IF NOT EXISTS "Learner"')
                 cursor.execute('CREATE SCHEMA IF NOT EXISTS enrolment')
-            with connection.schema_editor() as editor:
-                editor.create_model(EnrolmentUser)
-                editor.create_model(LearnerProfile)
-                editor.create_model(LearnerProgressEntry)
-                editor.create_model(LearnerQuizAnswer)
-            provisioned.add(target)
+                cursor.execute('CREATE SCHEMA IF NOT EXISTS curriculum')
+                cursor.execute('CREATE SCHEMA IF NOT EXISTS login')
             from curriculum_api import views
             from curriculum_api.tests import CurriculumPersistenceFixtures
             fixtures = CurriculumPersistenceFixtures()
@@ -141,16 +142,32 @@ def main():
             fixtures.ensure_ksb_profiles_table()
             views.ensure_module_authoring_tables()
             views.ensure_live_session_tracking_tables()
+            # The current learner placement FKs reference programme_id, not
+            # the legacy fixture's id. Keep the real uniqueness constraint.
+            with connection.cursor() as cursor:
+                cursor.execute('CREATE UNIQUE INDEX IF NOT EXISTS test_programme_id_unique '
+                               'ON curriculum.programmes(programme_id)')
+                cursor.execute("SELECT to_regclass('curriculum.coaches')")
+                has_coaches = cursor.fetchone()[0] is not None
+            from quiz_api.models import QuizPackage, QuizQuestion, QuizAnswer
+            from login.models import LoginAccount, LoginSession, LoginAudit
+            with connection.schema_editor() as editor:
+                if not has_coaches:
+                    editor.create_model(PlacementCoach)
+                # Provision referenced directories and assigned-plan lineage
+                # before installing the progress and quiz-answer FKs.
+                for model in (EnrolmentUser, LearnerProfile, LearnerTrainingPlanModule,
+                              LearnerTrainingPlanWeek, LearnerTrainingPlanComponent,
+                              LoginAccount, LoginSession, LoginAudit,
+                              QuizPackage, QuizQuestion, QuizAnswer,
+                              LearnerProgressEntry, LearnerQuizAnswer):
+                    editor.create_model(model)
             sql_dir = Path(__file__).resolve().parents[1] / 'sql'
             for artifact in ('session_results_archive.sql', 'teams_calendar_create_claims.sql',
                              'teams_calendar_create_drafts.sql', 'teams_schedule_emails.sql',
                              '2026-10-08_teams_calendar_integrity_events.sql', 'module_session_overrides.sql'):
                 with connection.cursor() as cursor:
                     cursor.execute((sql_dir / artifact).read_text(encoding='utf-8-sig'))
-            from quiz_api.models import QuizPackage, QuizQuestion, QuizAnswer
-            with connection.schema_editor() as editor:
-                for model in (QuizPackage, QuizQuestion, QuizAnswer):
-                    editor.create_model(model)
         connection_created.connect(provision_parents, weak=False)
         execute_from_command_line(sys.argv)
 
