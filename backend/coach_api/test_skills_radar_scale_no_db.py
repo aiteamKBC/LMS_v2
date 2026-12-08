@@ -1,6 +1,7 @@
 """Nine-point review assessments without reinterpreting saved scores or source data."""
 from copy import deepcopy
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 import re
 from types import SimpleNamespace
@@ -54,7 +55,9 @@ class SkillsRadarScaleTests(SimpleTestCase):
                     self.assertEqual(field['options'], VALUES)
                     self.assertEqual(field['skillsRadar']['levels'], radar.PROGRAMME_LEVELS)
                     self.assertIn(identity, field['key'])
-        reference = (Path(__file__).resolve().parents[2] / 'frontend/src/mocks/enrolment-console.ts').read_text(encoding='utf-8')
+        # CI mounts frontend separately from the backend-only image.
+        frontend_root = Path(os.environ.get('LMS_TEST_FRONTEND_ROOT') or Path(__file__).resolve().parents[2] / 'frontend')
+        reference = (frontend_root / 'src/mocks/enrolment-console.ts').read_text(encoding='utf-8')
         entries = re.findall(r"score: (\d+), label: '([^']+)', help: '([^']+)'", reference)
         expected = [{'value': score, 'label': f'{label} — {help_text}'} for score, label, help_text in reversed(entries)]
         self.assertEqual(radar.PROGRAMME_LEVELS, expected)
