@@ -95,11 +95,35 @@ def without_new_closed_live(module, weeks, stored_components):
     retained = {str(row.get('id')): str(row.get('week_id')) for row in stored_components
                 if v.frontend_component_type(row.get('type')) == 'live-session'
                 and not row.get('deleted_at')}
+    from .component_schedule import clean_str, parse_int, parse_json_value
+    stored_by_id = {str(row.get('id')): row for row in stored_components
+                    if str(row.get('id')) in retained}
+    content_moves = set()
+    for week in weeks:
+        for component in week.get('components') or []:
+            identifier = str(component.get('id'))
+            previous = stored_by_id.get(identifier)
+            if not previous:
+                continue
+            settings = component.get('settings') or {}
+            original = parse_json_value(previous.get('settings', previous.get('settings_json')), {})
+            original = original if isinstance(original, dict) else {}
+            source = clean_str(original.get('sessionScheduleWeekId')) or retained[identifier]
+            # Existing content may be organised under a closed week without
+            # scheduling a session there. Only the stored identity and unchanged
+            # delivery date qualify; copied/new Live content remains prohibited.
+            if (clean_str(settings.get('sessionScheduleWeekId')) == source
+                    and parse_int(settings.get('sessionScheduleSlot'), 0) > 0
+                    and (not original.get('sessionScheduleWeekId')
+                         or settings.get('sessionScheduleSlot') == original.get('sessionScheduleSlot'))
+                    and clean_str(settings.get('sessionDate')) == clean_str(original.get('sessionDate'))):
+                content_moves.add(identifier)
     for index, week in enumerate(weeks):
         for component in week.get('components') or []:
             identifier = str(component.get('id'))
             if (v.stored_component_type(component.get('type')) == 'live_session'
                     and identifier in retained and retained[identifier] != str(week.get('id'))
+                    and identifier not in content_moves
                     and (str(indexed[index]['id']) in closed
                          or closed_date_reason(plan, (component.get('settings') or {}).get('sessionDate')))):
                 raise v.ModuleAuthoringValidationError([{'path': f'weekStructure[{index}].components',
@@ -108,5 +132,6 @@ def without_new_closed_live(module, weeks, stored_components):
              if v.stored_component_type(component.get('type')) != 'live_session'
              or (str(indexed[index]['id']) not in closed
                  and not closed_date_reason(plan, (component.get('settings') or {}).get('sessionDate')))
-             or retained.get(str(component.get('id'))) == str(week.get('id'))]}
+             or retained.get(str(component.get('id'))) == str(week.get('id'))
+             or str(component.get('id')) in content_moves]}
             for index, week in enumerate(weeks)]
