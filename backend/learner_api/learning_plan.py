@@ -12,7 +12,8 @@ the picker: the combination is now allowed but never hidden, so whoever assemble
 the plan can see when they have crossed a programme boundary.
 
 Native module hours come from curriculum.modules.total_otjh. Imported module
-targets use the module's weeks and this learner's weekly hours. The plan total
+targets use the module's weeks and this learner's weekly hours, or six hours
+per session when both module dates and its stored planned hours are absent. The plan total
 shows that learner's commitment while staff edit the assignment.
 
 Each row also shows the module's delivery window (curriculum.modules
@@ -133,7 +134,7 @@ def _module_payload(row, owner=None):
 #: Modules of a deleted programme, and soft-deleted modules, are not offerable.
 _LIVE_MODULE_SQL = """
     SELECT module_catalogue_id, title, group_name, programme_id, programme_name,
-           total_otjh, weeks_number, start_date, end_date, learner_roster_mode, source_type
+           total_otjh, weeks_number, sessions_number, start_date, end_date, learner_roster_mode, source_type
     FROM curriculum.modules
     WHERE deleted_at IS NULL AND NOT is_programme_deleted
 """
