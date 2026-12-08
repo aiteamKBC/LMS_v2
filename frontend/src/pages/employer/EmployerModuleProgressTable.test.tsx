@@ -18,9 +18,11 @@ const learner: EmployerLearnerCard = {
 function show(hours: OverviewModule['hoursProgress'], kind = learner.kind, duplicate?: OverviewModule['hoursProgress']) {
   const data = dashboardOverviewFixture();
   data.modules[0].hoursProgress = hours;
+  data.modules[0].employerSessionPlannedHours = hours?.planned;
   data.programme[0].percent = 97.55;
   if (duplicate !== undefined) {
-    data.modules.push({ ...data.modules[0], id: 'second-source', hoursProgress: duplicate });
+    data.modules.push({ ...data.modules[0], id: 'second-source', hoursProgress: duplicate,
+      employerSessionPlannedHours: duplicate?.planned });
     data.programme.push({ ...data.programme[0], id: 'second-source' });
   }
   render(<MemoryRouter><EmployerModuleProgressTable employerId="preview" learners={[{ ...learner, kind }]}
@@ -42,6 +44,26 @@ describe('employer module hours progress', () => {
     const table = show({ actual: 6, planned: 10 }, 'apprenticeship', { actual: 6, planned: 30 });
     expect(table.getAllByRole('columnheader')).toHaveLength(2);
     expect(table.getByRole('link', { name: /30% hours progress.*12 \/ 40 hours/ })).toBeVisible();
+  });
+
+  it('uses session planned hours instead of the legacy planned-hours value', () => {
+    const data = dashboardOverviewFixture();
+    data.modules[0].hoursProgress = { actual: 6, planned: 100 };
+    data.modules[0].employerSessionPlannedHours = 10;
+    render(<MemoryRouter><EmployerModuleProgressTable employerId="preview" learners={[learner]}
+      records={{ 'apprenticeship:one': { status: 'ready', data } }} onRetry={() => {}} /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: /60% hours progress.*6 \/ 10 hours/ })).toBeVisible();
+  });
+
+  it('does not fall back to legacy planned hours when the session target is missing', () => {
+    const data = dashboardOverviewFixture();
+    data.modules[0].hoursProgress = { actual: 6, planned: 100 };
+    data.modules[0].employerSessionPlannedHours = null;
+    render(<MemoryRouter><EmployerModuleProgressTable employerId="preview" learners={[learner]}
+      records={{ 'apprenticeship:one': { status: 'ready', data } }} onRetry={() => {}} /></MemoryRouter>);
+    const table = within(screen.getByRole('table'));
+    expect(table.getByText('6 / — hours')).toBeVisible();
+    expect(table.getByText('N/A')).toBeVisible();
   });
 
   it.each([
@@ -81,6 +103,7 @@ describe('employer module hours progress', () => {
   it('distinguishes unenrolled modules, missing hours and zero hours, and filters learners', () => {
     const first = dashboardOverviewFixture();
     first.modules[0].hoursProgress = { actual: 0, planned: 10 };
+    first.modules[0].employerSessionPlannedHours = 10;
     const second = dashboardOverviewFixture();
     second.modules[0] = { ...second.modules[0], id: 'other', title: 'Other module', hoursProgress: null };
     second.programme = [{ id: 'other', title: 'Other module', percent: 100 }];
