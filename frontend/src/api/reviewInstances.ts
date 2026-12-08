@@ -229,6 +229,14 @@ export interface ReviewInstanceFormDefinition {
   progressVersion?: string;
   canCalculateProgress?: boolean;
   summaryBinding?: CoachMeetingArtifactsResponse['summaryBinding'];
+  progressReviewCompletion?: {
+    enabled: boolean;
+    summaryFieldId: string;
+    stage: 'preparing' | 'awaiting-summary' | 'awaiting-signatures' | 'completed';
+    summarySavedAt?: string | null;
+    summarySavedBy?: string | null;
+    signatureNotice: string;
+  } | null;
   /** Approved template rendered for admin view-as without an LMS overlay. */
   previewOnly?: boolean;
   noApprovedMigratedTemplate?: boolean;
@@ -331,6 +339,13 @@ async function readJsonResponse<T>(response: Response): Promise<T> {
 
 const instanceUrl = (instanceId: string) => `/coach_api/coach/reviews/${encodeURIComponent(instanceId)}`;
 const migratedUrl = (instanceId: string) => `/coach_api/migrated-reviews/${encodeURIComponent(instanceId)}`;
+
+export async function saveProgressReviewSummary(instanceId: string, summary: string, answerVersion?: string, reviewRevision?: number) {
+  return readJsonResponse<ReviewInstanceFormDefinition>(await coachFetch(`${migratedUrl(instanceId)}/summary/finalise`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ summary, answerVersion, reviewRevision }),
+  }));
+}
 
 export async function fetchMigratedReviewIntelligence(
   instanceId: string,

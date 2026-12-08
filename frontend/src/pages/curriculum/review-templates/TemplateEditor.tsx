@@ -8,7 +8,8 @@ import { mcmSummaryAnswers, planningDisplayFields, progressReviewTargetAnswer, r
 import type { McmTarget } from '@/api/reviewInstances';
 import { FAMILY_LABELS, TemplateAnswerConflictError, previewMigratedDefinition, updateMigratedTemplate, type MigratedDefinition, type MigratedField,
   type MigratedFamily, type TemplateDetail, type TemplatePreview } from '@/api/migratedReviewTemplates';
-import { definitionCounts, templateKind } from './templateDisplay';
+import { definitionCounts, formSections, isSkillsRadarSection, templateKind } from './templateDisplay';
+import { SkillsRadarTemplateInfo } from './SkillsRadarTemplateInfo';
 
 export const buttonClass = 'rounded-lg border border-primary-200 bg-background-50 px-3 py-2 text-xs font-semibold text-primary-700 hover:bg-primary-50 disabled:opacity-50';
 const selectClass = 'h-10 w-full rounded-lg border border-background-200 bg-background-50 px-3 text-sm';
@@ -165,13 +166,14 @@ function Fields({ fields, onChange, depth = 0, numberPrefix, addLabel, summaryMa
 }
 
 export function PreviewForm({ preview, family }: { preview: TemplatePreview; family: MigratedFamily }) {
-  const [open, setOpen] = useState(preview.sections[0]?.id || '');
+  const [open, setOpen] = useState([...preview.sections].filter(section => section.enabled).sort((a, b) => a.displayOrder - b.displayOrder)[0]?.id || '');
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
   const [targets, setTargets] = useState<McmTarget[]>([]);
   return <div className="space-y-3">
     <p className="text-sm text-foreground-500">Try the form and its conditional questions. Preview answers are not saved.</p>
-    <ReviewFormRenderer sections={preview.sections} answers={answers} onAnswerChange={(id, value) => setAnswers(previous => ({ ...previous, [id]: value }))} openSectionId={open} onOpenSectionChange={setOpen}
+    <ReviewFormRenderer variant="steps" sections={preview.sections} answers={answers} onAnswerChange={(id, value) => setAnswers(previous => ({ ...previous, [id]: value }))} openSectionId={open} onOpenSectionChange={setOpen}
       renderSectionContent={(section, renderFields) => {
+        if (section.fields.some(field => field.configuration?.semanticKey === 'skills_radar')) return <SkillsRadarTemplateInfo />;
         const fields = reviewPlanningFields(section, family);
         if (!fields) return renderFields(section.fields);
         return <><McmPlanningSection planning={{ targets, legacyTargets: [], previousInstanceId: null,
@@ -216,7 +218,8 @@ export function TemplateEditor({ template, programmeName, onClose, onSaved }: { 
     return () => window.removeEventListener('beforeunload', beforeUnload);
   }, [dirty]);
   const close = () => { if (!busy && (!dirty || window.confirm('Discard unsaved template changes?'))) onClose(); };
-  const sections = definition.sections;
+  const sections = [...definition.sections].sort((a, b) => a.order - b.order);
+  const displayedSections = formSections(definition, template.generated_sections);
   const signatureDefaults = { advisor: template.review_family !== 'PSP', participant: template.review_family !== 'PSP', employer: template.review_family !== 'MCM' && template.review_family !== 'PSP' };
   const signatures = definition.signatures ?? signatureDefaults;
   const updateSections = (next: MigratedDefinition['sections']) => setDefinition(current => ({ ...current, sections: next }));
@@ -255,11 +258,11 @@ export function TemplateEditor({ template, programmeName, onClose, onSaved }: { 
     setValidationMode('preview'); setRequestError(''); setConflictFields([]);
     if (blocked(definitionProblems(name, definition).filter(problem => problem.anchor !== 'name'))) return;
     setBusy(true);
-    try { setPreview(await previewMigratedDefinition(definition)); }
+    try { setPreview(await previewMigratedDefinition(definition, template.review_family)); }
     catch (err) { setRequestError(err instanceof Error ? err.message : 'Unable to preview template.'); }
     finally { setBusy(false); }
   };
-  return <Modal title={preview ? `Previewing ${templateKind(template)} ${FAMILY_LABELS[template.review_family]} Template` : `Editing ${templateKind(template)} Template`} onClose={close} size="max-w-5xl" dismissible={!busy}
+  return <Modal title={preview ? `Previewing ${templateKind(template)} ${FAMILY_LABELS[template.review_family]} Template` : `Editing ${templateKind(template)} Template`} onClose={close} size="max-w-5xl" dismissible={!busy} scrollResetKey={preview ? 'preview' : 'editor'}
     footer={<div className="flex w-full flex-wrap items-center justify-end gap-2">
       {/* The dialog body scrolls, so the banner at the top of it is the one thing an
           author working further down never sees. The footer does not scroll away.
@@ -272,11 +275,18 @@ export function TemplateEditor({ template, programmeName, onClose, onSaved }: { 
       <p className="text-sm text-foreground-500">{FAMILY_LABELS[template.review_family]}</p>
     </div>
     <div className="mb-5 rounded-xl border border-sky-100 bg-sky-50 p-3 text-sm leading-6 text-sky-900">
+      <p className="font-semibold">{template.review_family === 'PSP'
+        ? 'Applies to all learners using this Personal Support Plan template.'
+        : template.scope === 'GLOBAL'
+        ? 'Applies to all programmes using this Standard Template. Programmes with an active Custom Template are unaffected.'
+        : `Applies only to ${programmeName}. Other programmes keep their own templates.`}</p>
+      <p>
       {template.review_family === 'PSP'
         ? 'Manage the global Personal Support Plan questions and required signatures here. No signatures are required by default. Learner information, Functional Skills and Reviews Schedule belong to each learner and are not shared template answers. Learner answer permissions are configured per question.'
         : template.scope === 'GLOBAL'
         ? 'Changes apply to migrated reviews using this Standard Template while they are still editable. Working reviews synchronise when opened by the coach or checked on save. Reviews awaiting signatures or completed keep their saved version.'
         : 'This programme-specific copy can be edited independently. Working reviews synchronise when opened by the coach or checked on save. Reviews awaiting signatures or completed keep their saved version.'}
+      </p>
     </div>
     {!template.is_active && <p className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Saved but not in use. Saving your changes does not enable this version.{template.scope === 'PROGRAMME' ? ' Choose Use Custom Version when it is ready.' : ' Enable it from More when it is ready.'}</p>}
     {preview ? <PreviewForm preview={preview} family={template.review_family} /> : <fieldset disabled={busy} className="space-y-5">
@@ -308,31 +318,41 @@ export function TemplateEditor({ template, programmeName, onClose, onSaved }: { 
           } }))} />Counts towards learner's total OTJH</label>
         <p className="text-xs text-foreground-500">Applies to editable reviews using this template. Hours are fixed when the review is submitted and credited once all required signatures are saved. Previously completed reviews are unchanged. These are configured review hours, not measured attendance.</p>
       </fieldset>
-      <div className="pt-2"><h2 className="text-base font-bold text-foreground-900">Form sections</h2><p className="mt-1 text-sm text-foreground-500">Each section groups related questions. Yes / No branches contain their follow-up questions.</p></div>
-      {sections.map((section, index) => {
+      <div className="space-y-3 pt-2"><h2 className="text-base font-bold text-foreground-900">Form steps ({displayedSections.length})</h2>
+        <p className="text-sm text-foreground-500">Steps appear in the same order as the review. Edit the questions below, or select a step to jump to it. Yes / No branches contain their follow-up questions.</p>
+        <nav aria-label="Template steps" className="flex flex-wrap gap-2">{displayedSections.map((section, index) => <button
+          type="button" key={section.key} className={buttonClass} onClick={() => {
+            const target = document.getElementById(`template-step-${section.key}`);
+            target?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+            target?.focus({ preventScroll: true });
+          }}>{index + 1}. {section.title || 'Untitled section'}</button>)}</nav>
+      </div>
+      {displayedSections.map((section, index) => {
+        const radar = isSkillsRadarSection(section);
+        const generated = !sections.some(saved => saved.key === section.key);
         const count = definitionCounts({ sections: [section] }).questions;
-        return <section key={section.key} aria-label={`Section ${index + 1}`} className="min-w-0 overflow-hidden rounded-2xl border-2 border-primary-200 bg-background-100/40">
+        return <section key={section.key} id={`template-step-${section.key}`} tabIndex={-1} aria-label={`Step ${index + 1}: ${section.title || 'Untitled section'}`} className="min-w-0 overflow-hidden rounded-2xl border-2 border-primary-200 bg-background-100/40 focus:outline-primary-500">
         <div className="space-y-3 border-b border-primary-200 bg-primary-50 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="inline-flex items-center gap-2 text-base font-bold text-primary-900"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-600 text-white"><Layers size={18} aria-hidden="true"/></span>Section {index + 1}</h3>
-          <span className="rounded-full border border-primary-200 bg-background-50 px-3 py-1 text-xs font-semibold text-primary-700">{count} {count === 1 ? 'question' : 'questions'}</span>
+          <h3 className="inline-flex items-center gap-2 text-base font-bold text-primary-900"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-600 text-white"><Layers size={18} aria-hidden="true"/></span>Step {index + 1}{radar ? ': Skills Radar' : ''}</h3>
+          <span className="rounded-full border border-primary-200 bg-background-50 px-3 py-1 text-xs font-semibold text-primary-700">{radar ? 'Managed automatically' : `${count} ${count === 1 ? 'question' : 'questions'}`}</span>
         </div>
-        <div id={anchorId(`title:${section.key}`)}><FormField label={`Section ${index + 1} title`} error={problemFor(`title:${section.key}`)}><TextControl value={section.title} onChange={title => updateSections(sections.map((s, i) => i === index ? { ...s, title } : s))} /></FormField><LengthHint value={section.title} limit={4000}/></div>
-        <div className="flex flex-wrap gap-2">
+        {!radar && <div id={anchorId(`title:${section.key}`)}><FormField label={`Section ${index + 1} title`} error={problemFor(`title:${section.key}`)}><TextControl value={section.title} onChange={title => updateSections(sections.map((s, i) => i === index ? { ...s, title } : s))} /></FormField><LengthHint value={section.title} limit={4000}/></div>}
+        {!generated && <div className="flex flex-wrap gap-2">
           <button type="button" className={buttonClass} disabled={index === 0} onClick={() => updateSections(move(sections, index, -1))}>Move section up</button>
           <button type="button" className={buttonClass} disabled={index === sections.length - 1} onClick={() => updateSections(move(sections, index, 1))}>Move section down</button>
-          <button type="button" className={removeButtonClass} onClick={() => { if (window.confirm('Remove this section and its questions?')) updateSections(ordered(sections.filter((_, i) => i !== index))); }}>Remove section</button>
-        </div>
+          {!radar && <button type="button" className={removeButtonClass} onClick={() => { if (window.confirm('Remove this section and its questions?')) updateSections(ordered(sections.filter((_, i) => i !== index))); }}>Remove section</button>}
+        </div>}
         </div>
         <div id={anchorId(`fields:${section.key}`)} className="p-3 sm:p-5">
           {problemFor(`fields:${section.key}`) && <p className="mb-3 text-[11px] font-semibold text-red-600">{problemFor(`fields:${section.key}`)}</p>}
-          <Fields fields={section.fields} onChange={fields => updateSections(sections.map((s, i) => i === index ? { ...s, fields } : s))}
-          numberPrefix={`${index + 1}.`} addLabel={`Add question to section ${index + 1}`} summaryMapped={sections.some(s => hasSummary(s.fields))} allowEmployer={template.review_family === 'PR' || template.review_family === 'PR_SKILLS_RADAR'} problemFor={problemFor} /></div>
+          {radar ? <SkillsRadarTemplateInfo /> : <Fields fields={[...section.fields].sort((a, b) => a.order - b.order)} onChange={fields => updateSections(sections.map((s, i) => i === index ? { ...s, fields } : s))}
+          numberPrefix={`${index + 1}.`} addLabel={`Add question to section ${index + 1}`} summaryMapped={sections.some(s => hasSummary(s.fields))} allowEmployer={template.review_family === 'PR' || template.review_family === 'PR_SKILLS_RADAR'} problemFor={problemFor} />}</div>
       </section>;
       })}
       <div id={anchorId('sections')}>
         {problemFor('sections') && <p className="mb-2 text-[11px] font-semibold text-red-600">{problemFor('sections')}</p>}
-        <button type="button" className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-primary-300 bg-primary-50 px-4 py-4 text-sm font-semibold text-primary-700 hover:bg-primary-100" onClick={() => updateSections([...sections, { key: key(), title: '', order: sections.length, fields: [newField()] }])}><Plus size={18} aria-hidden="true"/>Add section</button>
+        <button type="button" className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-primary-300 bg-primary-50 px-4 py-4 text-sm font-semibold text-primary-700 hover:bg-primary-100" onClick={() => updateSections([...sections, { key: key(), title: '', order: Math.max(-1, ...sections.map(section => section.order)) + 1, fields: [newField()] }])}><Plus size={18} aria-hidden="true"/>Add section</button>
       </div>
     </fieldset>}
   </Modal>;

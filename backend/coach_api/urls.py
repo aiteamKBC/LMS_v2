@@ -35,7 +35,7 @@ from .review_pdf import coach_mcm_pdf
 from .review_transcript_pdf import coach_review_transcript_pdf
 from .previous_review_transcript_pdf import previous_review_transcript_pdf
 from .migrated_completion_views import (
-    migrated_review_submit, migrated_review_coach_sign,
+    migrated_review_submit, migrated_review_coach_sign, progress_review_summary_save,
     migrated_review_complete, migrated_review_generate_pdf,
 )
 from .migrated_intelligence_views import (
@@ -133,6 +133,7 @@ urlpatterns = [
     path('migrated-reviews/<str:review_id>/check-session', migrated_review_check_session, name='migrated-review-check-session'),
     path('migrated-reviews/<str:review_id>/summary', migrated_review_summary, name='migrated-review-summary'),
     path('migrated-reviews/<str:review_id>/summary/from-upload', migrated_review_summary_upload, name='migrated-review-summary-upload'),
+    path('migrated-reviews/<str:review_id>/summary/finalise', progress_review_summary_save, name='progress-review-summary-save'),
     path('migrated-reviews/<str:review_id>/submit', migrated_review_submit, name='migrated-review-submit'),
     path('migrated-reviews/<str:review_id>/reopen', reopen_review, name='migrated-review-reopen'),
     path('migrated-reviews/<str:review_id>/revisions/<int:number>/pdf', coach_revision_pdf, name='migrated-review-revision-pdf'),

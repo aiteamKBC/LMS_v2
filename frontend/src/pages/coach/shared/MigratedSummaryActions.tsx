@@ -7,15 +7,18 @@ function bindingRevision(instanceId: string, binding: MigratedSummaryBinding) {
     binding.generatedAt, binding.generationError?.requestId]);
 }
 
-export function MigratedSummaryActions({ instanceId, binding, editable, showActions = editable, teamsAvailable, busy, reviewAnswers,
-  onResult, onBusyChange, onGenerationBusyChange, onApplySuggestion }: {
+export function MigratedSummaryActions({ instanceId, binding, editable, showActions = editable, disabledReason = 'Available to the assigned Coach only.', teamsAvailable, busy, reviewAnswers, allowManualTranscript = false,
+  onResult, onBusyChange, onGenerationBusyChange, onApplySuggestion, onTranscriptChange }: {
   instanceId: string;
   binding: MigratedSummaryBinding;
   editable: boolean;
   showActions?: boolean;
+  disabledReason?: string;
   teamsAvailable: boolean;
   busy: boolean;
   reviewAnswers?: Record<string, unknown>;
+  allowManualTranscript?: boolean;
+  onTranscriptChange?: (text: string) => void;
   onResult: (result: CoachMeetingArtifactsResponse) => void;
   onBusyChange: (busy: boolean) => void;
   onGenerationBusyChange: (busy: boolean) => void;
@@ -26,6 +29,8 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
   const running = useRef(false);
   const [action, setAction] = useState<'teams' | 'upload' | null>(null);
   const [error, setError] = useState('');
+  const [manualOpen, setManualOpen] = useState(false);
+  const [transcript, setTranscript] = useState('');
   const completedRevision = useRef<string | undefined>(undefined);
   const currentRevision = bindingRevision(instanceId, binding);
   // A successful Check Session can update this field from another control.
@@ -110,6 +115,11 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
           className="rounded-lg border border-primary-300 bg-white px-3 py-2 text-xs font-bold text-primary-700 disabled:opacity-50">
           {action === 'upload' ? 'Uploading transcript and generating summary...' : 'Upload Transcript'}
         </button>
+        {allowManualTranscript && <button type="button" disabled={disabled} onClick={() => setManualOpen(value => !value)}
+          aria-describedby={!editable ? actionHelpId : undefined}
+          aria-expanded={manualOpen} className="rounded-lg border border-primary-300 bg-white px-3 py-2 text-xs font-bold text-primary-700 disabled:opacity-50">
+          Paste Transcript
+        </button>}
         {editable && <input ref={fileInput} type="file" accept=".vtt,.txt,text/vtt,text/plain" className="sr-only"
           aria-label="Select migrated review transcript" disabled={disabled}
           onChange={event => {
@@ -118,7 +128,16 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
             if (file) void generate(file);
           }} />}
       </div>
-      {!editable && <p id={actionHelpId} className="text-xs text-foreground-600">Available to the assigned Coach only.</p>}
+      {allowManualTranscript && manualOpen && <div className="space-y-2">
+        <label className="block text-xs font-semibold">Transcript text
+          <textarea value={transcript} onChange={event => { setTranscript(event.target.value); onTranscriptChange?.(event.target.value); }} disabled={disabled}
+            className="mt-2 min-h-40 w-full rounded-lg border border-primary-200 bg-white p-3" />
+        </label>
+        <button type="button" disabled={disabled || !transcript.trim()}
+          onClick={() => void generate(new File([transcript], 'manual-transcript.txt', { type: 'text/plain' }))}
+          className="rounded-lg bg-primary-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Generate from pasted transcript</button>
+      </div>}
+      {!editable && <p id={actionHelpId} className="text-xs text-foreground-600">{disabledReason}</p>}
       {editable && !teamsAvailable && <p className="text-xs text-foreground-600">No synced Teams meeting is associated. You can upload a transcript instead.</p>}
     </>}
     {binding.suggestionSource && <p className="text-xs text-primary-800">Latest AI summary generated from {binding.suggestionSource === 'teams' ? 'Teams transcript' : 'uploaded transcript'}.</p>}
