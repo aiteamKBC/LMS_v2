@@ -257,7 +257,7 @@ class LearnerReviewAdditionsUnaffectedTests(AssignmentMonthProgressReviewTestCas
         from curriculum_api.review_management.application.instance_creation import create_learner_review_addition
         template = self.template(name='Progress Review', type_code=review_domain_classification.REVIEW_TYPE_CODE_PROGRESS_REVIEW)
         result = create_learner_review_addition(
-            review_template_id=template['id'], programme_id=PROGRAMME_ID, learner_id=MIRROR_ID,
+            review_template_id=template['id'], programme_id=PROGRAMME_ID, learner_profile_id=MIRROR_ID,
             target_date=bookable_day(30), reason_code='learner-request', reason='', actor='coach@example.com',
         )
         self.assertTrue(result.get('id'))

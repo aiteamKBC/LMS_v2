@@ -39,7 +39,12 @@ import curriculum_api.review_management.infrastructure.template_rows as review_i
 import curriculum_api.review_management.infrastructure.type_rows as review_infrastructure_type_rows
 
 from .calendar import _generated_cycle_events
-from .tests_learner_review_pages import LearnerReviewPageTestCase, LEARNER_START, PROGRAMME_ID
+from .tests_learner_review_pages import (
+    LearnerReviewPageTestCase,
+    LEARNER_START,
+    PROGRAMME_ID,
+    canonical_review_sections,
+)
 
 # The profile mirror's date -- the COHORT's, deliberately a week earlier than
 # the learner's own, so any fallback shows up as a wrong date rather than a
@@ -104,7 +109,7 @@ class StrictReviewAnchorTestCase(LearnerReviewPageTestCase):
             'signatures': {'advisor': False, 'employer': False, 'participant': False, 'referrer': False},
             'visibleTo': {'advisor': True, 'employer': True, 'participant': True, 'referrer': True},
             'notifications': {'employer': False, 'participant': False},
-            'sections': [],
+            'sections': canonical_review_sections(),
         }, actor='test')
         self.assertIsNone(errors, errors)
         return review_infrastructure_template_rows.get_review_template_row(review_id)

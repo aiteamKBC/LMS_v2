@@ -30,6 +30,7 @@ vi.mock('@/api/learnerCertificates', () => ({ fetchLearnerCertificateTemplate: v
 const summary: FreeCourseSummary = {
   freeCourseId: 'FREE-1', courseName: 'Canonical course', description: 'Description', coverImageUrl: '',
   weekCount: 2, activityCount: 2, completedActivities: 0, progressPercentage: 0,
+  plannedHours: 2,
   ksbAchievement: { evidenceCount: 0, achievedEvidenceCount: 0, achievedDefinitionCount: 0, definitions: [] },
 };
 const detail: FreeCourse = {
@@ -94,6 +95,16 @@ describe('assigned Free Courses learner flow', () => {
     expect(fetchLearnerFreeCourse).toHaveBeenCalledWith(kind, '19', 'FREE-1', false);
     expect(screen.getByText('First week')).toBeVisible();
     expect(screen.getByText('Second week')).toBeVisible();
+  });
+
+  it('shows activity completion and actual hours against planned hours on the card', async () => {
+    vi.mocked(fetchLearnerFreeCourses).mockResolvedValue([{
+      ...summary, completedActivities: 1, progressPercentage: 50,
+      acceptedActualSeconds: 5400, plannedHours: 4,
+    }]);
+    mount();
+    expect(await screen.findByText('1 of 2 completed')).toBeVisible();
+    expect(screen.getByText('Actual: 1.5h of 4h')).toBeVisible();
   });
 
   it('keeps completion visible after the isolated save succeeds', async () => {
