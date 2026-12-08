@@ -68,6 +68,7 @@ from .mappers import (
     ValidationError,
     _s,
     restrict_to_self_writable,
+    sync_employer_name,
     to_board,
     to_commercial_row,
     to_edit_fields,
@@ -411,18 +412,15 @@ def _send_platform_invitation(request, subject_type, subject_id, subject=None,
     )
 
 
-def _check_employer_id(fields):
-    """Reject an "Employer_id" that names no employer record.
+def _check_employer_id(fields, existing=None):
+    """Reject an "Employer_id" that names no employer record, and keep the
+    "Employer" display name in step with it (see mappers.sync_employer_name).
 
     The column is a plain integer rather than a real FK (these tables are
     unmanaged), so this is where referential integrity is actually enforced.
     Clearing it to None is always allowed.
     """
-    employer_id = fields.get("employer_id")
-    if employer_id is None:
-        return
-    if not Employer.objects.filter(pk=employer_id).exists():
-        raise ValidationError(f"Unknown employerId: {employer_id}")
+    sync_employer_name(fields, existing)
 
 
 def _profile_is_apprenticeship(profile):
@@ -975,7 +973,7 @@ def enrolment_user_detail(request, pk):
                     )
             fields = write_fields(payload)
             validate_learner_dates(fields, user)
-            _check_employer_id(fields)
+            _check_employer_id(fields, user)
         except ValidationError as exc:
             return _error(str(exc), 400)
         try:

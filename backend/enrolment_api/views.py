@@ -18,7 +18,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET
 
 from learner_api.constants import DEFAULT_PROGRAMME_STATUS
-from learner_api.mappers import restrict_to_self_writable
+from learner_api.mappers import ValidationError, restrict_to_self_writable, sync_employer_name
 from learner_api.models import CommercialUser
 
 from .auth import enrolment_login_required
@@ -191,6 +191,14 @@ def commercial_board(request, pk):
             if not isinstance(plan, list):
                 return _error("trainingPlan must be a list.", 400)
             fields["training_plan"] = plan
+
+        # "Employer" is only the display name; Employer_id is the assignment
+        # Progress Review invitations follow. A name that contradicts the
+        # linked employer would make the two disagree, so it is refused.
+        try:
+            sync_employer_name(fields, user)
+        except ValidationError as exc:
+            return _error(str(exc), 400)
 
         # Be explicit rather than silently discarding wizard-only data: the
         # commercial table has no columns for these sections.
