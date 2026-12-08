@@ -679,47 +679,6 @@ def _employer_id_field(payload):
         raise ValidationError(f"Invalid employerId: {raw!r}. Expected a whole number.")
 
 
-def sync_employer_name(fields, existing=None):
-    """Keep the learner's "Employer" name in step with "Employer_id" on a write.
-
-    "Employer_id" is the real assignment: Progress Review invitations, the
-    employer portal and review signing all follow it. "Employer" is only the
-    display name, so when the two were written independently a learner could
-    show one employer while invitations went to another.
-
-    - An "employer_id" in ``fields`` must name an employer record, and the name
-      stored beside it is taken from that record.
-    - A name sent without an id, for a learner who already has a linked
-      employer, must match that employer; a different name is refused rather
-      than saved beside a link that still points elsewhere.
-    - Clearing the id (None) leaves whatever name the caller sent.
-    """
-    from .models import Employer
-
-    if "employer_id" in fields:
-        employer_id = fields["employer_id"]
-        if employer_id is None:
-            return
-        employer = Employer.objects.filter(pk=employer_id).only("first_name", "surname").first()
-        if employer is None:
-            raise ValidationError(f"Unknown employerId: {employer_id}")
-        if employer.full_name:
-            fields["employer"] = employer.full_name
-        return
-
-    linked_id = getattr(existing, "employer_id", None)
-    if "employer" not in fields or linked_id is None:
-        return
-    employer = Employer.objects.filter(pk=linked_id).only("first_name", "surname").first()
-    if employer is None or not employer.full_name:
-        return
-    if _s(fields["employer"]) != employer.full_name:
-        raise ValidationError(
-            "This learner is linked to an employer profile. Choose the employer "
-            "from the employer list (employerId) to change it."
-        )
-
-
 def validate_learner_dates(fields, existing=None):
     """Validate ISO text dates, including the stored half of a partial update."""
     keys = ("learner_start_date", "learner_end_date")

@@ -6099,6 +6099,7 @@ def public_graph_sync_warning(raw_message: str | None) -> str:
     if message in {
         TEAMS_SYNC_PERMISSION_MESSAGE, TEAMS_SYNC_NOT_CONFIGURED_MESSAGE,
         TEAMS_SYNC_TEMPORARY_MESSAGE, TEAMS_SYNC_LINK_MISSING_MESSAGE,
+        PROGRESS_REVIEW_REFRESH_WARNING,
     }:
         return message
     lowered = message.casefold()
@@ -6892,10 +6893,116 @@ def graph_organizer_mailbox(record: CoachCalendarEvent, base_event: dict) -> str
     return clean_email(record.owner_email) or clean_email(record.learner_email)
 
 
+# Microsoft appends the Teams join block (link, meeting ID, dial-in) to an
+# event's body below a long rule of underscores. A body PATCH replaces the whole
+# body, so that block is carried over from the live event rather than lost.
+TEAMS_BODY_DIVIDER_RE = re.compile(r"_{40,}")
+PROGRESS_REVIEW_REFRESH_WARNING = (
+    "The meeting time was updated, but its attendees and details could not be refreshed. "
+    "Try saving the booking again, or ask an admin to check Microsoft permissions."
+)
+
+
+def graph_attendee_email(attendee: dict) -> str:
+    return clean_email(((attendee or {}).get("emailAddress") or {}).get("address"))
+
+
+def merge_teams_join_block(existing_body: str, lms_body: str, join_url: str = "") -> str:
+    """The refreshed LMS card followed by Microsoft's own Teams join block."""
+    html = existing_body or ""
+    divider = TEAMS_BODY_DIVIDER_RE.search(html)
+    if divider:
+        start = html.rfind("<div", 0, divider.start())
+        start = divider.start() if start < 0 else start
+        end = html.lower().rfind("</body>")
+        return lms_body + html[start:end if end > start else len(html)]
+    if join_url:
+        return lms_body + (
+            "<p style=\"margin:16px 0 0;font-family:Segoe UI,Arial,sans-serif;font-size:14px;\">"
+            f"Join the Microsoft Teams meeting: <a href=\"{escape(join_url)}\">{escape(join_url)}</a></p>"
+        )
+    return lms_body
+
+
+def stale_employer_attendee_emails(existing_attendees: list[dict], keep_emails: set[str]) -> set[str]:
+    """Attendees who are employer profiles but no longer this learner's employer.
+
+    Only employer profiles are removed: anyone else the coach added to the
+    meeting, and the learner, coach and current employer, always stay.
+    """
+    candidates = {graph_attendee_email(attendee) for attendee in existing_attendees} - keep_emails - {""}
+    if not candidates:
+        return set()
+    query = Q()
+    for email in candidates:
+        query |= Q(email__iexact=email)
+    matches = Employer.objects.filter(query).values_list("email", flat=True)
+    return {clean_email(email) for email in matches} & candidates
+
+
+def refreshed_progress_review_fields(
+    record: CoachCalendarEvent, event_path: str, payload: dict, employer_email: str = "",
+) -> dict:
+    """Body and attendee changes that bring a rescheduled Progress Review up to date.
+
+    The time-only PATCH kept the original body and attendees, so an employer
+    who had since been replaced kept receiving the update -- with the old date
+    still printed in its details. Raises RuntimeError/TimeoutError/DatabaseError when the
+    live event or the employer list cannot be read; the caller then keeps the
+    time-only update and reports the partial result.
+    """
+    current = microsoft_graph_request("GET", f"{event_path}?$select=body,attendees")
+    if not isinstance(current, dict) or not isinstance(current.get("attendees"), list):
+        raise RuntimeError("Microsoft Graph did not return the meeting's attendees.")
+    managed = payload.get("attendees") or []
+    managed_emails = {graph_attendee_email(attendee) for attendee in managed} - {""}
+    # Remove a replaced employer only when the current one is known: a failed or
+    # empty lookup must not leave the review without any employer invited.
+    stale = stale_employer_attendee_emails(current["attendees"], managed_emails) if employer_email else set()
+    attendees = [
+        {"emailAddress": attendee.get("emailAddress"), "type": attendee.get("type") or "required"}
+        for attendee in current["attendees"]
+        if graph_attendee_email(attendee) and graph_attendee_email(attendee) not in stale
+    ]
+    present = {graph_attendee_email(attendee) for attendee in attendees}
+    attendees.extend(attendee for attendee in managed if graph_attendee_email(attendee) not in present)
+    body = merge_teams_join_block(
+        clean_text((current.get("body") or {}).get("content")),
+        payload["body"]["content"],
+        clean_text(record.meeting_link),
+    )
+    return {"attendees": attendees, "body": {"contentType": "HTML", "content": body}}
+
+
+def with_progress_review_employer(record: CoachCalendarEvent, base_event: dict) -> dict:
+    """Add the learner's current employer to a Progress Review event that lacks one.
+
+    Reviews projected from stored booking records (rather than the Curriculum
+    schedule) carry no employer fields, so their invitation went out without
+    the employer. Resolve it the same way the Curriculum path does: from the
+    learner's linked Employer, then the source row's contact columns.
+    """
+    if clean_text(base_event.get("source")).lower() != "progress-review":
+        return base_event
+    if clean_email(base_event.get("employerEmail") or base_event.get("managerEmail")):
+        return base_event
+    try:
+        learner = LearnerProfile.objects.filter(pk=record.learner_id).first()
+        attendee = learner_employer_attendee(learner, resolve_caseload_source_row(learner)) if learner else {}
+    except DatabaseError as exc:
+        logger.warning("Could not resolve the Progress Review employer for %s: %s", record.event_key, exc)
+        return base_event
+    if not attendee:
+        return base_event
+    return {**base_event, "employer": attendee["name"], "employerName": attendee["name"],
+            "employerEmail": attendee["email"]}
+
+
 def sync_calendar_event_to_graph(record: CoachCalendarEvent, base_event: dict) -> str:
     if not has_graph_credentials():
         return TEAMS_SYNC_NOT_CONFIGURED_MESSAGE
 
+    base_event = with_progress_review_employer(record, base_event)
     payload = build_graph_event_payload(record, base_event)
     organizer_mailbox = graph_organizer_mailbox(record, base_event)
     owner_key = urllib_parse.quote(organizer_mailbox, safe="")
@@ -6903,14 +7010,30 @@ def sync_calendar_event_to_graph(record: CoachCalendarEvent, base_event: dict) -
     # subject/start/end, and Microsoft keeps the same onlineMeeting for it.
     previous_event_id = clean_text(record.graph_event_id)
     previous_join_url = clean_text(record.meeting_link)
+    refresh_warning = ""
     try:
         if clean_text(record.graph_event_id):
-            # Preserve the existing Teams body and attendee list on reschedule.
-            payload = {key: payload[key] for key in ('subject', 'start', 'end')}
+            # A reschedule keeps the same event and Teams meeting. Most sessions
+            # PATCH only subject/start/end; a Progress Review also refreshes its
+            # details and attendees, so a replaced employer stops being invited
+            # and the new one is, while Microsoft's join block is kept.
+            full_payload = payload
+            payload = {key: full_payload[key] for key in ('subject', 'start', 'end')}
             event_key = urllib_parse.quote(record.graph_event_id, safe="")
+            event_path = f"users/{owner_key}/events/{event_key}"
+            if clean_text(base_event.get("source")).lower() == "progress-review":
+                try:
+                    payload.update(refreshed_progress_review_fields(
+                        record, event_path, full_payload,
+                        clean_email(base_event.get("employerEmail") or base_event.get("managerEmail")),
+                    ))
+                except (RuntimeError, TimeoutError, DatabaseError) as exc:
+                    logger.warning("Could not refresh Progress Review meeting details for %s: %s",
+                                   record.event_key, exc)
+                    refresh_warning = PROGRESS_REVIEW_REFRESH_WARNING
             response = microsoft_graph_request(
                 "PATCH",
-                f"users/{owner_key}/events/{event_key}",
+                event_path,
                 payload=payload,
             )
             if not response:
@@ -6983,7 +7106,7 @@ def sync_calendar_event_to_graph(record: CoachCalendarEvent, base_event: dict) -
                 "Coach Teams meeting created without its recording options: %s",
                 "; ".join(clean_text(warning.get("message")) for warning in option_warnings),
             )
-    return ""
+    return refresh_warning
 
 
 # Outcomes of an external Graph calendar deletion, used by

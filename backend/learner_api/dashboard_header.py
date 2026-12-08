@@ -15,7 +15,6 @@ from .apprenticeship_agreement import _group_dates
 from .learner_detail import (SOURCE_MODELS, _first_session_unlocked, _iso_date,
                              DEFAULT_PROGRAMME_STATUS, programme_status, access_gate,
                              learning_access, student_activity_available, _s)
-from .mappers import _employer_label
 from .models import LearnerProfile
 from .learning_plan import _effective_plan_ids
 from .overview_week import upcoming_assignment_deadlines
@@ -25,7 +24,7 @@ from .training_plan_dashboard import (TRAINING_PLAN_SOURCE_FIELDS, TRAINING_PLAN
     UK, plan_reviews, rows, current_coach, source_coach,
     assigned_group_coach, coach_phone, _active)
 
-IDENTITY_FIELDS = ('username', 'employer', 'employer_id', 'organization',
+IDENTITY_FIELDS = ('username', 'employer', 'organization',
                    'onboarding_status', 'learner_end_date')
 HEADER_SOURCE_FIELDS = tuple(field for field in TRAINING_PLAN_SOURCE_FIELDS
                              if field not in ('modules', 'weeks', 'components')) + IDENTITY_FIELDS
@@ -96,9 +95,7 @@ def header_identity(source, *, minimal=False):
         'id': str(source.id), 'name': _s(source.username), 'programme': _s(source.programme),
         'programmeStatus': status, 'onboardingStatus': _s(source.onboarding_status),
         'firstSessionUnlocked': _first_session_unlocked(source, status),
-        # The linked employer record's name, as the enrolment board shows it and
-        # Progress Review invitations use; the stored text only when unlinked.
-        'cohort': _s(source.cohort), 'employer': _employer_label(source)[0],
+        'cohort': _s(source.cohort), 'employer': _s(source.employer),
         'organization': _s(source.organization),
         'learnerStartDate': _s(source.learner_start_date),
         'learnerEndDate': _s(source.learner_end_date),
