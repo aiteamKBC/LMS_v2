@@ -18,11 +18,15 @@ function dateInputValue(target: McmTarget): string {
   if (!target.dueAt) return '';
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: BUSINESS_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).formatToParts(new Date(target.dueAt));
   const part = (type: string) => parts.find(item => item.type === type)?.value || '';
-  return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`;
+  return `${part('year')}-${part('month')}-${part('day')}`;
 }
+
+// A deadline is a day, not a moment: the target is due by the end of the
+// chosen UK day, so it only turns overdue once that whole day has passed.
+// 23:59 exists on every UK day, clock-change days included.
+const DEADLINE_END_OF_DAY = '23:59';
 
 function newTarget(legacy?: McmTarget): McmTarget {
   return {
@@ -145,18 +149,18 @@ export function McmPlanningSection({ planning, targets, previousOutcomes, onTarg
                   </label>
                 </div>
                 <div className="mt-4 flex flex-wrap items-end justify-between gap-3 border-t border-background-200 pt-3">
-                  <label className="block w-full text-xs font-semibold text-foreground-800 sm:w-auto">Deadline date and time (UK time) *
-                    <input ref={element => { if (focusRequest?.targetId === target.id && focusRequest.field === 'dueAt') missingFieldRef.current = element; }} type="datetime-local" lang="en-GB" value={dateInputValue(target)} onChange={event => {
+                  <label className="block w-full text-xs font-semibold text-foreground-800 sm:w-auto">Deadline date *
+                    <input ref={element => { if (focusRequest?.targetId === target.id && focusRequest.field === 'dueAt') missingFieldRef.current = element; }} type="date" lang="en-GB" value={dateInputValue(target)} onChange={event => {
                       const dueLocal = event.target.value;
                       let dueAt = '';
-                      try { if (dueLocal) dueAt = localClockToUtcIso(dueLocal, BUSINESS_TIME_ZONE); } catch { /* Keep the invalid input visible until corrected. */ }
+                      try { if (dueLocal) dueAt = localClockToUtcIso(`${dueLocal}T${DEADLINE_END_OF_DAY}`, BUSINESS_TIME_ZONE); } catch { /* Keep the invalid input visible until corrected. */ }
                       updateTarget(index, { dueLocal, dueAt });
                     }} aria-invalid={Boolean(dateInputValue(target) && !target.dueAt)} className="mt-1 block h-10 w-full rounded-lg border border-background-300 bg-white px-3 text-sm font-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 sm:w-64" />
                     {target.dueAt && <span className="mt-1 block text-xs font-medium text-foreground-600">Selected: {dueLabel(target)}</span>}
                   </label>
                   <button type="button" aria-label={`Remove target ${index + 1}`} onClick={() => { onTargetsChange(targets.filter((_, position) => position !== index)); setOpenTargetId(null); }} className="rounded-lg px-2 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600">Remove target</button>
                 </div>
-                {dateInputValue(target) && !target.dueAt && <p role="alert" className="mt-2 text-xs text-red-700">Choose a valid UK date and time. Clock-change times that do not exist or occur twice are unavailable.</p>}
+                {dateInputValue(target) && !target.dueAt && <p role="alert" className="mt-2 text-xs text-red-700">Choose a valid deadline date.</p>}
               </>}
             </div>}
           </article>;

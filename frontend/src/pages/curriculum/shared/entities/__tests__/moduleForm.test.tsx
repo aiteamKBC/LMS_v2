@@ -25,6 +25,7 @@ import { createNewModule } from '@/pages/curriculum/module-builder/moduleAuthori
 import { ModuleFormDrawer } from '../moduleForm';
 import { fetchModuleHoursTarget, saveModuleHoursTarget } from '@/api/moduleHours';
 import { fetchCurriculumRecordSnapshot } from '../recordSnapshot';
+import { showCurriculumConfirm } from '@/components/feature/CurriculumSweetAlert';
 
 vi.mock('@/api/moduleHours', async original => ({ ...(await original<typeof import('@/api/moduleHours')>()), fetchModuleHoursTarget: vi.fn(), saveModuleHoursTarget: vi.fn() }));
 beforeEach(() => {
@@ -1059,9 +1060,9 @@ describe('ModuleFormDrawer', () => {
     expect(updateCurriculumModuleMock).not.toHaveBeenCalled();
   });
 
-  it('refuses a module that finishes after the cohort has ended', async () => {
-    // The start date sits inside the cohort, so only the end date is out of
-    // bounds -- the case a start-date bound on its own lets through.
+  it('only warns about a module that finishes after the cohort has ended', async () => {
+    // Dates are no longer bound to the cohort (owner, 2026-12-07): the end
+    // date past the cohort's end is warned about, not refused.
     renderDrawer({
       module: {
         id: 'MOD-1',
@@ -1078,14 +1079,15 @@ describe('ModuleFormDrawer', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Save module' }));
 
-    expect(await screen.findAllByText(/cannot finish after the cohort end date/)).not.toHaveLength(0);
-    expect(updateCurriculumModuleMock).not.toHaveBeenCalled();
+    // A warning beside the date, never the refusal it used to be (this
+    // fixture has no tutor, so the save itself stops on that instead).
+    expect(await screen.findAllByText(/finishes .* after the cohort end date/)).not.toHaveLength(0);
+    expect(screen.queryByText(/cannot finish after the cohort end date/)).not.toBeInTheDocument();
   });
 
-  it('refuses a calculated end date that runs past the cohort end', async () => {
+  it('only warns about a calculated end date that runs past the cohort end', async () => {
     // Nobody typed this end date: it is the module's own calendar span (start
-    // date plus its weeks), which is why the field's own bounds cannot catch
-    // it -- only the cohort-window check on save does.
+    // date plus its weeks). It is warned about, not refused.
     renderDrawer({
       module: {
         id: 'MOD-1',
@@ -1103,8 +1105,10 @@ describe('ModuleFormDrawer', () => {
     await waitFor(() => expect(endDate).toHaveValue('07/09/2027'));
     await userEvent.click(screen.getByRole('button', { name: 'Save module' }));
 
-    expect(await screen.findAllByText(/cannot finish after the cohort end date/)).not.toHaveLength(0);
-    expect(updateCurriculumModuleMock).not.toHaveBeenCalled();
+    // A warning beside the date, never the refusal it used to be (this
+    // fixture has no tutor, so the save itself stops on that instead).
+    expect(await screen.findAllByText(/finishes .* after the cohort end date/)).not.toHaveLength(0);
+    expect(screen.queryByText(/cannot finish after the cohort end date/)).not.toBeInTheDocument();
   });
 
   it('patches an existing module rather than creating a second one', async () => {
@@ -1336,12 +1340,34 @@ describe('ModuleFormDrawer tutor availability', () => {
     if (screen.queryByRole('combobox', { name: /Study week starts on/i })?.textContent?.includes('Choose a weekday')) {
       await choose('Study week starts on', 'Tuesday');
     }
+    vi.mocked(showCurriculumConfirm).mockResolvedValueOnce(true as never);
     await userEvent.click(screen.getByRole('button', { name: 'Create module' }));
 
     expect(screen.getByText(/You can keep this tutor and save anyway/)).toBeInTheDocument();
+    // The clash is a heads-up before the create, never a refusal of it.
+    expect(vi.mocked(showCurriculumConfirm).mock.calls.at(-1)?.[0]).toMatchObject({
+      title: 'Check these dates before creating', confirmButtonText: 'Create anyway',
+      text: expect.stringMatching(/Tutor One is already teaching/),
+    });
     await waitFor(() => expect(createGroupModuleMock).toHaveBeenCalledWith('GROUP-1', expect.objectContaining({
       tutor: 'Tutor One', allowTutorConflict: true,
     })));
+  });
+
+  it('goes back to the form, creating nothing, when the author chooses to change the dates', async () => {
+    renderPlacedDrawer();
+    await waitFor(() => expect(previewTutorAvailabilityRosterMock).toHaveBeenCalled());
+    await userEvent.type(screen.getByPlaceholderText('e.g. Data Modelling'), 'Test-Conflict');
+    await choose('Tutor', 'Tutor One');
+    if (screen.queryByRole('combobox', { name: /Study week starts on/i })?.textContent?.includes('Choose a weekday')) {
+      await choose('Study week starts on', 'Tuesday');
+    }
+    vi.mocked(showCurriculumConfirm).mockResolvedValueOnce(false as never);
+    await userEvent.click(screen.getByRole('button', { name: 'Create module' }));
+
+    await waitFor(() => expect(vi.mocked(showCurriculumConfirm)).toHaveBeenCalledWith(expect.objectContaining({ cancelButtonText: 'Go back and change' })));
+    expect(createGroupModuleMock).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText('e.g. Data Modelling')).toHaveValue('Test-Conflict');
   });
 
   it('allows editing with a known clash and does not override after choosing a free tutor', async () => {
@@ -1386,6 +1412,7 @@ describe('ModuleFormDrawer tutor availability', () => {
     if (screen.queryByRole('combobox', { name: /Study week starts on/i })?.textContent?.includes('Choose a weekday')) {
       await choose('Study week starts on', 'Tuesday');
     }
+    vi.mocked(showCurriculumConfirm).mockResolvedValueOnce(true as never);
     await userEvent.click(screen.getByRole('button', { name: 'Create module' }));
     expect(await screen.findByText(/You can keep this tutor for Group B/)).toBeInTheDocument();
     expect(createGroupModuleMock.mock.calls[1][1].allowTutorConflict).not.toBe(true);

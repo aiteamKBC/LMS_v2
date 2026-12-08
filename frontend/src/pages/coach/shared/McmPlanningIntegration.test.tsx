@@ -239,10 +239,10 @@ it('returns from the final step to each missing target detail before submitting'
 
   fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
   fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
-  expect(screen.getByLabelText(/Deadline date and time/)).toHaveFocus();
+  expect(screen.getByLabelText(/Deadline date/)).toHaveFocus();
   expect(submitMigratedReview).not.toHaveBeenCalled();
 
-  fireEvent.change(screen.getByLabelText(/Deadline date and time/), { target: { value: '2026-07-20T10:30' } });
+  fireEvent.change(screen.getByLabelText(/Deadline date/), { target: { value: '2026-07-20' } });
   expect(screen.queryByRole('button', { name: /Agreed targets incomplete/ })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
   await waitFor(() => expect(submitMigratedReview).toHaveBeenCalledOnce());
@@ -286,14 +286,14 @@ it('saves current target deadlines and prior outcomes on the current MCM', async
   fireEvent.click(screen.getByRole('button', { name: 'Add target' }));
   fireEvent.change(screen.getByRole('textbox', { name: /Target \/ action \*/ }), { target: { value: 'Finish module two' } });
   fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
-  fireEvent.change(screen.getByLabelText(/Deadline date and time/), { target: { value: '2026-07-20T10:30' } });
+  fireEvent.change(screen.getByLabelText(/Deadline date/), { target: { value: '2026-07-20' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
 
   await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalledOnce());
   const [instanceId, answers] = vi.mocked(saveReviewInstanceAnswers).mock.calls[0];
   expect(instanceId).toBe('mcm-2');
   expect(answers[MCM_TARGETS_KEY]).toEqual([expect.objectContaining({
-    focus: 'Finish module two', evidence: 'Portfolio item two', dueAt: '2026-07-20T09:30:00.000Z',
+    focus: 'Finish module two', evidence: 'Portfolio item two', dueAt: '2026-07-20T22:59:00.000Z',
   })]);
   expect(answers[MCM_OUTCOMES_KEY]).toEqual({ previousInstanceId: 'mcm-1', statuses: { 'prior-goal': 'achieved' } });
   expect(answers['focus-field']).toContain('Finish module two');
@@ -331,14 +331,14 @@ it('saves imported PR targets separately from template answers and follows up th
   fireEvent.click(screen.getByRole('button', { name: 'Add target' }));
   fireEvent.change(screen.getByRole('textbox', { name: /Target \/ action \*/ }), { target: { value: 'Finish module two' } });
   fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
-  fireEvent.change(screen.getByLabelText(/Deadline date and time/), { target: { value: '2026-07-20T10:30' } });
+  fireEvent.change(screen.getByLabelText(/Deadline date/), { target: { value: '2026-07-20' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
 
   await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalledOnce());
   const [, answers, options] = vi.mocked(saveReviewInstanceAnswers).mock.calls[0];
   expect(answers).not.toHaveProperty(MCM_TARGETS_KEY);
   expect(answers['agreed-actions']).toContain('Finish module two');
-  expect(options?.reviewPlanning?.targets).toEqual([expect.objectContaining({ dueAt: '2026-07-20T09:30:00.000Z' })]);
+  expect(options?.reviewPlanning?.targets).toEqual([expect.objectContaining({ dueAt: '2026-07-20T22:59:00.000Z' })]);
   expect(options?.reviewPlanning?.previousOutcomes).toEqual({
     previousInstanceId: 'imported-review:pr-1', statuses: { 'prior-goal': 'achieved' },
   });

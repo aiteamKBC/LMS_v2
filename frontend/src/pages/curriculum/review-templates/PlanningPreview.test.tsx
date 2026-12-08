@@ -16,7 +16,7 @@ it('shows deadline planning in the library previews for PR and PR + Skills Radar
     const view = render(<PreviewForm family={family} preview={preview('Agreed progress targets & actions from this review.')} />);
     expect(screen.getByRole('button', { name: 'Add target' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Add target' }));
-    expect(screen.getByLabelText(/Deadline date and time/)).toBeVisible();
+    expect(screen.getByLabelText(/Deadline date/)).toBeVisible();
     view.unmount();
   }
 });

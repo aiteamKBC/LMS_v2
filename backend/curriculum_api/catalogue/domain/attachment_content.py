@@ -229,34 +229,12 @@ def module_cohort_date_error(
     module_soft_start_date=_default_module_soft_start_date,
     parse_date=_default_parse_date,
 ):
-    """Refuse a module whose dates fall outside its cohort's delivery window.
+    """Refuse nothing: a module's dates are no longer bound to its cohort.
 
-    Three ways out of the window, one message each: starting before the allowed
-    soft-start month, starting after it has finished, and -- the case a
-    generated session plan reaches on its own -- running past the end. Returns
-    ``(message, field)`` or ``None``.
+    The owner opened the window on 2026-12-07 -- a module may start or finish
+    anywhere, before or after its cohort. The drawer still warns when the dates
+    sit outside the cohort, but no save is refused for it. The signature stays
+    so every caller keeps working; it always returns ``None``.
     """
-    cohort_start, cohort_end = cohort_delivery_window(cohort)
-    soft_start = module_soft_start_date(cohort_start) or cohort_start
-    module_start = parse_date(start_value)
-    module_end = parse_date(end_value)
-    label = f'Module "{clean_str(module_name)}"' if clean_str(module_name) else 'The module'
-
-    if module_start and soft_start and module_start < soft_start:
-        return (
-            f'{label} cannot start more than one month before the cohort start date ({format_date(cohort_start)}).',
-            'startDate',
-        )
-    if module_start and cohort_end and module_start > cohort_end:
-        return (
-            f'{label} cannot start after the cohort end date ({format_date(cohort_end)}).',
-            'startDate',
-        )
-    if module_end and cohort_end and module_end > cohort_end:
-        return (
-            f'{label} cannot finish after the cohort end date ({format_date(cohort_end)}). '
-            f'It currently finishes {format_date(module_end)} -- move the start date earlier '
-            f'or reduce the number of sessions.',
-            'endDate',
-        )
     return None
+

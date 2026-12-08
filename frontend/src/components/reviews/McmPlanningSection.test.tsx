@@ -19,7 +19,7 @@ it('shows the prior agreed deadline and records its outcome in the current MCM',
   render(<McmPlanningSection planning={planning} targets={[]} previousOutcomes={{}} readOnly={false}
     onTargetsChange={vi.fn()} onOutcomeChange={onOutcomeChange} />);
   fireEvent.click(screen.getByRole('button', { name: /Targets agreed in the previous MCM/ }));
-  expect(screen.getByText(/15 Jun 2026.*10:00 UK time/)).toBeVisible();
+  expect(screen.getByText(/15 Jun 2026/)).toBeVisible();
   fireEvent.change(screen.getByRole('combobox', { name: /Outcome in this MCM/ }), { target: { value: 'partial' } });
   expect(onOutcomeChange).toHaveBeenCalledWith('prior-goal', 'partial');
 });
@@ -35,10 +35,10 @@ it('keeps separate target deadlines in UK time and the previous record read only
   const onTargetsChange = vi.fn();
   render(<McmPlanningSection planning={planning} targets={[target]} previousOutcomes={{ 'prior-goal': 'achieved' }} readOnly={false}
     onTargetsChange={onTargetsChange} onOutcomeChange={vi.fn()} />);
-  expect(screen.queryByLabelText(/Deadline date and time/)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/Deadline date/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /Edit target 1/ }));
-  fireEvent.change(screen.getByLabelText(/Deadline date and time/), { target: { value: '2026-06-20T10:30' } });
-  expect(onTargetsChange).toHaveBeenCalledWith([{ ...target, dueLocal: '2026-06-20T10:30', dueAt: '2026-06-20T09:30:00.000Z' }]);
+  fireEvent.change(screen.getByLabelText(/Deadline date/), { target: { value: '2026-06-20' } });
+  expect(onTargetsChange).toHaveBeenCalledWith([{ ...target, dueLocal: '2026-06-20', dueAt: '2026-06-20T22:59:00.000Z' }]);
   expect(mcmSummaryAnswers([{ ...target, dueAt: '2026-06-20T09:30:00.000Z' }]).evidence).toContain('20 Jun 2026');
   expect(previous.dueAt).toBe('2026-06-15T09:00:00Z');
 });
@@ -99,7 +99,7 @@ it('maps both imported progress review families to their agreed actions question
   expect(reviewPlanningFields(section, 'PR')?.focus.id).toBe('agreed-actions');
   expect(reviewPlanningFields(section, 'PR_SKILLS_RADAR')?.focus.id).toBe('agreed-actions');
   expect(reviewPlanningFields(section, 'MCM')).toBeNull();
-  expect(progressReviewTargetAnswer([previous])).toContain('Deadline: 15 Jun 2026, 10:00 UK time');
+  expect(progressReviewTargetAnswer([previous])).toContain('Deadline: 15 Jun 2026');
 });
 
 it('hides a duplicate planning heading while preserving explanatory content', () => {

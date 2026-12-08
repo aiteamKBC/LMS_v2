@@ -231,19 +231,19 @@ describe('a module has to fit inside its cohort', () => {
     expect(moduleCohortDateError(cohort, '2026-08-01', '2026-10-01')).toBeNull();
   });
 
-  it('refuses a start date before the soft-start month', () => {
+  it('warns about a start date before the soft-start month', () => {
     expect(moduleSoftStartDate(cohort.startDate)).toBe('2026-08-01');
     expect(moduleCohortDateError(cohort, '2026-07-31', '2026-10-01')).toMatch(/more than one month/);
   });
 
-  it('refuses a start date after the cohort has finished', () => {
-    expect(moduleCohortDateError(cohort, '2027-09-01', '')).toMatch(/cannot start after/);
+  it('warns about a start date after the cohort has finished', () => {
+    expect(moduleCohortDateError(cohort, '2027-09-01', '')).toMatch(/starts after the cohort end date/);
   });
 
-  it('refuses an end date past the cohort end, even when the start date fits', () => {
+  it('warns about an end date past the cohort end, even when the start date fits', () => {
     // The case the start-date bound alone misses: the generated session plan
     // runs on past the cohort.
-    expect(moduleCohortDateError(cohort, '2027-08-25', '2027-09-15')).toMatch(/cannot finish after/);
+    expect(moduleCohortDateError(cohort, '2027-08-25', '2027-09-15')).toMatch(/after the cohort end date/);
   });
 
   it('stays quiet until there is a cohort and a date to judge', () => {
@@ -252,7 +252,7 @@ describe('a module has to fit inside its cohort', () => {
   });
 
   it('reads the EPA period as outside the delivery window', () => {
-    expect(moduleCohortDateError(cohort, '2026-09-02', '2027-10-01')).toMatch(/cannot finish after/);
+    expect(moduleCohortDateError(cohort, '2026-09-02', '2027-10-01')).toMatch(/after the cohort end date/);
   });
 });
 

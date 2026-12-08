@@ -10,7 +10,7 @@ import { showCurriculumAlert, showCurriculumConfirm } from '@/components/feature
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { WorkspaceHeroBanner } from '@/components/feature/WorkspaceHeroBanner';
 import { DatePickerField } from '@/components/feature/DatePickerField';
-import { cohortDeliveryWindow, formatDateLabel, moduleCohortDateError, moduleSoftStartDate } from '../shared/entities/model';
+import { cohortDeliveryWindow, formatDateLabel, moduleCohortDateError } from '../shared/entities/model';
 import { curriculumNavItems } from '@/mocks/navigation';
 import { formatHoursMinutes } from '@/lib/format';
 // Free courses render with the Module Builder catalogue card's own styles, so
@@ -291,12 +291,14 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
   const convertCohort = convertCohorts.find(cohort => cohort.id === convertCohortId);
   const convertGroups = convertCohort?.groups ?? [];
   const convertWindow = cohortDeliveryWindow(convertCohort);
-  const convertSoftStart = moduleSoftStartDate(convertWindow.start) || convertWindow.start;
-  const convertStartError = moduleCohortDateError(convertCohort, convertStartDate, undefined);
+  // Any dates may be chosen (owner, 2026-12-07); outside the cohort's window
+  // they only warn. An end before the start is still refused.
+  const convertStartWarning = moduleCohortDateError(convertCohort, convertStartDate, undefined);
+  const convertEndWarning = moduleCohortDateError(convertCohort, undefined, convertEndDate);
   const convertEndError = convertStartDate && convertEndDate && convertEndDate < convertStartDate
     ? 'End date must be on or after the start date.'
-    : moduleCohortDateError(convertCohort, undefined, convertEndDate);
-  const convertDatesValid = Boolean(convertStartDate && convertEndDate && !convertStartError && !convertEndError);
+    : null;
+  const convertDatesValid = Boolean(convertStartDate && convertEndDate && !convertEndError);
   const convertDestinationValid = Boolean(convertProgrammeId && convertCohort && convertGroups.some(group => group.id === convertGroupId));
   // Import a programme module -> a new free course (the reverse direction).
   const [importOpen, setImportOpen] = useState(false);
@@ -1067,7 +1069,7 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
     if (!convertDatesValid) {
       await showCurriculumAlert({
         title: 'Choose module dates',
-        text: convertStartError || convertEndError || 'Choose the module start and end dates before adding it to the programme.',
+        text: convertEndError || 'Choose the module start and end dates before adding it to the programme.',
         icon: 'warning',
       });
       return;
@@ -1764,15 +1766,14 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <DatePickerField label="Start date" required value={convertStartDate} onChange={setConvertStartDate}
                       disabled={converting || !convertCohort || convertDetailLoading}
-                      min={convertSoftStart || undefined} max={convertWindow.end || undefined}
-                      error={convertStartError || undefined}
+                      warning={convertStartWarning || undefined}
                       helper={convertCohort
-                        ? `Choose this module's start date. Cohort window ${formatDateLabel(convertWindow.start)} - ${formatDateLabel(convertWindow.end)}. Soft start allowed from ${formatDateLabel(convertSoftStart)}.`
+                        ? `Choose this module's start date. Cohort window ${formatDateLabel(convertWindow.start)} - ${formatDateLabel(convertWindow.end)}.`
                         : 'Choose a cohort first, then set the module dates.'} />
                     <DatePickerField label="End date" required value={convertEndDate} onChange={setConvertEndDate}
                       disabled={converting || !convertCohort || convertDetailLoading}
-                      min={convertStartDate || convertSoftStart || undefined} max={convertWindow.end || undefined}
-                      error={convertEndError || undefined} helper="Choose this module's planned finish date." />
+                      min={convertStartDate || undefined}
+                      error={convertEndError || undefined} warning={convertEndWarning || undefined} helper="Choose this module's planned finish date." />
                   </div>
 
                   <p className="rounded-lg border border-background-200 bg-background-50 px-3 py-2.5 text-[11px] leading-5 text-foreground-500">

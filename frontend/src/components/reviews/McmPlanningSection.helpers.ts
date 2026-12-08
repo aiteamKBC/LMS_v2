@@ -43,9 +43,11 @@ export function planningDisplayFields(section: ReviewSectionDefinition, fields: 
 
 export function dueLabel(target: McmTarget): string {
   if (!target.dueAt) return 'No deadline recorded';
-  return `${new Intl.DateTimeFormat('en-GB', {
-    timeZone: BUSINESS_TIME_ZONE, dateStyle: 'medium', timeStyle: 'short',
-  }).format(new Date(target.dueAt))} UK time`;
+  // Deadlines are whole UK days (stored as the day's end), so only the date is
+  // shown -- older targets saved with a clock time read the same way.
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: BUSINESS_TIME_ZONE, dateStyle: 'medium',
+  }).format(new Date(target.dueAt));
 }
 
 export function mcmSummaryAnswers(targets: McmTarget[]): { focus: string; evidence: string } {

@@ -90,7 +90,7 @@ const definitions: ComponentAuthoringDefinition[] = [
     icon: 'ri-group-line',
     group: 'Live & recorded',
     tone: 'violet',
-    defaultOtjh: 2,
+    defaultOtjh: 2.5,
     defaultPoints: 10,
     reflectionDefault: false,
     workplaceEvidenceDefault: false,

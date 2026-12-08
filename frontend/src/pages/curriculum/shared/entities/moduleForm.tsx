@@ -65,7 +65,6 @@ import {
   groupsForScope,
   holidaysForScheduling,
   moduleCohortDateError,
-  moduleSoftStartDate,
   normaliseKey,
   programmeIdentity,
   programmeSelectValue,
@@ -332,6 +331,9 @@ export function ModuleFormDrawer({
   // succeeded before the refusal.
   const attachedThisSession = useRef<Set<string>>(new Set());
   const overrideGroupIds = useRef<Set<string>>(new Set());
+  // The date issues the author already chose to create past, so a retry (a
+  // "Book anyway", a merge) does not ask the same question twice.
+  const acceptedDateIssues = useRef('');
   // The first group's catalogue id from a create-path run, kept across a
   // "Book anyway" retry so the later groups attach to the same module rather
   // than each minting their own.
@@ -821,20 +823,17 @@ export function ModuleFormDrawer({
         : 'Set by hand. The weeks above were counted from it; change the weeks to recalculate the date instead.'
       : `${sessionsNumber} week${Number(sessionsNumber) === 1 ? '' : 's'} from the start date.`
     : 'Set the start date and the weeks to calculate it.';
-  // The cohort's delivery window is the module's boundary, and the end date is
-  // usually the generated plan's -- so this is checked on what the drawer will
-  // actually send, not only on what was typed. Shown while the form is open and
-  // enforced again on submit; the backend refuses the same three cases.
+  // Any date may be picked (owner, 2026-12-07): a module can start or finish
+  // before or after its cohort. When it does, the date carries a warning so
+  // the author sees it runs outside the cohort's window -- nothing is refused.
   // Split per field so each message lands on the date it is about; the two are
   // independent checks, so an out-of-window start does not hide a run-past end.
-  const startDateError = selectedCohorts.length
+  const startDateWarning = selectedCohorts.length
     ? selectedCohorts.map(cohort => moduleCohortDateError(cohort, startDate, undefined)).find(Boolean) || null
     : moduleCohortDateError(selectedCohort, startDate, undefined);
-  const endDateError = selectedCohorts.length
+  const endDateWarning = selectedCohorts.length
     ? selectedCohorts.map(cohort => moduleCohortDateError(cohort, undefined, endDate)).find(Boolean) || null
     : moduleCohortDateError(selectedCohort, undefined, endDate);
-  const dateWindowError = startDateError || endDateError;
-  const cohortSoftStart = moduleSoftStartDate(selectedCohort?.startDate) || cleanText(selectedCohort?.startDate);
   // Not a refusal -- a weekend or bank-holiday start is still saved -- just a
   // heads-up, since the module will not actually deliver on that day.
   const startDateNotice = useMemo(() => describeNonDeliveryDate(startDate, cohortHolidays, effectiveCalendarPolicy), [startDate, cohortHolidays, effectiveCalendarPolicy]);
@@ -1150,6 +1149,34 @@ export function ModuleFormDrawer({
   // there is nothing to schedule until a group can even be ticked.
   const showSchedule = !isFreeCourse && (lockGroup || showPlacement);
 
+  /** Every date issue the create would carry, one sentence each. Empty when the dates are clean. */
+  const createDateIssues = (): string[] => {
+    const issues: string[] = [];
+    if (startDateNotice) issues.push(`Start date: ${startDateNotice}`);
+    if (startDateWarning) issues.push(startDateWarning);
+    if (endDateWarning) issues.push(endDateWarning);
+    // Only a plan dated from what is on screen now; a stale preview could name
+    // sessions this create will not make.
+    if (plan && planFor === planInputs) {
+      const dates = plan.sessions.map(session => session.date).filter(day => !(startDateNotice && day === startDate));
+      const clashes = effectiveCalendarPolicy
+        ? calendarSessionClashes(dates, effectiveCalendarPolicy, cohortHolidays)
+        : [...new Set(dates)].sort().flatMap(day => {
+          const holiday = cohortHolidays.find(row => row.startDate <= day && (row.endDate || row.startDate) >= day);
+          return holiday ? [{ date: day, reason: holiday.label || 'Holiday' }] : [];
+        });
+      if (clashes.length) {
+        const listed = clashes.slice(0, 5).map(item => `${formatDateLabel(item.date)} (${item.reason})`).join(', ');
+        issues.push(`${clashes.length} live session${clashes.length === 1 ? ' falls' : 's fall'} on a holiday or rest day: ${listed}${clashes.length > 5 ? `, and ${clashes.length - 5} more` : ''}.`);
+      }
+    }
+    if (tutorClash && !checkingTutors) {
+      const first = tutorClash.conflicts[0];
+      issues.push(`${selectedTutorName || 'The tutor'} is already teaching ${first ? `${first.moduleName} ${first.startTime}-${first.endTime}` : 'another module'} at this time.`);
+    }
+    return issues;
+  };
+
   const submit = async () => {
     const closureError = privateClosureSaveError(calendarPolicy, module?.sessionHolidays);
     if (!isFreeCourse && (calendarDraft || closureError)) { setError(closureError || PRIVATE_CLOSURE_SAVE_MESSAGE); return; }
@@ -1376,6 +1403,27 @@ export function ModuleFormDrawer({
       if (!(await showCurriculumConfirm({ title: 'Review module calendar changes',
         text: `${summary} These settings affect only this module. Existing Teams meetings and historical records are not moved or cancelled by this save. Review and update the Teams calendar separately.`,
         confirmButtonText: 'Save module calendar', cancelButtonText: 'Keep editing', onConfirm: async () => undefined }))) return;
+    }
+
+    // Creating a module never stops on its dates (owner, 2026-12-07): a start on
+    // a holiday, dates outside the cohort, live sessions on a holiday or rest
+    // day, or a tutor already teaching then are all listed here as a heads-up.
+    // The author either creates the module and its sessions anyway, or goes
+    // back and changes them -- the choice is theirs, nothing is refused.
+    if (!module && !isFreeCourse && selectedGroups.length) {
+      const issues = createDateIssues();
+      const signature = JSON.stringify(issues);
+      if (issues.length && acceptedDateIssues.current !== signature) {
+        const proceed = await showCurriculumConfirm({
+          title: 'Check these dates before creating',
+          text: `${issues.join(' ')} You can create the module and its live sessions anyway, or go back and change the dates.`,
+          confirmButtonText: 'Create anyway',
+          cancelButtonText: 'Go back and change',
+          onConfirm: async () => undefined,
+        });
+        if (!proceed) return;
+        acceptedDateIssues.current = signature;
+      }
     }
 
     setSaving(true);
@@ -1913,13 +1961,10 @@ export function ModuleFormDrawer({
           required={Boolean(selectedGroups.length)}
           value={startDate}
           onChange={changeStartDate}
-          min={cohortSoftStart || undefined}
-          max={selectedCohort?.practicalEndDate || selectedCohort?.endDate || undefined}
-          error={startDateError || undefined}
-          warning={startDateNotice || undefined}
+          warning={[startDateWarning, startDateNotice].filter(Boolean).join(' ') || undefined}
           helper={
             selectedCohort
-              ? `Soft start allowed from ${formatDateLabel(cohortSoftStart || selectedCohort.startDate)}. Cohort window ${formatDateLabel(selectedCohort.startDate)} - ${formatDateLabel(selectedCohort.practicalEndDate || selectedCohort.endDate)}.`
+              ? `Cohort window ${formatDateLabel(selectedCohort.startDate)} - ${formatDateLabel(selectedCohort.practicalEndDate || selectedCohort.endDate)}.`
               : "The module's own planned start. Checked against the cohort's window when you assign it."
           }
         />
@@ -1928,10 +1973,9 @@ export function ModuleFormDrawer({
           required={Boolean(selectedGroups.length)}
           value={endDate}
           onChange={changeEndDate}
-          min={startDate || cohortSoftStart || undefined}
-          max={selectedCohort?.practicalEndDate || selectedCohort?.endDate || undefined}
+          min={startDate || undefined}
           placeholder={showSchedule ? 'Calculated or target' : 'Planned finish'}
-          error={endDateError || undefined}
+          warning={endDateWarning || undefined}
           helper={
             showSchedule
               ? endDateHelper
