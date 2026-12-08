@@ -12,7 +12,7 @@ function isNotification(value: unknown): value is CompletionNotification {
     && Number.isSafeInteger(value.reminderId) && Number(value.reminderId) > 0
     && typeof value.text === 'string' && typeof value.unread === 'boolean'
     && typeof value.createdAt === 'string' && Number.isFinite(Date.parse(value.createdAt))
-    && typeof value.link === 'string' && value.link.startsWith('/coach/coaching-recordings?');
+    && typeof value.link === 'string' && value.link.startsWith('/coach/recordings?');
 }
 
 export function hasCoachAccess(account: AuthUser | null | undefined) {

@@ -263,11 +263,11 @@ class AttendanceAccessTests(SimpleTestCase):
     @patch('login.permissions.authenticate_request')
     @patch('login.permissions._accesses_of', return_value=frozenset({'coach'}))
     @patch('coach_api.auth._staff_access', return_value='coach')
-    @patch('coach_api.auth.StaffUser.objects')
+    @patch('coach_api.auth.staff_actor')
     @patch.object(loading, 'attendance_placements', return_value=({}, []))
     def test_coach_uses_server_identity_and_refuses_spoofed_owner(self, placements, staff, access, grants, authenticate):
         account = SimpleNamespace(role='staff', subject_type='staff', subject_id=1)
-        staff.filter.return_value.only.return_value.first.return_value = SimpleNamespace(email='coach@example.test')
+        staff.return_value = SimpleNamespace(email='coach@example.test')
         def session(request):
             request.login_account = account
             return account

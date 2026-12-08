@@ -168,9 +168,34 @@ export interface PreviousReviewSession {
   transcriptText: string;
   transcriptAvailable: boolean;
   transcriptTruncated: boolean;
+  planningTargets?: McmTarget[];
 }
 
+export interface McmTarget {
+  id: string;
+  focus: string;
+  evidence: string;
+  dueAt: string | null;
+  /** Local editor value retained until a valid UK time can be converted. */
+  dueLocal?: string;
+}
+
+export type McmTargetOutcome = 'achieved' | 'partial' | 'not-achieved' | 'not-reviewed';
+
+export interface McmPlanning {
+  targets: McmTarget[];
+  legacyTargets: McmTarget[];
+  previousInstanceId: string | null;
+  previousTargets: McmTarget[];
+  previousOutcomes: Record<string, McmTargetOutcome>;
+}
+
+export const MCM_TARGETS_KEY = '__mcm_agreed_targets_v1__';
+export const MCM_OUTCOMES_KEY = '__mcm_previous_target_outcomes_v1__';
+
 export interface ReviewInstanceFormDefinition {
+  mcmPlanning?: McmPlanning;
+  reviewPlanning?: McmPlanning;
   /** Historical adapters can reuse the Review Workspace without enabling writes. */
   readOnly?: boolean;
   source?: 'curriculum' | 'aptem' | string;
@@ -258,6 +283,7 @@ export interface ReviewInstanceFormDefinition {
     id: string;
     name: string;
     reviewTypeCode?: string;
+    reviewFamily?: string;
     signatures: Record<ReviewParticipantRole, boolean>;
     visibleTo: Record<ReviewParticipantRole, boolean>;
     recurrence: { interval: number; unit: string };
@@ -303,7 +329,7 @@ const migratedUrl = (instanceId: string) => `/coach_api/migrated-reviews/${encod
 export async function fetchMigratedReviewIntelligence(
   instanceId: string,
   signal?: AbortSignal,
-  options: { refresh?: boolean; generateSummary?: boolean } = {},
+  options: { refresh?: boolean; generateSummary?: boolean; reviewAnswers?: Record<string, unknown> } = {},
 ): Promise<CoachMeetingArtifactsResponse> {
   const path = options.refresh ? 'check-session' : 'intelligence';
   return readJsonResponse<CoachMeetingArtifactsResponse>(await coachFetch(`${migratedUrl(instanceId)}/${path}`, {
@@ -311,7 +337,7 @@ export async function fetchMigratedReviewIntelligence(
     ...(options.refresh ? { method: 'POST' } : {}),
     ...(options.refresh && options.generateSummary ? {
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ generateSummary: true }),
+      body: JSON.stringify({ generateSummary: true, ...(options.reviewAnswers !== undefined ? { reviewAnswers: options.reviewAnswers } : {}) }),
     } : {}),
   }));
 }
@@ -329,9 +355,10 @@ export async function saveMigratedMeetingSummary(instanceId: string, summary: Co
   );
 }
 
-export async function uploadMigratedSummaryTranscript(instanceId: string, transcript: File): Promise<CoachMeetingArtifactsResponse> {
+export async function uploadMigratedSummaryTranscript(instanceId: string, transcript: File, reviewAnswers?: Record<string, unknown>): Promise<CoachMeetingArtifactsResponse> {
   const body = new FormData();
   body.append('transcript', transcript);
+  if (reviewAnswers !== undefined) body.append('reviewAnswers', JSON.stringify(reviewAnswers));
   return readJsonResponse<CoachMeetingArtifactsResponse>(await coachFetch(`${migratedUrl(instanceId)}/summary/from-upload`, {
     method: 'POST', body,
   }));
@@ -340,6 +367,7 @@ export async function uploadMigratedSummaryTranscript(instanceId: string, transc
 export interface MigratedAnswerWrite {
   answerVersion?: string;
   editedFields?: string[];
+  reviewPlanning?: { targets: McmTarget[]; previousOutcomes?: { previousInstanceId: string | null; statuses: Record<string, McmTargetOutcome> } };
 }
 
 export async function submitMigratedReview(instanceId: string, answers: Record<string, unknown>, version?: MigratedAnswerWrite) {
@@ -504,9 +532,10 @@ export async function completeReviewInstance(instanceId: string, answers?: Recor
   return readJsonResponse<ReviewInstanceFormDefinition>(response);
 }
 
-export async function generateReviewMeetingSummary(instanceId: string, transcript?: File) {
-  const body = transcript ? new FormData() : undefined;
+export async function generateReviewMeetingSummary(instanceId: string, transcript?: File, reviewAnswers?: Record<string, unknown>) {
+  const body = transcript || reviewAnswers !== undefined ? new FormData() : undefined;
   if (body && transcript) body.append('transcript', transcript);
+  if (body && reviewAnswers !== undefined) body.append('reviewAnswers', JSON.stringify(reviewAnswers));
   const response = await coachFetch(`${instanceUrl(instanceId)}/meeting-summary`, {
     method: 'POST',
     body,

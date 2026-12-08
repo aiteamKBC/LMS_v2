@@ -246,6 +246,8 @@ export interface CoachMeetingSummaryAction {
   owner?: string;
   dueDate?: string;
   status?: string;
+  /** Brought forward from a previous target the last review left open. */
+  carriedOver?: boolean;
 }
 
 export interface CoachMeetingSummaryPayload {
@@ -255,6 +257,12 @@ export interface CoachMeetingSummaryPayload {
   actions: CoachMeetingSummaryAction[];
   nextSteps: string[];
   support: string[];
+  strengths?: string[];
+  developmentAreas?: string[];
+  agreedTargets?: string[];
+  notAgreed?: string[];
+  /** Present only on the brief schema; absent on stored earlier summaries. */
+  previousTargets?: string[];
 }
 
 export interface CoachMeetingSummary {
@@ -430,14 +438,15 @@ export interface AllCoachesCalendarResponse {
   missingCoaches?: string[];
 }
 
-/** One snapshot-backed request for the super-admin all-coaches week view. */
+/** Load a week for the selected directory page; omitted coaches retains the legacy scope. */
 export async function fetchAllCoachesCalendarEvents(
   signal: AbortSignal | undefined,
-  options: Pick<CoachCalendarFetchOptions, 'start' | 'end'>,
+  options: Pick<CoachCalendarFetchOptions, 'start' | 'end'> & { coachEmails?: string[] },
 ) {
   const params = new URLSearchParams();
   if (options.start) params.set('start', options.start);
   if (options.end) params.set('end', options.end);
+  options.coachEmails?.forEach(email => params.append('coach', email));
   return fetchSharedJsonGet<AllCoachesCalendarResponse>(
     `/coach_api/coaches/calendar?${params.toString()}`,
     { signal, credentials: 'include' },

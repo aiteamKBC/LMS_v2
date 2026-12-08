@@ -60,24 +60,27 @@ def catchup_slot_is_free(owner_email, day, start, duration, *, exclude_event_key
     return start.strftime('%H:%M') in free
 
 
-def coach_session_slot_is_free(owner_email, day, start, duration, *, record=None):
+def coach_session_slot_is_free(owner_email, day, start, duration, *, record=None,
+                               enforce_learner_date_restriction=True):
     """Use the coach's Outlook working hours, in the booking's London clock."""
     free = free_slots(owner_email, day, uk_offset_minutes(day), duration=duration,
                       exclude_event_key=getattr(record, 'event_key', '') or '',
-                      exclude_record_id=getattr(record, 'pk', None), review_self_record=record)
+                      exclude_record_id=getattr(record, 'pk', None), review_self_record=record,
+                      enforce_learner_date_restriction=enforce_learner_date_restriction)
     return start.strftime('%H:%M') in free and start.second == 0 and start.microsecond == 0
 
 
 def free_slots(owner_email, day, offset, *, exclude_event_key='', exclude_record_id=None,
                duration=60, uk_working_hours=False, review_hours=False,
-               review_self_record=None):
+               review_self_record=None, minimum_start=None,
+               enforce_learner_date_restriction=True):
     from coach_api.views import microsoft_graph_request
     from coach_api.models import CoachCalendarEvent
     from .booking_calendar import booking_date_restriction
     from coach_api.booking_hours import (
         REVIEW_DAY_END, REVIEW_DAY_START, validate_review_duration,
     )
-    if booking_date_restriction(day):
+    if enforce_learner_date_restriction and booking_date_restriction(day):
         return []
     if review_hours:
         try:
@@ -122,7 +125,7 @@ def free_slots(owner_email, day, offset, *, exclude_event_key='', exclude_record
             raise ValueError('Incomplete availability')
     except Exception as exc:
         raise AvailabilityUnavailable('Could not check the coach calendar. Please retry before booking.') from exc
-    from coach_api.booking_reservations import calendar_record_occupies_slot
+    from coach_api.booking_reservations import coach_calendar_record_occupies_slot
     busy = []
     records = CoachCalendarEvent.objects.filter(owner_email__iexact=owner_email,
         scheduled_date__range=(day - timedelta(days=1), day + timedelta(days=1)),
@@ -135,7 +138,7 @@ def free_slots(owner_email, day, offset, *, exclude_event_key='', exclude_record
         records = records.exclude(pk=exclude_record_id)
     # Existing coach bookings use the timetable's UK wall-clock convention.
     for record in records:
-        if not calendar_record_occupies_slot(record, availability_read=True):
+        if not coach_calendar_record_occupies_slot(record, availability_read=True):
             continue
         at = datetime.combine(record.scheduled_date, record.scheduled_time, ZoneInfo('Europe/London')).astimezone(timezone.utc)
         busy.append((at, at + timedelta(minutes=record.duration_minutes or 60)))
@@ -155,6 +158,8 @@ def free_slots(owner_email, day, offset, *, exclude_event_key='', exclude_record
         if local.strftime('%A').lower() not in days or local.date() != finish.date():
             continue
         if local.time() < work_start or finish.time() > work_end:
+            continue
+        if minimum_start is not None and at.astimezone(ZoneInfo('Europe/London')).time() < minimum_start:
             continue
         if review_hours:
             review_start = at.astimezone(ZoneInfo('Europe/London'))
@@ -239,7 +244,8 @@ def coach_available_slots(request, kind, pk):
         catchup = purpose == 'catch-up'
         review = purpose == 'review'
         coach_session = purpose == 'coach-session'
-        if coach_session:
+        session_type = request.GET.get('sessionType', '')
+        if coach_session or catchup:
             offset = uk_offset_minutes(day)
         if review and college_day:
             raise ValueError()
@@ -270,6 +276,7 @@ def coach_available_slots(request, kind, pk):
                 return JsonResponse({'error': 'The current booking could not be verified. Refresh and retry.'}, status=409)
             owner_email = existing.owner_email
             review_self_record = existing
+            session_type = existing.event_type
         if review and request.GET.get('excludeEventKey'):
             exclude_event_key = request.GET.get('excludeEventKey', '').strip()
             if len(exclude_event_key) > 255:
@@ -297,10 +304,12 @@ def coach_available_slots(request, kind, pk):
         return JsonResponse({'error': 'Choose a valid date, timezone and duration.'}, status=400)
     unconfirmed = ''
     try:
+        from coach_api.booking_hours import COACH_SESSION_DAY_START
         free = free_slots(owner_email, day, offset, duration=duration,
                           uk_working_hours=catchup, review_hours=review,
                           exclude_event_key=exclude_event_key,
-                          review_self_record=review_self_record)
+                          review_self_record=review_self_record,
+                          minimum_start=COACH_SESSION_DAY_START if coach_session and session_type == 'student-support' else None)
     except AvailabilityUnavailable as exc:
         # A first session must stay bookable when Microsoft cannot be reached.
         #

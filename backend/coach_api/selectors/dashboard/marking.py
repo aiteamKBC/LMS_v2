@@ -20,13 +20,13 @@ def dashboard_marking_projection(context: CoachDashboardContext) -> dict:
 
     sql = """
         SELECT learner_id,
-               MIN(learner_name) AS learner_name,
                COUNT(*) AS pending_count,
                MIN(submitted_at) AS oldest_pending,
                MAX(submitted_at) AS latest_pending
           FROM "Learner".learning_reflection_submissions
          WHERE (learner_id,learner_kind) IN (""" + placeholders + """)
            AND status IN ('submitted_for_tutor_review', 'escalated')
+           AND activity_type <> 'extra_activity'
          GROUP BY learner_id
          ORDER BY oldest_pending, learner_id
     """
@@ -37,11 +37,10 @@ def dashboard_marking_projection(context: CoachDashboardContext) -> dict:
     profile_by_id = {
         str(row.id): row
         for row in context.rows
-        if getattr(row, "enrolment_id", None)
     }
     items = []
     total = 0
-    for learner_id, learner_name, count, oldest, latest in rows:
+    for learner_id, count, oldest, latest in rows:
         profile = profile_by_id.get(str(learner_id))
         if profile is None:
             continue
@@ -50,7 +49,7 @@ def dashboard_marking_projection(context: CoachDashboardContext) -> dict:
         items.append({
             "id": str(profile.id),
             "learnerId": str(profile.id),
-            "learner": learner_name or getattr(profile, "full_name", "") or "Learner",
+            "learner": getattr(profile, "full_name", "") or "Learner",
             "programme": getattr(profile, "programme", "") or "--",
             "group": getattr(profile, "group_name", "") or "--",
             "pendingEvidence": count,

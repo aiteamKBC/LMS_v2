@@ -749,9 +749,11 @@ class CoachingRecordingsApiTests(SimpleTestCase):
             self.assertEqual(response.status_code, 403)
         self.graph.assert_not_called()
 
-    def test_real_access_gate_reads_secondary_grant_from_staff_database(self):
+    def test_real_access_gate_reads_secondary_coach_grant_from_coach_table(self):
         self.staff.access, self.staff.access_extra = 'tutor', 'coach'
+        self.staff.pk = 7
         with patch.object(permissions, '_accesses_of', account_accesses), \
+                patch('coach_api.identities.coach_for_staff', return_value=self.staff), \
                 patch.object(api.StaffUser.objects, 'filter') as query:
             query.return_value.only.return_value.first.return_value = self.staff
             response, data = self.get()
@@ -761,7 +763,9 @@ class CoachingRecordingsApiTests(SimpleTestCase):
     def test_real_access_gate_does_not_trust_an_admin_role_without_grants(self):
         self.account.role = 'admin'
         self.staff.access = 'tutor'
+        self.staff.pk = 7
         with patch.object(permissions, '_accesses_of', account_accesses), \
+                patch('coach_api.identities.coach_for_staff', return_value=None), \
                 patch.object(api.StaffUser.objects, 'filter') as query:
             query.return_value.only.return_value.first.return_value = self.staff
             response, _ = self.get()
@@ -1147,12 +1151,10 @@ class CoachingArchiveInventoryTests(SimpleTestCase):
 
 
 class CoachingRecordingsQueriesTests(SimpleTestCase):
-    def test_coach_directory_respects_secondary_grants_and_normalises_email(self):
-        rows = [SimpleNamespace(email=' COACH@example.invalid ', username='Coach', access='tutor', access_extra='coach'),
-                SimpleNamespace(email=OTHER, username='Other', access='curriculum', access_extra='')]
-        with patch.object(api.StaffUser.objects, 'only') as query:
-            query.return_value.order_by.return_value = rows
+    def test_coach_directory_uses_authorised_canonical_profiles(self):
+        with patch('coach_api.identities.coach_identities', return_value=[SimpleNamespace(email=OWNER,username='Coach')]) as query:
             self.assertEqual(api._coaches(), [{'email': OWNER, 'name': 'Coach'}])
+        query.assert_called_once_with()
 
     def test_own_roster_is_filtered_in_database_and_does_not_prefetch_private_relations(self):
         with patch.object(api.LearnerProfile.objects, 'all') as query:

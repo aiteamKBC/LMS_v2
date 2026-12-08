@@ -61,8 +61,8 @@ class DashboardActivityPlanTests(SimpleTestCase):
             stack.enter_context(patch('login.permissions.authenticate_request', return_value=account if authenticated else None))
             stack.enter_context(patch('login.permissions._accesses_of', return_value=frozenset({role})))
             stack.enter_context(patch('coach_api.auth._staff_access', side_effect=lambda user: user.access))
-            users = stack.enter_context(patch('coach_api.auth.StaffUser.objects'))
-            users.filter.return_value.only.return_value.first.return_value = staff
+            users = stack.enter_context(patch('coach_api.auth.staff_actor'))
+            users.return_value = staff
             stack.enter_context(patch('coach_api.auth._find_coach_staff', return_value=SimpleNamespace(
                 id=2, email='coach-b@example.invalid', access='coach')))
             return endpoint.coach_dashboard_activity_plans(request) if batch else endpoint.coach_dashboard_activity_plan(request, 7)

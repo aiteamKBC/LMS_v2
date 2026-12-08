@@ -12,9 +12,11 @@ import './styles/dropdowns.css'
 import './styles/search-fields.css'
 import { installAuditRequestContext } from './lib/auditRequestContext'
 import { installPerformanceDiagnostics } from './lib/performanceDiagnostics'
+import { installReviewHistoryGuard } from './lib/reviewHistoryGuard'
 
 installPerformanceDiagnostics()
 installAuditRequestContext()
+installReviewHistoryGuard()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

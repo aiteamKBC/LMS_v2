@@ -26,9 +26,30 @@ describe('Marking API contract', () => {
     await fetchMarkingSidebarQueue('official');
     expect(coachFetch.mock.calls.map(call => call[0])).toEqual([
       '/coach_api/coach/marking-queue/submission-1',
-      // Assignments only: activity reflections are no longer marked on this page.
-      '/coach_api/coach/marking-queue?status=all&kind=assignment&page=1&page_size=25',
+      // Both kinds are requested unless the coach selected a type filter.
+      '/coach_api/coach/marking-queue?status=all&page=1&page_size=25',
     ]);
+  });
+
+  it('scopes both the list and review sidebar to a canonical learner profile', async () => {
+    coachFetch.mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ items: [] }))));
+    await fetchMarkingQueue({ scope: 'official', status: 'pending', kind: 'all', learnerId: '42', page: 1 });
+    await fetchMarkingSidebarQueue('official', { kind: 'reflection', learnerId: '42' });
+    expect(coachFetch.mock.calls.map(call => call[0])).toEqual([
+      '/coach_api/coach/marking-queue?status=pending&page=1&page_size=25&learnerId=42',
+      '/coach_api/coach/marking-queue?status=all&kind=reflection&page=1&page_size=25&learnerId=42',
+    ]);
+  });
+
+  it('never applies official learner identity to personal coursework', async () => {
+    coachFetch.mockResolvedValue(new Response(JSON.stringify({ items: [] })));
+    await fetchMarkingQueue({ scope: 'personal', status: 'pending', kind: 'assignment', learnerId: '42', page: 1 });
+    expect(coachFetch.mock.calls[0][0]).not.toContain('learnerId');
+  });
+
+  it('reports the server public error message without treating failure as empty data', async () => {
+    coachFetch.mockResolvedValue(new Response(JSON.stringify({ error: 'marking_queue_unavailable', message: 'Could not load the marking queue.' }), { status: 502 }));
+    await expect(fetchMarkingQueue({ scope: 'official', status: 'pending', kind: 'all', page: 1 })).rejects.toThrow('Could not load the marking queue.');
   });
 });
 

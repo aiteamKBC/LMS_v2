@@ -6,6 +6,7 @@ from learner_api.review_history import _json_value, _sections_by_review, _serial
 
 from .migrated_reviews import FAMILY_BY_SOURCE_TYPE, booking_event_type, review_family, source_is_completed
 from .migrated_summary_binding import binding_state
+from .migrated_review_planning import legacy_targets, stored_planning
 from .models import ImportedReviewInstance
 from .review_sources import ReviewIdentityConflict, booking_for_overlay
 
@@ -15,6 +16,7 @@ def unavailable(reason):
         "available": False, "reason": reason, "instance": None, "review": None,
         "summaryText": "", "transcriptText": "",
         "transcriptAvailable": False, "transcriptTruncated": False,
+        "planningTargets": [],
     })
 
 
@@ -26,10 +28,18 @@ def _normal(value):
     return " ".join(_text(value).split()).casefold()
 
 
-def _sources(profile_id, family):
+def _previous_source_types(family):
+    families = {'PR', 'PR_SKILLS_RADAR'} if family in {'PR', 'PR_SKILLS_RADAR'} else {family}
+    return [key for key, value in FAMILY_BY_SOURCE_TYPE.items() if value in families]
+
+
+def _sources(profile_id, family, *, include_progress_family=False):
     from .views import get_learner_db_alias
 
-    types = [key for key, value in FAMILY_BY_SOURCE_TYPE.items() if value == family]
+    # Skills Radar carry-forward also calls this reader and must retain its
+    # exact-family lookup. Only target follow-up combines both PR variants.
+    types = (_previous_source_types(family) if include_progress_family else
+             [key for key, value in FAMILY_BY_SOURCE_TYPE.items() if value == family])
     with connections[get_learner_db_alias()].cursor() as cursor:
         cursor.execute('''
             SELECT id, learner_id, aptem_review_id, review_name, review_type,
@@ -75,11 +85,29 @@ def _historical_summary(review):
     return "\n\n".join(values) if values else _text(section.get("rawText"))
 
 
-def previous_review(owner, event_key):
+def previous_review(owner, event_key, *, profile_id=None):
     from . import views
 
     owner = owner.strip().casefold()
-    learners = views.fetch_caseload_dashboard_profiles(owner)
+    # This read only needs owned profile and Aptem identity. The dashboard
+    # loader prefetches training plans and evidence for the whole caseload and
+    # can outlast the request gateway before this single review is resolved.
+    if profile_id is None:
+        # An editable overlay already identifies the affected learner. Do not
+        # load the coach's entire caseload to validate that review's targets.
+        profile_id = ImportedReviewInstance.objects.filter(
+            owner_email__iexact=owner, event_key=event_key,
+        ).values_list('learner_profile_id', flat=True).first()
+    if profile_id is not None:
+        learners = list(views.LearnerProfile.objects.annotate(
+            coach_email_key=views.Lower(views.Trim('coach_email')),
+        ).filter(id=profile_id, coach_email_key=owner).only(
+            'id', 'full_name', 'email', 'programme_id', 'cohort_id', 'group_id',
+            'coach_email', 'learner_type', 'enrolment_id', 'aptem_id',
+        ))
+    else:
+        # Historical imports without an overlay retain their existing lookup.
+        learners = views.fetch_caseload_timetable_profiles(owner)
     definition = views._imported_review_definition(owner, event_key, pdf_only=True, learners=learners)
     if not definition:
         return JsonResponse({"detail": "Imported review not found for this coach."}, status=404)
@@ -91,7 +119,9 @@ def previous_review(owner, event_key):
     if not family:
         return unavailable("Previous session context is not available for this review type.")
 
-    sources = _sources(profile_id, family)
+    sources = _sources(profile_id, family, **(
+        {'include_progress_family': True} if family in {'PR', 'PR_SKILLS_RADAR'} else {}
+    ))
     current_id = str(definition["historicalReview"]["id"])
     current = [(row, review) for row, review in sources if str(row["id"]) == current_id]
     if len(current) != 1 or not _source_identity(current[0][0], profile_id, aptem_ids[profile_id]):
@@ -125,6 +155,7 @@ def previous_review(owner, event_key):
     if len(previous) != 1:
         return unavailable("Multiple imported reviews share the previous planned date. The previous session is ambiguous.")
     row, review = previous[0]
+    previous_family = review_family(review.get('type'))
     if not _source_identity(row, profile_id, aptem_ids[profile_id]):
         return unavailable("The previous imported review's learner identity could not be verified.")
 
@@ -146,16 +177,19 @@ def previous_review(owner, event_key):
     if status not in {"in-progress", "awaiting-signature", "completed"}:
         return unavailable("The previous session has not started yet.")
     summary = _historical_summary(review) if historical else ""
+    planning_targets = legacy_targets(review.get("sections"), {}, previous_family, historical=True) if historical else []
     transcript = ""
     if overlay and not historical:
         source = (overlay.template_snapshot or {}).get("templateSource") or {}
-        if source.get("family") and source["family"] != family:
+        if source.get("family") and source["family"] != previous_family:
             return unavailable("The previous review's template does not match its imported type.")
         # Global templates carry no programme key. Never compare Aptem programme
         # IDs with LMS IDs; only a frozen LMS programme key uses this namespace.
         expected_key = views.migrated_programme_key(definition.get("programmeId"), definition.get("programme"))
         if source.get("programmeKey") and source["programmeKey"] != expected_key:
             return unavailable("The previous review belongs to a different programme.")
+        planning_targets = stored_planning(overlay).get('targets') or legacy_targets(
+            (overlay.template_snapshot or {}).get('sections'), overlay.answers or {}, previous_family)
         binding = binding_state(overlay)
         if binding.get("status") == "invalid-binding":
             return unavailable("The previous review's saved summary mapping needs attention.")
@@ -167,7 +201,7 @@ def previous_review(owner, event_key):
         except ReviewIdentityConflict:
             return unavailable("The previous session's calendar association could not be verified.")
         if record:
-            if record.owner_email.casefold() != owner or record.event_type != booking_event_type(family):
+            if record.owner_email.casefold() != owner or record.event_type != booking_event_type(previous_family):
                 return unavailable("The previous session's calendar association could not be verified.")
             # Previous imported Reviews are bound to a verified Teams meeting,
             # not to the appointment's planned time window. Keep source/event
@@ -198,7 +232,8 @@ def previous_review(owner, event_key):
             "status": status,
         },
         "review": {"name": review["name"], "reviewTemplateId": None,
-                   "reviewTypeCode": "aptem_mcm" if family == "MCM" else "aptem_progress_review"},
+                   "reviewTypeCode": "aptem_mcm" if previous_family == "MCM" else "aptem_progress_review"},
         "summaryText": summary, "transcriptText": transcript[:limit],
         "transcriptAvailable": bool(transcript), "transcriptTruncated": len(transcript) > limit,
+        "planningTargets": planning_targets,
     })

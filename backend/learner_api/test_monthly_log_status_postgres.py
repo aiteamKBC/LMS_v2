@@ -19,8 +19,8 @@ CREATE SCHEMA "Audit";
 CREATE SCHEMA enrolment;
 CREATE TABLE enrolment."Created_users" (id bigint PRIMARY KEY);
 INSERT INTO enrolment."Created_users" VALUES (7),(8);
-CREATE TABLE "Learner".learners (id bigint PRIMARY KEY,aptem_id text);
-INSERT INTO "Learner".learners VALUES (70,'7001'),(71,'7101');
+CREATE TABLE "Learner".learners (id bigint PRIMARY KEY,aptem_id text,enrolment_id bigint,programme_id text);
+INSERT INTO "Learner".learners VALUES (70,'7001',7,'10'),(71,'7101',8,'10');
 CREATE TABLE "Learner".learner_monthly_targets (
     learner_id bigint NOT NULL,
     report_month varchar NOT NULL,
@@ -337,7 +337,7 @@ class MonthlyLogStatusPostgresTests(PostgreSQLContractCase):
         target=self.target(); signature,linked=self.sign('learner'); self.assertEqual(linked,target)
         with self.assertRaises(psycopg.errors.ForeignKeyViolation):
             self.db.execute('UPDATE "Learner".learner_monthly_targets SET learner_id=71 WHERE id=%s',[target])
-        with self.assertRaises(psycopg.errors.ForeignKeyViolation):
+        with self.assertRaises((psycopg.errors.ForeignKeyViolation, psycopg.errors.RestrictViolation)):
             self.db.execute('DELETE FROM "Learner".learner_monthly_targets WHERE id=%s',[target])
         self.assertEqual(self.db.execute('SELECT learner_id,monthly_target_id FROM "Learner".learner_monthly_signatures WHERE id=%s',[signature]).fetchone(),(70,target))
 

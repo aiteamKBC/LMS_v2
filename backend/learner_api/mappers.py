@@ -866,7 +866,7 @@ def to_staff_row(u):
         "learningPlan": False,
         "programmeStatus": "",
         "position": _s(u.position),
-        "access": _s(u.access).lower(),
+        "access": '' if _s(u.access).lower() == 'coach' and getattr(u, '_coach_access_enabled', None) is False else _s(u.access).lower(),
         "phone": _s(u.phone_number),
         "title": _s(u.title),
         "preferredName": _s(u.preferred_name),

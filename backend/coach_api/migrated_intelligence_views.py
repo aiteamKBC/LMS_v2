@@ -28,6 +28,7 @@ from .migrated_session_scope import (booking_window, current_reports, has_verifi
                                      stored_transcript_selection, summary_matches_session)
 from .migrated_summary_attempts import claim, owns, release, SummaryInProgress
 from .bound_actual_session import BoundSessionConflict, bound_session
+from .meeting_summary_context import build_review_context, context_fingerprint, request_answers
 
 
 def _association(request, review_id, *, lock=False):
@@ -462,6 +463,11 @@ def migrated_review_check_session(request, review_id):
     if not isinstance(options, dict) or not isinstance(options.get('generateSummary', False), bool):
         return JsonResponse({'detail': 'generateSummary must be a boolean.'}, status=400)
     generate_summary = options.get('generateSummary', False)
+    try:
+        review_context = build_review_context(definition, request_answers(request, options))
+    except ValueError as exc:
+        return JsonResponse({'detail': str(exc)}, status=400)
+    review_context_hash = context_fingerprint(review_context)
     if (overlay.meeting_intelligence or {}).get('actualSession'):
         from .review_rescheduling import archived_claim
         try:
@@ -730,6 +736,8 @@ def migrated_review_check_session(request, review_id):
                                      'code': 'SUMMARY_SUPERSEDED'}, status=409)
             prior_state = locked.meeting_intelligence or {}
             prior_summary_matches = bool(prior_state.get('summary')
+                and (prior_state.get('summaryStatus') == 'edited'
+                     or prior_state.get('reviewContextHash') == review_context_hash)
                 and prior_state.get('source') != 'upload'
                 and summary_matches_session(prior_state, current_record, transcript))
             outdated_summary = bool(prior_state.get('summary')
@@ -746,7 +754,7 @@ def migrated_review_check_session(request, review_id):
         generated, generation_error = None, None
         if token:
             try:
-                generated = openai_meeting_summary(record, transcript['text'])
+                generated = openai_meeting_summary(record, transcript['text'], review_context=review_context)
             except Exception as exc:
                 generation_error = summary_generation_error(request, exc)
 
@@ -803,6 +811,7 @@ def migrated_review_check_session(request, review_id):
             if generated:
                 summary, model = generated
                 state.update(summary=summary, summaryStatus='ready', generatedAt=timezone.now().isoformat(),
+                    reviewContextHash=review_context_hash,
                     summaryProvisional=provisional,
                     generatedFromTranscript=True, transcriptArtifactId=transcript['artifactId'],
                     transcriptHash=hashlib.sha256(transcript['text'].encode('utf-8')).hexdigest(), model=model,

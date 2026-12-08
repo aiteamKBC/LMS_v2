@@ -19,11 +19,8 @@ from .completion_source import read_source, MAX_ROWS
 
 
 def coach_owners():
-    owners = set()
-    for staff in StaffUser.objects.only('email', 'access', 'access_extra'):
-        if ACCESS_COACH in accesses_for_staff(staff) and staff.email:
-            owners.add(staff.email.strip().lower())
-    return owners
+    from .identities import coach_identities
+    return {row.email for row in coach_identities()}
 
 
 def reconcile(data, owners, since, now):

@@ -3,6 +3,7 @@ from django.db import models
 from config.legacy_identity import legacy_field_alias
 from django.db.models.functions import Lower
 from .calendar_identity import CalendarIdentityField, CalendarManager, ALIASES
+from .domain_identity import CoachOwned, IdentityText, EnrolmentIdentity
 import uuid
 
 
@@ -187,7 +188,7 @@ class CoachCalendarEvent(models.Model):
         return f"{self.event_type} #{self.sequence} for {self.learner_name or self.learner_profile_id}"
 
 
-class ReviewBookingReschedule(models.Model):
+class ReviewBookingReschedule(CoachOwned):
     """Immutable context of a coach-rescheduled, unoccupied Review meeting."""
 
     calendar_event_id = models.BigIntegerField(db_index=True)
@@ -195,7 +196,6 @@ class ReviewBookingReschedule(models.Model):
     learner_id = legacy_field_alias("learner_profile_id")
     event_key = models.CharField(max_length=255)
     graph_event_id = models.CharField(max_length=255)
-    owner_email = models.EmailField(max_length=255)
     booking_fingerprint = models.CharField(max_length=64)
     scheduled_date = models.DateField()
     scheduled_time = models.TimeField()
@@ -260,7 +260,7 @@ class MigratedReviewTemplate(models.Model):
         return f"{self.programme_key or self.scope} / {self.review_family}: {self.name}"
 
 
-class ImportedReviewInstance(models.Model):
+class ImportedReviewInstance(CoachOwned):
     """Editable coach-owned state layered over an immutable Aptem review."""
 
     STATUS_IN_PROGRESS = "in-progress"
@@ -277,7 +277,6 @@ class ImportedReviewInstance(models.Model):
     ]
 
     event_key = models.CharField(max_length=255)
-    owner_email = models.EmailField(max_length=255, db_index=True)
     learner_profile_id = models.IntegerField(db_index=True, db_column='learner_id')
     learner_id = legacy_field_alias("learner_profile_id")
     source_review_id = models.BigIntegerField(null=True, blank=True, db_index=True)
@@ -310,11 +309,11 @@ class ImportedReviewInstance(models.Model):
         )
         constraints = [
             models.UniqueConstraint(
-                fields=["owner_email", "event_key"],
+                fields=["owner_coach", "event_key"],
                 name="coach_imported_review_owner_event_unique",
             ),
             models.UniqueConstraint(
-                Lower("owner_email"), models.F("event_key"),
+                models.F("owner_coach"), models.F("event_key"),
                 name="coach_imported_review_owner_event_ci_unique",
             ),
             models.UniqueConstraint(
@@ -330,7 +329,7 @@ class ImportedReviewInstance(models.Model):
         ]
 
 
-class ImportedMeetingOwnership(models.Model):
+class ImportedMeetingOwnership(CoachOwned):
     """Verified provider meeting reserved for one source-qualified APTEM Review.
 
     The calendar ID points to the physical Learner table in PostgreSQL. It is
@@ -348,7 +347,6 @@ class ImportedMeetingOwnership(models.Model):
     calendar_event_id = models.BigIntegerField()
     overlay = models.ForeignKey(ImportedReviewInstance, null=True, blank=True,
                                 on_delete=models.PROTECT, related_name="meeting_ownerships")
-    owner_email = models.EmailField(max_length=255)
     tenant_id = models.UUIDField()
     organizer_id = models.UUIDField()
     online_meeting_id = models.CharField(max_length=240)
@@ -517,7 +515,7 @@ class CoachDashboardSnapshot(models.Model):
         ]
 
 
-class CoachAbsenceReport(models.Model):
+class CoachAbsenceReport(CoachOwned):
     STATUS_PENDING = "pending"
     STATUS_APPROVED = "approved"
     STATUS_DECLINED = "declined"
@@ -528,12 +526,12 @@ class CoachAbsenceReport(models.Model):
     ]
 
     attendance_id = models.BigIntegerField(unique=True)
-    owner_email = models.EmailField(max_length=255, db_index=True)
-    owner_name = models.CharField(max_length=255, blank=True)
-    enrolment_id = models.IntegerField(db_index=True, db_column='learner_id')
+    owner_name = IdentityText()
+    learner_profile_id = models.BigIntegerField(db_column='learner_id')
+    enrolment_id = EnrolmentIdentity()
     learner_id = legacy_field_alias("enrolment_id")
-    learner_name = models.CharField(max_length=255)
-    learner_email = models.EmailField(max_length=255, blank=True)
+    learner_name = IdentityText()
+    learner_email = IdentityText()
     session_title = models.CharField(max_length=255)
     session_date = models.DateField(db_index=True)
     session_time = models.TimeField(null=True, blank=True)
@@ -558,8 +556,8 @@ class CoachAbsenceReport(models.Model):
         db_table = _table_name('coach_test_absence_reports', 'Coach"."coach_absence_report')
         ordering = ["-session_date", "learner_name"]
         indexes = [
-            models.Index(fields=["owner_email", "status", "-session_date"], name="coach_abs_owner_status_idx"),
-            models.Index(fields=["enrolment_id", "-session_date"], name="coach_abs_learner_date_idx"),
+            models.Index(fields=["owner_coach", "status", "-session_date"], name="coach_abs_owner_status_idx"),
+            models.Index(fields=["learner_profile_id", "-session_date"], name="coach_abs_learner_date_idx"),
         ]
         constraints = [
             models.CheckConstraint(
@@ -579,38 +577,28 @@ class CoachAbsenceReport(models.Model):
         return f"{self.learner_name}: {self.session_title} ({self.status})"
 
 
-class CoachManualAttendance(models.Model):
+class CoachManualAttendance(CoachOwned):
     STATUS_PRESENT = "present"
     STATUS_ABSENT = "absent"
     STATUS_CHOICES = [(STATUS_PRESENT, "Present"), (STATUS_ABSENT, "Absent")]
 
-    owner_email = models.EmailField(max_length=255, db_index=True)
     learner_profile_id = models.IntegerField(db_index=True, db_column='learner_id')
     learner_id = legacy_field_alias("learner_profile_id")
-    # Stable cross-schema links already present on Coach.coach_manual_attendance.
-    # learner_profile_id/enrolment_id remain historical snapshots used by the existing
-    # attendance contract; these relations are the canonical joins for new code.
-    learner_profile_link = models.ForeignKey(
-        "learner_api.LearnerProfile",
-        db_column="learner_profile_link_id",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="coach_manual_attendance_links",
-        db_index=False,
+    # Compatibility relation names join through the canonical learner_id column.
+    # The enrolment namespace is derived from that profile's explicit bridge.
+    learner_profile_link = models.ForeignObject(
+        'learner_api.LearnerProfile', from_fields=('learner_profile_id',), to_fields=('id',),
+        on_delete=models.PROTECT, related_name='+', null=True,
     )
-    enrolment_id = models.IntegerField(null=True, blank=True)
-    enrolment_link = models.ForeignKey(
-        "learner_api.EnrolmentUser",
-        db_column="enrolment_link_id",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="coach_manual_attendance_enrolment_links",
-        db_index=False,
+    learner_profile_link_id = legacy_field_alias('learner_profile_id')
+    enrolment_id = EnrolmentIdentity(null=True, blank=True)
+    enrolment_link = models.ForeignObject(
+        'learner_api.EnrolmentUser', from_fields=('enrolment_id',), to_fields=('id',),
+        on_delete=models.PROTECT, related_name='+', null=True,
     )
-    learner_name = models.CharField(max_length=255)
-    learner_email = models.EmailField(max_length=255, blank=True)
+    enrolment_link_id = legacy_field_alias('enrolment_id')
+    learner_name = IdentityText()
+    learner_email = IdentityText()
     session_date = models.DateField(db_index=True)
     module_name = models.CharField(max_length=255)
     session_title = models.CharField(max_length=255)
@@ -623,7 +611,7 @@ class CoachManualAttendance(models.Model):
         db_table = _table_name("coach_test_manual_attendance", 'Coach"."coach_manual_attendance')
         ordering = ["-session_date", "-id"]
         indexes = [
-            models.Index(fields=["owner_email", "learner_profile_id", "-session_date"], name="coach_manual_att_owner_idx"),
+            models.Index(fields=["owner_coach", "learner_profile_id", "-session_date"], name="coach_manual_att_owner_idx"),
         ]
         constraints = [
             models.CheckConstraint(
@@ -633,7 +621,7 @@ class CoachManualAttendance(models.Model):
         ]
 
 
-class CoachAttendanceSourceAdjustment(models.Model):
+class CoachAttendanceSourceAdjustment(CoachOwned):
     """Coach correction for one learner's source attendance row.
 
     The scheduled occurrence and its Teams evidence remain intact for every
@@ -641,20 +629,14 @@ class CoachAttendanceSourceAdjustment(models.Model):
     both the learner and coach registers.
     """
 
-    owner_email = models.EmailField(max_length=255)
     learner_profile_id = models.IntegerField(db_index=True, db_column='learner_id')
     learner_id = legacy_field_alias("learner_profile_id")
-    # Existing FK column; kept as learner_profile_id for joins until all
-    # readers use the stable learner_profile_link relation.
-    learner_profile_link = models.ForeignKey(
-        "learner_api.LearnerProfile",
-        db_column="learner_profile_link_id",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="coach_attendance_adjustment_links",
-        db_index=False,
+    # Compatibility relation name for the canonical learner_id column.
+    learner_profile_link = models.ForeignObject(
+        'learner_api.LearnerProfile', from_fields=('learner_profile_id',), to_fields=('id',),
+        on_delete=models.PROTECT, related_name='+', null=True,
     )
+    learner_profile_link_id = legacy_field_alias('learner_profile_id')
     source = models.CharField(max_length=40)
     source_id = models.CharField(max_length=255)
     session_date = models.DateField(null=True, blank=True)
@@ -709,7 +691,7 @@ class ReviewAttendanceLink(models.Model):
         ]
 
 
-class CoachCalendarColorPreference(models.Model):
+class CoachCalendarColorPreference(CoachOwned):
     """Per-coach timetable colours: one row per category default or per
     single-event override. Never read by the timetable event builders in
     views.py -- the frontend merges these into eventConfig() output itself,
@@ -719,7 +701,6 @@ class CoachCalendarColorPreference(models.Model):
     SCOPE_EVENT = "event"
     SCOPE_CHOICES = [(SCOPE_CATEGORY, "Category"), (SCOPE_EVENT, "Event")]
 
-    owner_email = models.EmailField(max_length=255, db_index=True)
     scope = models.CharField(max_length=16, choices=SCOPE_CHOICES)
     scope_key = models.CharField(max_length=255)
     color = models.CharField(max_length=7)
@@ -732,11 +713,11 @@ class CoachCalendarColorPreference(models.Model):
             'Coach"."coach_calendar_color_preference',
         )
         indexes = [
-            models.Index(fields=["owner_email", "scope"], name="coach_color_owner_scope_idx"),
+            models.Index(fields=["owner_coach", "scope"], name="coach_color_owner_scope_idx"),
         ]
         constraints = [
             models.UniqueConstraint(
-                fields=["owner_email", "scope", "scope_key"],
+                fields=["owner_coach", "scope", "scope_key"],
                 name="coach_color_pref_owner_scope_key_uniq",
             ),
             models.CheckConstraint(

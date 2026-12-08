@@ -1,8 +1,8 @@
 """Authentication and ownership boundary for the Coach workspace.
 
-Coach data is still keyed by email in the existing schemas.  The email used for
-that lookup must nevertheless come from the authenticated staff row, never from
-the browser.  Legacy ``owner_email``/``ownerEmail`` values are accepted only as
+Coach data is still keyed by email in some schemas. The email used for that
+lookup comes from the Coach profile linked to the authenticated account, never
+from the browser. Legacy ``owner_email``/``ownerEmail`` values are accepted only as
 an equality assertion while the frontend is migrated away from sending them.
 
 One deliberate exception exists: a ``super-admin`` may **read** a named coach's
@@ -18,13 +18,14 @@ import json
 import logging
 
 from django.db import DatabaseError
-from django.db.models.functions import Lower, Trim
 from django.http import JsonResponse
 
 from learner_api.constants import ACCESS_COACH, ACCESS_SUPER_ADMIN
 from learner_api.models import StaffUser
 from login.permissions import require_access
 from login.security import normalize_email
+from login.workspace_grants import staff_actor
+from .identities import coach_for_email
 
 
 logger = logging.getLogger(__name__)
@@ -152,31 +153,8 @@ def _staff_access(staff) -> str:
 
 
 def _find_coach_staff(email: str):
-    """The staff row for ``email``, but only if it actually holds Coach access.
-
-    Matched on the normalised address rather than the raw column: the staff table
-    is free text, so the same address turns up with stray whitespace or mixed
-    case across records.
-    """
-    if not email:
-        return None
-    # Coach may be held as the primary grant OR as an additional one, so the
-    # match cannot be an equality on "Access" alone: a tutor who also coaches
-    # would be invisible here and an administrator could not open their
-    # workspace. The candidates are narrowed in SQL by address, then the
-    # authoritative membership test is applied in Python, so the two columns are
-    # combined in exactly one place (login.identity.accesses_for_staff).
-    from login.identity import accesses_for_staff
-
-    candidates = (
-        StaffUser.objects.annotate(staff_email_key=Lower(Trim("email")))
-        .filter(staff_email_key=email)
-        .only("id", "email", "access", "access_extra", "username")
-    )
-    for staff in candidates:
-        if ACCESS_COACH in accesses_for_staff(staff):
-            return staff
-    return None
+    """Resolve an authorised Coach profile, including secondary Coach grants."""
+    return coach_for_email(email) if email else None
 
 
 def _legacy_owner_mismatch(request, canonical_email: str):
@@ -192,8 +170,8 @@ def _legacy_owner_mismatch(request, canonical_email: str):
 def coach_access_required(view):
     """Require a real Coach session and attach its canonical server identity.
 
-    ``require_access`` supplies the standard 401/403 behavior and refreshes the
-    grant from ``Staff_users``.  Its documented super-admin bypass is then
+    ``require_access`` supplies shared session checks and the current Coach
+    grant from ``curriculum.coaches``. Its super-admin bypass is then
     narrowed here: an ordinary Coach route is not an implicit impersonation
     mechanism, so a super-admin receives a Coach identity only when the request
     **names** the coach it wants through ``viewAsCoach``.
@@ -220,11 +198,10 @@ def coach_access_required(view):
         if account.subject_type != "staff":
             return _forbidden()
 
-        staff = (
-            StaffUser.objects.filter(pk=account.subject_id)
-            .only("id", "email", "access", "username")
-            .first()
-        )
+        try:
+            staff = staff_actor(account)
+        except DatabaseError:
+            return _forbidden(code='coach_lookup_unavailable', message='Unable to confirm Coach access right now.')
         if staff is None:
             return _forbidden()
 

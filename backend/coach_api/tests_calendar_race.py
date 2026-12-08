@@ -49,9 +49,7 @@ class CoachCalendarRaceTests(TransactionTestCase):
         self.account, _ = ensure_account("staff", self.staff.id, subject=self.staff)
         # Login identity and calendar ownership are different canonical records.
         # The calendar stores owner_coach_id, never a copied owner email/name.
-        self.owner = PlacementCoach.objects.using('default').create(
-            id=f'race-owner-{uuid.uuid4().hex}', name=self.staff.username,
-            email=self.coach_email, status='active')
+        self.owner = PlacementCoach.objects.using('default').get(staff_user_id=staff_id)
         self.other_owner = PlacementCoach.objects.using('default').create(
             id=f'race-other-{uuid.uuid4().hex}', name='Other Coach',
             email=f'other-{uuid.uuid4().hex}@kbc.invalid', status='active')

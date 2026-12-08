@@ -12,7 +12,7 @@ vi.mock('@/api/coachingCompletion', async importOriginal => ({
 }));
 const account = { id: 1, role: 'staff', access: 'coach' } as AuthUser;
 const item = { id: 'completion:1', reminderId: 1, text: 'MCM: Synthetic Learner — complete this session in Aptem.',
-  createdAt: '2026-10-24T12:00:00Z', unread: true, link: '/coach/coaching-recordings?meeting=verified-id' };
+  createdAt: '2026-10-24T12:00:00Z', unread: true, link: '/coach/recordings?meeting=verified-id' };
 describe('completion inbox', () => {
   afterEach(cleanup);
   beforeEach(() => { vi.mocked(loadCompletionNotifications).mockReset().mockResolvedValue([item]); vi.mocked(updateCompletionNotifications).mockReset().mockResolvedValue(undefined); });

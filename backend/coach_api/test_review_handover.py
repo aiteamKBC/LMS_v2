@@ -84,13 +84,13 @@ class HandoverPersistenceTests(TestCase):
                 patch.object(views, 'lock_learner_calendar') as lock, \
                 patch.object(handover.EnrolmentUser.all_learners, 'using') as users, \
                 patch.object(handover.LearnerProfile.objects, 'using') as profiles, \
-                patch.object(handover.StaffUser.objects, 'using') as staff, \
+                patch('coach_api.identities.coach_for_email') as staff, \
                 patch.object(handover, 'source_reviews', return_value=rows), \
                 patch.object(handover, 'booking_for_imported_review', return_value=booking), \
                 patch.object(views, 'microsoft_graph_request') as graph:
             users.return_value.select_for_update.return_value.get.return_value = user
             profiles.return_value.select_for_update.return_value.get.return_value = profile
-            staff.return_value.filter.return_value.only.return_value.__getitem__.return_value = [SimpleNamespace(email=NEW)]
+            staff.return_value = SimpleNamespace(email=NEW)
             result = handover.save_assignment(user, profile, fields, {key: fields[key] for key in ('coach_name', 'coach_email')})
         graph.assert_not_called()
         lock.assert_called_once_with(901)
@@ -242,12 +242,12 @@ class HandoverInFlightTests(TestCase):
                 patch.object(views, 'lock_learner_calendar'), \
                 patch.object(handover.EnrolmentUser.all_learners, 'using') as users, \
                 patch.object(handover.LearnerProfile.objects, 'using') as profiles, \
-                patch.object(handover.StaffUser.objects, 'using') as staff, \
+                patch('coach_api.identities.coach_for_email') as staff, \
                 patch.object(handover, 'source_reviews', return_value=[source]), \
                 patch.object(handover, 'booking_for_imported_review', return_value=self.calendar):
             users.return_value.select_for_update.return_value.get.return_value = user
             profiles.return_value.select_for_update.return_value.get.return_value = profile
-            staff.return_value.filter.return_value.only.return_value.__getitem__.return_value = [SimpleNamespace(email=NEW)]
+            staff.return_value = SimpleNamespace(email=NEW)
             saved, result = handover.save_assignment(user, profile, {'coach_email': NEW}, {'coach_email': NEW})
         self.assertTrue(saved)
         self.assertEqual(result['blocked'], [{'reviewId': self.overlay.event_key, 'code': 'booking_handover_required'}])

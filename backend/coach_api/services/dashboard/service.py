@@ -41,46 +41,9 @@ class CoachDashboardService:
     SCHEMA_VERSION = 23
 
     def build(self) -> dict:
-        """Read the persistent projection; build once only if it is absent."""
-        if getattr(settings, "COACH_DASHBOARD_SHARED_READ_MODEL_ENABLED", False):
-            from coach_api.read_model import MODEL_KEY, SCOPE_TYPE
-            from read_models.repository import get_read_model
-
-            shared = get_read_model(
-                MODEL_KEY,
-                SCOPE_TYPE,
-                self.context.owner_email,
-                schema_version=self.SCHEMA_VERSION,
-                cache_ttl=max(int(getattr(settings, "COACH_DASHBOARD_CACHE_TTL", 30)), 1),
-            )
-            if shared is not None:
-                payload = dict(shared.payload)
-                payload["readModel"] = {
-                    "version": shared.schema_version,
-                    "refreshedAt": shared.refreshed_at.isoformat(),
-                }
-                return self.normalize_start_dates(payload, refresh_otjh=True)
-
-        # Resolve through the compatibility module so existing patch points and
-        # operational tooling remain valid during the module relocation.
-        from coach_api import dashboard_service as compatibility
-        snapshot = compatibility.CoachDashboardSnapshot.objects.filter(
-            owner_email=self.context.owner_email,
-            schema_version=self.SCHEMA_VERSION,
-        ).only("payload", "refreshed_at").first()
-        if snapshot is not None:
-            return self.normalize_start_dates(self._snapshot_payload(snapshot, version=self.SCHEMA_VERSION), refresh_otjh=True)
-        previous = compatibility.CoachDashboardSnapshot.objects.filter(
-            owner_email=self.context.owner_email,
-        ).order_by("-refreshed_at").only(
-            "payload", "refreshed_at", "schema_version",
-        ).first()
-        if previous is not None:
-            # A schema mismatch should not make the first page load wait for a
-            # full caseload rebuild.  Serve the newest durable projection and
-            # let dashboard_view enqueue the schema refresh after responding.
-            return self.normalize_start_dates(self._snapshot_payload(previous, version=previous.schema_version), refresh_otjh=True)
-        return self.refresh()
+        """Compose current domain facts; HTTP reads never persist a snapshot."""
+        from .current import build_current
+        return build_current(self.context.owner_email, today=self.context.today)
 
     def normalize_start_dates(self, previous_payload: dict, *, refresh_otjh=False) -> dict:
         """Correct persisted/cached dates with read-only, coach-scoped source reads.

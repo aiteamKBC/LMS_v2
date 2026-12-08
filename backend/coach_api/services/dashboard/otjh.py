@@ -5,12 +5,13 @@ from coach_api.selectors.otjh import learner_programme_window
 from .timing import dashboard_stage
 
 
-def refresh_otjh_rows(payload, rows, *, today):
+def refresh_otjh_rows(payload, rows, *, today, totals=None):
     from coach_api import views as domain
 
     rows_by_id = {str(row.id): row for row in rows}
     with dashboard_stage("otjh_enrichment") as stats:
-        totals = otjh_summary_bulk([getattr(row, "enrolment_id", None) for row in rows])
+        if totals is None:
+            totals = otjh_summary_bulk([getattr(row, "enrolment_id", None) for row in rows])
         stats["row_count"] = len(totals)
     for learner in payload.get("learners") or []:
         row = rows_by_id.get(str(learner.get("id")))

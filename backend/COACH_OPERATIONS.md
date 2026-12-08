@@ -29,32 +29,42 @@ continuously supervised Graph-capable worker process, including startup, health
 checks, restart policy, and deployment ownership. The HTTP `202` contract must not
 be enabled until that worker is deployed and verified.
 
-## Hourly Coach Dashboard snapshots
+## Coach Dashboard refresh — automatic scheduler retired
 
-The Coach Dashboard page reads the persisted `CoachDashboardSnapshot`; the full
-build reads many remote tables and is far too slow to run inside a request. Each
-serving process (Daphne/ASGI or WSGI) starts one background thread on its first
-HTTP request (`coach_api/dashboard_snapshot_scheduler.py`, wired in
-`config/asgi.py` and `config/wsgi.py`), exactly like the session-results and
-catch-up reminder runners. Every 5 minutes it rebuilds each Coach whose snapshot
-is older than one hour, or was built by an older schema version. Each Coach is
-claimed with one conditional `UPDATE` first, so several processes never rebuild
-the same Coach, and one Coach failing never stops the others. A Coach with no
-snapshot yet is still built once on their first visit.
+The legacy `coach_api/dashboard_snapshot_scheduler.py` no longer starts a thread,
+timer or recurring database scan. Its existing ASGI/WSGI wrappers pass requests
+through without scheduling work. `start_scheduler()` always returns `False`,
+including when `COACH_DASHBOARD_SNAPSHOT_SCHEDULE=true` remains in an environment.
 
-- Interval: `COACH_DASHBOARD_SNAPSHOT_INTERVAL_SECONDS` (default `3600`, minimum `300`).
-- Opt out (e.g. if an external scheduler runs the command instead):
-  `COACH_DASHBOARD_SNAPSHOT_SCHEDULE=false`.
-- Immediate rebuild by hand: `python manage.py refresh_coach_dashboard_snapshots`
-  (all Coaches, or `--coach <email>`); `--due` applies the same hourly rule and
-  claim as the background schedule, so it is also safe as a cron entry:
+Existing request-scoped reads, change events and the visible-row activity-plan
+stream remain unchanged. The stream updates activity counts for up to 25 selected
+learners; it does not update every attendance/hour field. Live delivery requires
+ASGI and the PostgreSQL activity-event migration/connection. A disconnected
+stream shows saved values and offers an explicit reconnect, without timed retries.
 
-  ```cron
-  0 * * * * cd /path/to/LMS/backend && .venv/bin/python manage.py refresh_coach_dashboard_snapshots --due
-  ```
+Shared read-model worker provisioning, activation and replacement of its polling
+mode are deferred from this change. Retiring the old scheduler does not prove
+that queued dashboard events are being processed. No worker, cron job, environment
+setting or deployed service is changed by this code update. Until worker delivery
+is verified, dashboard freshness remains dependent on the existing read/refresh
+paths; do not claim automatic end-to-end updates are operational.
 
-- Verify: log lines `coach_dashboard_snapshot_schedule refreshed=N skipped=N failed=N`,
-  and each snapshot's `refreshed_at` in `Coach.coach_dashboard_snapshot` moving forward hourly.
+For an authorized manual recovery after verifying the database target, identify
+the affected coach explicitly:
+
+```text
+python manage.py refresh_coach_dashboard_snapshots --coach coach@example.invalid
+```
+
+`--coach` is required; missing/blank/unknown identities fail without a whole-staff
+scan. Add `--due` to retain the age/version claim for the selected coach.
+`COACH_DASHBOARD_SNAPSHOT_INTERVAL_SECONDS` (default `3600`, minimum `300`) controls
+that manual due-age check only; it does not activate a timer. The command reports
+refreshed/skipped/failed counts and surfaces failures.
+
+The previous all-coach command and cron recommendation are withdrawn. Do not
+schedule repeated scans or substitute a global reconciliation job for the missing
+worker integration. Existing stored snapshots and history are preserved.
 
 ## Scheduled Teams artifact sync
 

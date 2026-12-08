@@ -20,7 +20,7 @@ class PersonalReviewHttpTests(unittest.TestCase):
         from coach_api import personal_learning as views
         self.views = views
         self.factory = RequestFactory()
-        self.coach = SimpleNamespace(id=9, uuid='staff-9', username='Course Coach', email='coach@example.invalid',
+        self.coach = SimpleNamespace(pk=9, id=9, uuid='staff-9', username='Course Coach', email='coach@example.invalid',
                                      access='coach', access_extra='', status='active')
         self.actor = SimpleNamespace(id=11, role='staff', subject_type='staff', subject_id=9,
                                      display_name='Course Coach', email='coach@example.invalid')
@@ -49,7 +49,11 @@ class PersonalReviewHttpTests(unittest.TestCase):
             pending = copy.deepcopy(self.state)
             yield pending
             self.state = pending
+        from login.identity import accesses_for_staff
         patches = [patch.object(StaffUser, 'objects', self.manager),
+            patch('coach_api.identities.coach_identities', side_effect=lambda: [self.coach] if 'coach' in accesses_for_staff(self.coach) else []),
+            patch('coach_api.identities.coach_for_staff', side_effect=lambda _: self.coach if 'coach' in accesses_for_staff(self.staff) else None),
+            patch('coach_api.auth.coach_for_email', side_effect=lambda email: self.coach if email==self.coach.email else None),
             patch('login.permissions.authenticate_request', side_effect=authenticate),
             patch.object(rules, 'connections', {'enrolment': SimpleNamespace(cursor=lambda: self.cursor)}),
             patch.object(views.store, 'edit', side_effect=edit),
@@ -68,7 +72,7 @@ class PersonalReviewHttpTests(unittest.TestCase):
             self.actor = actor
             self.assertEqual(self.views.marking(self.request(), self.submission_id).status_code, status)
         self.actor = original
-        self.staff = SimpleNamespace(access='tutor', access_extra='')
+        self.staff = SimpleNamespace(pk=9, access='tutor', access_extra='')
         self.assertEqual(self.views.marking(self.request(), self.submission_id).status_code, 403)
         self.cursor.execute.assert_not_called()
 
@@ -90,7 +94,7 @@ class PersonalReviewHttpTests(unittest.TestCase):
     def test_admin_viewing_course_coach_cannot_accept_own_work(self):
         self.actor = SimpleNamespace(id=7, role='admin', subject_type='staff', subject_id=20,
                                     display_name='Synthetic Admin', email=self.owner_email)
-        self.staff = SimpleNamespace(id=20, access='super-admin', access_extra='')
+        self.staff = SimpleNamespace(pk=20, id=20, username='Synthetic Admin', email=self.owner_email, access='super-admin', access_extra='')
         with patch('coach_api.auth._find_coach_staff', return_value=self.coach):
             response = self.views.marking(self.request('patch', {'decision': 'accepted', 'version': 1},
                                          '?viewAsCoach=coach@example.invalid'), self.submission_id)

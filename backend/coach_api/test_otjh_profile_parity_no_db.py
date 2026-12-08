@@ -157,12 +157,13 @@ class OtjhParityTests(SimpleTestCase):
         owner = self.owner()
         with patch.object(canonical, 'query', side_effect=[
             [owner], [{'learner_id': 30}], [], [{'learner_id': 30, 'actual_seconds': 36000}], [], [],
-        ]), patch.object(canonical, 'entries_for', return_value=[
+        ]), patch.object(canonical, 'entries_for_bulk', return_value={30: [
             {'accepted': True, 'actual_seconds': 120, 'retake_timing_applied': True},
-        ]) as entries:
+        ]}) as entries:
             facts = canonical.otjh_summary_bulk([80])[80]
         self.assertAlmostEqual(facts['actual'], 0.0333)
-        entries.assert_called_once_with(owner, lineage_only=True)
+        entries.assert_called_once()
+        self.assertEqual(list(entries.call_args.args[0]), [owner])
 
     def test_empty_caseload_performs_no_reads(self):
         with patch.object(canonical, "query") as query:
@@ -186,7 +187,7 @@ class OtjhParityTests(SimpleTestCase):
         self.assertEqual(result['planned'], 2)
 
     def test_cached_snapshot_gets_live_hours_and_plan_on_every_request(self):
-        stale = {"learners": [{"id": "30", "otjhCompleted": 1, "otjhPlanned": None,
+        stale = {"readModel": {"source": "current-tables"}, "learners": [{"id": "30", "otjhCompleted": 1, "otjhPlanned": None,
                                "rawProgramStatus": "Delivery"}]}
         row = SimpleNamespace(id=30, enrolment_id=80, programme_status="Delivery", _caseload_source=None,
                               start_date=date(2025,1,1), end_date=date(2027,1,1))

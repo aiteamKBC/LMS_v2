@@ -230,6 +230,11 @@ class PlacementCoach(models.Model):
     name = models.TextField()
     email = models.EmailField(max_length=320)
     status = models.CharField(max_length=32)
+    staff_user_id = models.BigIntegerField(null=True)
+    staff_uuid = models.UUIDField(null=True)
+    staff_status = models.TextField(null=True)
+    coach_access_enabled = models.BooleanField(default=False)
+    directory_visible = models.BooleanField(default=False)
 
     class Meta:
         managed = False

@@ -44,6 +44,7 @@ import {
   statusPillClass,
 } from '@/pages/coach/shared/calendarEvents';
 import type { CoachCalendarEvent } from '@/pages/coach/shared/calendarEvents';
+import { COACH_SESSION_MIN_TIME, COACH_SESSION_TIME_HINT, COACH_SUPPORT_INTERVAL_HINT, coachSessionTimeError, coachSupportIntervalError } from '@/pages/coach/shared/bookingHours';
 import {
   ModernDatePicker,
   ModernDurationPicker,
@@ -1238,6 +1239,11 @@ export default function CoachTimetablePage() {
     return scheduleEventOptions.find(event => eventIdentity(event) === scheduleModalEventKey) || scheduleEventOptions[0] || null;
   }, [scheduleEventOptions, scheduleModalEventKey]);
   const isReviewSchedule = ['mcr', 'progress-review', 'review'].includes(scheduleModalType);
+  const isSupportSchedule = ['catch-up', 'student-support'].includes(scheduleModalType);
+  const createSessionTimeError = coachSessionTimeError(createSessionType, createSessionTime)
+    || coachSupportIntervalError(createSessionType, createSessionTime);
+  const scheduleSessionTimeError = coachSessionTimeError(scheduleModalType, scheduleModalTime)
+    || coachSupportIntervalError(scheduleModalType, scheduleModalTime);
 
   useEffect(() => {
     setCreateReviewTimes([]);
@@ -1714,6 +1720,10 @@ export default function CoachTimetablePage() {
 
   const handleCreateSession = useCallback(async () => {
     if (!createSessionLearnerId || !createSessionDate || !createSessionTime) return;
+    if (createSessionTimeError) {
+      setCreateSessionError(createSessionTimeError);
+      return;
+    }
 
     setCreateSessionBusy(true);
     setCreateSessionError(null);
@@ -1761,6 +1771,7 @@ export default function CoachTimetablePage() {
     createSessionLearnerId,
     createSessionNotes,
     createSessionTime,
+    createSessionTimeError,
     createSessionType,
     focusEventOnCalendar,
     updateSingleEvent,
@@ -1834,6 +1845,10 @@ export default function CoachTimetablePage() {
 
   const handleModalScheduleSave = useCallback(async () => {
     if (!selectedScheduleEvent?.eventKey) return;
+    if (scheduleSessionTimeError) {
+      setScheduleModalError(scheduleSessionTimeError);
+      return;
+    }
     if (isReviewSchedule && (scheduleReviewAvailabilityLoading || scheduleReviewAvailabilityError
       || !scheduleReviewTimes.includes(scheduleModalTime))) return;
 
@@ -1875,6 +1890,7 @@ export default function CoachTimetablePage() {
     scheduleModalDate,
     scheduleModalDuration,
     scheduleModalTime,
+    scheduleSessionTimeError,
     isReviewSchedule,
     scheduleReviewAvailabilityError,
     scheduleReviewAvailabilityLoading,
@@ -3400,12 +3416,20 @@ export default function CoachTimetablePage() {
                       {!createReviewAvailabilityLoading && !createReviewAvailabilityError && createSessionDate && !createReviewTimes.length && <span role="status" className="mt-1 block text-xs text-foreground-500">No available Review times for this date and duration.</span>}
                     </>
                   ) : (
-                    <input
-                      type="time"
-                      value={createSessionTime}
-                      onChange={event => setCreateSessionTime(event.target.value)}
-                      className="w-full rounded-lg border border-background-200 bg-white px-4 py-2.5 text-sm font-medium text-foreground-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-200"
-                    />
+                    <>
+                      <input
+                        type="time"
+                        min={COACH_SESSION_MIN_TIME}
+                        step={createSessionType === 'student-support' ? 900 : undefined}
+                        value={createSessionTime}
+                        aria-invalid={Boolean(createSessionTimeError)}
+                        aria-describedby="create-session-time-hint"
+                        onChange={event => setCreateSessionTime(event.target.value)}
+                        className="w-full rounded-lg border border-background-200 bg-white px-4 py-2.5 text-sm font-medium text-foreground-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-200"
+                      />
+                      <span id="create-session-time-hint" className="mt-1 block text-xs text-foreground-500">{COACH_SESSION_TIME_HINT}</span>
+                      {createSessionType === 'student-support' && <span className="mt-1 block text-xs text-foreground-500">{COACH_SUPPORT_INTERVAL_HINT}</span>}
+                    </>
                   )}
                 </label>
               </section>
@@ -3488,7 +3512,7 @@ export default function CoachTimetablePage() {
                   <button
                     type="button"
                     onClick={handleCreateSession}
-                    disabled={createSessionBusy || !createSessionLearnerId || !createSessionDate || !createSessionTime}
+                    disabled={createSessionBusy || !createSessionLearnerId || !createSessionDate || !createSessionTime || Boolean(createSessionTimeError)}
                     className="inline-flex items-center gap-2 rounded-lg bg-primary-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-smooth hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <AppIcon className={`${createSessionBusy ? 'ri-loader-4-line animate-spin' : 'ri-calendar-check-line'} text-base`}></AppIcon>
@@ -3710,7 +3734,11 @@ export default function CoachTimetablePage() {
                           {!scheduleReviewAvailabilityLoading && !scheduleReviewAvailabilityError && scheduleModalDate && !scheduleReviewTimes.length && <p role="status" className="mt-1 text-xs text-foreground-500">No available Review times for this date and duration.</p>}
                         </>
                       ) : (
-                        <ScheduleTimeInput value={scheduleModalTime} onChange={setScheduleModalTime} />
+                        <>
+                          <ScheduleTimeInput value={scheduleModalTime} onChange={setScheduleModalTime} min={isSupportSchedule ? COACH_SESSION_MIN_TIME : undefined} />
+                          {isSupportSchedule && <span className="mt-1 block text-xs text-foreground-500">{COACH_SESSION_TIME_HINT}</span>}
+                          {scheduleModalType === 'student-support' && <span className="mt-1 block text-xs text-foreground-500">{COACH_SUPPORT_INTERVAL_HINT}</span>}
+                        </>
                       )}
                     </label>
 
@@ -3772,6 +3800,7 @@ export default function CoachTimetablePage() {
                     type="button"
                     onClick={handleModalScheduleSave}
                     disabled={scheduleModalBusy || !selectedScheduleEvent || !scheduleModalDate || !scheduleModalTime
+                      || Boolean(scheduleSessionTimeError)
                       || (isReviewSchedule && (scheduleReviewAvailabilityLoading || Boolean(scheduleReviewAvailabilityError) || !scheduleReviewTimes.includes(scheduleModalTime)))}
                     className="inline-flex items-center gap-2 rounded-lg bg-primary-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-smooth hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-60"
                   >

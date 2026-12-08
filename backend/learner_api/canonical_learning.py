@@ -183,7 +183,7 @@ def entries(learner_id):
     return entries_for(owner)
 
 
-def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=False, dashboard_metadata=False, training_summary=False, monthly_summary=False, catalogue_summary=False):
+def _entry_facts_bulk(owners, *, overview_only=False, entry_ids=None, lineage_only=False, dashboard_metadata=False, training_summary=False, monthly_summary=False, catalogue_summary=False, hours_only=False):
     """``lineage_only`` keeps every progress column but replaces an object
     ``source_payload`` (raw evidence) with just its ``original_source_ref``,
     the only key the completion and hours projection reads.
@@ -198,6 +198,9 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
     ``monthly_summary`` uses explicit progress facts instead of progress.*,
     retaining full reporting segments, source links and historical attribution.
     It never restricts the learner-wide reconciliation population by month.
+
+    ``hours_only`` uses compact lineage/completion facts for hour reconciliation
+    and retains Free Course identities so they cannot enter programme totals.
     """
     from learner_api.projection_performance import projection_stage
     from learner_api.catalogue_fact_encoding import (
@@ -207,13 +210,19 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
     # My Learning needs lineage/completion and canonical seconds, never KSB
     # metrics or reporting-history bodies. Presence of segments still gates
     # unsynchronised saves; historical source identities still match attempts.
+    if hours_only:
+        catalogue_summary = True
+    progress_fields = PROGRESS_FIELDS + (('free_course_ref', 'free_component_ref') if hours_only else ())
     if catalogue_summary:
         training_summary = True
     monthly_log_summary = monthly_summary and not dashboard_metadata and not catalogue_summary
     # Optional caller-owned selection is applied before the evidence/lineage
     # joins. The learner predicate always remains mandatory.
     selection = '' if entry_ids is None else ' AND progress.id=ANY(%s)'
-    params = [owner['id']] if entry_ids is None else [owner['id'], list(entry_ids)]
+    owner_ids = [int(owner['id']) for owner in owners]
+    if not owner_ids:
+        return []
+    params = [owner_ids] if entry_ids is None else [owner_ids, list(entry_ids)]
     columns = 'progress.*'
     payload = 'to_jsonb(p)'
     if lineage_only:
@@ -252,8 +261,9 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
             columns += """,CASE WHEN jsonb_typeof(progress.source_payload)='object'
                 THEN jsonb_build_object('retakeTimeChoice',progress.source_payload->'retakeTimeChoice','original_source_ref',progress.source_payload->'original_source_ref')
                 ELSE progress.source_payload END AS source_payload,
-                progress.feed_kind,to_jsonb(progress)->'actual_basis' AS actual_basis"""
-            payload = fact_sql([(field, f'p.{field}') for field in PROGRESS_FIELDS], compact=True)
+                progress.feed_kind,"""
+            columns += ('progress.actual_basis' if hours_only else "to_jsonb(progress)->'actual_basis' AS actual_basis")
+            payload = fact_sql([(field, f'p.{field}') for field in progress_fields], compact=True)
         elif training_summary or monthly_summary:
             if monthly_log_summary:
                 columns += ''',CASE WHEN jsonb_typeof(progress.source_payload)='object'
@@ -285,10 +295,12 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
         if training_summary or monthly_log_summary else 'to_jsonb(h)')
     if catalogue_summary:
         historical_payload = fact_sql(HISTORICAL_FIELDS, compact=True)
+    source_fields = tuple(field for field in SOURCE_FIELDS if field[0] in (
+        'source_system', 'source_activity_id', 'source_course_ref')) if hours_only else SOURCE_FIELDS
     source_payload = ('''jsonb_build_object('source_system',s.source_system,
         'source_activity_id',s.source_activity_id,'completed',s.completed,
         'source_course_ref',c.source_course_ref,'activity_status',s.activity_status)'''
-        if monthly_log_summary else fact_sql(SOURCE_FIELDS, compact=catalogue_summary))
+        if monthly_log_summary else fact_sql(source_fields, compact=catalogue_summary))
     journal_payload = fact_sql(JOURNAL_FIELDS, compact=catalogue_summary)
     document_cte = f''' , activity_documents AS (
             SELECT d.progress_id,jsonb_agg(jsonb_build_object(
@@ -303,11 +315,21 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
         FROM {official_progress_relation(progress_relation='canonical')} k
         GROUP BY k.progress_id
     )'''
+    journal_cte = '' if hours_only else f''', journal_routes AS (
+            SELECT j.progress_id,jsonb_agg({journal_payload} ORDER BY j.id) AS payload,
+                sum(j.planned_hours) AS planned
+            FROM "Learner".learner_journal_rows j
+            JOIN canonical p ON j.progress_id=p.id AND j.learner_id=p.learner_id
+            JOIN "Learner".learner_activity_sources s ON s.id=j.source_id
+              AND s.learner_id=p.learner_id AND s.canonical_progress_id=p.id AND s.deleted_at IS NULL
+            WHERE j.deleted_at IS NULL
+            GROUP BY j.progress_id
+        )'''
     with projection_stage('ledger_read'):
         records = query(f'''WITH canonical AS (
             SELECT {columns}
             FROM "Learner".learner_progress_entries progress
-            WHERE progress.learner_id=%s AND progress.deleted_at IS NULL{selection}
+            WHERE progress.learner_id=ANY(%s) AND progress.deleted_at IS NULL{selection}
         ){ksb_cte}, reporting_segments AS (
             SELECT s.progress_id,{"'[{}]'::jsonb" if catalogue_summary or monthly_log_summary else f"jsonb_agg({segment_payload} ORDER BY s.segment_order,s.id)"} AS payload
             FROM "Learner".learner_activity_reporting_segments s
@@ -323,16 +345,7 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
             WHERE s.deleted_at IS NULL
               {"AND coalesce(s.source_system,'') IN ('','old_lms')" if monthly_log_summary else ''}
             GROUP BY s.canonical_progress_id
-        ), journal_routes AS (
-            SELECT j.progress_id,jsonb_agg({journal_payload} ORDER BY j.id) AS payload,
-                sum(j.planned_hours) AS planned
-            FROM "Learner".learner_journal_rows j
-            JOIN canonical p ON j.progress_id=p.id AND j.learner_id=p.learner_id
-            JOIN "Learner".learner_activity_sources s ON s.id=j.source_id
-              AND s.learner_id=p.learner_id AND s.canonical_progress_id=p.id AND s.deleted_at IS NULL
-            WHERE j.deleted_at IS NULL
-            GROUP BY j.progress_id
-        ), historical_components AS (
+        ){journal_cte}, historical_components AS (
             SELECT link.progress_id,jsonb_agg({historical_payload} ORDER BY h.id) AS payload
             FROM "Learner".learner_progress_historical_components link
             JOIN canonical p ON p.id=link.progress_id
@@ -344,15 +357,15 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
               {"'[]'::jsonb" if catalogue_summary else "coalesce(k.payload,'[]'::jsonb)"} AS ksbs,
               coalesce(seg.payload,'[]'::jsonb) AS segments,
               coalesce(src.payload,'[]'::jsonb) AS sources,
-              coalesce(j.payload,'[]'::jsonb) AS journal_routes,
-              j.planned AS journal_planned_hours,
+              {"'[]'::jsonb" if hours_only else "coalesce(j.payload,'[]'::jsonb)"} AS journal_routes,
+              {"NULL::numeric" if hours_only else "j.planned"} AS journal_planned_hours,
               coalesce(h.payload,'[]'::jsonb) AS historical_components
               {",coalesce(doc.payload,'[]'::jsonb) AS activity_documents" if monthly_log_summary else ''}
             FROM canonical p
             {'' if catalogue_summary else 'LEFT JOIN progress_ksbs k ON k.progress_id=p.id'}
             LEFT JOIN reporting_segments seg ON seg.progress_id=p.id
             LEFT JOIN activity_sources src ON src.progress_id=p.id
-            LEFT JOIN journal_routes j ON j.progress_id=p.id
+            {'' if hours_only else 'LEFT JOIN journal_routes j ON j.progress_id=p.id'}
             LEFT JOIN historical_components h ON h.progress_id=p.id
             {"LEFT JOIN activity_documents doc ON doc.progress_id=p.id" if monthly_log_summary else ''}
             ORDER BY p.reporting_month,p.reporting_started_at NULLS LAST,p.id''',
@@ -363,7 +376,7 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
     for record in records:
         facts = decoded(record['payload'], {})
         if catalogue_summary:
-            facts = restore_fact(facts, PROGRESS_FIELDS)
+            facts = restore_fact(facts, progress_fields)
         item = {**facts, **{
             field: decoded(record.get(field), [])
             for field in ('ksbs', 'segments', 'sources', 'journal_routes', 'historical_components')}}
@@ -371,13 +384,23 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
             item['_monthly_documents'] = decoded(record.get('activity_documents'), [])
             item['_monthly_documents_loaded'] = True
         if catalogue_summary:
-            for field, schema in (('sources', SOURCE_FIELDS), ('journal_routes', JOURNAL_FIELDS),
+            for field, schema in (('sources', source_fields), ('journal_routes', JOURNAL_FIELDS),
                                   ('historical_components', HISTORICAL_FIELDS)):
                 item[field] = [restore_fact(value, [name for name, _ in schema]) for value in item[field]]
         if journal_enabled and record.get('journal_planned_hours') is not None:
             item['expected_otjh'] = float(record['journal_planned_hours'])
             item['journal_planned_hours'] = float(record['journal_planned_hours'])
         loaded.append(item)
+    return loaded
+
+
+def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=False, dashboard_metadata=False, training_summary=False, monthly_summary=False, catalogue_summary=False):
+    loaded = _entry_facts_bulk([owner], overview_only=overview_only, entry_ids=entry_ids,
+        lineage_only=lineage_only, dashboard_metadata=dashboard_metadata, training_summary=training_summary,
+        monthly_summary=monthly_summary, catalogue_summary=catalogue_summary)
+    from learner_api import journal_sources
+    from learner_api.projection_performance import projection_stage
+    journal_enabled = journal_sources.enabled()
     transfer_state = None
     if owner.get('progress_transfer_active'):
         from .progress_transfer_store import read_state
@@ -401,6 +424,37 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
         # time/acceptance, retake and attendance reconciliation has finished.
         result = frozen_records(result, transfer_state, entry_ids=entry_ids)
     return result
+
+
+def entries_for_bulk(owners, *, hours_only=False):
+    """Shared ledger reconciliation; hours_only omits completion-only history."""
+    from . import journal_sources
+    from .attendance_otjh import read_bulk, projection
+    owners = list(owners)
+    grouped = {int(owner['id']): [] for owner in owners}
+    if not owners:
+        return grouped
+    options = {'hours_only': True} if hours_only else {}
+    for record in _entry_facts_bulk(owners, lineage_only=True, **options):
+        grouped[int(record['learner_id'])].append(record)
+    current = current_records_bulk(owners, grouped)
+    attendance = read_bulk(owners, query)
+    from .progress_transfer_store import read_states
+    from .progress_transfer_policy import frozen_records
+    transfers = {} if hours_only else read_states([owner['enrolment_id'] for owner in owners
+                             if owner.get('progress_transfer_active')], include_records=True)
+    journal_enabled = journal_sources.enabled()
+    for owner in owners:
+        key = int(owner['id'])
+        records = progress_records_with_completion(grouped[key], current.get(int(owner['enrolment_id']), []))
+        if journal_enabled:
+            for record in records:
+                record['completed'] = counts_as_completed(record)
+        records = projection(records, attendance[key])
+        if not hours_only and owner.get('progress_transfer_active'):
+            records = frozen_records(records, transfers[int(owner['enrolment_id'])])
+        grouped[key] = records
+    return grouped
 
 
 def weekly_hour_records(owner):
@@ -780,10 +834,12 @@ def signatures(learner_id):
 
 
 def signatures_for(owner):
-    return query('''SELECT report_month,signer_role,signer_name,signed_at,snapshot_digest AS snapshot_hash,
+    from .monthly_programme_scope import signature_scope_sql
+    return query(f'''SELECT report_month,signer_role,signer_name,signed_at,snapshot_digest AS snapshot_hash,
         coalesce(signature_url,signature_data) AS url
-        FROM "Learner".learner_monthly_signatures
-        WHERE learner_id=%s AND review_confirmed IS TRUE ORDER BY signed_at DESC,id DESC''', [owner['id']])
+        FROM "Learner".learner_monthly_signatures s
+        WHERE learner_id=%s AND review_confirmed IS TRUE AND {signature_scope_sql()}
+        ORDER BY signed_at DESC,id DESC''', [owner['id']])
 
 
 def content_row(owner, month, row_id):
@@ -1564,7 +1620,7 @@ def otjh_summary_bulk(learner_ids):
     if not owners:
         return result
     profile_ids = [int(owner['id']) for owner in owners.values()]
-    projected_profiles = full_hour_projection_ids(owners.values())
+    projected_profiles = full_hour_projection_ids(owners.values(), completion_history=False)
     records = {profile_id: [] for profile_id in profile_ids}
     # Aggregate before transfer: full caseloads can contain many historical rows.
     # Mirror number(): ignore non-finite values and clamp negative seconds to 0.
@@ -1576,7 +1632,8 @@ def otjh_summary_bulk(learner_ids):
           AND ''' + main_programme_progress_sql('p') + '''
         GROUP BY p.learner_id''', [profile_ids]):
         records[int(item['learner_id'])].append({**item, 'accepted': True})
-    pending_by_owner = pending_hour_records(owners.values())
+    pending_by_owner = pending_hour_records(
+        owner for owner in owners.values() if int(owner['id']) not in projected_profiles)
     for profile_id, pending in pending_by_owner.items():
         records[profile_id].extend(pending)
     from learner_api.attendance_otjh import read_bulk, aggregate_delta
@@ -1601,10 +1658,12 @@ def otjh_summary_bulk(learner_ids):
           t.updated_at DESC,t.id DESC''', [profile_ids]):
         if item['target_hours'] is not None:
             targets[int(item['learner_id'])][item['report_month']] = float(item['target_hours'])
+    reconciled = entries_for_bulk(
+        (owner for owner in owners.values() if int(owner['id']) in projected_profiles), hours_only=True)
     for enrolment_id, owner in owners.items():
         profile_id = int(owner['id'])
         if profile_id in projected_profiles:
-            records[profile_id] = entries_for(owner, lineage_only=True)
+            records[profile_id] = reconciled[profile_id]
         result[enrolment_id] = {
             'profile_id': profile_id,
             'start_date': owner.get('start_date'), 'end_date': owner.get('end_date'),
@@ -1749,6 +1808,8 @@ def metrics_bulk(learner_ids, *, learner_workspace=False, include_ksb_points=Fal
         if target.get('target_hours') is not None:
             targets_by_learner.setdefault(int(target['learner_id']), {})[target['report_month']] = float(target['target_hours'])
 
+    transfer_owners = [owner for owner in valid_owners.values() if owner.get('progress_transfer_active')]
+    transferred = entries_for_bulk(transfer_owners) if transfer_owners else {}
     for enrolment_id, owner in valid_owners.items():
         records = progress_records_with_completion(
             records_by_learner.get(int(owner['id']), []),
@@ -1762,7 +1823,7 @@ def metrics_bulk(learner_ids, *, learner_workspace=False, include_ksb_points=Fal
                     source.get('source_system') == 'old_lms' and source.get('completed') is True
                     for source in record.get('sources') or [])
         if owner.get('progress_transfer_active'):
-            records = entries_for(owner, lineage_only=True)
+            records = transferred[int(owner['id'])]
         else:
             records = projection(records, attendance[int(owner['id'])])
         if as_of is not None:

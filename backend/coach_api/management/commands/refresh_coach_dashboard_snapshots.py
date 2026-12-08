@@ -5,22 +5,24 @@ from coach_api.dashboard_snapshot_scheduler import coach_emails, refresh_due_sna
 
 class Command(BaseCommand):
     help = (
-        "Refresh persistent Coach Dashboard summary projections. Serving processes "
-        "already do this hourly in the background; use this for an immediate rebuild."
+        "Manually refresh one explicitly selected Coach Dashboard summary. "
+        "There is no automatic schedule or all-coach discovery."
     )
 
     def add_arguments(self, parser):
-        parser.add_argument("--coach", dest="coach_email")
+        parser.add_argument("--coach", dest="coach_email", required=True)
         parser.add_argument(
             "--due", action="store_true",
-            help="Only rebuild coaches whose snapshot is older than the hourly interval, "
-                 "claiming each one exactly as the background schedule does.",
+            help="Only rebuild the selected coach if the snapshot is due, using "
+                 "the existing age/version claim to avoid overlapping manual rebuilds.",
         )
 
     def handle(self, *args, **options):
         requested = (options.get("coach_email") or "").strip().lower()
+        if not requested:
+            raise CommandError("Provide --coach with an explicit Coach email.")
         emails = coach_emails(requested)
-        if requested and not emails:
+        if not emails:
             raise CommandError("No Coach account matches that email.")
         counts = refresh_due_snapshots(emails=emails, force=not options.get("due"))
         self.stdout.write(

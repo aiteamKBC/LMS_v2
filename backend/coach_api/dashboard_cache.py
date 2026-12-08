@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 # v4 carries the API-owned OTJH target-to-date/RAG fields.  A namespace bump
 # prevents an older browser/API payload from being served without them.
 # v7 restores all recorded activities in the learner-table section.
-CACHE_NAMESPACE = "coach-dashboard-summary:v7"
+CACHE_NAMESPACE = "coach-dashboard-summary:v8-current"
 SECTION_NAMES = ("summary", "learners", "meetings", "risk")
 
 

@@ -15,6 +15,7 @@ from .attendance_loading import coach_attendance_options, coach_attendance_group
 from . import personal_learning
 from . import monthly_logs
 from . import extra_activities
+from . import extra_activity_ai
 from . import presentations
 from . import lms_support_tickets
 from .support_tickets import (
@@ -92,6 +93,10 @@ urlpatterns = [
     path('coach/extra-activities', extra_activities.activities, name='coach-extra-activities'),
     path('coach/extra-activities/<uuid:activity_id>', extra_activities.activity_detail,
          name='coach-extra-activity-detail'),
+    path('coach/extra-activities/<uuid:activity_id>/ai-prompt', extra_activity_ai.activity_ai_prompt,
+         name='coach-extra-activity-ai-prompt'),
+    path('coach/extra-activities/<uuid:activity_id>/ai-feedback', extra_activity_ai.activity_ai_feedback,
+         name='coach-extra-activity-ai-feedback'),
     path('coach/extra-activities/learners', extra_activities.learners, name='coach-extra-activities-learners'),
     path('coach/completion-notifications', completion_notifications, name='coach-completion-notifications'),
     path('coaching-recordings/meetings/<str:identity>', coaching_linked_meeting, name='coaching-linked-meeting'),

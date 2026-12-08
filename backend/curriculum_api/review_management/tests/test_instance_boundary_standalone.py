@@ -15,6 +15,18 @@ FIXTURE = json.loads((ROOT / 'tests/fixtures/instance_boundary.json').read_text(
 ORIGINAL = ast.parse(FIXTURE['source'])
 OWNERS = FIXTURE['owners']
 
+# CO-D02 intentionally extends these three extracted services with the
+# approved main-branch target response/save/submission rules. Pin their full
+# normalized AST and retain the original signatures/decorators; every other
+# extraction still matches the immutable historical fixture. Runtime target,
+# legacy-answer, ownership and signed-review regressions live in
+# tests_review_instances.py and test_target_planning_no_db.py.
+TARGET_PLANNING_AST = {
+    'review_instance_form_definition': '4937bd063706f4711d358e6d06250e90f83592a80d0c4bec69421ee72a2a0e82',
+    '_save_review_instance_answers_locked': '718721a9f3f552d2ea10b97a0c80e7f9a5b267699d25b088c13392e9571b3b0c',
+    'complete_review_instance': '379ff97a2b8edb065a1f2eb90d6d4213203240f47f774da12930cc0baa0df29d',
+}
+
 
 def find(tree, name):
     return next(n for n in tree.body if getattr(n, 'name', None) == name or
@@ -70,7 +82,13 @@ class InstanceBoundaryTests(unittest.TestCase):
                 if name == 'logger':
                     old = deepcopy(old)
                     old.value.args = [ast.Constant('curriculum_api.review_instances')]
-                self.assertEqual(normalize(actual), normalize(old))
+                if name in TARGET_PLANNING_AST:
+                    self.assertEqual(ast.dump(actual.args), ast.dump(old.args))
+                    self.assertEqual([ast.dump(n) for n in actual.decorator_list],
+                                     [ast.dump(n) for n in old.decorator_list])
+                    self.assertEqual(hashlib.sha256(normalize(actual).encode()).hexdigest(), TARGET_PLANNING_AST[name])
+                else:
+                    self.assertEqual(normalize(actual), normalize(old))
 
     def test_exact_sql_extractions_preserve_parameters_and_returns(self):
         tree = ast.parse((ROOT / 'infrastructure/instance_rows.py').read_text())
@@ -86,7 +104,7 @@ class InstanceBoundaryTests(unittest.TestCase):
                 self.assertEqual(ast.dump(node.body[1].value), ast.dump(expected))
 
     def test_domain_closure_and_direction(self):
-        for owner in sorted(set(OWNERS.values())):
+        for owner in sorted(set(OWNERS.values()) | {'application.instance_planning', 'domain.target_planning'}):
             text = (ROOT / (owner.replace('.', '/') + '.py')).read_text()
             for node in ast.walk(ast.parse(text)):
                 if isinstance(node, ast.ImportFrom):

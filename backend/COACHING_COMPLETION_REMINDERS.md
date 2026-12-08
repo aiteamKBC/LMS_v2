@@ -74,39 +74,42 @@ LMS database, restore point, migration plan and source target before migration.
 Retain existing migration dependencies (0027–0029). Do not run a broad migrate
 against an unverified database just to apply this feature.
 
-1. Apply the reviewed migration on the verified primary LMS target.
-2. Choose an explicit rollout date to avoid mailing a historical backlog.
-3. Run a read-only preview from `backend`:
+### Source-worker integration deferred — 6 December 2026
 
-   ```text
-   python manage.py process_coaching_completion_reminders --since YYYY-MM-DD
-   ```
+The inbox reads existing local reminders and preserves read/dismiss history.
+Its **Refresh reminders** button only reloads that inbox; it does not import
+Aptem changes or create reminders. The server links to `/coach/recordings`
+with the occurrence ID, business time zone and date in the query string.
 
-4. Review source diagnostics and verify incomplete sessions have valid links.
-   Write inbox reminders without sending email:
+No writer for the external `aptem_session_components` / `all_sessions_cache`
+tables, or verified after-commit callback to this reminder subsystem, was found
+in this repository. LMS-local migrated-review completion does not update those
+source tables and cannot stand in for confirmation from Aptem. The historical
+source-link findings above have not been revalidated against a live source.
 
-   ```text
-   python manage.py process_coaching_completion_reminders --since YYYY-MM-DD --reconcile
-   ```
+The legacy `process_coaching_completion_reminders` command remains in the code.
+It discovers coach accounts and recent source sessions, reconciles stored
+sessions and can dispatch email. The previous recommendation to schedule it
+every 15 minutes is withdrawn: recurring discovery conflicts with the project
+rule against data polling, even with a date window or row limit. Do not activate
+that schedule or use a whole-source scan as a replacement for the missing event.
+This review did not inspect or change any deployed scheduler.
 
-5. Configure the existing email sender and the actual public HTTPS LMS origin.
-   Schedule the following command once every 15 minutes using the existing
-   service account/approved scheduler, **not** an HTTP request or browser timer:
+Before automatic generation can be considered integrated, identify the source
+importer and its successful-commit event. The integration must identify affected
+components/occurrences, confirm their source links and current ownership, and
+restrict subsequent reads/writes to those IDs. Preserve the 24/72-hour stages,
+read/dismiss/delivery history and cancellation on completed or invalid sessions.
+Any due work must originate from identified sessions, without recurring global
+discovery. The existing one-hour local verification and 24-hour source freshness
+checks must also be addressed by verified source events; do not fake freshness
+timestamps to keep reminders visible.
 
-   ```text
-   python manage.py process_coaching_completion_reminders --since YYYY-MM-DD --reconcile --send --site-url https://YOUR-LMS-HOST
-   ```
-
-The source scan is bounded to the last 31 days and at most 5,000 metadata rows;
-recent open components are rechecked by ID, and dispatch rechecks the source in
-one batch. The rollout date remains valid as time advances. Command output
-contains aggregate counts only. Stop scheduling to pause delivery; keep the
-tables and delivery history for audit/rollback. Do not drop/reset stored claims.
-
-Reconciliation uses bulk upserts/inserts, not SQL queries per meeting. Unchanged
-session metadata is not rewritten for 30 minutes; source verification still runs
-before dispatch. Source `withheld` counts invalid associations; `unlinked` counts
-unassociated planned components and is not an attendance/overdue determination.
+Source-worker integration is deferred from this inbox-link fix. Automatic
+generation remains unverified until that separate integration is completed.
+Keep existing tables and delivery claims for audit; do not reset history.
+No migration, source processing, email delivery or production activation is
+authorized by this documentation.
 
 ## Validation — 24 October 2026
 

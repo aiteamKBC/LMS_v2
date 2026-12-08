@@ -1,7 +1,8 @@
-"""Hourly Coach Dashboard snapshot schedule: claims, isolation and start-up guards."""
+"""Retired automatic schedule, scoped manual recovery and request pass-through."""
 import asyncio
 from datetime import datetime, timedelta, timezone as dt_timezone
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from django.core.management import call_command
@@ -52,8 +53,8 @@ class SnapshotClaimTests(SimpleTestCase):
         self.assertTrue(scheduler.claim("coach@example.invalid", now=NOW))
 
     @patch.dict("os.environ", {"COACH_DASHBOARD_SNAPSHOT_INTERVAL_SECONDS": "60"})
-    def test_interval_defaults_to_hourly_and_never_polls_faster_than_the_wake(self):
-        self.assertEqual(scheduler.interval(), timedelta(seconds=scheduler.POLL_SECONDS))
+    def test_manual_due_age_keeps_the_existing_minimum_and_hourly_default(self):
+        self.assertEqual(scheduler.interval(), timedelta(seconds=300))
         with patch.dict("os.environ", {"COACH_DASHBOARD_SNAPSHOT_INTERVAL_SECONDS": ""}):
             self.assertEqual(scheduler.interval(), timedelta(hours=1))
 
@@ -61,6 +62,22 @@ class SnapshotClaimTests(SimpleTestCase):
 @patch("coach_api.dashboard_cache.invalidate_coach_dashboard_cache")
 @patch("coach_api.services.dashboard.service.CoachDashboardService.refresh")
 class RefreshDueSnapshotsTests(SimpleTestCase):
+    def test_missing_explicit_coaches_never_discovers_accounts(self, refresh, invalidate):
+        with patch.object(scheduler, "coach_emails") as discover:
+            with self.assertRaisesMessage(ValueError, "explicit coach"):
+                scheduler.refresh_due_snapshots()
+        discover.assert_not_called()
+        refresh.assert_not_called()
+        invalidate.assert_not_called()
+
+    def test_empty_explicit_scope_does_not_refresh_any_coach(self, refresh, invalidate):
+        with patch.object(scheduler, "coach_emails") as discover:
+            counts = scheduler.refresh_due_snapshots(emails=[])
+        self.assertEqual(counts, {'refreshed': 0, 'skipped': 0, 'failed': 0, 'failedCoaches': []})
+        discover.assert_not_called()
+        refresh.assert_not_called()
+        invalidate.assert_not_called()
+
     def test_only_claimed_coaches_are_rebuilt_and_their_response_cache_dropped(self, refresh, invalidate):
         with patch.object(scheduler, "claim", side_effect=lambda email, now: email == "due@example.invalid"):
             counts = scheduler.refresh_due_snapshots(
@@ -92,15 +109,26 @@ class RefreshDueSnapshotsTests(SimpleTestCase):
 
 class RefreshCommandTests(SimpleTestCase):
     @patch("coach_api.management.commands.refresh_coach_dashboard_snapshots.refresh_due_snapshots",
-           return_value={"refreshed": 2, "skipped": 0, "failed": 0, "failedCoaches": []})
+           return_value={"refreshed": 1, "skipped": 0, "failed": 0, "failedCoaches": []})
     @patch("coach_api.management.commands.refresh_coach_dashboard_snapshots.coach_emails",
-           return_value=["a@example.invalid", "b@example.invalid"])
-    def test_command_rebuilds_every_coach_by_default(self, _emails, refresh):
+           return_value=["a@example.invalid"])
+    def test_command_rebuilds_only_the_explicit_coach(self, emails, refresh):
         out = StringIO()
-        call_command("refresh_coach_dashboard_snapshots", stdout=out)
+        call_command("refresh_coach_dashboard_snapshots", "--coach", " A@example.invalid ", stdout=out)
 
-        refresh.assert_called_once_with(emails=["a@example.invalid", "b@example.invalid"], force=True)
-        self.assertIn("refreshed=2", out.getvalue())
+        emails.assert_called_once_with("a@example.invalid")
+        refresh.assert_called_once_with(emails=["a@example.invalid"], force=True)
+        self.assertIn("refreshed=1", out.getvalue())
+
+    def test_missing_or_blank_coach_is_refused_before_any_discovery(self):
+        for arguments in ([], ['--coach', '   ']):
+            with self.subTest(arguments=arguments), \
+                    patch('coach_api.management.commands.refresh_coach_dashboard_snapshots.coach_emails') as emails, \
+                    patch('coach_api.management.commands.refresh_coach_dashboard_snapshots.refresh_due_snapshots') as refresh:
+                with self.assertRaises(CommandError):
+                    call_command('refresh_coach_dashboard_snapshots', *arguments, stdout=StringIO())
+                emails.assert_not_called()
+                refresh.assert_not_called()
 
     @patch("coach_api.management.commands.refresh_coach_dashboard_snapshots.refresh_due_snapshots",
            return_value={"refreshed": 0, "skipped": 0, "failed": 1, "failedCoaches": ["a@example.invalid"]})
@@ -108,7 +136,7 @@ class RefreshCommandTests(SimpleTestCase):
            return_value=["a@example.invalid"])
     def test_due_only_run_reports_failures_as_a_command_error(self, _emails, refresh):
         with self.assertRaises(CommandError):
-            call_command("refresh_coach_dashboard_snapshots", "--due", stdout=StringIO())
+            call_command("refresh_coach_dashboard_snapshots", "--coach", "a@example.invalid", "--due", stdout=StringIO())
         refresh.assert_called_once_with(emails=["a@example.invalid"], force=False)
 
     @patch("coach_api.management.commands.refresh_coach_dashboard_snapshots.coach_emails", return_value=[])
@@ -118,11 +146,6 @@ class RefreshCommandTests(SimpleTestCase):
 
 
 class SchedulerStartTests(SimpleTestCase):
-    def setUp(self):
-        patcher = patch.object(scheduler, "_thread", None)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
     def test_test_runs_never_start_the_schedule(self):
         with patch("threading.Thread") as thread:
             self.assertFalse(scheduler.start_scheduler())
@@ -130,42 +153,89 @@ class SchedulerStartTests(SimpleTestCase):
 
     @patch.dict("os.environ", {"COACH_DASHBOARD_SNAPSHOT_SCHEDULE": "false"})
     def test_deployments_can_opt_out(self):
-        with patch.object(scheduler.sys, "argv", ["daphne"]), patch("threading.Thread") as thread:
+        with patch("sys.argv", ["daphne"]), patch("threading.Thread") as thread:
             self.assertFalse(scheduler.start_scheduler())
         thread.assert_not_called()
 
     @override_settings(CHAT_TEST_MODE=False, RUN_APP_ON_TEST_BRANCH=False)
-    def test_serving_process_starts_exactly_one_thread(self):
-        with patch.object(scheduler.sys, "argv", ["daphne"]), \
-                patch.dict("os.environ", {}, clear=False) as env, \
-                patch("coach_api.dashboard_snapshot_scheduler.threading.Thread") as thread:
-            env.pop("PYTEST_CURRENT_TEST", None)
-            env.pop("COACH_DASHBOARD_SNAPSHOT_SCHEDULE", None)
-            thread.return_value.is_alive.return_value = True
-            self.assertTrue(scheduler.start_scheduler())
-            self.assertTrue(scheduler.start_scheduler())
-        thread.assert_called_once()
-        self.assertTrue(thread.call_args.kwargs["daemon"])
+    def test_serving_process_never_starts_a_thread_even_with_legacy_flag_enabled(self):
+        for flag in (None, 'true', 'false'):
+            with self.subTest(flag=flag), patch('sys.argv', ['daphne']), \
+                    patch.dict('os.environ', {}, clear=False) as env, \
+                    patch('threading.Thread') as thread, \
+                    patch.object(scheduler, 'coach_emails') as discover, \
+                    patch.object(scheduler, 'refresh_due_snapshots') as refresh:
+                env.pop('PYTEST_CURRENT_TEST', None)
+                env.pop('COACH_DASHBOARD_SNAPSHOT_SCHEDULE', None)
+                if flag is not None:
+                    env['COACH_DASHBOARD_SNAPSHOT_SCHEDULE'] = flag
+                self.assertFalse(scheduler.start_scheduler())
+                self.assertFalse(scheduler.start_scheduler())
+                thread.assert_not_called()
+                discover.assert_not_called()
+                refresh.assert_not_called()
 
-    def test_asgi_wrapper_starts_only_for_http(self):
-        calls = []
+    def test_asgi_requests_pass_through_without_scheduler_or_data_work(self):
+        calls, messages = [], []
 
-        async def app(scope, receive, send):
-            calls.append(scope["type"])
+        async def receive():
+            return {'type': 'http.request', 'body': b''}
 
-        wrapped = scheduler.CoachDashboardSnapshotASGI(app)
-        with patch.object(scheduler, "start_scheduler") as start:
-            asyncio.run(wrapped({"type": "websocket"}, None, None))
+        async def send(message):
+            messages.append(message)
+
+        async def app(scope, actual_receive, actual_send):
+            calls.append((scope, actual_receive, actual_send))
+            if scope['type'] == 'http':
+                await actual_send({'type': 'http.response.body', 'body': b'ok'})
+
+        scopes = [{'type': 'http', 'path': '/coach_api/coach/dashboard'},
+                  {'type': 'http', 'path': '/coach_api/coach/dashboard/learners'},
+                  {'type': 'websocket'}, {'type': 'lifespan'}]
+        with patch.object(scheduler, 'start_scheduler') as start, \
+                patch.object(scheduler, 'refresh_due_snapshots') as refresh, \
+                patch('threading.Thread') as thread:
+            wrapped = scheduler.CoachDashboardSnapshotASGI(app)
+            for scope in scopes:
+                asyncio.run(wrapped(scope, receive, send))
             start.assert_not_called()
-            asyncio.run(wrapped({"type": "http"}, None, None))
-            start.assert_called_once_with()
-        self.assertEqual(calls, ["websocket", "http"])
+            refresh.assert_not_called()
+            thread.assert_not_called()
+        self.assertEqual(calls, [(scope, receive, send) for scope in scopes])
+        self.assertEqual(messages, [{'type': 'http.response.body', 'body': b'ok'}] * 2)
 
-    def test_wsgi_wrapper_starts_the_schedule(self):
+    def test_wsgi_requests_pass_through_without_scheduler_or_data_work(self):
+        environ = {'PATH_INFO': '/coach_api/coach/dashboard', 'REQUEST_METHOD': 'GET'}
+        start_response = MagicMock()
         app = MagicMock(return_value=[b"ok"])
-        with patch.object(scheduler, "start_scheduler") as start:
-            self.assertEqual(scheduler.CoachDashboardSnapshotWSGI(app)({}, None), [b"ok"])
-        start.assert_called_once_with()
+        with patch.object(scheduler, "start_scheduler") as start, \
+                patch.object(scheduler, 'refresh_due_snapshots') as refresh, \
+                patch('threading.Thread') as thread:
+            wrapped = scheduler.CoachDashboardSnapshotWSGI(app)
+            for _ in range(2):
+                self.assertIs(wrapped(environ, start_response), app.return_value)
+            start.assert_not_called()
+            refresh.assert_not_called()
+            thread.assert_not_called()
+        self.assertEqual(app.call_count, 2)
+        app.assert_called_with(environ, start_response)
+
+
+class ExplicitCoachLookupTests(SimpleTestCase):
+    @patch('coach_api.identities.coach_for_email')
+    def test_missing_identity_never_enumerates_staff(self, objects):
+        for requested in ('', '   '):
+            with self.assertRaisesMessage(ValueError, 'explicit coach'):
+                scheduler.coach_emails(requested)
+        objects.assert_not_called()
+
+    @patch('coach_api.identities.coach_for_email')
+    def test_only_named_staff_with_a_coach_grant_are_selected(self, objects):
+        objects.return_value = SimpleNamespace(email='a@example.invalid')
+        self.assertEqual(scheduler.coach_emails(' A@example.invalid '), ['a@example.invalid'])
+        objects.assert_called_once_with('a@example.invalid')
+        objects.return_value = None
+        self.assertEqual(scheduler.coach_emails('a@example.invalid'), [])
 
 
 class ProgressHistoryQueryTests(SimpleTestCase):

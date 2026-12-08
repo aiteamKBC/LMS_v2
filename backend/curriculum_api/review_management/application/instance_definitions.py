@@ -266,6 +266,9 @@ def review_instance_form_definition(instance_row):
         # learner's own completed Progress Reviews -- each row showing the RAG
         # that review itself recorded, never the learner's current coach_rag.
         result['ragHistory'] = progress_review_rag_history(instance_row.get('learner_id'))
+    from .instance_planning import _is_native_mcm_instance, _mcm_planning_payload
+    if _is_native_mcm_instance(instance_row, snapshot):
+        result['mcmPlanning'] = _mcm_planning_payload(instance_row, answers_by_field, snapshot.get('sections', []))
     from ..domain.pdf_policy import pdf_availability
     result['pdf'] = pdf_availability(result)
     return result

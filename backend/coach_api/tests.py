@@ -2457,26 +2457,23 @@ class MonthlyRiskHistoryTests(SimpleTestCase):
 
 
 class CoachTimetableWindowTests(SimpleTestCase):
-    @patch("coach_api.views.StaffUser.objects.annotate")
-    def test_live_session_access_comes_from_staff_user_coach_grant(self, annotate):
-        annotate.return_value.filter.return_value.exists.return_value = True
+    @patch("coach_api.identities.coach_for_email")
+    def test_live_session_access_comes_from_primary_coach_profile_grant(self, lookup):
+        lookup.return_value = SimpleNamespace(directory_visible=True)
 
         self.assertTrue(coach_has_live_session_access(" Coach@Example.com "))
-        annotate.return_value.filter.assert_called_once_with(
-            staff_email_key="coach@example.com",
-            staff_access_key="coach",
-        )
+        lookup.assert_called_once_with(" Coach@Example.com ")
 
-    @patch("coach_api.views.StaffUser.objects.annotate")
-    def test_live_session_access_rejects_non_coach_staff(self, annotate):
-        annotate.return_value.filter.return_value.exists.return_value = False
+    @patch("coach_api.identities.coach_for_email")
+    def test_live_session_access_rejects_non_coach_staff(self, lookup):
+        lookup.return_value = None
 
         self.assertFalse(coach_has_live_session_access("enrolment@example.com"))
 
-    @patch("coach_api.views.StaffUser.objects.annotate")
-    def test_coach_display_name_comes_from_staff_user(self, annotate):
-        annotate.return_value.filter.return_value.only.return_value.first.return_value = SimpleNamespace(
-            username="Test Coach"
+    @patch("coach_api.identities.coach_for_email")
+    def test_coach_display_name_comes_from_coach_profile(self, lookup):
+        lookup.return_value = SimpleNamespace(
+            username="Test Coach", directory_visible=True
         )
 
         self.assertEqual(coach_staff_display_name("coach@example.com"), "Test Coach")

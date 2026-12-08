@@ -49,18 +49,14 @@ def _response(data, status=200):
 
 
 def _staff(account):
-    return StaffUser.objects.filter(pk=account.subject_id).only(
-        'id', 'email', 'username', 'access', 'access_extra').first()
+    from login.workspace_grants import staff_actor
+    return staff_actor(account)
 
 
 def _coaches():
-    # Coach may be a secondary grant. Do not rely on primary Access alone.
-    found = {}
-    for row in StaffUser.objects.only('email', 'username', 'access', 'access_extra').order_by('id'):
-        email = _email(row.email)
-        if email and ACCESS_COACH in accesses_for_staff(row):
-            found[email] = {'email': email, 'name': row.username or email}
-    return sorted(found.values(), key=lambda row: (row['name'].casefold(), row['email']))
+    from .identities import coach_identities
+    return sorted([{'email': row.email, 'name': row.username or row.email} for row in coach_identities()],
+                  key=lambda row: (row['name'].casefold(), row['email']))
 
 
 def _learners(owner=None):

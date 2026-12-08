@@ -1797,6 +1797,25 @@ describe('coach review signature workflow', () => {
 });
 
 describe('Review Meeting Summary integration', () => {
+  it('sends current draft context and preserves text typed while generation is pending', async () => {
+    const existing = mcmDefinition('in-progress');
+    existing.meetingSummarySource = { fieldId: 'summary-field', status: 'unavailable', summaryText: '' };
+    vi.mocked(fetchReviewInstanceForm).mockResolvedValue(existing);
+    let finish!: (value: Awaited<ReturnType<typeof generateReviewMeetingSummary>>) => void;
+    vi.mocked(generateReviewMeetingSummary).mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    mount();
+    fireEvent.change(await screen.findByDisplayValue('Review the next module'), { target: { value: 'My current draft answer' } });
+    fireEvent.click(screen.getByRole('button', { name: /Meeting Summary/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate from Teams' }));
+    expect(generateReviewMeetingSummary).toHaveBeenCalledWith('instance-1', undefined,
+      expect.objectContaining({ 'field-1': 'My current draft answer' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Meeting Summary' }), { target: { value: 'Coach edit during generation' } });
+    await act(async () => finish({ meetingSummarySource: { fieldId: 'summary-field', status: 'ready', summaryText: 'AI suggestion' } }));
+    expect(screen.getByDisplayValue('Coach edit during generation')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Replace with generated summary' })).toBeVisible();
+    expect(saveReviewInstanceAnswers).not.toHaveBeenCalled();
+  });
+
   it('exposes the transcript summary controls for a Progress Review', async () => {
     const existing = mcmDefinition('in-progress');
     existing.template.reviewTypeCode = 'progress_review';
@@ -1891,7 +1910,8 @@ describe('Review Meeting Summary integration', () => {
     );
     fireEvent.change(screen.getByLabelText('Select .vtt transcript'), { target: { files: [transcript] } });
 
-    await waitFor(() => expect(generateReviewMeetingSummary).toHaveBeenCalledWith('instance-1', transcript));
+    await waitFor(() => expect(generateReviewMeetingSummary).toHaveBeenCalledWith('instance-1', transcript,
+      expect.objectContaining({ 'field-1': 'Review the next module' })));
     expect(await screen.findByDisplayValue('Summary from uploaded transcript.')).toBeVisible();
     expect(saveReviewInstanceAnswers).not.toHaveBeenCalled();
   });

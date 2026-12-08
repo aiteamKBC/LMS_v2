@@ -718,7 +718,8 @@ def generate_marking_feedback(submission, prompt=None):
     """
     monthly = submission.get('monthlyAssignment')
     selected_file_ids = None
-    if isinstance(monthly, dict) and isinstance(monthly.get('evidence'), list):
+    extra_activity = submission.get('activityType') == 'extra_activity'
+    if not extra_activity and isinstance(monthly, dict) and isinstance(monthly.get('evidence'), list):
         selected_file_ids = [entry.get('id') for entry in monthly['evidence']
                              if isinstance(entry, dict) and not entry.get('url')]
         presentation = monthly.get('uploadedPresentation')
@@ -736,7 +737,9 @@ def generate_marking_feedback(submission, prompt=None):
 
     # Scoped to the activity, not the programme: the model may only map to the
     # KSBs this component was authored to evidence.
-    ksb_text, ksb_count = load_component_ksbs(submission.get("activityId"))
+    # Native Extra Activities have no curriculum component. Their submitted
+    # KSB claims remain in the evidence, not an invented author-assigned mapping.
+    ksb_text, ksb_count = ("", 0) if extra_activity else load_component_ksbs(submission.get("activityId"))
     epa_text, epa_file = load_epa_plan(submission.get("programme"))
     # Checked before assembling, not after: build_messages always appends this
     # deployment's operating notes, so the assembled system message is never
@@ -924,6 +927,11 @@ def coach_marking_ai_prompt(request, submission_id):
     if error is not None:
         return error
 
+    return marking_prompt_response(submission)
+
+
+def marking_prompt_response(submission):
+    """The saved instructions for a submission already authorized by its reader."""
     document, filename, kind = _prompt_for(submission)
     # A missing or unreadable file is reported rather than refused: the coach can
     # still write a prompt of their own and generate with it, which is more use
@@ -974,6 +982,16 @@ def coach_marking_ai_feedback(request, submission_id):
     submission, error = _load_scoped_submission(request, submission_id)
     if error is not None:
         return error
+
+    return marking_feedback_response(request, submission)
+
+
+def marking_feedback_response(request, submission):
+    """Generate a draft from an authorized snapshot without saving a decision."""
+    if not settings.OPENAI_API_KEY:
+        return _error(
+            "AI marking is not configured on this server.", 503, "openai_not_configured",
+        )
 
     # An optional prompt in the body replaces the authored policy for this call
     # only. Nothing is written to the .MD files: an edit there would silently

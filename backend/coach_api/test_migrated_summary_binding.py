@@ -161,7 +161,8 @@ class MigratedBindingFlowTests(TestCase):
             saved.update(artifacts=deepcopy(kwargs['artifacts']), attendanceReports=deepcopy(kwargs['attendance_reports']),
                          attendanceTracker=deepcopy(kwargs['attendance_tracker']), partial=False)
             return {'stored': True}
-        def generate(*_):
+        def generate(*_, review_context=None):
+            self.assertIsInstance(review_context, dict)
             if during_generation:
                 during_generation()
             if ai_error:

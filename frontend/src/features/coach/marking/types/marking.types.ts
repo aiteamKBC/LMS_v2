@@ -2,6 +2,7 @@ import type { MarkingKind } from '@/lib/markingKind';
 
 export type MarkingQueueFilter = 'all' | 'pending' | 'overdue' | 'accepted' | 'referred';
 export type MarkingScope = 'official' | 'personal';
+export type MarkingQueueKind = MarkingKind | 'all';
 
 /** One answer within a step. ``text`` is always present; list formats also carry ``items``. */
 export interface MarkingSectionEntry {
@@ -74,15 +75,18 @@ export interface MarkingQueuePagination {
 export interface MarkingQueueRequest {
   scope: MarkingScope;
   status: MarkingQueueFilter;
-  kind: MarkingKind;
+  kind: MarkingQueueKind;
+  /** Canonical learner profile ID; independent of enrolment/evidence route IDs. */
+  learnerId?: string;
   page: number;
   pageSize?: number;
 }
 
-export interface MarkingQueueResponse {
-  items?: MarkingSubmission[];
+export interface MarkingQueueResponse<T = MarkingSubmission> {
+  items?: T[];
   summary?: MarkingQueueSummary;
   pagination?: MarkingQueuePagination;
   detail?: string;
+  message?: string;
 }
 

@@ -140,7 +140,8 @@ class DirectCoachAvailabilityTests(SimpleTestCase):
             self.assertTrue(coach_availability.coach_session_slot_is_free(
                 'coach@example.invalid', date(2026, 7, 1), time(11), 45, record=record))
         slots.assert_called_once_with('coach@example.invalid', date(2026, 7, 1), -60, duration=45,
-            exclude_event_key='support:9', exclude_record_id=9, review_self_record=record)
+            exclude_event_key='support:9', exclude_record_id=9, review_self_record=record,
+            enforce_learner_date_restriction=True)
 
     def test_availability_checks_current_assignment_instead_of_a_stale_mirror(self):
         source = Mock()
