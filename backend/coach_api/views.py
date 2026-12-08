@@ -16419,6 +16419,8 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             saved_instance, family, local_programme_key,
         )
         definition["summaryBinding"] = summary_binding_response(saved_instance)
+        from .progress_review_completion import presentation as progress_completion_presentation
+        definition['progressReviewCompletion'] = progress_completion_presentation(saved_instance)
         from coach_api.migrated_template_sync import snapshot_state
         definition["templateSync"] = snapshot_state(saved_instance)
         definition["answerVersion"] = answer_version(saved_instance)

@@ -15,8 +15,13 @@ from .migrated_summary_errors import summary_generation_error
 from .migrated_template_sync import active_answers, snapshot_fingerprint
 from .migrated_summary_attempts import claim, owns, release, SummaryInProgress
 from .meeting_summary_context import build_review_context, request_answers
+from .progress_review_completion import pending_summary
 
 EDITABLE = {"scheduled", "in-progress"}
+
+
+def _can_generate(overlay):
+    return bool(overlay and (overlay.status in EDITABLE or pending_summary(overlay)))
 
 
 def _identity(overlay):
@@ -41,7 +46,7 @@ def migrated_review_summary_upload(request, review_id):
     overlay = _owned_migrated_overlay(owner, definition) if definition else None
     if not overlay:
         return JsonResponse({"detail": "Migrated review not found for this coach."}, status=404)
-    if (overlay.status not in EDITABLE or definition.get("readOnly") or definition.get('previewOnly')
+    if (not _can_generate(overlay) or (definition.get("readOnly") and not pending_summary(overlay)) or definition.get('previewOnly')
             or (definition.get('templateSync') or {}).get('status') == 'conflict'):
         return JsonResponse({"detail": "Meeting Summary is read-only at this review stage."}, status=409)
     error = _binding_error(overlay)
@@ -66,7 +71,7 @@ def migrated_review_summary_upload(request, review_id):
     original_fingerprint = snapshot_fingerprint(overlay.template_snapshot)
     with transaction.atomic():
         locked = _owned_migrated_overlay(owner, definition, lock=True)
-        if not locked or _identity(locked) != _identity(overlay) or locked.status not in EDITABLE:
+        if not locked or _identity(locked) != _identity(overlay) or not _can_generate(locked):
             return JsonResponse({"detail": "Review ownership or status changed during generation."}, status=409)
         if snapshot_fingerprint(locked.template_snapshot) != original_fingerprint:
             return JsonResponse({"detail": "The review template changed. Reopen it before generating a summary.", "code": "template_sync_changed"}, status=409)
@@ -91,12 +96,12 @@ def _generate_upload(request, review_id, overlay, owner, context, transcript, pr
         generation_error = summary_generation_error(request, exc)
     # No upload body is stored, and generation holds no database lock.
     current_owner, definition = _coach_review(request, review_id)
-    if (current_owner != owner or not definition or definition.get('readOnly') or definition.get('previewOnly')
+    if (current_owner != owner or not definition or (definition.get('readOnly') and not pending_summary(overlay)) or definition.get('previewOnly')
             or (definition.get('templateSync') or {}).get('status') == 'conflict'):
         return JsonResponse({'detail': 'Review ownership or availability changed during generation.'}, status=409)
     with transaction.atomic():
         locked = _owned_migrated_overlay(owner, definition, lock=True)
-        if not locked or _identity(locked) != _identity(overlay) or locked.status not in EDITABLE:
+        if not locked or _identity(locked) != _identity(overlay) or not _can_generate(locked):
             return JsonResponse({"detail": "Review ownership or status changed during generation."}, status=409)
         error = _binding_error(locked)
         if error:
