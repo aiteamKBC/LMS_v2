@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -132,6 +133,9 @@ def _claim(scope_ids=None):
         if row is None:
             return None
         claim = {'token': str(uuid.uuid4()), 'leaseUntil': (now + LEASE).isoformat()}
+        previous = row.source_revision if isinstance(row.source_revision, dict) else {}
+        if previous.get('failures'):
+            claim['failures'] = int(previous['failures'])  # keeps the retry backoff growing
         store().filter(pk=row.pk).update(source_revision=claim)
         row.source_revision = claim
         return row
@@ -168,13 +172,35 @@ def refresh_one(scope_ids=None):
             store().filter(pk=row.pk, source_revision=row.source_revision).update(source_revision={})
         return True
     except Exception as error:
-        log.warning('activity_plan_snapshot_refresh_failed error=%s', type(error).__name__)
+        failures = 1
+        if row is not None and isinstance(row.source_revision, dict):
+            failures = int(row.source_revision.get('failures') or 0) + 1
+        log.warning('activity_plan_snapshot_refresh_failed %s', failure_summary(error, failures))
         if row is not None:
             store().filter(pk=row.pk, source_revision=row.source_revision).update(source_revision={
-                'error': True, 'leaseUntil': (timezone.now() + timedelta(minutes=1)).isoformat()})
+                'error': True, 'failures': failures,
+                'leaseUntil': (timezone.now() + retry_after(failures)).isoformat()})
         return False
     finally:
         connections.close_all()
+
+
+_EMAIL = re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')
+
+
+def failure_summary(error, failures):
+    """One safe log line: the error class, its status/code if it has them,
+    and a short message with any e-mail address masked."""
+    kind = f'{type(error).__module__}.{type(error).__name__}'
+    message = _EMAIL.sub('<email>', str(getattr(error, 'message', '') or error))[:160]
+    return (f'error={kind} status={getattr(error, "status", "")} code={getattr(error, "code", "") or ""} '
+            f'failures={failures} detail="{message}"')
+
+
+def retry_after(failures):
+    """1, 2, 4 ... minutes after each failure in a row, at most 1 hour, so a
+    learner whose snapshot keeps failing isn't rebuilt every minute."""
+    return timedelta(minutes=min(60, 2 ** max(0, failures - 1)))
 
 
 RECONCILE_CLAIM_KEY = 'coach:activity-plan-reconcile'
