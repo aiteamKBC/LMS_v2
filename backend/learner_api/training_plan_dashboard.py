@@ -140,6 +140,8 @@ def plan_module(row):
     return {'id': row['id'], **{key: clean_text(row.get(key)) for key in text_fields},
             **{key: row[key].isoformat() if row.get(key) else None for key in ('start_date', 'end_date')},
             **{key: number(row.get(key)) for key in ('total_otjh', 'weeks_number', 'sessions_number')},
+            **({'authored_total_otjh': number(row['authored_total_otjh'])}
+               if 'authored_total_otjh' in row else {}),
             'educational_session_count': 0,
             'learning_outcomes': []}
 
@@ -408,7 +410,8 @@ def plan_planned_hours(source, owner, *, ids=None):
             ids, _ = plan_module_ids(cur, source, owner)
         if not ids:
             return None
-        cur.execute(read_sql('''SELECT module_catalogue_id AS id,total_otjh,weeks_number,source_type
+        cur.execute(read_sql('''SELECT module_catalogue_id AS id,total_otjh,weeks_number,source_type,
+            sessions_number,start_date,end_date
             FROM curriculum.modules
             WHERE module_catalogue_id=ANY(%s)''', connections['enrolment']), [ids])
         module_rows = rows(cur)
@@ -659,7 +662,8 @@ def read_dashboard(source, section=None, *, records=None, targets=None, dashboar
             from .module_hours import planned_module_sql
             cur.execute(read_sql(f'''SELECT m.module_catalogue_id AS id,m.title,{description_column},m.start_date,m.end_date,m.tutor_name,
                 coalesce(nullif(btrim(g.coach_name),''),m.coach_name) AS coach_name,
-                m.programme_name,m.cohort_name,m.group_name,{planned_module_sql()} AS total_otjh,m.weeks_number,m.sessions_number,m.source_type,
+                m.programme_name,m.cohort_name,m.group_name,{planned_module_sql()} AS total_otjh,
+                m.total_otjh AS authored_total_otjh,m.weeks_number,m.sessions_number,m.source_type,
                 m.cohort_id,
                 to_jsonb(m)->>'schedule_mode' AS schedule_mode,
                 to_jsonb(m)->>'week_starts_on' AS week_starts_on,

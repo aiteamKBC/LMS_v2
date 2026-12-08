@@ -18,7 +18,8 @@ def with_legacy_targets(subjects, modules, *, links=None):
     from .training_plan_dashboard import rows
 
     with connections['enrolment'].cursor() as cursor:
-        cursor.execute(read_sql('''SELECT module_catalogue_id AS id,total_otjh,weeks_number,source_type
+        cursor.execute(read_sql('''SELECT module_catalogue_id AS id,total_otjh,weeks_number,source_type,
+            sessions_number,start_date,end_date
             FROM curriculum.modules WHERE module_catalogue_id=ANY(%s)
               AND (deleted_at IS NULL OR COALESCE(deleted_via_parent,'')<>'')''', cursor.db), [missing])
         return {**modules, **{row['id']: row for row in rows(cursor)}}
