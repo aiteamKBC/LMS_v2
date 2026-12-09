@@ -6644,6 +6644,13 @@ def overlay_calendar_record(base_event: dict, record: CoachCalendarEvent | None,
 
     if record and record.scheduled_date:
         display_date = record.scheduled_date
+    elif (aptem_review and base_event.get("source") == "mcr"
+          and clean_text(base_event.get("status")) in {
+              CoachCalendarEvent.STATUS_SCHEDULED, CoachCalendarEvent.STATUS_IN_PROGRESS
+          }):
+        display_date = parse_date_value(base_event.get("scheduledDate")) or target_date
+        if isinstance(display_date, datetime):
+            display_date = display_date.date()
     else:
         display_date = target_date
 
@@ -10822,6 +10829,7 @@ def fetch_aptem_review_events(
     profile_ids = sorted(int(row.id) for row in profiles_by_aptem.values())
     source_identities = {row.id: imported_learner_identity(row) for row in profiles_by_aptem.values()}
     query_params: list = [profile_ids]
+    monthly_types = {clean_text(value).casefold() for value in REVIEW_TYPES["monthly-coaching"]}
     # Number the complete imported plan before applying a role's display window.
     query = f"""
         SELECT lr.learner_id, lr.id, lr.aptem_review_id, lr.review_name,
@@ -10834,7 +10842,10 @@ def fetch_aptem_review_events(
                        'Reviewer', lr.review_data #>> '{{source_metadata,Reviewer}}',
                        'Status', lr.review_data #>> '{{source_metadata,Status}}'
                    ),
-                   'aptem_modern', lr.review_data -> 'aptem_modern'
+                    'aptem_modern', lr.review_data -> 'aptem_modern',
+                    'live_odata', jsonb_build_object(
+                        'PlannedDate', lr.review_data #>> '{{live_odata,PlannedDate}}'
+                    )
                ) AS review_data,
                lr.extraction_status, lr.last_error,
                (
@@ -10882,8 +10893,20 @@ def fetch_aptem_review_events(
             OR left({completed},7)=%s
             OR ({planned}<>'' AND {planned} !~ '^[0-9]{{4}}-[0-9]{{2}}-')
             OR ({completed}<>'' AND {completed} !~ '^[0-9]{{4}}-[0-9]{{2}}-')
+            OR (LOWER(BTRIM(lr.review_type)) = ANY(%s)
+                AND (
+                    TO_CHAR((lr.review_data #>> '{{live_odata,PlannedDate}}')::timestamptz
+                        AT TIME ZONE %s, 'YYYY-MM') = %s
+                    OR (LOWER(BTRIM(lr.status)) IN ('scheduled', 'in progress', 'in-progress')
+                        AND lr.review_data #>> '{{aptem_modern,current}}' = 'true'
+                        AND lr.review_data #>> '{{aptem_modern,verified}}' = 'true'
+                        AND lr.review_data #>> '{{aptem_modern,date_semantics}}' = 'source_wall_clock'
+                        AND LEFT(lr.review_data #>> '{{aptem_modern,planned_at}}', 7) = %s)
+                ))
             OR lr.id=ANY(%s) OR ('imported-review:' || lr.aptem_review_id)=ANY(%s))'''
-        query_params.extend([projection_month, projection_month, projection_review_ids or [], projection_event_keys or []])
+        query_params.extend([projection_month, projection_month, sorted(monthly_types), settings.TIME_ZONE,
+                             projection_month, projection_month,
+                             projection_review_ids or [], projection_event_keys or []])
         query += ' ORDER BY' + ordering
     connection = connections[get_learner_db_alias()]
     with connection.cursor() as cursor:
@@ -10891,7 +10914,6 @@ def fetch_aptem_review_events(
         columns = [column[0] for column in cursor.description]
         rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
 
-    monthly_types = {clean_text(value).casefold() for value in REVIEW_TYPES["monthly-coaching"]}
     events: list[dict] = []
     contributing_profiles: set[int] = set()
     seen_review_ids: set[str] = set()
@@ -10913,16 +10935,22 @@ def fetch_aptem_review_events(
         if source_learner_id and source_learner_id != str(effective_aptem_id):
             continue
         review = _serialize_review(row, {})
+        review_type = clean_text(review.get("type"))
+        event_type = "mcr" if review_type.casefold() in monthly_types else "progress-review"
         planned_date = parse_schedule_date(review.get("plannedDate"))
         completed_date = parse_schedule_date(review.get("completedDate"))
-        display_date = completed_date or planned_date
+        source_status = clean_text(review.get("status"))
+        source_scheduled = event_type == "mcr" and source_status in {
+            CoachCalendarEvent.STATUS_SCHEDULED, CoachCalendarEvent.STATUS_IN_PROGRESS
+        } and completed_date is None and review.get("aptemDateVerified") is True
+        target_date = (parse_schedule_date(review.get("targetDate")) if event_type == "mcr" else None)
+        target_date = target_date or planned_date or completed_date
+        display_date = completed_date or (planned_date if source_scheduled else target_date)
         if display_date is None:
             continue
         seen_review_ids.add(aptem_review_id)
         contributing_profiles.add(profile_id)
-        review_type = clean_text(review.get("type"))
-        event_type = "mcr" if review_type.casefold() in monthly_types else "progress-review"
-        status = clean_text(review.get("status"))
+        status = source_status
         if completed_date is not None:
             status = CoachCalendarEvent.STATUS_COMPLETED
         if status not in {
@@ -10936,15 +10964,20 @@ def fetch_aptem_review_events(
             "pending",
         }:
             status = CoachCalendarEvent.STATUS_NOT_SCHEDULED
+        has_source_appointment = event_type != "mcr" or source_scheduled or status in {
+            CoachCalendarEvent.STATUS_COMPLETED, CoachCalendarEvent.STATUS_AWAITING_SIGNATURE,
+            CoachCalendarEvent.STATUS_CANCELLED,
+        }
         event_key = f"imported-review:{aptem_review_id}"
-        target_date = planned_date or completed_date
         planned_time = clean_text(review.get("plannedTime"))
+        raw_planned = target_date if event_type == "mcr" else planned_date
         start_hour = 9
         if planned_time and re.match(r"^\d{2}:\d{2}$", planned_time):
             hour, minute = (int(part) for part in planned_time.split(":"))
             start_hour = hour + (minute / 60)
         events.append({
             **imported_identity(review, profile_id),
+            "sourcePlannedDate": target_date.isoformat() if event_type == "mcr" else review.get("plannedDate"),
             "eventKey": event_key,
             "id": event_key,
             "ownerEmail": owner_email,
@@ -10982,11 +11015,11 @@ def fetch_aptem_review_events(
             "priority": generated_event_priority(status, target_date, display_date),
             "status": status,
             "sourceStatus": review.get("status"),
-            "rawPlanned": planned_date.isoformat() if planned_date else None,
+            "rawPlanned": raw_planned.isoformat() if raw_planned else None,
             "rawStatus": clean_text(row.get("status")),
             "notes": f"Reviewer: {clean_text(review.get('reviewerName'))}" if clean_text(review.get("reviewerName")) else "",
-            "scheduledDate": planned_date.isoformat() if planned_date else None,
-            "scheduledTime": planned_time or None,
+            "scheduledDate": planned_date.isoformat() if planned_date and has_source_appointment else None,
+            "scheduledTime": (planned_time or None) if has_source_appointment else None,
             "meetingProvider": "",
             "meetingLink": "",
             "graphWebLink": "",
@@ -17375,7 +17408,7 @@ def _validated_imported_review_planning(overlay, payload, owner_email, *, comple
         saved = stored_planning(overlay)
         if not completing or not saved:
             if completing:
-                raise ValueError('Add a target with focus, expected evidence and deadline before submitting this review.')
+                raise ValueError('Add a target with focus, expected evidence and target month before submitting this review.')
             return None
         value = {'targets': saved.get('targets'), 'previousOutcomes': {
             'previousInstanceId': (saved.get('previous') or {}).get('previousInstanceId'),
@@ -17387,7 +17420,7 @@ def _validated_imported_review_planning(overlay, payload, owner_email, *, comple
         raise ValueError('The previous review could not be verified. Reload before saving targets.')
     previous = json.loads(previous_response.content)
     previous_id = previous['instance']['id'] if previous.get('available') and previous.get('instance') else None
-    return validate_planning(value, previous_id=previous_id,
+    return validate_planning(value, family=family, previous_id=previous_id,
                              previous_targets=previous.get('planningTargets') or [], completing=completing)
 
 

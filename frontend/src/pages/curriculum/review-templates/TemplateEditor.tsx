@@ -178,7 +178,7 @@ export function PreviewForm({ preview, family }: { preview: TemplatePreview; fam
         if (!fields) return renderFields(section.fields);
         return <><McmPlanningSection planning={{ targets, legacyTargets: [], previousInstanceId: null,
           previousTargets: [], previousOutcomes: {} }} targets={targets} previousOutcomes={{}}
-          reviewLabel={family === 'MCM' ? 'MCM' : 'Progress Review'} periodLabel={family === 'MCM' ? 'next month' : 'next review'}
+          reviewLabel={family === 'MCM' ? 'MCM' : 'Progress Review'} periodLabel={family === 'MCM' ? 'this review' : 'next review'}
           readOnly={false} onOutcomeChange={() => undefined} onTargetsChange={next => {
             setTargets(next);
             if (!fields.preserveOriginal) {

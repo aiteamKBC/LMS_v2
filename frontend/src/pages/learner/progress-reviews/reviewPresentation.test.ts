@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LearnerCalendarEvent } from '@/api/learnerCalendar';
-import { presentReview } from './reviewPresentation';
+import { presentReview, progressReviewDisplayOrder, progressReviewTitle, reviewOverview, reviewTargetDate } from './reviewPresentation';
 
 const review = (overrides: Partial<LearnerCalendarEvent> = {}): LearnerCalendarEvent => ({
   id: 'imported-review:42', eventKey: 'imported-review:42', title: 'Progress Review 1',
@@ -9,8 +9,38 @@ const review = (overrides: Partial<LearnerCalendarEvent> = {}): LearnerCalendarE
   durationMinutes: 60, coachName: 'Synthetic Coach', coachEmail: 'coach@example.test',
   meetingLink: 'https://teams.microsoft.com/meet/example', meetingProvider: 'Microsoft Teams', notes: '',
   importedReview: { id: '42', aptemReviewId: '42', name: 'Progress Review 1', type: 'Progress Review',
-    reviewerName: 'Synthetic Coach', plannedDate: '2026-12-08', plannedTime: '12:00', completedDate: null,
+    reviewerName: 'Synthetic Coach', plannedDate: '2026-12-08', plannedTime: '12:00', targetDate: '2026-11-25', completedDate: null,
     status: 'scheduled', extractionStatus: 'partial', detailsAvailable: false, sections: [] }, ...overrides,
+});
+
+it('uses the visible Progress Review position when Aptem sequences include other review types', () => {
+  const first = review({ id: 'imported-review:first', targetDate: '2026-09-11', sequence: 1,
+    importedReview: { ...review().importedReview!, targetDate: '2026-09-11' } });
+  const current = review({ id: 'imported-review:current', targetDate: '2027-01-12', sequence: 6 });
+  const later = review({ id: 'imported-review:later', targetDate: '2027-03-09', sequence: 7,
+    importedReview: { ...review().importedReview!, targetDate: '2027-03-09' } });
+  const order = progressReviewDisplayOrder([later, current, first]);
+
+  expect(order.get(current.id)).toBe(2);
+  expect(progressReviewTitle(current, order)).toBe('Progress Review #2');
+  expect(current.sequence).toBe(6);
+  expect(progressReviewTitle({ ...current, reviewSource: 'curriculum', importedReview: undefined,
+    reviewTypeCode: 'progress_review', occurrenceNumber: 6 }, order)).toBe('Progress Review #6');
+});
+
+it('keeps the Aptem target separate from its later appointment when choosing the next review', () => {
+  const scheduled = review({ id: 'imported-review:scheduled', targetDate: '2027-01-12',
+    importedReview: { ...review().importedReview!, plannedDate: '2027-01-12', plannedTime: '14:00' } });
+  const later = review({ id: 'imported-review:later', status: 'not-scheduled', targetDate: '2027-03-09',
+    scheduledDate: null, scheduledTime: null,
+    importedReview: { ...review().importedReview!, status: 'not-scheduled', plannedDate: '2027-03-09',
+      plannedTime: null, targetDate: '2027-03-09' } });
+  const overview = reviewOverview([later, scheduled], [], '2026-12-09');
+
+  expect(reviewTargetDate(scheduled)).toBe('2026-11-25');
+  expect(overview.all.map(item => item.session.id)).toEqual([scheduled.id, later.id]);
+  expect(overview.current?.session.id).toBe(scheduled.id);
+  expect(overview.current?.date).toBe('2027-01-12');
 });
 
 describe('Aptem schedule presentation preserves LMS booking behavior', () => {

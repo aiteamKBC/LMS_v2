@@ -75,6 +75,7 @@ def previous_targets(definition=None):
         outcome = outcome if outcome in OUTCOME_LABELS else 'not-reviewed'
         rows.append({'focus': focus, 'evidence': evidence,
                      'dueAt': _text(target.get('dueAt'))[:40],
+                     **({'dueMonth': _text(target.get('dueMonth'))[:7]} if target.get('dueMonth') else {}),
                      'outcome': OUTCOME_LABELS[outcome],
                      'outstanding': outcome != 'achieved'})
     rows.sort(key=lambda row: not row['outstanding'])

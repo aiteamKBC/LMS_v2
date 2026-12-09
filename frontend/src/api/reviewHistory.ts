@@ -45,6 +45,8 @@ export interface ImportedReview {
   managerName?: string;
   plannedDate: string | null;
   plannedTime: string | null;
+  targetDate?: string | null;
+  aptemDateVerified?: boolean | null;
   completedDate: string | null;
   status: string;
   rawStatus?: string;

@@ -2,7 +2,9 @@
 
 import json
 from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.db import DatabaseError, connection
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
@@ -89,6 +91,25 @@ def _iso_date(value):
 def _iso_time(value):
     parsed = _parse_imported_datetime(value)
     return parsed.strftime("%H:%M") if parsed and parsed.hour + parsed.minute else None
+
+
+def _aptem_target_date(value):
+    """Aptem's original plan is an instant; show its UK calendar day."""
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, date):
+        return value.isoformat()
+    else:
+        raw = _s(value).strip()
+        if not raw:
+            return None
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return _iso_date(raw)
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(ZoneInfo(settings.TIME_ZONE))
+    return parsed.date().isoformat()
 
 
 def _learner_profile_id(cursor, source, kind):
@@ -193,18 +214,27 @@ def _field_value(sections, label):
 def _serialize_review(row, sections, *, historical_presentation=False):
     data = _json_value(row.get("review_data"), dict, {})
     metadata = _json_value(data.get("source_metadata"), dict, {})
+    source_plan = _json_value(data.get("live_odata"), dict, {})
+    progress_review = _s(row.get("review_type")).strip().casefold() in {
+        value.casefold() for value in REVIEW_TYPES["progress-review"]
+    }
+    monthly_coaching = _s(row.get("review_type")).strip().casefold() in {
+        value.casefold() for value in REVIEW_TYPES["monthly-coaching"]
+    }
+    aptem_plan = progress_review or monthly_coaching
     planned_raw = row.get("planned_scheduled_date") or metadata.get("Planned / Scheduled Date")
     modern = _json_value(data.get("aptem_modern"), dict, {})
     source_status = _normalise_status(row.get("status") or metadata.get("Status"))
     # The verified current Aptem capture can be newer than the legacy date
     # column. Its planned_at is a source wall clock, not a UTC instant.
-    if (_s(row.get("review_type")).strip().casefold()
-            in {value.casefold() for value in REVIEW_TYPES["progress-review"]}
-            and source_status not in {"completed", "cancelled", "awaiting-signature"}
-            and modern.get("current") is True and modern.get("verified") is True
-            and modern.get("date_semantics") == "source_wall_clock"
-            and (current_planned := _parse_imported_datetime(modern.get("planned_at")))
-            and current_planned.tzinfo is None):
+    current_planned = _parse_imported_datetime(modern.get("planned_at"))
+    aptem_date_verified = bool(
+        modern.get("current") is True and modern.get("verified") is True
+        and modern.get("date_semantics") == "source_wall_clock"
+        and current_planned and current_planned.tzinfo is None
+    )
+    if (aptem_plan and source_status not in {"completed", "cancelled", "awaiting-signature"}
+            and aptem_date_verified):
         planned_raw = current_planned
     completed_raw = row.get("completed_date") or metadata.get("Completed Date")
     review_sections = sections.get(row["id"], [])
@@ -224,6 +254,8 @@ def _serialize_review(row, sections, *, historical_presentation=False):
         "managerName": manager_name,
         "plannedDate": _iso_date(planned_raw),
         "plannedTime": _iso_time(planned_raw),
+        "targetDate": _aptem_target_date(source_plan.get("PlannedDate")) if aptem_plan else None,
+        "aptemDateVerified": aptem_date_verified if monthly_coaching else None,
         "completedDate": _iso_date(completed_raw),
         "status": _normalise_status(row.get("status") or metadata.get("Status")),
         "rawStatus": _s(row.get("status") or metadata.get("Status")),

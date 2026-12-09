@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fetchCoachCalendarEvents, type CoachCalendarEvent } from '../shared/calendarEvents';
-import { fetchReviewInstanceForm } from '@/api/reviewInstances';
+import { fetchReviewInstanceForm, saveProgressReviewSummary } from '@/api/reviewInstances';
 import CoachProgressReviews from './page';
 import { ToastProvider } from '@/hooks/useToast';
 
@@ -11,7 +11,7 @@ const identity = vi.hoisted(() => ({ email: 'coach@example.invalid', name: 'Synt
 vi.mock('@/hooks/useCoachIdentity', () => ({ useCoachIdentity: () => identity }));
 vi.mock('@/components/feature/WorkspaceShell', () => ({ WorkspaceShell: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('../shared/calendarEvents', async original => ({ ...await original<typeof import('../shared/calendarEvents')>(), fetchCoachCalendarEvents: vi.fn() }));
-vi.mock('@/api/reviewInstances', async original => ({ ...await original<typeof import('@/api/reviewInstances')>(), fetchReviewInstanceForm: vi.fn() }));
+vi.mock('@/api/reviewInstances', async original => ({ ...await original<typeof import('@/api/reviewInstances')>(), fetchReviewInstanceForm: vi.fn(), saveProgressReviewSummary: vi.fn() }));
 vi.mock('@/features/coach/shared/coachSessionCache', () => ({ coachSessionKey: () => 'synthetic', readCoachSessionCache: () => null, writeCoachSessionCache: vi.fn() }));
 
 const originalShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
@@ -68,4 +68,17 @@ it('does not expose the coach summary action in admin view-as', async () => {
   open();
   await screen.findByText('Synthetic scheduled learner');
   expect(screen.queryByRole('button', { name: 'Meeting Summary' })).not.toBeInTheDocument();
+});
+
+it('confirms a saved summary draft without saying signatures are pending', async () => {
+  vi.mocked(saveProgressReviewSummary).mockResolvedValue({
+    instance: { id: 'imported-review:0', status: 'scheduled', completedAt: null },
+  } as Awaited<ReturnType<typeof saveProgressReviewSummary>>);
+  open();
+  fireEvent.click(within((await screen.findByText('Synthetic scheduled learner')).closest('tr')!).getByRole('button', { name: 'Meeting Summary' }));
+  const popup = await screen.findByRole('dialog', { name: 'Meeting Summary' });
+  fireEvent.change(within(popup).getByRole('textbox', { name: 'Meeting Summary' }), { target: { value: 'Draft summary' } });
+  fireEvent.click(within(popup).getByRole('button', { name: 'Save Meeting Summary' }));
+  expect(await screen.findByText('Meeting Summary draft saved. Submit the review for signatures when ready.')).toBeVisible();
+  expect(screen.queryByText('Meeting Summary saved. Waiting for the remaining signatures.')).not.toBeInTheDocument();
 });

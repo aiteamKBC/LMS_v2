@@ -947,12 +947,12 @@ function ReviewInstanceContent({
     if (planningGap && planningSection) {
       const targetNumber = planningTargets.findIndex(target => target.id === planningGap.targetId) + 1;
       const fieldName = planningGap.field === 'focus' ? 'target / action'
-        : planningGap.field === 'evidence' ? 'expected evidence' : 'a valid UK deadline';
+        : planningGap.field === 'evidence' ? 'expected evidence' : 'a target month';
       setShowErrors(true);
       setOpenSectionId(planningSection.id);
       setPlanningFocusRequest({ ...planningGap, sequence: ++planningFocusSequence.current });
       setError(planningGap.field === 'add'
-        ? 'Add a target with its action, expected evidence and deadline before submitting this review.'
+        ? 'Add a target with its action, expected evidence and target month before submitting this review.'
         : `Complete target ${targetNumber}: enter ${fieldName} before submitting this review.`);
       return;
     }
@@ -1714,7 +1714,7 @@ function ReviewInstanceContent({
                   ? storedOutcomes.statuses || {} : planning.previousOutcomes;
                 return <><McmPlanningSection planning={planning} targets={targets} previousOutcomes={previousOutcomes}
                   reviewLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'Progress Review' : 'MCM'}
-                  periodLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'next review' : 'next month'}
+                  periodLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'next review' : 'this review'}
                   readOnly={formReadOnly || saving}
                   invalid={showErrors && Boolean(planningGap && planningSection?.id === section.id)}
                   focusRequest={planningSection?.id === section.id ? planningFocusRequest : null}
