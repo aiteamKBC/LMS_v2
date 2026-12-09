@@ -1764,6 +1764,8 @@ function ReviewInstanceContent({
                 definition.migratedForm || isMigratedTemplatePreview ? (migratedSummaryBinding?.fieldKey === field.id ? <MigratedSummaryActions
                   instanceId={definition.instance.id} binding={migratedSummaryBinding}
                   reviewAnswers={answers}
+                  automaticTeamsSource={definition.template.reviewTypeCode === 'aptem_progress_review' && !definition.booking?.conflict}
+                  answerVersion={definition.answerVersion} reviewRevision={definition.reviewRevision}
                   editable={!isMigratedTemplatePreview && !formReadOnly && ['scheduled', 'in-progress'].includes(definition.instance.status)}
                   showActions={showMigratedSummaryActions ? true : undefined}
                   teamsAvailable={Boolean(definition.booking?.booked && definition.booking.syncState === 'synced'

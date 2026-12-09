@@ -64,6 +64,25 @@ class ProgressReviewCompletionTests(SimpleTestCase):
         self.assertEqual(policy.presentation(self.overlay)['stage'], 'awaiting-summary')
         self.assertNotIn('summary', self.overlay.answers)
 
+    def test_save_summary_draft_preserves_other_answers_without_completion(self):
+        before = deepcopy(self.overlay.answers)
+        response, mirror = self.save()
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(self.overlay.status, 'in-progress')
+        self.assertEqual(self.overlay.answers['action'], before['action'])
+        self.assertEqual(self.overlay.answers['summary'], 'Reviewed evidence and agreed the next steps.')
+        self.assertFalse(policy.saved_state(self.overlay))
+        self.overlay.migrated_signatures.delete.assert_not_called()
+        mirror.assert_not_called()
+
+    def test_summary_draft_does_not_require_other_mandatory_answers(self):
+        self.overlay.answers = {}
+        response, mirror = self.save()
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(set(self.overlay.answers), {'summary'})
+        self.assertEqual(self.overlay.status, 'in-progress')
+        mirror.assert_not_called()
+
     def test_other_required_answers_still_block_submit(self):
         with self.assertRaises(ValueError):
             lifecycle.submit(self.overlay, {})

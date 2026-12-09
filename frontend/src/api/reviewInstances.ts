@@ -347,6 +347,14 @@ export async function saveProgressReviewSummary(instanceId: string, summary: str
   }));
 }
 
+export async function generateMigratedTeamsSummary(instanceId: string, answerVersion?: string, reviewRevision?: number,
+  reviewAnswers?: Record<string, unknown>) {
+  return readJsonResponse<CoachMeetingArtifactsResponse>(await coachFetch(`${migratedUrl(instanceId)}/summary/from-teams`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ generateSummary: true, answerVersion, reviewRevision, reviewAnswers }),
+  }));
+}
+
 export async function fetchMigratedReviewIntelligence(
   instanceId: string,
   signal?: AbortSignal,
