@@ -26,12 +26,15 @@ import { archiveGroupWithConfirm, archiveModuleWithConfirm } from '../shared/ent
 import { ScopeAchievementPanel } from '../shared/entities/scopeAchievement';
 import {
   DetailRow,
+  EntityDrawer,
   EntityEmptyState,
   EntityTable,
+  FormField,
   InlineError,
   ParentBadge,
   PlainCell,
   RowActions,
+  SelectControl,
   StackedCell,
   WorkspaceHeader,
   WorkspacePanel,
@@ -64,6 +67,9 @@ export default function CohortWorkspacePage() {
   const [moduleDrawerOpen, setModuleDrawerOpen] = useState(false);
   const [editingModule, setEditingModule] = useState<ModuleFormTarget | null>(null);
   const [moduleSaving, setModuleSaving] = useState(false);
+  const [moduleGroupPickerOpen, setModuleGroupPickerOpen] = useState(false);
+  const [selectedModuleGroupId, setSelectedModuleGroupId] = useState('');
+  const [creatingModuleGroupId, setCreatingModuleGroupId] = useState('');
   // The group a save just wrote, marked in the table below until it is seen.
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const highlightTimer = useRef<number | undefined>(undefined);
@@ -92,6 +98,7 @@ export default function CohortWorkspacePage() {
     () => (cohort ? groups.filter(group => normaliseKey(group.cohortId) === normaliseKey(cohort.id)) : []),
     [cohort, groups],
   );
+  const creatingModuleGroup = cohortGroups.find(group => group.id === creatingModuleGroupId);
   // Modules reach the cohort through their group, never directly.
   const cohortModules = useMemo(() => {
     const groupIds = new Set(cohortGroups.map(group => normaliseKey(group.id)));
@@ -203,6 +210,22 @@ export default function CohortWorkspacePage() {
     });
   };
 
+  const addModule = () => {
+    if (!cohort || loading || refreshing || moduleSaving) return;
+    setEditingModule(null);
+    setCreatingModuleGroupId('');
+    setSelectedModuleGroupId('');
+    if (!cohortGroups.length) {
+      setEditingGroup(null);
+      setGroupDrawerOpen(true);
+    } else if (cohortGroups.length === 1) {
+      setCreatingModuleGroupId(cohortGroups[0].id);
+      setModuleDrawerOpen(true);
+    } else {
+      setModuleGroupPickerOpen(true);
+    }
+  };
+
   return (
     <WorkspaceShell
       role="curriculum"
@@ -265,6 +288,17 @@ export default function CohortWorkspacePage() {
                 <AppIcon className="ri-add-line text-sm"></AppIcon>
                 Add group
               </button>
+              {tab === 'modules' && (
+                <button
+                  type="button"
+                  onClick={addModule}
+                  disabled={!cohort || loading || refreshing || moduleSaving}
+                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-primary-600 px-4 text-[12px] font-bold text-white transition-smooth hover:bg-primary-700 disabled:opacity-50"
+                >
+                  <AppIcon className={`${moduleSaving && !editingModule ? 'ri-loader-4-line animate-spin' : 'ri-add-line'} text-sm`}></AppIcon>
+                  {moduleSaving && !editingModule ? 'Creating module...' : 'Add module'}
+                </button>
+              )}
             </>
           )}
         />
@@ -378,7 +412,9 @@ export default function CohortWorkspacePage() {
               <EntityEmptyState
                 icon="ri-stack-line"
                 title="No modules under this cohort"
-                message="Modules are attached to a group. Add one from the Modules page."
+                message={cohortGroups.length
+                  ? 'Use Add module to create a module for a group in this cohort.'
+                  : 'Add a group to this cohort first, then use Add module.'}
               />
             )}
             renderRow={module => (
@@ -483,21 +519,45 @@ export default function CohortWorkspacePage() {
         onClose={() => setGroupDrawerOpen(false)}
         onSaved={saveGroupLocally}
       />
+      <EntityDrawer
+        open={moduleGroupPickerOpen}
+        title="Choose a group"
+        subtitle={`Which group in ${cohort?.name || 'this cohort'} will run the new module?`}
+        submitLabel="Continue to module"
+        submitDisabled={loading || refreshing || !cohortGroups.some(group => group.id === selectedModuleGroupId)}
+        onClose={() => setModuleGroupPickerOpen(false)}
+        onSubmit={() => {
+          if (loading || refreshing || !cohortGroups.some(group => group.id === selectedModuleGroupId)) return;
+          setCreatingModuleGroupId(selectedModuleGroupId);
+          setModuleGroupPickerOpen(false);
+          setModuleDrawerOpen(true);
+        }}
+      >
+        <FormField label="Group" required>
+          <SelectControl
+            value={selectedModuleGroupId}
+            onChange={setSelectedModuleGroupId}
+            options={cohortGroups.map(group => ({ value: group.id, label: group.name }))}
+            placeholder="Select a group"
+          />
+        </FormField>
+      </EntityDrawer>
       <ModuleFormDrawer
-        open={moduleDrawerOpen}
+        open={moduleDrawerOpen && (Boolean(editingModule) || Boolean(creatingModuleGroup))}
         module={editingModule}
         defaults={{
           programmeId: programme ? programmeIdentity(programme) : cleanText(cohort?.programmeId),
           cohortId: cleanText(cohort?.id),
-          groupId: editingModule?.groupId || '',
+          groupId: editingModule?.groupId || creatingModuleGroup?.id || '',
         }}
         programmes={programmes}
         cohorts={cohorts}
         groups={groups}
         holidays={holidays}
         tutorNames={tutorNames}
+        lockGroup={!editingModule && Boolean(creatingModuleGroup)}
         onSavingChange={setModuleSaving}
-        onClose={() => { setModuleDrawerOpen(false); setEditingModule(null); }}
+        onClose={() => { setModuleDrawerOpen(false); setEditingModule(null); setCreatingModuleGroupId(''); }}
         onSaved={async () => { await reload({ silent: true }); }}
       />
     </WorkspaceShell>
