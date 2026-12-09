@@ -115,7 +115,19 @@ def summary_binding_response(overlay):
     result["generationAttemptedAt"] = generation.get("attemptedAt")
     if result["generationStatus"] == "failed" and generation.get("error"):
         result["generationError"] = generation["error"]
-    if result.get('suggestionText') and provenance.get('source') != 'uploaded_transcript':
+    if result.get('suggestionText') and provenance.get('source') == 'quality_transcript':
+        from django.db import DatabaseError
+        from .review_quality_transcripts import verify_suggestion
+        try:
+            verified = verify_suggestion(overlay, provenance)
+        except (ValueError, DatabaseError):
+            verified = False
+        if not verified:
+            result.pop('suggestionText', None)
+            result['replacementAvailable'] = False
+            result['generationStatus'] = 'unavailable'
+            result['message'] = 'The saved Quality transcript changed or is unavailable. Generate again; your saved answer is unchanged.'
+    elif result.get('suggestionText') and provenance.get('source') != 'uploaded_transcript':
         # All callers (including initial form load) must validate a Teams cache;
         # an invalid suggestion must not remain available as a replacement.
         from django.db import DatabaseError

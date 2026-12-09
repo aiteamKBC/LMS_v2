@@ -85,7 +85,7 @@ def migrated_review_summary_upload(request, review_id):
         release(overlay.pk, owner, token)
 
 
-def _generate_upload(request, review_id, overlay, owner, context, transcript, provenance, original_fingerprint, token):
+def _generate_upload(request, review_id, overlay, owner, context, transcript, provenance, original_fingerprint, token, *, revalidate=None):
     from .views import _owned_migrated_overlay, openai_meeting_summary
 
     summary, model = None, None
@@ -110,6 +110,8 @@ def _generate_upload(request, review_id, overlay, owner, context, transcript, pr
             return JsonResponse({"detail": "The review template changed during generation. Reopen the review before generating its summary again. Your saved answers are unchanged.", "code": "template_sync_changed"}, status=409)
         if not owns(locked, token):
             return JsonResponse({'detail': 'A newer summary request replaced this attempt. Refresh the review.', 'code': 'SUMMARY_SUPERSEDED'}, status=409)
+        if revalidate is not None:
+            revalidate(locked)
         state = deepcopy(locked.meeting_intelligence or {})
         state.pop('_summaryAttempt', None)
         result = {}

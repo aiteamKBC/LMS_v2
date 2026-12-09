@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { fetchReviewInstanceForm, saveProgressReviewSummary, type ReviewInstanceFormDefinition } from '@/api/reviewInstances';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { MigratedSummaryActions } from './MigratedSummaryActions';
+import type { CoachMeetingArtifactsResponse } from './calendarEvents';
 
 /** Explicit coach action: fetch this review once, preserve drafts, and save only its summary. */
 export function ProgressReviewSummaryDialog({ instanceId, onClose, onSaved }: {
@@ -24,8 +25,11 @@ export function ProgressReviewSummaryDialog({ instanceId, onClose, onSaved }: {
   const [discard, setDiscard] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const policy = definition?.progressReviewCompletion;
-  const editable = Boolean(policy?.enabled && definition?.instance.status === 'awaiting-signature' && !definition.previewOnly);
-  const preparing = Boolean(policy?.enabled && policy.stage === 'preparing' && !definition?.previewOnly);
+  const pendingSummary = Boolean(policy?.enabled && definition?.instance.status === 'awaiting-signature');
+  const preparing = Boolean(policy?.enabled && policy.stage === 'preparing'
+    && definition && ['scheduled', 'in-progress'].includes(definition.instance.status) && !definition.readOnly);
+  const editable = Boolean((pendingSummary || preparing) && !definition?.previewOnly
+    && definition?.templateSync?.status !== 'conflict');
   const allSigned = definition && Object.values(definition.signatures).every(item => !item.required || item.signed);
   const field = definition?.sections.flatMap(section => section.fields).find(item => item.id === policy?.summaryFieldId);
   const limit = field?.configuration?.maxLength;
@@ -74,6 +78,12 @@ export function ProgressReviewSummaryDialog({ instanceId, onClose, onSaved }: {
     if (dirty.current || transcriptDirty.current) setDiscard(true); else onClose();
   };
   const change = (value: string) => { dirty.current = true; setDiscard(false); setSummary(value); };
+  const generated = (result: CoachMeetingArtifactsResponse) => {
+    setDefinition(current => current ? { ...current, summaryBinding: result.summaryBinding ?? current.summaryBinding,
+      answerVersion: result.answerVersion ?? current.answerVersion } : current);
+    const suggestion = result.summaryBinding?.suggestionText;
+    if (!dirty.current && suggestion && result.summaryBinding?.generationStatus === 'ready' && !result.summaryBinding.summaryTooLong) change(suggestion);
+  };
   const save = async () => {
     if (!definition || !editable || busy || running.current || !summary.trim()) return;
     running.current = true;
@@ -106,16 +116,12 @@ export function ProgressReviewSummaryDialog({ instanceId, onClose, onSaved }: {
           </label>
           {definition.summaryBinding && <MigratedSummaryActions instanceId={definition.instance.id}
           binding={definition.summaryBinding} editable={editable} teamsAvailable={definition.booking?.syncState === 'synced'} busy={busy}
+          automaticTeamsSource={!definition.booking?.conflict} answerVersion={definition.answerVersion} reviewRevision={definition.reviewRevision}
           showActions={editable || preparing}
-          disabledReason="Complete the review questions and select Submit Review first. You can then generate or upload a transcript here."
+          disabledReason="This review is currently read-only. Open its editable form before generating a summary."
           allowManualTranscript onBusyChange={setBusy} onGenerationBusyChange={() => undefined}
           onTranscriptChange={value => { transcriptDirty.current = Boolean(value); }}
-          onApplySuggestion={change} onResult={result => {
-            setDefinition(current => current ? { ...current, summaryBinding: result.summaryBinding ?? current.summaryBinding,
-              answerVersion: result.answerVersion ?? current.answerVersion } : current);
-            const suggestion = result.summaryBinding?.suggestionText;
-            if (!dirty.current && suggestion && result.summaryBinding?.generationStatus === 'ready' && !result.summaryBinding.summaryTooLong) change(suggestion);
-          }} />}
+          onApplySuggestion={change} onResult={generated} />}
           <div className="space-y-3">
           <div className="flex justify-end">
             <button type="button" disabled={busy} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}
@@ -126,7 +132,8 @@ export function ProgressReviewSummaryDialog({ instanceId, onClose, onSaved }: {
             aria-describedby={`${titleId}-summary-help`} maxLength={maxLength}
             className={`w-full resize-y rounded-xl border border-background-300 bg-white px-4 py-3.5 text-[15px] leading-7 text-foreground-800 outline-none transition focus:border-primary-400 focus:ring-2 focus:ring-primary-200 disabled:cursor-not-allowed disabled:bg-background-100 ${expanded ? 'min-h-[55vh]' : 'h-[360px] min-h-[280px]'}`} />
           <p id={`${titleId}-summary-help`} className="text-xs leading-5 text-foreground-500">Review the generated summary or enter it manually, then save your changes. {summary.length} / {maxLength} characters.</p>
-          {editable && <p className="text-sm text-primary-800">{allSigned ? 'Saving this summary completes the review and its meeting.' : 'Saving keeps the summary. The review completes automatically after all required signatures are saved.'}</p>}
+          {editable && <p className="text-sm text-primary-800">{preparing ? 'Save your summary draft, then submit the review form for signatures.'
+            : allSigned ? 'Saving this summary completes the review and its meeting.' : 'Saving keeps the summary. The review completes automatically after all required signatures are saved.'}</p>}
           </div>
         </div>}
         {policy && <p className="text-xs leading-5 text-foreground-600">{policy.signatureNotice}</p>}
@@ -139,7 +146,7 @@ export function ProgressReviewSummaryDialog({ instanceId, onClose, onSaved }: {
     <footer className="flex justify-end gap-3 border-t border-primary-100 px-6 py-4">
       <button type="button" disabled={busy} onClick={close} className="rounded-xl border border-primary-100 bg-white px-4 py-3 text-sm font-semibold">Cancel</button>
       {editable && <button type="button" disabled={busy || loading || !summary.trim()} onClick={() => void save()}
-        className="rounded-xl bg-primary-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Working...' : allSigned ? 'Save & complete review' : 'Save Meeting Summary'}</button>}
+        className="rounded-xl bg-primary-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Working...' : pendingSummary && allSigned ? 'Save & complete review' : 'Save Meeting Summary'}</button>}
     </footer>
   </dialog>, document.body);
 }
