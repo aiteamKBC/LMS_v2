@@ -57,7 +57,6 @@ from curriculum_api.reporting.infrastructure.source_runtime import legacy_weight
 from curriculum_api.reporting.infrastructure.source_runtime import normalise_ksb_classification
 from django.db import connection
 import time
-from curriculum_api.catalogue.infrastructure.storage_context import native_only
 
 
 def ensure_columns(table, specs):
@@ -99,14 +98,13 @@ def written_rows(table, rows):
 def note_previous_content_modules(table, *, where_sql=None, where_params=None, key_columns=None, payloads=()):
     from curriculum_api.catalogue.infrastructure.write_notifications import note_previous_content_modules as implementation
     def load_content_cache():
-        from curriculum_api import content_cache as operation
+        from curriculum_api.catalogue.infrastructure import content_cache as operation
         return operation
     return implementation(
         table, where_sql=where_sql, where_params=where_params, key_columns=key_columns,
         payloads=payloads, AUTHORING_MODULES_TABLE=AUTHORING_MODULES_TABLE, connection=connection,
         fetch_all=fetch_all, load_content_cache=load_content_cache, logger=logger,
         table_name=table_name,
-        native_only=native_only,
     )
 
 

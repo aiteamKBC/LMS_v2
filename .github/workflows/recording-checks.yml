@@ -39,8 +39,8 @@ jobs:
           tags: lms-recordings:ci
           cache-from: type=gha
       - name: Tutor routing, playback and duplicate prevention
-        run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-recordings:ci -m curriculum_api.run_video_import_tests
+        run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-recordings:ci -m curriculum_api.meetings.tests.run_video_import_tests
       - name: Coaching ownership, transcripts and protected playback
         run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-recordings:ci -m coach_api.run_recording_tests
       - name: Preserve the existing archive contract
-        run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-recordings:ci -m unittest curriculum_api.test_session_cloud_archive_no_db
+        run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-recordings:ci -m unittest curriculum_api.meetings.tests.test_session_cloud_archive_no_db

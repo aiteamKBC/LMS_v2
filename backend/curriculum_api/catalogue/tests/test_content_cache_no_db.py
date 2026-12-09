@@ -16,7 +16,8 @@ from django.db import connections
 from django.test import SimpleTestCase, override_settings
 
 from curriculum_api import apps as curriculum_apps
-from curriculum_api import content_cache, views
+from curriculum_api import views
+from curriculum_api.catalogue.infrastructure import content_cache
 
 SQL = 'SELECT id, week_id, module_catalogue_id FROM curriculum.components WHERE module_catalogue_id = ANY(%s)'
 ROWS = {
@@ -559,7 +560,7 @@ class MovePreReadTests(SimpleTestCase):
     def test_every_helper_reports_its_rows(self):
         """note_live_rows feeds content_cache.note_rows for every write helper."""
         with patch.object(content_cache, 'note_rows') as noted, \
-                patch('curriculum_api.module_live.note_rows'):
+                patch('curriculum_api.catalogue.api.module_live.note_rows'):
             views.note_live_rows('components', [{'module_catalogue_id': 'MOD-A'}])
         noted.assert_called_once_with('components', [{'module_catalogue_id': 'MOD-A'}])
 

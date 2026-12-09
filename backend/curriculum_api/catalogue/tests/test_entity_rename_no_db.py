@@ -36,7 +36,7 @@ class EntityRenameTests(SimpleTestCase):
         self.stub('programme_record_revision', return_value='rev-1')
         self.stub('first_programme_response', return_value={'id': 'PROG-1', 'name': name})
         write = self.stub('update_rows')
-        with patch('curriculum_api.placement_rename.propagate_programme_name_to_learners') as learners:
+        with patch('curriculum_api.catalogue.infrastructure.placement_rename.propagate_programme_name_to_learners') as learners:
             response = views.curriculum_programme_detail(self.request({'name': name}), 'PROG-1')
         self.assertEqual(response.status_code, 200, response.content)
         args = write.call_args.args
@@ -60,7 +60,7 @@ class EntityRenameTests(SimpleTestCase):
         self.stub('fetch_cohort_row', return_value=stored)
         self.stub('cohort_record_revision', return_value='rev-2')
         write = self.stub('update_cohort_fields')
-        with patch('curriculum_api.cohort_rename.propagate_cohort_name') as children:
+        with patch('curriculum_api.catalogue.infrastructure.cohort_rename.propagate_cohort_name') as children:
             response = views.curriculum_cohort_detail(self.request(), 'COH-1')
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(write.call_args.args, ('COH-1', {'cohort_name': 'New name'}))
@@ -80,7 +80,7 @@ class EntityRenameTests(SimpleTestCase):
         repair = self.stub('repair_curriculum_parent_links')
         resync = self.stub('resync_group_module_delivery_counts')
         calendars = self.stub('stale_teams_calendar_modules')
-        with patch('curriculum_api.placement_rename.propagate_group_name_to_learners') as children:
+        with patch('curriculum_api.catalogue.infrastructure.placement_rename.propagate_group_name_to_learners') as children:
             response = views.curriculum_group_detail(self.request(), 'GRP-1')
         self.assertEqual(response.status_code, 200, response.content)
         write.assert_called_once_with('GRP-1', {'group_name': 'New name'})

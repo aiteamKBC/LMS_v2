@@ -17,10 +17,10 @@ from .attendance_identity import identity_check, staff_roles
 from .attendance_link_policy import apply_reviewed_identities, identity_key, link_specs, record_key, unmatched_roster, attendance_bot, series_identity_emails
 from .attendance_link_store import identity_rules, save_rule
 from .session_results_policy import attendance_display_name, attendance_name_key, session_roster, attendance_csv, instant, session_runs
-from .session_media_policy import hidden_artifact_ids, recording_transcript_links, transcript_timing_ready, artifact_metadata
-from .session_sync_runtime import start_requested_sync
-from .session_transfer_progress import summarize_transfers
-from .session_sync_issues import sync_issues
+from .meetings.domain.session_media_policy import hidden_artifact_ids, recording_transcript_links, transcript_timing_ready, artifact_metadata
+from .meetings.infrastructure.session_sync_runtime import start_requested_sync
+from .meetings.infrastructure.session_transfer_progress import summarize_transfers
+from .meetings.domain.session_sync_issues import sync_issues
 from .canonical_read_sql import current_status_sql
 from learner_api.weekly_read_cache import reuse_weekly_read
 
@@ -323,13 +323,13 @@ def result_rows(series, *, session_number=None, email=None, identity=False, modu
         register_by_id[register_row['occurrence_id']].append(register_row)
     hidden = set()
     by_occurrence = {row['id']: row for row in occurrences}
-    from curriculum_api.session_bunny_policy import recording_uses_bunny
+    from curriculum_api.meetings.infrastructure.session_bunny_policy import recording_uses_bunny
     for occurrence_id in ids:
         hidden.update(hidden_artifact_ids([row for row in artifacts if row['occurrence_id'] == occurrence_id]))
     for artifact in artifacts:
         if email is not None and artifact['id'] in hidden:
             continue
-        from .session_attachment_policy import public_metadata, recording_only_access
+        from .meetings.infrastructure.session_attachment_policy import public_metadata, recording_only_access
         if artifact['artifact_type'] == 'attachment' and recording_only_access(series):
             continue  # A cross-module recording link grants only recording/transcript access.
         bunny_value = artifact_metadata(artifact).get('lmsBunnyRecording')
@@ -910,7 +910,7 @@ def admin_session(request, series_id, session_number):
         except DatabaseError as error:
             if not archive_schema_missing(error):
                 raise
-        from .session_attachment_policy import settings_payload
+        from .meetings.infrastructure.session_attachment_policy import settings_payload
         return JsonResponse({'sessions': sessions, 'job': job, 'attachmentSettings': settings_payload()})
     except DatabaseError:
         return unavailable()
@@ -1189,21 +1189,21 @@ def stored_content(request, series_id, artifact_id, *, learner_view=False):
         WHERE r.artifact_id=%s AND o.live_session_id=%s''', [artifact_id, series_id])
     bunny_value = artifact_metadata(rows[0]).get('lmsBunnyRecording') if rows else None
     bunny = bunny_value if isinstance(bunny_value, dict) else {}
-    from curriculum_api.session_bunny_policy import recording_uses_bunny
+    from curriculum_api.meetings.infrastructure.session_bunny_policy import recording_uses_bunny
     uses_bunny = bool(bunny) or bool(rows and recording_uses_bunny(rows[0], rows[0]))
     state = (bunny.get('state') or 'pending') if uses_bunny else (rows[0]['status'] if rows else None)
     if not rows or state != 'ready':
         return JsonResponse({'error': 'This file is still being saved. Please try again later.'}, status=409)
     row = rows[0]
     if row['artifact_type'] == 'attachment':
-        from .session_attachment_storage import file_response
+        from .meetings.infrastructure.session_attachment_storage import file_response
         try:
             return file_response(row)
         except Exception as error:
             log.warning('Session attachment access unavailable (%s).', type(error).__name__)
             return JsonResponse({'error': 'Session attachment access is temporarily unavailable.'}, status=503)
     if row['artifact_type'] == 'recording' and request.GET.get('format') == 'engagement':
-        from .recording_engagement import recording_engagement
+        from .meetings.infrastructure.recording_engagement import recording_engagement
         data = recording_engagement(series_id, row, learner_view=learner_view)
         response = JsonResponse(data if data is not None else {'error': 'Recording not found.'},
                                 status=200 if data is not None else 404)
@@ -1215,7 +1215,7 @@ def stored_content(request, series_id, artifact_id, *, learner_view=False):
         try:
             download = not learner_view and request.GET.get('download') == '1'
             if download:
-                from .session_downloads import original_recording_download
+                from .meetings.api.session_downloads import original_recording_download
                 return original_recording_download(request, series_id, row, filename=recording_download_name(row))
             url = recording_player(row)
             if request.GET.get('format') == 'player' or (not learner_view and request.GET.get('resolve') == '1'):
@@ -1323,7 +1323,7 @@ def export_attendance(request, series_id, session_number, file_format='csv'):
         if not sessions:
             return JsonResponse({'error': 'Session not found.'}, status=404)
         if file_format == 'pdf':
-            from .session_attendance_pdf import build_attendance_pdf
+            from .attendance.domain.session_attendance_pdf import build_attendance_pdf
             response = HttpResponse(build_attendance_pdf(sessions[0]), content_type='application/pdf')
         else:
             response = HttpResponse(attendance_csv(sessions[0]['attendance']), content_type='text/csv; charset=utf-8')

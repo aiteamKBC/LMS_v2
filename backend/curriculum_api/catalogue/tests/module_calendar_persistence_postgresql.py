@@ -171,8 +171,8 @@ class ModuleDecisionPersistence(ModuleCalendarPostgreSQL):
 
     def test_actual_field_reservation_blocks_decisions_and_mixed_save(self):
         import time
-        from curriculum_api import module_collaboration as owner
-        from curriculum_api.module_collaboration_state import field_key
+        from curriculum_api.catalogue.api import module_collaboration as owner
+        from curriculum_api.catalogue.domain.module_collaboration_state import field_key
         from login import sessions
         key = field_key('module', 'M1', 'holidayDecisions')
         store = Mock()

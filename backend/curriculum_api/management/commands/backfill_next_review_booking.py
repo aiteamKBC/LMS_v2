@@ -10,7 +10,7 @@ from ...review_management.domain.classification import REVIEW_TYPE_CODE_MCM, REV
 from ...review_management.infrastructure.template_rows import get_review_template_rows
 from ...review_management.application.template_queries import review_template_detail_payload
 from ...review_management.api.commands import update_review
-from ...next_review_booking_question import (
+from ...review_management.domain.next_review_booking_question import (
     plan_mcm_participant_access, plan_sections,
     with_mcm_participant_access, with_next_booking_question, with_next_booking_reason,
 )

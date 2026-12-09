@@ -7,8 +7,8 @@ import uuid
 from django.core.management.base import BaseCommand, CommandError
 
 from curriculum_api.bunny_stream import live_library_id
-from curriculum_api.live_recording_migration import PREVIOUS
-from curriculum_api.live_recording_routing import uploads_enabled
+from curriculum_api.meetings.infrastructure.live_recording_migration import PREVIOUS
+from curriculum_api.meetings.infrastructure.live_recording_routing import uploads_enabled
 from curriculum_api.models import CurriculumVideoImport
 from curriculum_api.session_results import read
 

@@ -64,9 +64,6 @@ def table_name(table):
 
 
 def column_names(table):
-    def free_course_columns():
-        from curriculum_api.catalogue.infrastructure.free_course_contract import COLUMNS
-        return COLUMNS
     def mark_columns_listed():
         global _TABLE_COLUMNS_LISTED
         _TABLE_COLUMNS_LISTED = True
@@ -74,8 +71,7 @@ def column_names(table):
     return read(
         table, CURRICULUM_SCHEMA=CURRICULUM_SCHEMA, _TABLE_COLUMNS_CACHE=_TABLE_COLUMNS_CACHE,
         columns_listed=lambda: _TABLE_COLUMNS_LISTED, connection=connection, defaultdict=defaultdict,
-        fetch_all=fetch_all, free_course_columns=free_course_columns, mark_columns_listed=mark_columns_listed,
-        native_only=native_only, quote_ident=quote_ident,
+        fetch_all=fetch_all, mark_columns_listed=mark_columns_listed, quote_ident=quote_ident,
     )
 
 

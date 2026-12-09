@@ -261,8 +261,8 @@ def _verified_replacements(rows, projections):
     Bound historical reference checks independently of active recording work.
     """
     from .bunny_stream import VideoImportError
-    from .live_recording_migration import replacement_import
-    from .tutor_video_rebuild import is_visual_upgrade, processed_source
+    from .meetings.infrastructure.live_recording_migration import replacement_import
+    from .meetings.infrastructure.tutor_video_rebuild import is_visual_upgrade, processed_source
     from .tutor_video_speaker import satisfies_visual_receipt
     ids=[row['pk'] for row in rows if row['target_kind']=='live_session' and row['status']=='ready'
          and row.get('scope__live_replacement_import_id')][:MAX_ROWS]

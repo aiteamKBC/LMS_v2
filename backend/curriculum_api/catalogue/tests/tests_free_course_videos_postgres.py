@@ -17,7 +17,7 @@ from curriculum_api.catalogue.api import free_course_authoring as documents
 from curriculum_api.catalogue.api import free_course_mutations as mutations
 from curriculum_api import video_imports as imports, video_uploads as uploads
 from curriculum_api.models import CurriculumVideoChange, CurriculumVideoImport
-from curriculum_api.video_changes import capture_pending
+from curriculum_api.catalogue.infrastructure.video_changes import capture_pending
 from learner_api.constants import ACCESS_CURRICULUM, ACCESS_FREE_COURSE_AUTHORING
 
 MP4 = b'\x00\x00\x00\x20ftypisom' + b'\x00' * 64

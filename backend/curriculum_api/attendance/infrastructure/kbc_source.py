@@ -6,12 +6,10 @@ through the application's own pooled connection instead of opening a fresh
 connection to the old KBC database on every request. The link writes through
 to the source table, so its triggers (``lms_attendance_changes``) still fire.
 
-When the link is not provisioned (an older environment, or the SQLite test
-settings) callers keep the original direct KBC connection unchanged; see
-``learner_directory_dsn`` in this module.
+The link is the only route. Where it is not provisioned (the SQLite test
+settings) KBC attendance reads as "not configured", exactly as the register
+already reported an unset connection; there is no direct KBC connection.
 """
-import os
-from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from contextlib import contextmanager
 
 from django.conf import settings
@@ -77,23 +75,10 @@ def dict_rows(cursor):
     return [dict(zip(names, row)) for row in cursor.fetchall()]
 
 
-def learner_directory_dsn():
-    # Retained for legacy KBC attendance history and its identity bridge.
-    direct = os.environ.get('KBC_ATTENDANCE_DATABASE_URL', '').strip()
-    if direct:
-        return direct
-    server = os.environ.get('KBCDATABASE', '').strip()
-    if not server:
-        return ''
-    config = conninfo_to_dict(server)
-    config['dbname'] = os.environ.get('KBC_ATTENDANCE_DATABASE', 'AiTeamKBC')
-    return make_conninfo(**config)
-
-
 def kbc_dsn():
-    """Where KBC attendance is read: the new database's link, else the direct DSN.
+    """Where KBC attendance is read: the new database's link, else ``''``.
 
-    ``''`` still means "not configured" for the direct connection. On the new
-    database the pooled application connection needs no DSN of its own.
+    ``''`` keeps its meaning of "not configured", so callers answer 503 as
+    before rather than reaching for a database this application no longer uses.
     """
-    return NEW_DATABASE if on_new_database() else learner_directory_dsn()
+    return NEW_DATABASE if on_new_database() else ''

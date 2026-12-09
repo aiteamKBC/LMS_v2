@@ -32,7 +32,7 @@ import urllib.request
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 
-from ... import upload_storage
+from ...catalogue.infrastructure import upload_storage
 from .backfill_free_course_cover_images import Command as CoverBackfill
 
 DEFAULT_PREFIX = 'https://kentbusinesscollege.org/wp-content/'

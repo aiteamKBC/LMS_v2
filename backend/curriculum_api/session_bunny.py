@@ -17,11 +17,11 @@ from django.db import connections, transaction
 
 from .bunny_stream import BunnyStream, VideoImportError, VideoUploadConflict, playback_url, video_title
 from .models import CurriculumVideoImport
-from .session_bunny_policy import BUNNY_CONTAINER, bunny_recording, signed_embed
-from .session_recording_source import download_recording, resolve_recording_download
+from .meetings.infrastructure.session_bunny_policy import BUNNY_CONTAINER, bunny_recording, signed_embed
+from .meetings.infrastructure.session_recording_source import download_recording, resolve_recording_download
 from .session_results_policy import instant
-from .session_transfer_progress import TransferProgress
-from .live_recording_routing import new_recording_library
+from .meetings.infrastructure.session_transfer_progress import TransferProgress
+from .meetings.infrastructure.live_recording_routing import new_recording_library
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +66,7 @@ def _prepare_and_upload(asset, client, stream):
             if not asset.video_id:
                 from .bunny_stream import live_library_id
                 if asset.library_id == live_library_id() and asset.library_id != os.environ.get('BUNNY_STREAM_LIBRARY_ID', '798153'):
-                    from .live_recording_transfer import create_video_once
+                    from .meetings.infrastructure.live_recording_transfer import create_video_once
                     created = create_video_once(asset, client)
                 else:
                     recovered = _find_import(asset, client) if attempt or asset.scope.get('interrupted_upload_ids') else None
@@ -104,7 +104,7 @@ def _queue_remote_fetch(asset, client, source, token, artifact):
     if not requested:
         download = resolve_recording_download(source, token)
         if not download:
-            from .session_cloud_archive import matched_recording_download
+            from .meetings.infrastructure.session_cloud_archive import matched_recording_download
             from coach_api.views import get_graph_settings, microsoft_graph_request
             try:
                 matched = matched_recording_download(artifact, artifact.get('organizer_email'), source, token,
@@ -201,7 +201,7 @@ def enqueue_recording(series, occurrence, artifact, module):
         'library_id': existing.library_id if existing else new_recording_library(), 'status': 'queued',
     })
     if asset.scope.get('live_replacement_import_id'):
-        from .live_recording_migration import replacement_import
+        from .meetings.infrastructure.live_recording_migration import replacement_import
         asset = replacement_import(asset)
     if not created and asset.status == 'failed':
         CurriculumVideoImport.objects.filter(pk=asset.pk, status='failed').update(status='queued', error='')
@@ -244,7 +244,7 @@ def transfer_recording(asset, *, lease_id=None):
     from .bunny_stream import live_library_id
     live_video = None
     if asset.library_id == live_library_id() and asset.library_id != os.environ.get('BUNNY_STREAM_LIBRARY_ID', '798153'):
-        from .live_recording_routing import require_live_credentials, find_existing_recording, matches_source
+        from .meetings.infrastructure.live_recording_routing import require_live_credentials, find_existing_recording, matches_source
         require_live_credentials()
         if asset.video_id and (asset.scope.get('verified_peer_recording_identity') or
                 asset.scope.get('adopted_existing_live_video') == asset.video_id):
@@ -267,7 +267,7 @@ def transfer_recording(asset, *, lease_id=None):
             if live_video.get('status') in (5, 6):
                 raise VideoImportError('The existing LiveSessions recording needs review; no second copy was uploaded.')
             client.metadata(asset.video_id, asset.scope, asset.title, existing_tags=live_video.get('metaTags') or [])
-    from .bunny_module_collections import recording_collection
+    from .meetings.infrastructure.bunny_module_collections import recording_collection
     recording_collection(asset, client)
     if live_video and (asset.scope.get('verified_peer_recording_identity') or
             asset.scope.get('adopted_existing_live_video') == asset.video_id) and live_video.get('status') != 4:
@@ -285,7 +285,7 @@ def transfer_recording(asset, *, lease_id=None):
     video = live_video or (client.video(asset.video_id) if asset.video_id else None)
     if (asset.library_id == live_library_id()
             and os.environ.get('BUNNY_RECORDING_DIRECT_FETCH_ENABLED', '').lower() in ('true', '1', 'yes')):
-        from .live_recording_routing import uploads_enabled
+        from .meetings.infrastructure.live_recording_routing import uploads_enabled
         from .recording_direct_fetch import transfer_direct
         if video is None or video.get('status') in (0, 5, 6):
             if not uploads_enabled():
@@ -293,21 +293,21 @@ def transfer_recording(asset, *, lease_id=None):
             video = transfer_direct(asset, client, source, row)
         asset.status = 'ready' if video and video.get('status') == 4 else 'processing'
         if asset.status == 'ready':
-            from .live_recording_migration import verify_live_playback
+            from .meetings.infrastructure.live_recording_migration import verify_live_playback
             verify_live_playback(asset, client)
         return
     if video is not None and _retire_empty_failed_upload(asset, video):
         video = None
     if asset.library_id == live_library_id() and asset.library_id != os.environ.get('BUNNY_STREAM_LIBRARY_ID', '798153'):
-        from .live_recording_routing import uploads_enabled
+        from .meetings.infrastructure.live_recording_routing import uploads_enabled
         if (video is None or video.get('status') in (0, 5, 6)) and not uploads_enabled():
             raise VideoImportError('LiveSessions original uploads are waiting for the single-uploader cutover; historical playback is retained.')
         if video is None or video.get('status') in (0, 5, 6):
-            from .live_recording_transfer import transfer_original
+            from .meetings.infrastructure.live_recording_transfer import transfer_original
             video = transfer_original(asset, client, source, row, lease_id=lease_id)
             asset.status = 'ready' if video and video.get('status') == 4 else 'processing'
             if asset.status == 'ready':
-                from .live_recording_migration import verify_live_playback
+                from .meetings.infrastructure.live_recording_migration import verify_live_playback
                 verify_live_playback(asset, client)
             return
     if video is None:
@@ -337,7 +337,7 @@ def transfer_recording(asset, *, lease_id=None):
         raise VideoImportError('Bunny could not encode this recording. Retry the saved import.')
     asset.status = 'ready' if video.get('status') == 4 else 'processing'
     if asset.library_id == live_library_id() and asset.library_id != os.environ.get('BUNNY_STREAM_LIBRARY_ID', '798153'):
-        from .live_recording_migration import verify_live_playback
+        from .meetings.infrastructure.live_recording_migration import verify_live_playback
         verify_live_playback(asset, client)
 
 
@@ -349,7 +349,7 @@ def publish_outcome(asset):
     """
     from .shared_recordings import is_reference, reference_owner
     reference_owner(asset)
-    from .live_recording_migration import checked_previous, replacement_import
+    from .meetings.infrastructure.live_recording_migration import checked_previous, replacement_import
     previous = checked_previous(asset)
     if previous is not None and asset.status != 'ready':
         # A pending/failed migration cannot replace a playable historical ref.
@@ -357,7 +357,7 @@ def publish_outcome(asset):
     elif asset.scope.get('live_replacement_import_id'):
         asset = replacement_import(asset, include_pending=False)
     from .bunny_stream import live_library_id
-    from .tutor_video_rebuild import is_visual_upgrade
+    from .meetings.infrastructure.tutor_video_rebuild import is_visual_upgrade
     if asset.status == 'ready' and (is_reference(asset) or (
             asset.library_id == live_library_id() and asset.library_id != os.environ.get('BUNNY_STREAM_LIBRARY_ID', '798153'))
             or is_visual_upgrade(asset)):

@@ -7,7 +7,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase
-from curriculum_api import views, cache_scope, module_live
+from curriculum_api import views, cache_scope
+from curriculum_api.catalogue.api import module_live
 from curriculum_api.catalogue.infrastructure import course_schema_runtime, module_epochs, scoped_epochs
 from curriculum_api.meetings.infrastructure import tracking_runtime
 from curriculum_api.catalogue.tests.parity.test_runtime_ownership_standalone import MANIFEST, original

@@ -44,13 +44,13 @@ class PolicyTests(unittest.TestCase):
 
 class EndpointTests(unittest.TestCase):
     def setUp(self):
-        tree = ast.parse((Path(__file__).parents[2] / 'recordings_external.py').read_text())
+        tree = ast.parse((Path(__file__).parents[2] / 'meetings' / 'api' / 'recordings_external.py').read_text())
         self.tree = tree
         class BadSignature(Exception):
             pass
         self.signing = types.SimpleNamespace(BadSignature=BadSignature, loads=Mock(return_value={
             'mailbox': 'own@example.invalid', 'event': 'EVENT', 'start': FIRST, 'end': LAST}))
-        self.ns = {'__package__': 'curriculum_api', 'signing': self.signing, 'SALT': 'test',
+        self.ns = {'__package__': 'curriculum_api.meetings.api', 'signing': self.signing, 'SALT': 'test',
             'read': Mock(return_value=[{'organizer_email': 'own@example.invalid'}]), 'quote': quote, 'urlsplit': urlsplit,
             'instant': instant, 'event_join_url': event_join_url, 'occurrence_recordings': occurrence_recordings,
             'DatabaseError': type('DatabaseError', (Exception,), {}), 'unavailable': lambda: {'status': 503},
@@ -72,11 +72,11 @@ class EndpointTests(unittest.TestCase):
         views = types.ModuleType('curriculum_api.views')
         views.teams_online_meeting_from_join_url = Mock(return_value={'id': 'MEETING'})
         views.teams_online_meeting_owner_id = Mock(return_value='OWNER')
-        collection = types.ModuleType('curriculum_api.session_graph')
+        collection = types.ModuleType('curriculum_api.meetings.domain.session_graph')
         collection.collection = Mock(return_value=[recording()])
         self.collection, self.views = collection, views
         self.modules = {'coach_api.views': self.graph, 'curriculum_api.teams_weekly_calendar': normalize,
-                        'curriculum_api.views': views, 'curriculum_api.session_graph': collection}
+                        'curriculum_api.views': views, 'curriculum_api.meetings.domain.session_graph': collection}
 
     def request(self, role='staff', email='own@example.invalid', **params):
         return types.SimpleNamespace(GET={'reference': 'signed-reference', **params}, login_account=types.SimpleNamespace(role=role, email=email))
@@ -86,7 +86,7 @@ class EndpointTests(unittest.TestCase):
             return self.ns['external_recordings'](request or self.request())
 
     def test_get_staff_admin_gate_is_preserved(self):
-        tree = ast.parse((Path(__file__).parents[2] / 'recordings_external.py').read_text())
+        tree = ast.parse((Path(__file__).parents[2] / 'meetings' / 'api' / 'recordings_external.py').read_text())
         node = next(item for item in tree.body if isinstance(item, ast.FunctionDef) and item.name == 'external_recordings')
         self.assertEqual([ast.unparse(item) for item in node.decorator_list], ['require_GET', "require_role('admin', 'staff')"])
 

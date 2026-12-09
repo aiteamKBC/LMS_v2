@@ -15,7 +15,7 @@ from django.test import RequestFactory, TestCase
 from learner_api.models import EnrolmentUser, LearnerProfile
 from learner_api.programme_access import learning_access
 from curriculum_api import views
-from curriculum_api.cohort_rename import CohortRenameConflict, propagate_cohort_name
+from curriculum_api.catalogue.infrastructure.cohort_rename import CohortRenameConflict, propagate_cohort_name
 
 
 class CohortRenameTests(TestCase):

@@ -14,7 +14,7 @@ from learner_api.models import (EnrolmentUser, LearnerProfile, LearnerProgressEn
 from learner_api.learning_plan import _effective_plan_ids
 from curriculum_api import views as v
 from curriculum_api.catalogue.api import free_course_conversion as conversion
-from curriculum_api.legacy_free_course_adoption import adopted_courses, adopt_course
+from curriculum_api.catalogue.application.legacy_free_course_adoption import adopted_courses, adopt_course
 from curriculum_api.legacy_free_course_migration import adopted_id
 from curriculum_api.tests import CurriculumPersistenceTransactionHarness, staff_directory, staff_user_row
 from .free_course_fixture_support import prepare_bridge_fixture, seed_standard

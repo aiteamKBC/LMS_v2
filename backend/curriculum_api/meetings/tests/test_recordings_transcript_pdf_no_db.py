@@ -9,7 +9,7 @@ from django.db import DatabaseError
 from django.test import RequestFactory, SimpleTestCase
 from pypdf import PdfReader
 from login import permissions
-from curriculum_api import recordings_transcript_pdf as api
+from curriculum_api.meetings.api import recordings_transcript_pdf as api
 
 SCOPE = {'moduleId': 'M1', 'seriesId': 'S1', 'occurrenceId': 'O1'}
 

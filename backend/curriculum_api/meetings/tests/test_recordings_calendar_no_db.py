@@ -84,7 +84,7 @@ class CalendarComparisonTests(unittest.TestCase):
 
 class CalendarViewValidationTests(unittest.TestCase):
     def setUp(self):
-        tree = ast.parse((Path(__file__).parents[2] / 'recordings_calendar.py').read_text(encoding='utf-8'))
+        tree = ast.parse((Path(__file__).parents[2] / 'meetings/api/recordings_calendar.py').read_text(encoding='utf-8'))
         node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'calendar_matches')
         self.assertIn("require_role('admin', 'staff')", ast.unparse(node.decorator_list[1]))
         self.assertEqual(ast.unparse(node.decorator_list[0]), 'require_GET')
@@ -96,7 +96,7 @@ class CalendarViewValidationTests(unittest.TestCase):
                    'ZoneInfo': ZoneInfo, 'ZoneInfoNotFoundError': ZoneInfoNotFoundError,
                    'JsonResponse': lambda data, status=200: {'data': data, 'status': status},
                    'DatabaseError': type('DatabaseError', (Exception,), {}), 'read': Mock(),
-                   'unavailable': lambda: {'status': 503}, '__package__': 'curriculum_api',
+                   'unavailable': lambda: {'status': 503}, '__package__': 'curriculum_api.meetings.api',
                    'quote': quote, 'urlencode': urlencode, 'compare_calendar': compare_calendar}
         exec(compile(ast.Module(body=[node], type_ignores=[]), 'calendar-view', 'exec'), self.ns)
 
@@ -141,9 +141,9 @@ class CalendarViewValidationTests(unittest.TestCase):
         graph.get_graph_settings = lambda: {'base_url': 'https://graph.microsoft.com/v1.0'}
         normalization = types.ModuleType('curriculum_api.teams_weekly_calendar')
         normalization.graph_event_utc = lambda item: item
-        external = types.ModuleType('curriculum_api.recordings_external')
+        external = types.ModuleType('curriculum_api.meetings.api.recordings_external')
         external.event_reference = lambda *args: 'signed-event-reference'
-        with patch.dict(sys.modules, {'coach_api.views': graph, 'curriculum_api.teams_weekly_calendar': normalization, 'curriculum_api.recordings_external': external}):
+        with patch.dict(sys.modules, {'coach_api.views': graph, 'curriculum_api.teams_weekly_calendar': normalization, 'curriculum_api.meetings.api.recordings_external': external}):
             result = self.ns['calendar_matches'](self.request())
         return result, graph.microsoft_graph_request
 

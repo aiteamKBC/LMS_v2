@@ -34,7 +34,6 @@ def note_live_rows(table, rows, *, curriculum_names, load_content_cache, logger,
 def note_previous_content_modules(
     table, *, where_sql=None, where_params=None, key_columns=None, payloads=(),
     AUTHORING_MODULES_TABLE, connection, fetch_all, load_content_cache, logger, table_name,
-    native_only,
 ):
     """Before a write that sets module_catalogue_id, retire the rows' CURRENT modules.
 
@@ -53,9 +52,6 @@ def note_previous_content_modules(
         content_cache.retire_all()
         return
     read_source = table_name(table)
-    if native_only():
-        from curriculum_api.catalogue.infrastructure.course_storage_reads import native_read_table
-        read_source = native_read_table(bare)
     try:
         if where_sql is not None:
             rows = fetch_all(f'select distinct module_catalogue_id from {read_source} where {where_sql}',

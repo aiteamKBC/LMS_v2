@@ -3,7 +3,7 @@ import json
 import unittest
 
 import test_session_results_no_db  # noqa: F401 - registers the curriculum_api package without Django
-from curriculum_api.session_sync_issues import CATEGORIES, category_for, parse_sync_error, sync_issues
+from curriculum_api.meetings.domain.session_sync_issues import CATEGORIES, category_for, parse_sync_error, sync_issues
 
 
 def archive_error(kind='recording', artifact='ART-1', stage='downloading', error='HTTPStatusError', status=None, disk=False):

@@ -366,7 +366,7 @@ def programme_achievement_inputs_uncached(
     impact. Reflections, evidence, OTJH and the learner-by-component activity
     plan are not inputs to the Achievement tables and must not be built here.
     """
-    from ...ksb_achievement import achievement_definitions
+    from ...catalogue.domain.ksb_achievement import achievement_definitions
 
     programme_id = clean_str(programme_id)
     with curriculum_read_scope(targeted_child_reads=True):

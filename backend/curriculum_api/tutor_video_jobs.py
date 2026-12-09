@@ -570,7 +570,7 @@ def transfer_if_required(asset, artifact, source):
         # import pending for the configured scheduler; never fall back to raw.
         asset.status = 'processing'
         return True
-    from .bunny_module_collections import recording_collection
+    from .meetings.infrastructure.bunny_module_collections import recording_collection
     recording_collection(asset, client)
     expected = binding(asset)
     if not sticky:
@@ -605,7 +605,7 @@ def transfer_if_required(asset, artifact, source):
         raise VideoImportError('The prepared tutor video receipt could not be verified.')
     asset.video_id = media.video_id
     video = client.video(asset.video_id)
-    from .live_recording_routing import tags_of
+    from .meetings.infrastructure.live_recording_routing import tags_of
     tags = tags_of(video)
     if (video.get('guid') != asset.video_id or video.get('collectionId') != asset.collection_id
             or video.get('status') in (5, 6)
@@ -617,7 +617,7 @@ def transfer_if_required(asset, artifact, source):
     asset.save(update_fields=['scope', 'video_id', 'updated_at'])
     asset.status = 'ready' if video.get('status') == 4 else 'processing'
     if asset.status == 'ready':
-        from .live_recording_migration import verify_live_playback
+        from .meetings.infrastructure.live_recording_migration import verify_live_playback
         verify_live_playback(asset, client)
     return True
 

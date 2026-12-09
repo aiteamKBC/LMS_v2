@@ -54,10 +54,10 @@ jobs:
           provenance: false
           tags: lms-session-files:ci
           cache-from: type=gha
-      - run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-session-files:ci -m curriculum_api.run_session_attachment_tests
-      - run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-session-files:ci -m unittest curriculum_api.test_session_results_no_db
-      - run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-session-files:ci -m unittest curriculum_api.test_session_cloud_archive_no_db
-      - run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-session-files:ci -m curriculum_api.run_video_import_tests
+      - run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-session-files:ci -m curriculum_api.meetings.tests.run_session_attachment_tests
+      - run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-session-files:ci -m unittest curriculum_api.meetings.tests.test_session_results_no_db
+      - run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-session-files:ci -m unittest curriculum_api.meetings.tests.test_session_cloud_archive_no_db
+      - run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-session-files:ci -m curriculum_api.meetings.tests.run_video_import_tests
       - run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-session-files:ci -m coach_api.run_recording_tests
 
   files-frontend:
@@ -114,4 +114,4 @@ jobs:
           "$PG_BIN/createdb" -h 127.0.0.1 -p 55432 -U lms_gate lms_gate_session_files_ci
           python -c 'import json,os,pathlib; pathlib.Path(os.environ["PG_ROOT"], "connection.json").write_text(json.dumps(dict(host="127.0.0.1", port=55432, user="lms_gate", dbname="lms_gate_session_files_ci")))'
           cd backend
-          python -B -m curriculum_api.run_session_attachment_postgres_tests --connection-file "$PG_ROOT/connection.json" --data-directory "$PG_ROOT/data"
+          python -B -m curriculum_api.meetings.tests.run_session_attachment_postgres_tests --connection-file "$PG_ROOT/connection.json" --data-directory "$PG_ROOT/data"

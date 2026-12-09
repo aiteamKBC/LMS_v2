@@ -156,7 +156,7 @@ class CanonicalFreeCourseCatalogueTests(SimpleTestCase):
         with mock.patch.object(catalogue, "fetch_many", return_value=[
                  [{"id": "FREE-1", "course_name": "Canonical", "description": "Course"}], weeks, [],
              ]), \
-             mock.patch("curriculum_api.legacy_free_course_adoption.adopted_courses", return_value={}):
+             mock.patch("curriculum_api.catalogue.application.legacy_free_course_adoption.adopted_courses", return_value={}):
             with mock.patch("login.permissions.authenticate_request", return_value=SimpleNamespace(role="staff")), \
                  mock.patch("login.permissions._accesses_of", return_value={"curriculum"}):
                 response = views.curriculum_free_programme_modules(

@@ -21,7 +21,7 @@ PENDING = 'direct_fetch_requested_at'
 
 def resolve_source(source, token, artifact):
     from coach_api.views import get_graph_settings, microsoft_graph_request
-    from .session_cloud_archive import matched_recording_download
+    from .meetings.infrastructure.session_cloud_archive import matched_recording_download
     organizer = artifact.get('organizer_email')
     # The verified recording URL already names the Teams owner. Calendar SMTP
     # aliases may not resolve through /users/{alias}/drive even for that account.
@@ -130,7 +130,7 @@ def transfer_direct(asset, client, source, artifact):
         asset.status = 'processing'
         return None
     if asset.target_kind == 'live_session':
-        from .live_recording_routing import find_existing_recording
+        from .meetings.infrastructure.live_recording_routing import find_existing_recording
         existing = find_existing_recording(client, asset.scope)
         if existing:
             return _remember(asset, client, existing)

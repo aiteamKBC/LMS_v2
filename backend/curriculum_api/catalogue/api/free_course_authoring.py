@@ -15,7 +15,7 @@ from curriculum_api.catalogue.api.module_command_composition import curriculum_m
 from curriculum_api.catalogue.api.responses import json_body
 from curriculum_api.catalogue.api.responses import json_error
 from ..application import free_course_structure_edits as edits
-from curriculum_api.module_collaboration import collaboration_configuration
+from curriculum_api.catalogue.api.module_collaboration import collaboration_configuration
 from curriculum_api.catalogue.infrastructure.revision_runtime import lock_module_structure_row
 from curriculum_api.catalogue.api.structure_composition import read_module_structure_with_revision
 from curriculum_api.catalogue.api.revision_adapters import refuse_stale_module_write

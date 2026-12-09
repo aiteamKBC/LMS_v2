@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from curriculum_api.meetings.tests.test_session_results_no_db import session_roster, session_runs
-from curriculum_api.session_attendance_pdf import build_attendance_pdf, report_time
+from curriculum_api.attendance.domain.session_attendance_pdf import build_attendance_pdf, report_time
 from pypdf import PdfReader
 
 

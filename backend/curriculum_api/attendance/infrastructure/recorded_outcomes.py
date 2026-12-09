@@ -148,7 +148,7 @@ def apply_recorded_outcomes(records):
             'scheduled_start': start, 'scheduled_end': occurrence.get('scheduled_end'),
             'occurrence_status': occurrence.get('status'), '_record': record,
         })
-    from curriculum_api.recording_views import shared_recording_reads
+    from curriculum_api.meetings.api.recording_views import shared_recording_reads
     projected = {}
     # One read of each session's recordings for the whole register, not one
     # per learner; each learner's watch progress is still their own read.

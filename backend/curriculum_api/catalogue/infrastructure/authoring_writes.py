@@ -31,7 +31,6 @@ def authoring_upsert(
     note_previous_content_modules,
     quote_ident,
     rows_as_dicts,
-    save_free_row,
     versioning,
     write_shape,
     written_rows,
@@ -60,11 +59,6 @@ def authoring_upsert(
     values['updated_at'] = datetime.utcnow()
     if 'created_at' not in values:
         values['created_at'] = datetime.utcnow()
-    independent = save_free_row(table, values)
-    if independent is not None:
-        versioning.record_rows(table, [independent])
-        note_live_rows(table, [independent])
-        return independent
     columns = list(values.keys())
     placeholders = ', '.join(['%s'] * len(columns))
     update_columns = [column for column in columns if column not in set(key_columns) | {'created_at'}]
@@ -129,7 +123,6 @@ def authoring_bulk_upsert(
     note_previous_content_modules,
     quote_ident,
     rows_as_dicts,
-    save_free_row,
     versioning,
     write_shape,
     written_rows,
@@ -160,19 +153,6 @@ def authoring_bulk_upsert(
     if not payloads:
         return
     now = datetime.utcnow()
-    ordinary, independent = [], []
-    for payload in payloads:
-        row = save_free_row(table, {'created_at': now, 'updated_at': now, **payload})
-        if row is None:
-            ordinary.append(payload)
-        else:
-            independent.append(row)
-    if independent:
-        versioning.record_rows(table, independent)
-        note_live_rows(table, independent)
-    payloads = ordinary
-    if not payloads:
-        return
     all_columns = []
     seen_columns = set()
     for payload in payloads:
@@ -244,14 +224,11 @@ def update_authoring_rows(
     curriculum_names,
     ensure_module_authoring_tables,
     group_coaches,
-    load_free_course_columns,
     log_curriculum_storage,
-    native_only,
     note_live_rows,
     note_previous_content_modules,
     quote_ident,
     rows_as_dicts,
-    update_free_rows,
     versioning,
     write_shape,
     written_rows,
@@ -274,21 +251,13 @@ def update_authoring_rows(
     key_value = ' '.join(clean_str(value) for value in where_params)
     note_previous_content_modules(table, where_sql=where_sql, where_params=where_params,
                                   payloads=[{column: payload[column] for column in columns}])
-    independent = update_free_rows(table, where_sql, where_params, {key: payload[key] for key in columns})
-    if native_only():
-        COLUMNS = load_free_course_columns()
-        if table in COLUMNS:
-            log_curriculum_storage('update', table, rows=independent, entity_id=key_value)
-            versioning.record_rows(table, independent)
-            note_live_rows(table, independent)
-            return independent
     with connection.cursor() as cursor:
         if connection.vendor == 'postgresql':
             cursor.execute(
                 f'update {authoring_table_name(table)} set {assignments} where {where_sql} returning *',
                 params,
             )
-            rows = written_rows(table, rows_as_dicts(cursor)) + independent
+            rows = written_rows(table, rows_as_dicts(cursor))
             if table == COHORT_AUTHORING_DETAILS_TABLE:
                 calendar_holidays.store_cohort_choices(payload, rows)
             if table == GROUPS_TABLE:

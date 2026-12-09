@@ -4,7 +4,8 @@ from unittest.mock import patch
 from django.test import TestCase
 from django.utils import timezone
 
-from curriculum_api import video_changes as changes, video_imports as imports
+from curriculum_api import video_imports as imports
+from curriculum_api.catalogue.infrastructure import video_changes as changes
 from curriculum_api.bunny_stream import VideoImportError
 from curriculum_api.models import CurriculumVideoChange, CurriculumVideoImport
 

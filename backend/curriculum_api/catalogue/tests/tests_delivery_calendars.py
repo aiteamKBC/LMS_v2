@@ -11,7 +11,8 @@ from django.db import connection
 from django.test import RequestFactory
 
 from coach_api.tests_support.persisted_fixtures import curriculum_session
-from curriculum_api import calendar_endpoints, country_calendars, views
+from curriculum_api import country_calendars, views
+from curriculum_api.catalogue.api import calendar_endpoints
 from curriculum_api.calendar_policy import DAYS, normalise_policy
 from curriculum_api.tests import CurriculumPersistenceTransactionHarness
 
@@ -165,7 +166,7 @@ class DeliveryCalendarPersistenceTests(CurriculumPersistenceTransactionHarness):
                 views.teams_non_delivery_reason(target, holiday_rows=[], module_catalogue_id='SA')
 
     def test_invalid_sync_payload_cannot_trigger_provider_writes(self):
-        with patch('curriculum_api.england_holidays.run_sync', return_value={'status': 'ok'}) as england, \
+        with patch('curriculum_api.catalogue.application.england_holidays.run_sync', return_value={'status': 'ok'}) as england, \
                 composition_fixture(country_calendars, 'sync_saved', return_value=[]) as countries:
             for payload in (None, [], ['SA'], 'SA'):
                 with self.subTest(payload=payload):

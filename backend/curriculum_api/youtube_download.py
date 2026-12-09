@@ -191,7 +191,7 @@ def download_youtube(url):
 def _worker(url, directory, node, cookie_file=None, *, check_only=False):
     import imageio_ffmpeg
     import yt_dlp
-    from .video_sources import youtube_url
+    from .catalogue.infrastructure.video_sources import youtube_url
 
     deadline = time.monotonic() + DOWNLOAD_TIMEOUT - 30
 
@@ -264,7 +264,7 @@ def main(args=None):
     if len(args) == 2 and args[0] == '--check':
         # Standalone: never load Django/.env, connect to a database or wake a
         # worker. Use the session already injected into this process environment.
-        from .video_sources import youtube_url
+        from .catalogue.infrastructure.video_sources import youtube_url
         try:
             canonical = youtube_url(args[1])
             if not canonical:

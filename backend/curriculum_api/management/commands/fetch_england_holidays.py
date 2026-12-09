@@ -1,6 +1,6 @@
 """Check GOV.UK's bank holiday feed and bring curriculum.england_holidays into line.
 
-The work itself lives in ``curriculum_api.england_holidays`` -- shared with the
+The work itself lives in ``curriculum_api.catalogue.application.england_holidays`` -- shared with the
 background refresh and the "Check GOV.UK now" button, so all three agree on what
 counts as a change and all three record what they found. This command is the
 hands-on way in: run it from cron, or run it to see what the feed is saying.
@@ -17,7 +17,8 @@ writes to by sql/2026-09-14_curriculum_england_holiday_syncs.sql.
 
 from django.core.management.base import BaseCommand
 
-from ... import england_holidays, views
+from ... import views
+from ...catalogue.application import england_holidays
 
 
 class Command(BaseCommand):

@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 from django.test import RequestFactory, SimpleTestCase
 
-from curriculum_api import recording_views
+from curriculum_api.meetings.api import recording_views
 
 VIEW = inspect.unwrap(recording_views.learner_recording_watch)
 RECORDING = {'id': 'ART-1', 'occurrence_id': 'OCC-1', 'artifact_type': 'recording', 'metadata': '{}'}

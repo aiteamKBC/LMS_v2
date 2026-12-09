@@ -22,7 +22,7 @@ from azure.core.exceptions import (
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, SimpleTestCase, override_settings
 
-from curriculum_api import upload_storage
+from curriculum_api.catalogue.infrastructure import upload_storage
 from curriculum_api.management.commands.repoint_programme_audit_to_azure import (
     attachment_id_from_row,
     attachment_id_from_url,
@@ -281,7 +281,7 @@ class AzureBackendTests(SimpleTestCase):
         self.media = Path(self._directory.name)
         self.blobs = {}
         patcher = patch(
-            'curriculum_api.upload_storage.evidence_storage._service_client',
+            'curriculum_api.catalogue.infrastructure.upload_storage.evidence_storage._service_client',
             return_value=FakeServiceClient(self.blobs),
         )
         patcher.start()
@@ -302,7 +302,7 @@ class AzureBackendTests(SimpleTestCase):
             self.assertEqual(self.blobs['MOD-1/COMP-1/deck.pptx'], b'deck-bytes')
             self.assertIsNone(upload_storage.local_path(RELATIVE).exists() or None)
 
-    @patch('curriculum_api.upload_storage.evidence_storage.upload_blob')
+    @patch('curriculum_api.catalogue.infrastructure.upload_storage.evidence_storage.upload_blob')
     def test_curriculum_uploads_request_small_azure_blocks(self, upload_blob):
         with self.azure():
             upload_storage.store(SimpleUploadedFile('deck.pptx', b'deck-bytes'), RELATIVE)
@@ -312,8 +312,8 @@ class AzureBackendTests(SimpleTestCase):
         self.assertEqual(upload_blob.call_args.kwargs['retry_total'], 1)
         self.assertTrue(upload_blob.call_args.kwargs['overwrite'])
 
-    @patch('curriculum_api.upload_storage.ensure_container')
-    @patch('curriculum_api.upload_storage.evidence_storage.upload_blob')
+    @patch('curriculum_api.catalogue.infrastructure.upload_storage.ensure_container')
+    @patch('curriculum_api.catalogue.infrastructure.upload_storage.evidence_storage.upload_blob')
     def test_a_transient_failure_rewinds_and_retries_the_same_upload(self, upload_blob, _ensure):
         upload_blob.side_effect = [TimeoutError('slow'), TimeoutError('slow again'), None]
         uploaded = SimpleUploadedFile('guide.docx', b'reading-material')
@@ -325,7 +325,7 @@ class AzureBackendTests(SimpleTestCase):
         self.assertEqual(upload_blob.call_count, 3)
         self.assertEqual([call.args[0].tell() for call in upload_blob.call_args_list], [0, 0, 0])
 
-    @patch('curriculum_api.upload_storage.evidence_storage._service_client')
+    @patch('curriculum_api.catalogue.infrastructure.upload_storage.evidence_storage._service_client')
     def test_container_check_is_cached_and_has_a_bounded_timeout(self, service_client):
         container = service_client.return_value.get_container_client.return_value
         container.exists.return_value = True
@@ -529,7 +529,7 @@ class S3ReadFailureClassificationTests(SimpleTestCase):
         service = MagicMock()
         service.get_blob_client.return_value.get_blob_properties.side_effect = error
         return patch(
-            'curriculum_api.upload_storage.evidence_storage._service_client',
+            'curriculum_api.catalogue.infrastructure.upload_storage.evidence_storage._service_client',
             return_value=service,
         )
 
@@ -539,7 +539,7 @@ class S3ReadFailureClassificationTests(SimpleTestCase):
 
     def test_missing_sdk_is_storage_unavailable_not_missing(self):
         with self.s3(), patch(
-            'curriculum_api.upload_storage.evidence_storage._service_client',
+            'curriculum_api.catalogue.infrastructure.upload_storage.evidence_storage._service_client',
             side_effect=ModuleNotFoundError('botocore'),
         ), self.assertRaises(upload_storage.UploadStorageUnavailable):
             upload_storage.open_stream(RELATIVE)

@@ -4,7 +4,7 @@ import json
 
 from django.core.management.base import BaseCommand, CommandError
 
-from curriculum_api.session_recordings_audit import audit_recordings
+from curriculum_api.meetings.application.session_recordings_audit import audit_recordings
 
 
 class Command(BaseCommand):

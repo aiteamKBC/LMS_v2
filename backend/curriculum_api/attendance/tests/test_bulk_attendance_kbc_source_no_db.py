@@ -11,10 +11,10 @@ from unittest.mock import MagicMock, patch
 
 from django.test import RequestFactory, SimpleTestCase
 
-from curriculum_api import bulk_attendance_kbc_history as history
+from curriculum_api.attendance.api import bulk_attendance_kbc_history as history
 from curriculum_api.attendance.infrastructure import kbc_source as source, kbc_reads as reads
 from curriculum_api.attendance.api import history as api
-from curriculum_api import bulk_attendance_learners as directory
+from curriculum_api.attendance.api import bulk_attendance_learners as directory
 
 COLUMNS = ['recordKey', 'learnerId', 'sessionDate', 'moduleName', 'lectureName',
            'attendance_value', 'source_status']
@@ -61,14 +61,15 @@ class LinkDetectionTests(SimpleTestCase):
         self.assertFalse(source.on_new_database())
         self.assertIs(source._linked, False)
 
-    def test_kbc_dsn_uses_the_link_only_when_it_exists(self):
-        with patch.object(source, 'on_new_database', return_value=True), \
-             patch.object(source, 'learner_directory_dsn') as direct:
+    def test_kbc_dsn_is_the_link_or_not_configured(self):
+        with patch.object(source, 'on_new_database', return_value=True):
             self.assertEqual(source.kbc_dsn(), source.NEW_DATABASE)
-        direct.assert_not_called()
+        # No direct KBC connection remains: without the link it is unconfigured,
+        # whatever the old connection variables say.
         with patch.object(source, 'on_new_database', return_value=False), \
-             patch.object(source, 'learner_directory_dsn', return_value='direct-dsn'):
-            self.assertEqual(source.kbc_dsn(), 'direct-dsn')
+             patch.dict('os.environ', {'KBC_ATTENDANCE_DATABASE_URL': 'direct-dsn', 'KBCDATABASE': 'legacy'}):
+            self.assertEqual(source.kbc_dsn(), '')
+        self.assertFalse(hasattr(source, 'learner_directory_dsn'))
 
 
 class NewDatabaseCursorTests(SimpleTestCase):
@@ -253,7 +254,7 @@ class DirectoryTests(SimpleTestCase):
 
     def test_without_the_kbc_link_the_directory_still_uses_profiles(self):
         with patch.object(source, 'on_new_database', return_value=False) as detect, \
-             patch.object(directory, 'learner_directory_dsn', side_effect=AssertionError('No KBC directory')), \
+             patch.object(directory.psycopg, 'connect', side_effect=AssertionError('No KBC directory')), \
              patch.object(directory, 'read_lms_directory', return_value=self.LMS) as read:
             response = self._get()
         self.assertEqual(response.status_code, 200)

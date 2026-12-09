@@ -5,7 +5,9 @@ from types import FunctionType, SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase
-from curriculum_api import views, content_cache, module_live, read_model
+from curriculum_api import views, read_model
+from curriculum_api.catalogue.infrastructure import content_cache
+from curriculum_api.catalogue.api import module_live
 from curriculum_api.catalogue.infrastructure import cache_invalidation, cache_epochs, cache_runtime
 from curriculum_api.catalogue.tests.parity.cache_ownership_oracle import SNAPSHOT, relocated_source
 

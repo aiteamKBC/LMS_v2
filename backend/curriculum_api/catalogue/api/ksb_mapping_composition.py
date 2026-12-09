@@ -24,7 +24,7 @@ from curriculum_api.catalogue.infrastructure.database_reads import has_column
 from curriculum_api.catalogue.infrastructure.lifecycle_persistence import authoring_soft_delete
 from curriculum_api.catalogue.infrastructure.row_queries import json_db_value
 from curriculum_api.ksb_coverage import normalise_code as coverage_normalise_code
-from curriculum_api.learner_ksb_sync import sync_progress_ksbs
+from curriculum_api.catalogue.application.learner_ksb_sync import sync_progress_ksbs
 from curriculum_api.reporting.domain.source_values import source_payload_from_mapping
 from curriculum_api.reporting.infrastructure.source_catalogue_runtime import infer_mapping_source_from_module
 from curriculum_api.reporting.infrastructure.source_runtime import component_ksb_mappings_from_row

@@ -211,18 +211,6 @@ class SchemaReadParity(SimpleTestCase):
         for called in (relation, projection, where, columns):
             called.assert_called_once()
 
-    def test_native_free_course_columns_bypass_schema_queries(self):
-        old = dict(vars(views))
-        exec(compile(runtime_source(SNAPSHOT['entries']['views.py:column_names']['source']), '<original columns>', 'exec'), old)
-        contract = SimpleNamespace(COLUMNS={'free_courses': [('id', 'text'), ('title', 'text')]})
-        forbidden = MagicMock(side_effect=AssertionError('Native columns must not query the database'))
-        old.update(native_only=lambda: True, fetch_all=forbidden)
-        with patch.dict(sys.modules, {'curriculum_api.catalogue.infrastructure.free_course_contract': contract}), \
-                database_read_fixture('native_only', return_value=True), database_read_fixture('fetch_all', forbidden):
-            self.assertEqual(views.column_names('free_courses'), old['column_names']('free_courses'))
-            self.assertEqual(views.column_names('free_courses'), {'id', 'title'})
-        forbidden.assert_not_called()
-
     def test_sqlite_column_probe_and_cache_remain_equivalent(self):
         old = dict(vars(views))
         exec(compile(SNAPSHOT['entries']['views.py:column_names']['source'], '<original columns>', 'exec'), old)

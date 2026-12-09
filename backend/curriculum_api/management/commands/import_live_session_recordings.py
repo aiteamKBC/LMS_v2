@@ -2,7 +2,7 @@
 from django.core.management.base import BaseCommand, CommandError
 
 from curriculum_api.session_bunny import enqueue_recording
-from curriculum_api.session_bunny_policy import recording_uses_bunny
+from curriculum_api.meetings.infrastructure.session_bunny_policy import recording_uses_bunny
 from curriculum_api.session_results import read
 from curriculum_api.video_imports import process
 

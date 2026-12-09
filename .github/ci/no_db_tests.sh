@@ -31,7 +31,7 @@ export OUT
 xargs -P "$JOBS" -I{} sh -c '
   # These modules require the existing isolated SQLite/coach test settings.
   case "$1" in
-    login.test_identity_read_no_db|curriculum_api.test_mcm_review_scoping_no_db)
+    login.test_identity_read_no_db|curriculum_api.review_management.tests.test_mcm_review_scoping_no_db)
       export DJANGO_USE_SQLITE=true ;;
   esac
   if timeout 300 python manage.py test "$1" --noinput > "$OUT/$1.log" 2>&1; then

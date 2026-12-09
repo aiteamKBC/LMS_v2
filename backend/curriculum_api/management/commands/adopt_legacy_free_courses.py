@@ -6,7 +6,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connections, transaction
 
-from curriculum_api.legacy_free_course_adoption import (
+from curriculum_api.catalogue.application.legacy_free_course_adoption import (
     adoption_snapshot, adopt_course, adopt_learners, save_backup, snapshot_counts,
 )
 

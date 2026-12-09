@@ -42,8 +42,8 @@ class ModuleWeekCountPatchTests(SimpleTestCase):
         self.stub('module_parent_cohort', return_value=None)
         self.stub('lock_module_structure_row')
         self.atomic = self.enterContext(patch.object(views.transaction, 'atomic', side_effect=lambda **kwargs: nullcontext()))
-        self.enterContext(patch('curriculum_api.module_collaboration.check_structure_save', return_value=None))
-        self.enterContext(patch('curriculum_api.module_collaboration.announce_saved'))
+        self.enterContext(patch('curriculum_api.catalogue.api.module_collaboration.check_structure_save', return_value=None))
+        self.enterContext(patch('curriculum_api.catalogue.api.module_collaboration.announce_saved'))
         self.save = self.stub('save_module_authoring_structure', side_effect=lambda _id, body: body)
         self.stub('stale_teams_calendar_modules', return_value=[])
         # The real conflict planner must date the candidate before comparing it.

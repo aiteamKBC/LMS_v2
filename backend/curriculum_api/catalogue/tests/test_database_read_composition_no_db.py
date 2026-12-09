@@ -22,7 +22,6 @@ class DatabaseReadCompositionTests(SimpleTestCase):
                      '_TABLE_COLUMNS_CACHE', '_TABLE_EXISTS_CACHE', '_LEARNER_SCHEMA_COLUMNS'):
             self.assertIs(getattr(views, name), getattr(database_reads, name), name)
         self.assertIs(learning_storage.native_only, storage_context.native_only)
-        self.assertIs(learning_storage._native_only, storage_context._native_only)
         with learning_storage.native_authoring_scope():
             self.assertTrue(database_reads.native_only())
         self.assertFalse(database_reads.native_only())

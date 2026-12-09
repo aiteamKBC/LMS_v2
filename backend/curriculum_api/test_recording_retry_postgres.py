@@ -379,7 +379,8 @@ class RecordingRetryPostgresTests(TransactionTestCase):
         self.assert_shared_fetch('tutor-and-coach')
 
     def assert_shared_fetch(self, variant):
-        from . import recording_direct_fetch as direct, shared_recordings as shared
+        from . import recording_direct_fetch as direct
+        from .meetings.infrastructure import shared_recordings as shared
         source = 'https://graph.microsoft.com/v1.0/users/owner/onlineMeetings/meeting/recordings/file/content'
         assets = [self.asset(target_kind='coach_recording', target_id='occurrence-'+str(index),
             source_url=source, source_at_start=source, library_id='999001',
@@ -405,7 +406,7 @@ class RecordingRetryPostgresTests(TransactionTestCase):
             finally: close_old_connections()
         with patch.dict(os.environ, {'BUNNY_COACH_STREAM_LIBRARY_ID': '999001', 'BUNNY_LIVE_STREAM_LIBRARY_ID': '999002'}), \
                 patch.object(direct, 'resolve_source', side_effect=resolve), \
-                patch('curriculum_api.live_recording_routing.find_existing_recording', return_value=None), \
+                patch('curriculum_api.meetings.infrastructure.live_recording_routing.find_existing_recording', return_value=None), \
                 patch('coach_api.views.microsoft_graph_token', return_value='synthetic'), ThreadPoolExecutor(2) as pool:
             outcomes = [pool.submit(transfer, asset) for asset in assets]
             for future in outcomes: self.assertIsNone(future.result(timeout=25))

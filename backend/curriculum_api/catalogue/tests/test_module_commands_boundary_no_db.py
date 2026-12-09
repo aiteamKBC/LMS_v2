@@ -11,7 +11,8 @@ from types import FunctionType, SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.test import RequestFactory, SimpleTestCase
-from curriculum_api import views, learning_storage, module_collaboration
+from curriculum_api import views, learning_storage
+from curriculum_api.catalogue.api import module_collaboration
 from curriculum_api.catalogue.api import module_commands, module_structure
 from curriculum_api.catalogue.application import module_authoring, component_authoring
 from curriculum_api.catalogue.tests.parity.module_commands_oracle import SNAPSHOT

@@ -92,7 +92,7 @@ from curriculum_api.catalogue.infrastructure.row_queries import json_db_value
 from curriculum_api.catalogue.infrastructure.row_queries import programme_config_key_column
 from curriculum_api.catalogue.infrastructure.structure_runtime import module_authoring_quality_check
 from curriculum_api.catalogue.infrastructure.write_composition import delete_rows
-from curriculum_api.learner_ksb_sync import sync_progress_ksbs
+from curriculum_api.catalogue.application.learner_ksb_sync import sync_progress_ksbs
 from curriculum_api.meetings.api.adapters import live_session_row_to_component_settings
 from curriculum_api.meetings.api.module_link_composition import attach_teams_meeting_to_module_weeks
 from curriculum_api.meetings.domain.read_contracts import LIVE_SESSIONS_TABLE

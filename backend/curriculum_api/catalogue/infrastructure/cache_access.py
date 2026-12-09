@@ -3,7 +3,7 @@
 Existing algorithms and call contracts are preserved; dependencies have explicit owners.
 No import of the legacy views module.
 """
-from curriculum_api import shared_build
+from curriculum_api.catalogue.infrastructure import shared_build
 from curriculum_api.catalogue.domain.read_contracts import CURRICULUM_CACHE_TTL_SECONDS
 from curriculum_api.catalogue.infrastructure.cache_composition import ensure_curriculum_epoch_table
 from curriculum_api.catalogue.infrastructure.cache_composition import read_shared_curriculum_epoch_row
@@ -104,7 +104,7 @@ def begin_curriculum_write_scope():
         return begin_request()
 
     def begin_content_write_scope():
-        from curriculum_api import content_cache
+        from curriculum_api.catalogue.infrastructure import content_cache
         return content_cache.begin_write_scope()
 
     return query(
@@ -117,7 +117,7 @@ def end_curriculum_write_scope(scopes=None):
     from curriculum_api.catalogue.infrastructure.cache_invalidation import end_curriculum_write_scope as query
 
     def end_content_write_scope():
-        from curriculum_api import content_cache
+        from curriculum_api.catalogue.infrastructure import content_cache
         return content_cache.end_write_scope()
 
     def end_request():

@@ -11,7 +11,8 @@ from unittest.mock import Mock, patch
 
 from django.db import DatabaseError
 from django.test import SimpleTestCase
-from curriculum_api import views, module_collaboration
+from curriculum_api import views
+from curriculum_api.catalogue.api import module_collaboration
 from curriculum_api.catalogue.application import programme_lifecycle
 from curriculum_api.catalogue.infrastructure import database_reads
 from curriculum_api.catalogue.tests.parity.lifecycle_commands_oracle import SNAPSHOT

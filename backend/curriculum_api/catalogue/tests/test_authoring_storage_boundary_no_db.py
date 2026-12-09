@@ -11,7 +11,7 @@ from django.middleware.csrf import get_token
 from django.test import SimpleTestCase
 from curriculum_api import views
 from curriculum_api import course_pricing_schema
-from curriculum_api import legacy_free_course_adoption
+from curriculum_api.catalogue.application import legacy_free_course_adoption
 from curriculum_api.catalogue.infrastructure import free_course_catalogue_store as free_course_catalogue_store
 from curriculum_api import learning_storage
 from curriculum_api.catalogue.application import free_programme_commands

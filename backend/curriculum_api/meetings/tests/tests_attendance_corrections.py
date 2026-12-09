@@ -5,7 +5,7 @@ from inspect import unwrap
 from types import SimpleNamespace
 from unittest.mock import patch
 from django.test import SimpleTestCase, RequestFactory, TestCase
-from curriculum_api import attendance_corrections as api
+from curriculum_api.attendance.api import attendance_corrections as api
 
 
 class AttendanceCorrectionTests(SimpleTestCase):

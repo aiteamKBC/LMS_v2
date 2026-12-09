@@ -10,7 +10,7 @@ from django.utils import timezone
 from curriculum_api.models import CurriculumVideoImport
 from curriculum_api.tutor_video_evidence import APPROVAL_KIND, confirmed_guest_ids, guest_approval_id
 from curriculum_api.tutor_video_policy import binding, name_key
-from curriculum_api.tutor_video_rebuild import processed_source
+from curriculum_api.meetings.infrastructure.tutor_video_rebuild import processed_source
 
 
 class Command(BaseCommand):
@@ -28,7 +28,7 @@ class Command(BaseCommand):
         from learner_api.models import StaffUser
         from curriculum_api.tutor_video_evidence import current_recording, evidence
         from curriculum_api.tutor_video_staff import trusted_teaching_addresses
-        from curriculum_api.live_recording_migration import REPLACEMENT
+        from curriculum_api.meetings.infrastructure.live_recording_migration import REPLACEMENT
         try:
             uuid.UUID(options['import_id'])
             uuid.UUID(options['participant_id'])

@@ -11,8 +11,8 @@ from django.test import TestCase
 from curriculum_api import session_bunny, video_imports
 from curriculum_api.bunny_stream import MissingProgrammeCollection, VideoImportError
 from curriculum_api.models import CurriculumVideoImport
-from curriculum_api.session_bunny_policy import bunny_recording, recording_uses_bunny, signed_embed
-from curriculum_api.session_recording_source import RecordingRedirect, download_recording, resolve_recording_download
+from curriculum_api.meetings.infrastructure.session_bunny_policy import bunny_recording, recording_uses_bunny, signed_embed
+from curriculum_api.meetings.infrastructure.session_recording_source import RecordingRedirect, download_recording, resolve_recording_download
 
 VIDEO = 'c1c2c3c4-1234-5678-abcd-123456789abc'
 MP4 = b'\x00\x00\x00\x20ftypisom' + b'x' * 64
@@ -210,7 +210,7 @@ class SessionBunnyTests(TestCase):
         result, download, publish = self.transfer(client)
         self.assertEqual((result.status, result.collection_id, result.video_id), ('ready', 'NEW-COLLECTION', VIDEO))
         self.assertEqual(result.scope['occurrence_id'], self.occurrence['id'])
-        from curriculum_api.bunny_module_collections import collection_name
+        from curriculum_api.meetings.infrastructure.bunny_module_collections import collection_name
         client.create_programme_collection.assert_called_once_with('LMS-MODULE:M', collection_name('M', 'Example module'))
         self.assertEqual(client.create.call_args.args[2], 'NEW-COLLECTION')
         download.assert_called_once()
@@ -422,8 +422,8 @@ class RecordingSourceTests(TestCase):
         from urllib.error import HTTPError
         failure=HTTPError('https://graph.microsoft.com/private',429,'private body',{'Retry-After':'7200'},io.BytesIO(b'private body'))
         opener=Mock();opener.open.side_effect=failure
-        with patch('curriculum_api.session_recording_source.build_opener',return_value=opener), \
-                patch('curriculum_api.session_recording_source.sleep') as sleep:
+        with patch('curriculum_api.meetings.infrastructure.session_recording_source.build_opener',return_value=opener), \
+                patch('curriculum_api.meetings.infrastructure.session_recording_source.sleep') as sleep:
             with self.assertRaises(VideoImportError) as caught:
                 with download_recording('https://graph.microsoft.com/content','synthetic'):
                     self.fail('Throttled content cannot be published')
@@ -436,7 +436,7 @@ class RecordingSourceTests(TestCase):
     def test_source_access_failure_retains_its_status_without_retrying(self):
         from urllib.error import HTTPError
         opener=Mock();opener.open.side_effect=HTTPError('https://graph.microsoft.com/private',403,'private',{},None)
-        with patch('curriculum_api.session_recording_source.build_opener',return_value=opener):
+        with patch('curriculum_api.meetings.infrastructure.session_recording_source.build_opener',return_value=opener):
             with self.assertRaises(VideoImportError) as caught:
                 resolve_recording_download('https://graph.microsoft.com/content','synthetic')
         self.assertEqual(caught.exception.status_code,403)
@@ -448,7 +448,7 @@ class RecordingSourceTests(TestCase):
         response.geturl.return_value = 'https://tenant.sharepoint.com/short-lived-video'
         response.read.return_value = MP4[:32]
         opener = Mock(); opener.open.return_value = nullcontext(response)
-        with patch('curriculum_api.session_recording_source.build_opener', return_value=opener):
+        with patch('curriculum_api.meetings.infrastructure.session_recording_source.build_opener', return_value=opener):
             self.assertEqual(resolve_recording_download('https://graph.microsoft.com/content', 'synthetic'),
                              'https://tenant.sharepoint.com/short-lived-video')
         response.read.assert_called_once_with(32)
@@ -482,7 +482,7 @@ class RecordingSourceTests(TestCase):
         response.read.side_effect = [MP4, b'']
         opener = Mock()
         opener.open.return_value = nullcontext(response)
-        with patch('curriculum_api.session_recording_source.build_opener', return_value=opener):
+        with patch('curriculum_api.meetings.infrastructure.session_recording_source.build_opener', return_value=opener):
             with download_recording('https://graph.microsoft.com/v1.0/content', 'synthetic') as stream:
                 self.assertEqual(stream.read(), MP4)
         self.assertTrue(stream.closed)

@@ -119,7 +119,18 @@ class DatabaseReadSourceParity(unittest.TestCase):
             self.assertEqual(env['curriculum_in_clause']('id', ['', None, ' X ', 'X', 0]),
                              ('"id" in (%s, %s)', [' X ', 'X']))
 
-    def test_schema_cache_fill_reuse_native_scope_and_missing_tables(self):
+    def test_schema_cache_fill_reuse_and_missing_tables(self):
+        from unittest import mock
+        from curriculum_api.catalogue.infrastructure import schema_reads
+        current = schema_reads.column_names
+
+        def without_retired_native_ports(table, *, free_course_columns=None, native_only=None, **ports):
+            # The original wrapper still passes the retired native ports; its
+            # ordinary path never used them because native_only() was False.
+            self.assertFalse(native_only and native_only())
+            return current(table, **ports)
+
+        self.enterContext(mock.patch.object(schema_reads, 'column_names', without_retired_native_ports))
         for original in (True, False):
             env = namespace(original)
             db = FakeConnection([('modules', 'module_catalogue_id'), ('modules', 'status')], ('table_name', 'column_name'))
@@ -132,13 +143,6 @@ class DatabaseReadSourceParity(unittest.TestCase):
             self.assertEqual(db.calls[-1][1], ['curriculum', 'unknown'])
             self.assertTrue(env['_TABLE_COLUMNS_LISTED'])
             self.assertTrue(env['has_column']('modules', 'status'))
-            with storage_context.native_authoring_scope():
-                # The native contract is pure data; no schema probe takes place.
-                from curriculum_api.catalogue.infrastructure.free_course_contract import COLUMNS
-                table = next(iter(COLUMNS))
-                count = len(db.calls)
-                self.assertEqual(env['column_names'](table), {n for n, _ in COLUMNS[table]})
-                self.assertEqual(len(db.calls), count)
 
     def test_learner_cache_success_failure_ttl_and_reset_parity(self):
         for original in (True, False):

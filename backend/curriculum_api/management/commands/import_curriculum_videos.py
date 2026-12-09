@@ -9,7 +9,7 @@ from django.db import transaction
 from curriculum_api.bunny_stream import BunnyStream
 from curriculum_api.models import CurriculumVideoImport
 from curriculum_api.video_imports import _settings, enabled, enqueue, fingerprint, target, wake_worker
-from curriculum_api.video_sources import source_url
+from curriculum_api.catalogue.infrastructure.video_sources import source_url
 
 
 class Command(BaseCommand):

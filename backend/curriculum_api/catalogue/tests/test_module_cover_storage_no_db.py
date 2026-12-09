@@ -29,7 +29,7 @@ django.setup()
 from django.test import override_settings  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from curriculum_api import upload_storage  # noqa: E402
+from curriculum_api.catalogue.infrastructure import upload_storage  # noqa: E402
 from curriculum_api.catalogue.domain.authoring_errors import CoverImageError  # noqa: E402
 from curriculum_api.catalogue.infrastructure import image_assets  # noqa: E402
 from curriculum_api.catalogue.infrastructure.cover_image_storage import stored_module_cover_image  # noqa: E402

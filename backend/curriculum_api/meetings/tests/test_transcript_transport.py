@@ -9,7 +9,7 @@ from urllib.request import Request
 
 import msgpack
 
-from curriculum_api.transcript_transport import MAX_ID_BYTES, _lz4_block, normalized_transcript_url, open_transcript, transcript_stream, uncompressed_resource_id
+from curriculum_api.meetings.infrastructure.transcript_transport import MAX_ID_BYTES, _lz4_block, normalized_transcript_url, open_transcript, transcript_stream, uncompressed_resource_id
 
 
 def resource_id(identity, *, blocks=1):

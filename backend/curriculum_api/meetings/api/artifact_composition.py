@@ -62,7 +62,7 @@ def curriculum_teams_meeting_artifacts(request, live_session_id):
     """Compose the existing runtime capabilities for the meeting boundary."""
     from curriculum_api.meetings.api.results import curriculum_teams_meeting_artifacts as implementation
     from coach_api.views import has_graph_credentials, microsoft_graph_request, get_graph_settings
-    from curriculum_api.session_graph import collection
+    from curriculum_api.meetings.domain.session_graph import collection
     from curriculum_api.teams_dial_in import remember_teams_dial_in
     from curriculum_api.teams_calendar_integrity import completion_to_reopen, note_completion, note_premature_run, note_reopened_by_sync, run_not_delivery, run_replaces_stored, stored_run_is_delivery
     from curriculum_api.session_results import queue_sync
@@ -146,7 +146,7 @@ def curriculum_teams_meeting_artifact_content(request, live_session_id, artifact
         return get_graph_settings, microsoft_graph_token
 
     def load_bunny_recording():
-        from curriculum_api.session_bunny_policy import bunny_recording, recording_uses_bunny
+        from curriculum_api.meetings.infrastructure.session_bunny_policy import bunny_recording, recording_uses_bunny
         return bunny_recording, recording_uses_bunny
 
     def load_archived_live_session_recording_url():
@@ -154,7 +154,7 @@ def curriculum_teams_meeting_artifact_content(request, live_session_id, artifact
         return archived_live_session_recording_url,
 
     def load_open_transcript():
-        from curriculum_api.transcript_transport import open_transcript
+        from curriculum_api.meetings.infrastructure.transcript_transport import open_transcript
         return open_transcript,
 
     def load_VideoImportError():
