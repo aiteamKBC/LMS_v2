@@ -137,6 +137,7 @@ class CompactLearnerLoadingTests(SimpleTestCase):
     def test_quiz_projection_is_scoped_to_the_requested_learner(self):
         source = SimpleNamespace()
         model = MagicMock()
+        model.all_learners.defer.return_value = model.all_learners
         model.all_learners.get.return_value = source
         with patch.object(detail, 'SOURCE_MODELS', {'commercial': model}), patch.object(
             detail, 'build_learner_detail', return_value={'components': []}
@@ -145,5 +146,23 @@ class CompactLearnerLoadingTests(SimpleTestCase):
                 RequestFactory().get('/?content=quiz'), 'commercial', 101,
             )
         self.assertEqual(response.status_code, 200)
+        model.all_learners.defer.assert_called_once_with('learning_plan', 'training_plan', 'free_courses')
         model.all_learners.get.assert_called_once_with(pk=101)
-        build.assert_called_once_with(source, 101, compact=True, read_only=True, quiz_view=True)
+        build.assert_called_once_with(source, 101, compact=True, read_only=True, quiz_view=True,
+                                      optimize_quiz_read=True)
+
+    def test_quiz_reuses_selected_hours_without_changing_totals_or_legacy_fallback(self):
+        components = [
+            {'componentId': 'C1'}, {'componentId': 'C2'}, {'componentId': 'C3'},
+            {'componentId': 'Q', 'isQuiz': True}, {'componentId': 'MISSING'},
+            {'module': 'Legacy', 'week': 'Week 1', 'component': 'Read'},
+        ]
+        known = {'C1': 1.5, 'C2': 0, 'C3': None, 'Q': 2}
+        with patch.object(detail, '_otjh_by_component_id', return_value={'MISSING': .25}) as read, patch.object(
+            detail, '_otjh_by_legacy_title', return_value={('Legacy', 'Week 1', 'Read'): .5}
+        ):
+            actual, total = detail._annotate_otjh(components, known_by_id=known)
+        read.assert_called_once_with(components[4:])
+        self.assertEqual([item['expectedOtjh'] for item in actual], [1.5, 0, None, 2, .25, .5])
+        self.assertEqual(total, 2.25)
+        self.assertEqual(known, {'C1': 1.5, 'C2': 0, 'C3': None, 'Q': 2})

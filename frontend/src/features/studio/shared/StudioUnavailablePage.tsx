@@ -4,6 +4,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { rememberLearningViewSelection } from '@/features/learning-view/session';
 import { StudioPageHeader } from './StudioPageHeader';
 import styles from './studioUnavailable.module.css';
+import { studioHomeHref } from '../learning/model';
 
 interface StudioUnavailablePageProps {
   title: string;
@@ -36,7 +37,7 @@ export default function StudioUnavailablePage({
           unchanged in Tab View.
         </p>
         <div className={styles.actions}>
-          <Link className={styles.secondaryAction} to="/studio"><ArrowLeft aria-hidden="true" />Return to Studio Home</Link>
+          <Link className={styles.secondaryAction} to={studioHomeHref()}><ArrowLeft aria-hidden="true" />Return to Studio Home</Link>
           {tabDestination && (
             <Link className={styles.primaryAction} to={tabDestination} onClick={switchToTab}>
               {tabLabel || 'Continue in Tab View'}<ArrowRight aria-hidden="true" />

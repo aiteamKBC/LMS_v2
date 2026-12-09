@@ -64,6 +64,8 @@ const EMPLOYER_AND_STAFF: readonly Role[] = ['admin', 'staff', 'employer'];
  */
 const RULES: ReadonlyArray<readonly [string, readonly Role[]]> = [
   ['/learning-view', LEARNER_ONLY],
+  ['/studio/commercial', LEARNER_AND_STAFF],
+  ['/studio/apprenticeship', LEARNER_AND_STAFF],
   ['/studio', LEARNER_ONLY],
   ['/users/my-courses', ADMIN],
   ['/my-courses', ADMIN],

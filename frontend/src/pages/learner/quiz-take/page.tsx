@@ -3,7 +3,7 @@ import { QuestionInput } from '@/components/feature/QuizQuestionInput';
 export { QuestionInput } from '@/components/feature/QuizQuestionInput';
 import { archiveTimingDraft, timingSessionExpired } from '@/lib/timingRecovery';
 import { useManualTimeConfirmation } from '@/hooks/useManualTimeConfirmation';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { observeRewardInterval, flushRewardObservations, clearRewardObservations, REWARDS_UNAVAILABLE_NOTICE } from '@/lib/rewardTracking';
 import { createPortal } from 'react-dom';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -116,22 +116,36 @@ function resultFromStoredAttempt(quiz: Quiz, attempt: LearnerQuizAttempt): QuizA
 }
 
 export default function QuizTakePage() {
-  const { kind, id, quizId } = useParams<{ kind: string; id: string; quizId: string }>();
+  return <QuizActivity />;
+}
+
+/** Optional host presentation; the quiz attempt lifecycle remains shared. */
+export function QuizActivity({ scope, frame, onBack, requirementsLoader }: {
+  scope?: { kind: LearnerKind; id: string; quizId: string; componentId: string; readOnly: boolean; weekTitle?: string | null };
+  frame?: (content: ReactNode, phase: Phase) => ReactNode;
+  onBack?: () => void;
+  requirementsLoader?: (kind: LearnerKind, id: string, componentId: string, quizId: string) => Promise<LearnerDetail>;
+}) {
+  const params = useParams<{ kind: string; id: string; quizId: string }>();
+  const { kind, id, quizId } = scope ?? params;
+  const assignedComponentId = scope?.componentId;
   // Keep sidebar self-view pointing at this learner after the quiz.
-  useEffect(() => { rememberLearner(kind, id); }, [kind, id]);
+  useEffect(() => { if (!scope) rememberLearner(kind, id); }, [kind, id, scope]);
   const [searchParams] = useSearchParams();
   const [detail, setDetail] = useState<LearnerDetail | null>(null);
   const navigate = useNavigate();
   // A staff viewer can reach this URL directly (pasted, or from history) even
   // though the plan rows no longer link here. Sitting the quiz would file an
   // attempt in the learner's name, so they get the read-only panel instead.
-  const { canProgress } = useLearnerWorkspaceAccess(id);
+  const { canProgress: workspaceCanProgress } = useLearnerWorkspaceAccess(id);
+  const canProgress = workspaceCanProgress && !scope?.readOnly;
+  const back = onBack ?? (() => navigate(-1));
   // Scoped to this quiz so the correction dialog can name the learner's own
   // closures. Nothing here gates taking the quiz -- `open` is always true.
   const componentAccess = useComponentAccessWindow(null, quizId);
   const canUseComponent = canProgress && componentAccess.open;
-  const moduleTitle = searchParams.get('module');
-  const weekTitle = searchParams.get('week');
+  const moduleTitle = scope ? null : searchParams.get('module');
+  const weekTitle = scope ? scope.weekTitle ?? null : searchParams.get('week');
 
   const [quiz, setQuiz] = useState<Quiz | null>(null);
   const [learnerKsbs, setLearnerKsbs] = useState<LearnerKsbItem[]>([]);
@@ -146,6 +160,7 @@ export default function QuizTakePage() {
   const [detailLoading, setDetailLoading] = useState(true);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [requirementsAttempt, setRequirementsAttempt] = useState(-1);
 
   const [phase, setPhase] = useState<Phase>('intro');
   const [current, setCurrent] = useState(0);
@@ -205,6 +220,9 @@ export default function QuizTakePage() {
 
   useEffect(() => {
     if (!quizId || !kind || !id || detailLoading) return;
+    // A scoped retry must finish revalidating its requirements before the
+    // question read. Default Tab View loading retains its existing behavior.
+    if (requirementsLoader && requirementsAttempt !== loadAttempt) return;
     let cancelled = false;
     setLoading(true);
     setLoadError(null);
@@ -223,7 +241,7 @@ export default function QuizTakePage() {
       .catch((e) => { if (!cancelled) setLoadError(e instanceof Error ? e.message : 'Could not load quiz'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [kind, id, quizId, quizComponentId, detailError, detailLoading, loadAttempt]);
+  }, [kind, id, quizId, quizComponentId, detailError, detailLoading, loadAttempt, requirementsLoader, requirementsAttempt]);
 
   // Load the learner's canonical KSBs for the reflection window.
   useEffect(() => {
@@ -234,17 +252,23 @@ export default function QuizTakePage() {
     setDetailError(null);
     setDetail(null);
     setQuizComponentId(null);
-    fetchLearnerDetail(kind as LearnerKind, id, { quizView: true })
+    const requirements = requirementsLoader
+      ? (assignedComponentId && quizId
+        ? requirementsLoader(kind, id, assignedComponentId, quizId)
+        : Promise.reject(new Error('An assigned quiz component is required.')))
+      : fetchLearnerDetail(kind as LearnerKind, id, { quizView: true });
+    requirements
       .then((d) => {
         if (!cancelled) {
-          // Kept whole: the sidebar is built from the learner's plan, not just
-          // from the KSBs this page used to take out of it.
+          // Default Tab View keeps its complete sidebar plan. A Studio host
+          // supplies the same required fields for its selected component only.
           setDetail(d);
           setLearnerKsbs(d.ksbs || []);
           setLearnerName(d.name || 'Learner');
           setProgrammeName(d.programme || 'Programme not set');
           const quizComponent = (d.components || []).find(component =>
             String(component.quizMeta?.quizId ?? '') === String(quizId)
+            && (!assignedComponentId || component.componentId === assignedComponentId)
             && (!moduleTitle || component.module === moduleTitle)
             && (!weekTitle || component.week === weekTitle),
           );
@@ -254,9 +278,14 @@ export default function QuizTakePage() {
         }
       })
       .catch(error => { if (!cancelled) setDetailError(error instanceof Error ? error.message : 'Could not load your quiz requirements.'); })
-      .finally(() => { if (!cancelled) setDetailLoading(false); });
+      .finally(() => {
+        if (!cancelled) {
+          if (requirementsLoader) setRequirementsAttempt(loadAttempt);
+          setDetailLoading(false);
+        }
+      });
     return () => { cancelled = true; };
-  }, [kind, id, moduleTitle, quizId, weekTitle, loadAttempt]);
+  }, [kind, id, moduleTitle, quizId, weekTitle, loadAttempt, assignedComponentId, requirementsLoader]);
 
   useEffect(() => {
     if (phase !== 'quiz' || reflectionChoiceOpen || !componentAccess.open) return;
@@ -290,13 +319,14 @@ export default function QuizTakePage() {
     () => {
       const components = (detail?.components || []).filter(component =>
         String(component.quizMeta?.quizId ?? '') === String(quizId)
+        && (!assignedComponentId || component.componentId === assignedComponentId)
         && (!moduleTitle || component.module === moduleTitle)
         && (!weekTitle || component.week === weekTitle),
       );
       return latestQuizAttempt(detail?.quizAttempts || [], quizId,
         components.length === 1 ? components[0].componentId : null);
     },
-    [detail?.quizAttempts, detail?.components, quizId, moduleTitle, weekTitle],
+    [detail?.quizAttempts, detail?.components, quizId, moduleTitle, weekTitle, assignedComponentId],
   );
 
   // Where this quiz sits in the plan, for the list beside it. A quiz reached
@@ -309,7 +339,7 @@ export default function QuizTakePage() {
   );
   // Hidden while the quiz is actually being sat: a timed attempt is not the
   // moment to offer a way out of it, and leaving mid-attempt loses the answers.
-  const showSidebar = Boolean(placement) && (phase === 'intro' || phase === 'results');
+  const showSidebar = !frame && Boolean(placement) && (phase === 'intro' || phase === 'results');
 
   const [retakeTimeOpen, setRetakeTimeOpen] = useState(false);
   const retakeTimeChoice = useRef<ActivityTimeChoice | undefined>(undefined);
@@ -491,20 +521,11 @@ export default function QuizTakePage() {
   };
 
   const quizKsbMappings = detail?.components?.find(component => String(component.quizMeta?.quizId ?? '') === String(quizId)
+    && (!assignedComponentId || component.componentId === assignedComponentId)
     && (!moduleTitle || component.module === moduleTitle)
     && (!weekTitle || component.week === weekTitle))?.ksbMappings;
 
-  return (
-    <WorkspaceShell
-      role="learner"
-      roleLabel={learnerNav.label}
-      navItems={learnerNav.items}
-      workspaceLabel={learnerNav.workspaceLabel}
-      pageTitle={quiz?.title || 'Quiz'}
-      pageSubtitle={[moduleTitle, weekTitle].filter(Boolean).join(' · ')}
-      userName="Learner"
-      userRole="Learner"
-    >
+  const content = (
       <div className={`p-3 md:p-6 ${phase === 'reflect' ? 'max-w-none' : showSidebar ? 'max-w-7xl' : 'max-w-5xl'} mx-auto`}>
         <div className={showSidebar ? 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6 items-start' : ''}>
         <div className="min-w-0">
@@ -519,9 +540,9 @@ export default function QuizTakePage() {
         ) : loadError || detailError || !quiz ? (
           <div className="bg-background-50 rounded-2xl border border-foreground-200/60 p-6"><EmptyState text={loadError || detailError || 'Quiz not found.'} /><button type="button" onClick={() => setLoadAttempt(value => value + 1)} className="mt-3 text-sm font-semibold underline">Retry quiz</button></div>
         ) : !canProgress ? (
-          <ReadOnlyLearnerNotice what="sit their own quizzes" onBack={() => navigate(-1)} />
+          <ReadOnlyLearnerNotice what="sit their own quizzes" onBack={frame ? undefined : back} />
         ) : !componentAccess.open ? (
-          <ComponentAccessNotice onBack={() => navigate(-1)} />
+          <ComponentAccessNotice onBack={frame ? undefined : back} />
         ) : phase === 'intro' ? (
           <>
           <PreviousLearningNotice learning={placement?.weekComponents.find(component => String(component.quizMeta?.quizId) === String(quizId))?.previousLearning} kind={kind} learnerId={id} />
@@ -533,7 +554,8 @@ export default function QuizTakePage() {
             latestAttempt={latestAttempt}
             onStart={startQuiz}
             onViewResult={viewLatestResult}
-            onBack={() => navigate(-1)}
+            onBack={back}
+            showBack={!frame}
           />
           </>
         ) : phase === 'quiz' ? (
@@ -589,7 +611,7 @@ export default function QuizTakePage() {
         )}
         {!loading && !detailLoading && !loadError && !detailError && quiz && canUseComponent && kind && id
           && (phase === 'intro' || phase === 'results') && (latestAttempt || result) && (
-          <SavedReflection learnerKind={kind as LearnerKind} learnerId={id} activityType="quiz" activityId={`quiz-${quiz.id}`} />
+          <SavedReflection verifyExists learnerKind={kind as LearnerKind} learnerId={id} activityType="quiz" activityId={`quiz-${quiz.id}`} />
         )}
         </div>
 
@@ -650,14 +672,24 @@ export default function QuizTakePage() {
         )}
         </div>
       </div>
-    </WorkspaceShell>
   );
+  if (frame) return frame(content, phase);
+  return <WorkspaceShell
+    role="learner"
+    roleLabel={learnerNav.label}
+    navItems={learnerNav.items}
+    workspaceLabel={learnerNav.workspaceLabel}
+    pageTitle={quiz?.title || 'Quiz'}
+    pageSubtitle={[moduleTitle, weekTitle].filter(Boolean).join(' · ')}
+    userName="Learner"
+    userRole="Learner"
+  >{content}</WorkspaceShell>;
 }
 
 /* ═══════════════════════════════════════════════════════
    INTRO
    ═══════════════════════════════════════════════════════ */
-function IntroScreen({ quiz, allocatedHours, totalPoints, latestAttempt, onStart, onViewResult, onBack }: {
+function IntroScreen({ quiz, allocatedHours, totalPoints, latestAttempt, onStart, onViewResult, onBack, showBack = true }: {
   quiz: Quiz;
   allocatedHours?: number | null;
   totalPoints: number;
@@ -665,6 +697,7 @@ function IntroScreen({ quiz, allocatedHours, totalPoints, latestAttempt, onStart
   onStart: () => void;
   onViewResult: () => void;
   onBack: () => void;
+  showBack?: boolean;
 }) {
   const [gradeTab, setGradeTab] = useState(false);
   const grades = quiz.policyEnabled ? quiz.gradeSettings : null;
@@ -741,9 +774,9 @@ function IntroScreen({ quiz, allocatedHours, totalPoints, latestAttempt, onStart
       ) : null}
 
       <div className="flex items-center gap-3">
-        <button onClick={onBack} className="px-4 py-2.5 rounded-xl text-sm font-medium text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer">
+        {showBack && <button onClick={onBack} className="px-4 py-2.5 rounded-xl text-sm font-medium text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer">
           Back
-        </button>
+        </button>}
         {!latestAttempt && <button
           onClick={onStart}
           disabled={quiz.questions.length === 0 || Boolean(quiz.unavailableReason)}

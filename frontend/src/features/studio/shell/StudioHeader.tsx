@@ -1,7 +1,9 @@
-import { ArrowLeftRight, ChevronDown, LogOut, Menu } from 'lucide-react';
+import { ArrowLeftRight, FileText, ChevronDown, LogOut, Menu } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
+import { StudioReminderBell } from '../reminders/StudioReminderSummary';
 import styles from './studioShell.module.css';
+import { studioHomeHref } from '../learning/model';
 
 interface StudioHeaderProps {
   pageLabel: string;
@@ -23,6 +25,8 @@ export function StudioHeader({
   onOpenNavigation,
   onLogout,
 }: StudioHeaderProps) {
+  const { kind, learnerId } = useParams<{ kind?: string; learnerId?: string }>();
+  const viewSwitchHref = kind && learnerId ? `/workspace/learner/${kind}/${learnerId}` : '/learning-view';
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const container = useRef<HTMLDivElement>(null);
@@ -53,10 +57,12 @@ export function StudioHeader({
         <img src="/assets/kbc-logo.png" alt="Kent Business College" />
       </div>
       <nav className={styles.breadcrumbs} aria-label="Breadcrumb">
-        <Link to="/studio">Transformation Studio</Link>
+        <Link to={studioHomeHref()}>Transformation Studio</Link>
         {pageLabel !== 'Home' && <><span aria-hidden="true">/</span><span aria-current="page">{pageLabel}</span></>}
       </nav>
-      <div className={styles.account} ref={container}>
+      <div className={`${styles.account} flex items-center gap-1`} ref={container}>
+        <StudioReminderBell />
+        <Link to={`${studioHomeHref()}/learning-record`} className="rounded-xl p-3 hover:bg-[var(--studio-accent-surface)]" aria-label="Open learning record"><FileText size={20} aria-hidden="true" /></Link>
         <button type="button" className={styles.accountButton} aria-expanded={open}
           aria-controls={menuId} onClick={() => setOpen(value => !value)}>
           <span className={styles.avatar} aria-hidden="true">{initialsFor(displayName)}</span>
@@ -69,7 +75,7 @@ export function StudioHeader({
               <strong>{displayName || 'Learner account'}</strong>
               {email && <span>{email}</span>}
             </div>
-            <Link role="menuitem" to="/learning-view" onClick={() => setOpen(false)}>
+            <Link role="menuitem" to={viewSwitchHref} onClick={() => setOpen(false)}>
               <ArrowLeftRight aria-hidden="true" />Switch learning view
             </Link>
             <button type="button" role="menuitem" onClick={() => { setOpen(false); onLogout(); }}>

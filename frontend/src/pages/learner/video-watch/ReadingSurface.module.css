@@ -1,4 +1,7 @@
 .surface { position: relative; }
+.paragraphs [data-reading-paragraph] { margin-block: .75em; }
+.paragraphs [data-reading-paragraph]:first-child { margin-top: 0; }
+.paragraphs [data-reading-paragraph]:last-child { margin-bottom: 0; }
 
 /* Reading preferences must also override formatting pasted into the editor.
    These rules only apply to reading text, never other curriculum surfaces. */

@@ -1,92 +1,139 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { clearLearningViewSelection, readLearningViewSelection, rememberLearningViewSelection } from '@/features/learning-view/session';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useEffect, type ReactNode } from 'react';
+import { MemoryRouter, Route, Routes, useNavigate, useLocation } from 'react-router-dom';
 import StudioPointPage from './StudioPointPage';
+import { StudioActivityNavigation, type StudioActivityNavigationData } from '../shared/StudioActivityNavigation';
+import { pointResources, readingCompanions } from './workspace';
+import type { CanonicalSelectedWeek, WeeklyLearningResponse } from '@/api/weeklyLearning';
+import type { WebPointPlan } from '@/api/webWeekPoints';
 
-const mocks = vi.hoisted(() => ({ learning: {} as Record<string, unknown>, detail: {} as Record<string, unknown> }));
-vi.mock('../learning/useStudioLearning', () => ({
-  useStudioLearning: () => mocks.learning,
-  useStudioWeekDetail: () => mocks.detail,
-}));
-
-const weeks = [1, 2, 3].map(slot => ({
-  id: `M1:${slot}`, moduleId: 'M1', weekId: `W${slot}`, weekNumber: slot, slotNumber: slot,
-  kind: 'live-session', title: `Week ${slot}`, startDate: `2026-12-${String(slot).padStart(2, '0')}`,
-  endDate: `2026-12-${String(slot + 6).padStart(2, '0')}`, status: slot === 2 ? 'current' : 'upcoming',
-  progress: slot === 2 ? 50 : 0, completedActivities: slot === 2 ? 1 : 0, totalActivities: slot === 2 ? 2 : 0,
-  attendance: 'unmarked', sessionState: 'unscheduled', holidayNote: '', holidays: [],
-}));
-
-const activities = [
-  { id: 'READ', title: 'Canonical reading', type: 'reading', isQuiz: false, status: 'completed', expectedHours: 1, actualHours: 1, durationMinutes: null, quizDuration: null, quizTimeUnit: null, ksbCodes: [], contentAvailable: true },
-  { id: 'QUIZ', title: 'Canonical quiz', type: 'quiz', isQuiz: true, quizId: 7, status: 'not-started', expectedHours: 1, actualHours: 0, durationMinutes: null, quizDuration: 10, quizTimeUnit: 'minutes', ksbCodes: [], contentAvailable: true },
-] as const;
-
-function prepare(kind: 'commercial' | 'apprenticeship' = 'commercial') {
-  mocks.learning = {
-    identity: { kind, id: '125' },
-    summary: { real: { programme: 'Marketing Executive Level 4' }, loading: false, loadError: null, refresh: vi.fn() },
-    weekly: { real: { modules: [{ id: 'M1', title: 'Social Media' }], weeks, selectedWeek: null }, loading: false, loadError: null, refresh: vi.fn() },
-    points: { data: { weeks: { W2: { moduleId: 'M1', points: [
-      { id: 'P0', title: 'Prepare the context', componentIds: [] },
-      { id: 'P1', title: 'Channel choices', componentIds: ['READ', 'QUIZ'] },
-      { id: 'P2', title: 'Apply the decision', componentIds: [] },
-    ] } } }, error: '', loading: false, refresh: vi.fn() },
-  };
-  mocks.detail = { data: { modules: [{ id: 'M1', title: 'Social Media' }], weeks, selectedWeek: {
-    weekId: 'M1:2', introduction: '', learningOutcomes: [],
-    summary: { ksbCount: 0, achievedKsbCount: 0, otjhHours: 1, plannedOtjhHours: 2, untimedActivities: 0 },
-    liveSession: null, activities,
-  } }, loading: false, error: null, refresh: vi.fn() };
+const mocks = vi.hoisted(() => ({ state: {} as Record<string, unknown>, mounts: [] as string[], unmounts: [] as string[] }));
+vi.mock('../home/useStudioHome', () => ({ useStudioHome: () => mocks.state }));
+vi.mock('./PointOrientation', () => ({ PointOrientation: () => <p>Authored orientation</p> }));
+function Engine({ componentId, resourceNavigation, navigation }: { componentId: string; resourceNavigation?: ReactNode; navigation: StudioActivityNavigationData }) {
+  useEffect(() => { mocks.mounts.push(componentId); return () => { mocks.unmounts.push(componentId); }; }, [componentId]);
+  return <><StudioActivityNavigation navigation={navigation} />{resourceNavigation}<div data-testid="engine">{componentId}</div></>;
 }
+vi.mock('../reading/StudioReadingRoom', () => ({ StudioReadingRoom: Engine }));
+vi.mock('../media/StudioMediaRoom', () => ({ StudioMediaRoom: Engine }));
+vi.mock('../assessment/StudioQuizRoom', () => ({ StudioQuizRoom: Engine }));
+vi.mock('../assessment/StudioReflectionRoom', () => ({ StudioReflectionRoom: Engine }));
 
-function view(pointId = 'P1') {
-  return render(<MemoryRouter initialEntries={[`/studio/week/M1/slot%3AM1%3A2/point/${pointId}`]}><Routes>
-    <Route path="/studio/week/:moduleId/:weekId/point/:pointId" element={<StudioPointPage />} />
-  </Routes></MemoryRouter>);
-}
+type Activity = CanonicalSelectedWeek['activities'][number];
+const activity = (id: string, type = 'reading', extra = {}): Activity => ({ id, type, title: id, isQuiz: type === 'quiz', quizId: type === 'quiz' ? 7 : undefined,
+  status: 'not-started', expectedHours: 1, actualHours: 0, durationMinutes: null, quizDuration: null, quizTimeUnit: null, ksbCodes: [], contentAvailable: true, ...extra });
+const activities = [activity('GUIDE', 'reading', { pointNumber: 1, studio: { navigationOnly: true, guideTitle: 'Week 11 | 01 - Decision-focused reviews' } }), activity('READ1'), activity('READ2'), activity('VIDEO1', 'video'), activity('VIDEO2', 'video'), activity('AUDIO1', 'podcast'), activity('AUDIO2', 'podcast'), activity('AUDIO3', 'podcast'), activity('QUIZ', 'quiz')];
+const week: WeeklyLearningResponse['weeks'][number] = { id: 'M1:13', moduleId: 'M1', weekId: 'W11', weekNumber: 13, slotNumber: 13, kind: 'live-session', title: 'Week 11', startDate: '2026-12-01', endDate: '2026-12-07', status: 'current', progress: 0, completedActivities: 0, totalActivities: 12, attendance: 'unmarked', sessionState: 'unscheduled', holidayNote: '', holidays: [] };
+const plan: WeeklyLearningResponse = { modules: [{ id: 'M1', title: 'Risk Management' }], weeks: [week], selectedWeek: { weekId: week.id, summary: { ksbCount: 0, achievedKsbCount: 0, otjhHours: 0, plannedOtjhHours: 9, untimedActivities: 0 }, liveSession: null, activities: [...activities, activity('WEEKLY'), activity('CASE'), activity('OTHER')] } };
+const points: WebPointPlan = { weeks: { W11: { moduleId: 'M1', points: [
+  { id: 'LIVE', title: 'Live & Overview', componentIds: ['WEEKLY', 'READ1'] },
+  { id: 'P1', title: 'Point 1', componentIds: activities.map(item => item.id) },
+  { id: 'P2', title: 'An authored empty Point', componentIds: [] },
+  { id: 'CASE', title: "Week's Case Study", componentIds: ['CASE'] },
+  { id: 'OTHER', title: 'Other Assigned Activities', componentIds: ['OTHER'] },
+] } } };
+function state(kind = 'commercial') { return { identity: { kind, id: '125' }, weekly: { real: plan, loading: false, loadError: '', refresh: vi.fn() }, points: { data: points, loading: false, error: '', refresh: vi.fn() } }; }
+const base = '/studio/week/M1/slot%3AM1%3A13/point/P1';
+function Navigation() { const navigate = useNavigate(); return <><button onClick={() => navigate(-1)}>Browser back</button><output data-testid="location">{useLocation().pathname}{useLocation().search}</output></>; }
+function view(path = base) { return render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/studio/week/:moduleId/:weekId/point/:pointId" element={<StudioPointPage />} /><Route path="/studio/week/:moduleId/:weekId/point/:pointId/activity/:activityId" element={<StudioPointPage />} /></Routes><Navigation /></MemoryRouter>); }
+beforeEach(() => { mocks.state = state(); mocks.mounts = []; mocks.unmounts = []; });
+afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); });
 
-afterEach(() => {
-  cleanup();
-  clearLearningViewSelection();
-});
-
-describe('Studio Learning Point Overview', () => {
-  it.each(['commercial', 'apprenticeship'] as const)('uses %s canonical activity routes in a separate tab', kind => {
-    prepare(kind);
-    rememberLearningViewSelection(42, 'studio');
+describe('Studio Point workspace', () => {
+  it('uses explicit reading links within the supplied assigned Point without title/type guessing', () => {
+    const items = [activity('MATCH', 'podcast', { sourceReadingComponentIds: ['READ1'] }),
+      activity('OTHER_READING', 'audio', { sourceReadingComponentIds: ['READ2'] }),
+      activity('SAME_TITLE', 'podcast'), activity('UNAVAILABLE', 'audio', { sourceReadingComponentIds: ['READ1'], contentAvailable: false }),
+      activity('VIDEO', 'video', { sourceReadingComponentIds: ['READ1'] })];
+    expect(readingCompanions(items, 'READ1').map(item => item.id)).toEqual(['MATCH']);
+    expect(readingCompanions([], 'READ1')).toEqual([]);
+  });
+  it.each(['READ1', 'VIDEO1', 'AUDIO1', 'QUIZ'])('places one navigation row above the Point header for %s', id => {
+    view(`${base}?tab=${id === 'READ1' ? 'reading' : 'activities'}&resource=${id}`);
+    const row = screen.getByRole('navigation', { name: 'Studio activity navigation' });
+    expect(row.compareDocumentPosition(screen.getByRole('heading', { level: 1 })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(row).getAllByRole('link')).toHaveLength(3);
+    expect(within(row).getByRole('link', { name: 'All Point activities' })).toHaveAttribute('href', `${base}?tab=activities`);
+    expect(within(row).getByRole('link', { name: 'Point Overview' })).toHaveAttribute('href', base);
+    expect(within(row).getByRole('link', { name: 'Week Overview' })).toHaveAttribute('href', '/studio/week/M1/slot%3AM1%3A13');
+    expect(screen.getByTestId('engine')).toHaveTextContent(id);
+  });
+  it.each(['commercial', 'apprenticeship'])('defaults to Overview with canonical title and nine activities for %s', kind => {
+    mocks.state = state(kind); view();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Decision-focused reviews');
+    expect(screen.getByLabelText('Point 1')).toHaveTextContent('01');
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('0 of 9 activities complete')).toBeVisible();
+    expect(screen.getByText('Authored orientation')).toBeVisible();
+    expect(screen.queryByText('VIDEO1')).toBeNull();
+    expect(screen.queryByRole('link', { name: /Learning Record|Tab View/ })).toBeNull();
+    expect(screen.queryByTestId('engine')).toBeNull();
+  });
+  it('preserves all nine IDs once across reading and activity sections, including overlapping overview membership', () => {
+    view(); fireEvent.click(screen.getByRole('tab', { name: 'Reading Room' }));
+    expect(screen.getByTestId('engine')).toHaveTextContent('READ1');
+    const readings = within(screen.getByRole('navigation', { name: 'Point reading resources' })).getAllByRole('link');
+    const readingIds = readings.map(link => link.closest('[data-component-id]')?.getAttribute('data-component-id'));
+    expect(readings.map(link => link.textContent)).toEqual(['Section guide', 'READ1', 'READ2']);
+    fireEvent.click(screen.getByRole('tab', { name: 'Activities' }));
+    expect(screen.getByRole('region', { name: 'Videos' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Podcasts and audio' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Knowledge checks and quizzes' })).toBeVisible();
+    const cards = [...document.querySelectorAll('[data-component-id]')].map(item => item.getAttribute('data-component-id'));
+    expect([...readingIds, ...cards]).toEqual(activities.map(item => item.id));
+    expect(screen.queryByText('CASE')).toBeNull(); expect(screen.queryByText('WEEKLY')).toBeNull();
+  });
+  it('leaves the Week destination to the shared activity row while a resource is open', () => {
     view();
-    expect(screen.getByRole('heading', { name: 'Channel choices' })).toBeVisible();
-    const reading = screen.getByRole('link', { name: 'Open Canonical reading in Tab View (opens in a new tab)' });
-    expect(reading).toHaveAttribute('href', `/learner/component/${kind}/125/READ?week=Week%202`);
-    expect(reading).toHaveAttribute('target', '_blank');
-    expect(reading).toHaveAttribute('rel', 'noopener noreferrer');
-    fireEvent.click(reading);
-    expect(readLearningViewSelection(42)).toBe('studio');
+    expect(screen.getByRole('link', { name: 'Back to Week Overview' })).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: 'Reading Room' }));
+    expect(screen.queryByRole('link', { name: 'Back to Week Overview' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Activities' }));
+    expect(screen.getByRole('link', { name: 'Back to Week Overview' })).toBeVisible();
+    fireEvent.click(screen.getByRole('link', { name: 'Start Quiz' }));
+    expect(screen.queryByRole('link', { name: 'Back to Week Overview' })).toBeNull();
+    expect(screen.getByRole('tablist', { name: 'Point workspace' })).toBeVisible();
   });
-
-  it('navigates between configured Points, including empty Points', () => {
-    prepare();
-    view();
-    expect(screen.getByRole('link', { name: 'Previous point: Prepare the context' }))
-      .toHaveAttribute('href', '/studio/week/M1/slot%3AM1%3A2/point/P0');
-    expect(screen.getByRole('link', { name: 'Next point: Apply the decision' }))
-      .toHaveAttribute('href', '/studio/week/M1/slot%3AM1%3A2/point/P2');
+  it('switches exactly one resource engine and retains it during week revalidation', () => {
+    const rendered = view(`${base}?tab=reading&resource=READ1`);
+    expect(mocks.mounts).toEqual(['READ1']);
+    const current = state(); mocks.state = { ...current, weekly: { ...current.weekly, real: null, loading: true } };
+    rendered.rerender(<MemoryRouter initialEntries={[`${base}?tab=reading&resource=READ1`]}><Routes><Route path="/studio/week/:moduleId/:weekId/point/:pointId" element={<StudioPointPage />} /></Routes><Navigation /></MemoryRouter>);
+    expect(mocks.mounts).toEqual(['READ1']); expect(mocks.unmounts).toEqual([]);
+    mocks.state = state();
+    fireEvent.click(screen.getByRole('tab', { name: 'Activities' }));
+    expect(screen.queryByTestId('engine')).toBeNull(); expect(mocks.unmounts).toEqual(['READ1']);
   });
-
-  it('preserves an authored empty Point without fabricating content', () => {
-    prepare();
-    view('P0');
-    expect(screen.getByRole('heading', { name: 'Prepare the context' })).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'No activities are assigned to this Point' })).toBeVisible();
-    expect(screen.queryByText('Canonical reading')).toBeNull();
+  it('preserves direct resource URLs, tab history and browser back', () => {
+    view(`${base}?tab=reading&resource=READ2`);
+    expect(screen.getByTestId('engine')).toHaveTextContent('READ2');
+    fireEvent.click(screen.getByRole('tab', { name: 'Activities' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));
+    expect(screen.getByTestId('engine')).toHaveTextContent('READ2');
+    expect(screen.getByTestId('location')).toHaveTextContent('tab=reading&resource=READ2');
   });
-
-  it('does not expose a Point absent from the authorized Point response', () => {
-    prepare();
-    view('OTHER');
-    expect(screen.getByRole('heading', { name: 'This assigned learning point is not available' })).toBeVisible();
-    expect(screen.queryByText('Canonical reading')).toBeNull();
+  it.each(['READ1', 'QUIZ', 'VIDEO1'])('retains old assigned activity deep links inside the workspace: %s', id => {
+    view(`${base}/activity/${id}`); expect(screen.getByTestId('engine')).toHaveTextContent(id);
+    expect(screen.getByRole('tablist', { name: 'Point workspace' })).toBeVisible();
+  });
+  it.each([`${base}?tab=reading&resource=CASE`, `${base}/activity/OTHER`, base.replace('P1', 'LIVE'), base.replace('P1', 'CASE')])('rejects a foreign resource/container: %s', path => {
+    view(path); expect(screen.queryByTestId('engine')).toBeNull(); expect(screen.queryByText('Authored orientation')).toBeNull();
+  });
+  it('navigates only teaching Points and preserves an empty authored Point', () => {
+    view(); expect(screen.queryByRole('link', { name: /Previous point/ })).toBeNull();
+    fireEvent.click(screen.getByRole('link', { name: 'Next point: An authored empty Point' }));
+    expect(screen.getByRole('heading', { name: 'An authored empty Point' })).toBeVisible();
+    expect(screen.getByText('No activities are assigned to this Point')).toBeVisible();
+    expect(screen.queryByRole('link', { name: /Next point/ })).toBeNull();
+  });
+  it('supports keyboard tab selection', () => {
+    view(); screen.getByRole('tab', { name: 'Overview' }).focus();
+    fireEvent.keyDown(screen.getByRole('tablist'), { key: 'End' });
+    expect(screen.getByRole('tab', { name: 'Activities' })).toHaveAttribute('aria-selected', 'true');
+  });
+  it('does not infer specialized media roles from titles or reading links', () => {
+    const groups = pointResources([activity('Narrated lesson', 'video'), activity('Narrated book', 'podcast', { sourceReadingComponentIds: ['READ1'] }), activity('explicit', 'podcast', { sourceContentType: 'point_narrated' })]).groups;
+    expect(groups.map(item => item.title)).toEqual(['Videos', 'Podcasts and audio', 'Narrated lessons']);
   });
 });

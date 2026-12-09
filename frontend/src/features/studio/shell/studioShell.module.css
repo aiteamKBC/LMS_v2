@@ -3,7 +3,7 @@
   display: grid;
   grid-template-columns: var(--studio-sidebar-width) minmax(0, 1fr);
   color: var(--studio-text);
-  background: var(--studio-canvas);
+  background: var(--studio-surface);
 }
 
 .skipLink {
@@ -24,6 +24,7 @@
 .sidebar {
   position: sticky;
   top: 0;
+  align-self: start;
   height: 100vh;
   min-height: 38rem;
   display: flex;
@@ -64,44 +65,50 @@
 
 .navigation { display: grid; gap: 0.35rem; }
 
-.navigationLink,
-.switchButton {
+.navigationFrame .navigationLink,
+.navigationFrame .switchButton {
   width: 100%;
   min-height: 3rem;
   display: flex;
   align-items: center;
   gap: 0.8rem;
+  justify-content: flex-start;
   padding: 0.7rem 0.85rem;
   border: 1px solid transparent;
   border-radius: var(--studio-radius-sm);
   color: var(--studio-text);
   font: inherit;
-  font-size: 0.92rem;
-  font-weight: 700;
+  font-size: 0.88rem;
+  font-weight: 600;
   text-align: left;
   text-decoration: none;
   background: transparent;
   cursor: pointer;
 }
 
-.navigationLink svg,
-.switchButton svg {
+.navigationFrame .navigationLink svg,
+.navigationFrame .switchButton svg {
   width: 1.2rem;
   height: 1.2rem;
   flex: none;
   stroke-width: 1.8;
 }
 
-.navigationLink:hover,
-.switchButton:hover {
+.navigationFrame .navigationLink:hover,
+.navigationFrame .switchButton:hover {
   border-color: var(--studio-border);
   background: var(--studio-surface-muted);
 }
 
-.navigationLinkActive {
+.navigationFrame .navigationLinkActive {
   color: var(--studio-accent-ink);
+  border-color: var(--studio-border-strong);
   background: var(--studio-accent-surface);
+  box-shadow: inset 3px 0 var(--studio-accent-strong);
 }
+
+.navigationFrame .navigationLinkActive:hover { border-color: var(--studio-border-strong); background: var(--studio-accent-surface); }
+.shell .navigationFrame :is(a, button):focus-visible { outline-color: var(--studio-accent-strong); }
 
 .switchButton {
   margin-top: auto;
@@ -109,7 +116,7 @@
   border-radius: 0;
 }
 
-.workspace { min-width: 0; }
+.workspace { min-width: 0; background: var(--studio-canvas); }
 
 .header {
   position: sticky;
@@ -122,7 +129,8 @@
   gap: 1.5rem;
   padding: 0.75rem clamp(1.25rem, 3vw, 3rem);
   border-bottom: 1px solid var(--studio-border);
-  background: rgba(255, 255, 255, 0.96);
+  background: var(--studio-brand-surface);
+  border-bottom-color: var(--studio-brand-border);
 }
 
 .breadcrumbs {
@@ -144,6 +152,10 @@
 }
 
 .account { position: relative; flex: none; }
+
+/* White tiles distinguish the reminder and learning-record shortcuts. */
+.account > a { background-color: #ffffff; }
+.account > a:hover { background-color: var(--studio-accent-surface); }
 
 .accountButton {
   min-height: 2.85rem;
@@ -288,7 +300,7 @@
     inset: 0;
     width: 100%;
     border: 0;
-    background: rgba(37, 31, 39, 0.38);
+    background: rgba(16, 45, 57, 0.38);
   }
   .mobileDrawer {
     position: relative;

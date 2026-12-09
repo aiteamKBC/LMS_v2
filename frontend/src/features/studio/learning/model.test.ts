@@ -5,6 +5,7 @@ import {
   adjacentStudioWeeks,
   formatStudioWeekRange,
   studioActivityHref,
+  studioActivityStudioHref,
   studioPointHref,
   studioWeekGroups,
   studioWeekHref,
@@ -73,6 +74,14 @@ describe('Studio learning model', () => {
     expect(groups[0].activities.map(item => item.id)).toEqual(['A', 'B', 'C']);
   });
 
+  it('scopes authored Points to the selected canonical week', () => {
+    const groups = studioWeekGroups(week(2), selected, { weeks: {
+      W1: { moduleId: 'M1', points: [{ id: 'OTHER_WEEK', title: 'Other week', componentIds: [] }] },
+      W2: { moduleId: 'M1', points: [{ id: 'CURRENT', title: 'Current week', componentIds: ['A'] }] },
+    } });
+    expect(groups.map(group => group.point?.id ?? null)).toEqual(['CURRENT', null]);
+  });
+
   it('preserves authored empty Points and navigates only across configured Points', () => {
     const groups = studioWeekGroups(week(2), selected, { weeks: {
       W2: { moduleId: 'M1', points: [
@@ -101,6 +110,13 @@ describe('Studio learning model', () => {
     expect(studioActivityHref('commercial', '125', activity('QUIZ', { isQuiz: true, quizId: 9 }), 'Week 2'))
       .toBe('/learner/quiz/commercial/125/9?week=Week%202');
     expect(studioActivityHref('commercial', '125', activity('PRIVATE', { contentAvailable: false }), 'Week 2')).toBeNull();
+  });
+
+  it('builds Studio activity routes without inventing a Point for ungrouped work', () => {
+    expect(studioActivityStudioHref(week(2), 'READ', 'P1'))
+      .toBe('/studio/week/M1/slot%3AM1%3A2/point/P1/activity/READ');
+    expect(studioActivityStudioHref(week(2), 'OTHER'))
+      .toBe('/studio/week/M1/slot%3AM1%3A2/activity/OTHER');
   });
 
   it('formats canonical week dates without using the machine timezone', () => {

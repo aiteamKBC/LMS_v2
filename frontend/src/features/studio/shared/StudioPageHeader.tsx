@@ -6,11 +6,12 @@ interface StudioPageHeaderProps {
   title: string;
   description: string;
   action?: ReactNode;
+  compact?: boolean;
 }
 
-export function StudioPageHeader({ eyebrow, title, description, action }: StudioPageHeaderProps) {
+export function StudioPageHeader({ eyebrow, title, description, action, compact = false }: StudioPageHeaderProps) {
   return (
-    <header className={styles.pageHeader}>
+    <header className={[styles.pageHeader, compact ? styles.pageHeaderCompact : ''].filter(Boolean).join(' ')}>
       <div>
         <p className={styles.eyebrow}>{eyebrow}</p>
         <h1>{title}</h1>

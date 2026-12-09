@@ -26,10 +26,12 @@ function ResourceLinks({ links }: { links: AssignmentResourceLink[] }) {
   </li>)}</ul>;
 }
 
-export function AssignmentDetailsCard({ assignment: row, group, kind, learnerId, loadDetails = false }: {
+export function AssignmentDetailsCard({ assignment: row, group, kind, learnerId, loadDetails = false, navigation, readOnly = false }: {
   assignment: MonthlyAssignmentRow; group: AssignmentMonth; kind: LearnerKind; learnerId: string;
   /** List rows omit the brief, topics, files and KSBs; read them for this assignment. */
   loadDetails?: boolean;
+  navigation?: { assignmentHref: string; calendarHref: string };
+  readOnly?: boolean;
 }) {
   const details = useMonthlyAssignmentDetail(kind, learnerId, row.id, loadDetails);
   const assignment: MonthlyAssignmentRow = details.data ? { ...row, ...details.data, componentId: row.componentId } : row;
@@ -65,8 +67,8 @@ export function AssignmentDetailsCard({ assignment: row, group, kind, learnerId,
         {(group.label !== monthName(group.month) || otherTopics.length > 0) && <p className={styles.focus}>{[group.label !== monthName(group.month) ? group.label : '', ...otherTopics].filter(Boolean).join(' · ')}</p>}
       </div></div>
       <div className={styles.feedbackActions}>
-        <AssignmentAmendmentButton key={`edit:${kind}:${learnerId}:${assignment.id}`} kind={kind} learnerId={learnerId}
-          activityId={assignment.id} submission={selectedHistory?.submission} onSaved={() => setRevision(value => value + 1)} />
+        {!readOnly && <AssignmentAmendmentButton key={`edit:${kind}:${learnerId}:${assignment.id}`} kind={kind} learnerId={learnerId}
+          activityId={assignment.id} submission={selectedHistory?.submission} onSaved={() => setRevision(value => value + 1)} />}
         <AssignmentFeedbackButton key={`${kind}:${learnerId}:${assignment.id}`} attempt={latestAttempt}
           marking={assignment.marking} status={assignment.status}
           disabled={assignment.status !== 'todo' && assignment.submissionCount !== 0 && (!selectedHistory || selectedHistory.loading)}
@@ -130,9 +132,11 @@ export function AssignmentDetailsCard({ assignment: row, group, kind, learnerId,
     <div className={styles.heroFooter}>
       <p>Prepare your answer, supporting evidence and KSB examples. You can save a draft at any step.</p>
       <div className={styles.actions}>
-        {assignment.awaitingBrief ? <button type="button" className={styles.primary} disabled>{assignment.action}</button>
-          : <Link className={styles.primary} data-status={assignment.status} to={href}>{assignment.action}<ArrowRight size={17} aria-hidden="true" /></Link>}
-        <Link className={styles.secondary} to={`/learner/calendar?${supportParams}`}><MessageCircle size={17} aria-hidden="true" />Book 1:1 coach support</Link>
+        {readOnly ? <span>Read-only learner preview</span> : <>
+          {assignment.awaitingBrief ? <button type="button" className={styles.primary} disabled>{assignment.action}</button>
+            : <Link className={styles.primary} data-status={assignment.status} to={navigation?.assignmentHref ?? href}>{assignment.action}<ArrowRight size={17} aria-hidden="true" /></Link>}
+          <Link className={styles.secondary} to={`${navigation?.calendarHref ?? '/learner/calendar'}?${supportParams}`}><MessageCircle size={17} aria-hidden="true" />Book 1:1 coach support</Link>
+        </>}
       </div>
     </div>
   </section>;

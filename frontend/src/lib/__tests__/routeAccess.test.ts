@@ -102,12 +102,23 @@ describe('mayAccessRoute', () => {
 
   it('keeps the learning view chooser and Studio learner-only', () => {
     for (const path of ['/learning-view', '/studio', '/studio/calendar', '/studio/week/M1/slot:M1:2',
-      '/studio/week/M1/slot:M1:2/point/P1']) {
+      '/studio/week/M1/slot:M1:2/point/P1', '/studio/week/M1/slot:M1:2/activity/READ',
+      '/studio/week/M1/slot:M1:2/point/P1/activity/READ']) {
       expect(mayAccessRoute(path, as('learner')), path).toBe(true);
       for (const role of ['admin', 'staff', 'employer'] as const) {
         expect(mayAccessRoute(path, as(role)), `${path} ${role}`).toBe(false);
       }
     }
+  });
+
+  it('allows staff/admin to preview Studio only with an explicit learner identity', () => {
+    for (const path of ['/studio/commercial/285', '/studio/apprenticeship/601', '/studio/commercial/285/week/M1/slot:M1:2']) {
+      expect(mayAccessRoute(path, as('learner')), path).toBe(true);
+      expect(mayAccessRoute(path, as('staff')), path).toBe(true);
+      expect(mayAccessRoute(path, as('admin')), path).toBe(true);
+      expect(mayAccessRoute(path, as('employer')), path).toBe(false);
+    }
+    expect(mayAccessRoute('/studio', as('admin'))).toBe(false);
   });
 
   it('lets employers and staff open the employer portal, but not learners', () => {

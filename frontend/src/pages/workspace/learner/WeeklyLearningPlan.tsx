@@ -28,22 +28,10 @@ import {
 } from './weeklyPlanHelpers';
 import planLayout from '@/pages/learner/training-plan-timeline/TrainingPlanDetails.module.css';
 import { canonicalActivityRows, canonicalWeekRow } from './weeklyPlanPresentation';
+import { sessionState, weeklySessionJoinState, type SessionState } from './weeklySessionState';
 
 type SessionRow = Extract<CurriculumRow, { kind: 'session' }>;
 type ReadingWeekRow = Extract<CurriculumRow, { kind: 'reading-week' }>;
-type SessionState = 'attended' | 'missed' | 'upcoming' | 'live' | 'unscheduled' | 'unmarked' | 'cancelled';
-
-function sessionState(week: SessionRow, now: number): SessionState {
-  if (!week.start) return 'unscheduled';
-  const start = Date.parse(week.start);
-  if (!Number.isFinite(start)) return 'unscheduled';
-  if (now < start) return 'upcoming';
-  const end = week.minutes != null && week.minutes > 0 ? start + week.minutes * 60_000 : null;
-  if (week.attended === true) return 'attended';
-  if (week.attended === false && end != null && now >= end) return 'missed';
-  return end != null && now >= end ? 'unmarked' : 'live';
-}
-
 const STATUS_TONE: Record<ActivityStatus, 'positive' | 'info' | 'neutral'> = {
   completed: 'positive', 'in-progress': 'info', 'not-started': 'neutral',
 };
@@ -354,8 +342,7 @@ export function LiveSessionSummary({ week, now, headingId, canJoinSession, deriv
   const startMs = Date.parse(start);
   const end = week.minutes ? new Date(startMs + week.minutes * 60_000) : null;
   const hasJoinUrl = !!week.joinUrl;
-  const state = derivedState ?? sessionState(week, now);
-  const canJoin = state === 'live' || (state === 'upcoming' && now >= startMs - 60 * 60_000);
+  const { state, canJoin } = weeklySessionJoinState(week, now, derivedState);
   return <div className={cn('flex min-h-[136px] flex-col gap-4 rounded-xl border p-5 md:flex-row md:items-center md:justify-between', planLayout.secondaryLiveCard)}>
     <div className="flex min-w-0 gap-4">
       <span className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ring-1', planLayout.secondaryLiveIcon)}>

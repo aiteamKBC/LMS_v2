@@ -19,21 +19,21 @@ afterEach(() => {
 describe('Studio unavailable destinations', () => {
   it('keeps the learner in Studio until an explicit Tab View transition', () => {
     render(
-      <MemoryRouter initialEntries={['/studio/my-learning']}>
+      <MemoryRouter initialEntries={['/studio/calendar']}>
         <Routes>
-          <Route path="/studio/my-learning" element={<StudioUnavailablePage
-            title="My Learning"
-            description="Studio learning is not connected yet."
-            tabDestination="/learner/my-learning"
-            tabLabel="Continue to My Learning in Tab View"
+          <Route path="/studio/calendar" element={<StudioUnavailablePage
+            title="Calendar"
+            description="Studio calendar is not connected yet."
+            tabDestination="/learner/calendar"
+            tabLabel="Continue to Calendar in Tab View"
           />} />
-          <Route path="/learner/my-learning" element={<h1>Existing My Learning</h1>} />
+          <Route path="/learner/calendar" element={<h1>Existing Calendar</h1>} />
         </Routes>
       </MemoryRouter>,
     );
     expect(readLearningViewSelection(account.id)).toBe('studio');
-    fireEvent.click(screen.getByRole('link', { name: 'Continue to My Learning in Tab View' }));
-    expect(screen.getByRole('heading', { name: 'Existing My Learning' })).toBeVisible();
+    fireEvent.click(screen.getByRole('link', { name: 'Continue to Calendar in Tab View' }));
+    expect(screen.getByRole('heading', { name: 'Existing Calendar' })).toBeVisible();
     expect(readLearningViewSelection(account.id)).toBe('tab');
   });
 

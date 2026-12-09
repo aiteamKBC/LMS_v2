@@ -164,10 +164,15 @@ const FlashCardsPage = lazyRoute(() => import("../pages/engagement/flash-cards/p
 const ForgotPasswordPage = lazyRoute(() => import("../pages/forgot-password/page"));
 const LoginPage = lazyRoute(() => import("../pages/login/page"));
 const LearningViewPage = lazyRoute(() => import("../features/learning-view/LearningViewPage"));
+const StudioRemindersPage = lazyRoute(() => import('../features/studio/reminders/StudioRemindersPage'));
 const StudioLayout = lazyRoute(() => import("../features/studio/shell/StudioLayout"));
+const StudioCalendarPage = lazyRoute(() => import("../features/studio/calendar/StudioCalendarPage"));
+const StudioLearningRecordPage = lazyRoute(() => import('../features/studio/record/StudioLearningRecordPage'));
 const StudioHomePage = lazyRoute(() => import("../features/studio/home/StudioHomePage"));
+const StudioAssignmentsPage = lazyRoute(() => import("../features/studio/assignments/StudioAssignmentsPage"));
 const StudioWeekPage = lazyRoute(() => import("../features/studio/week/StudioWeekPage"));
 const StudioPointPage = lazyRoute(() => import("../features/studio/point/StudioPointPage"));
+const StudioActivityPage = lazyRoute(() => import("../features/studio/activity/StudioActivityPage"));
 const StudioUnavailablePage = lazyRoute(() => import("../features/studio/shared/StudioUnavailablePage"));
 const OldOtjhPage = lazyRoute(() => import("../features/old-otjh/page"));
 const AccessRequiredPage = lazyRoute(() => import("../pages/access-required/page"));
@@ -411,6 +416,8 @@ const routes: RouteObject[] = [
     path: "/studio",
     element: <StudioLayout />,
     children: [
+      { path: "assignments", element: <StudioAssignmentsPage /> },
+      { path: "assignments/:componentId", element: <StudioAssignmentsPage /> },
       {
         index: true,
         element: <StudioHomePage />,
@@ -424,29 +431,24 @@ const routes: RouteObject[] = [
         element: <StudioPointPage />,
       },
       {
+        path: "week/:moduleId/:weekId/point/:pointId/activity/:activityId",
+        element: <StudioPointPage />,
+      },
+      {
+        path: "week/:moduleId/:weekId/activity/:activityId",
+        element: <StudioActivityPage />,
+      },
+      {
         path: "my-learning",
-        element: <StudioUnavailablePage
-          title="My Learning"
-          description="Your current assigned week is available on Studio Home. The full learning catalogue remains available in Tab View."
-          tabDestination="/learner/my-learning"
-          tabLabel="Continue to My Learning in Tab View"
-        />,
+        element: <Navigate to=".." replace />,
       },
       {
         path: "calendar",
-        element: <StudioUnavailablePage
-          title="Calendar"
-          description="Studio calendar integration is not part of this release."
-          tabDestination="/learner/calendar"
-          tabLabel="Continue to Calendar in Tab View"
-        />,
+        element: <StudioCalendarPage />,
       },
       {
         path: "reminders",
-        element: <StudioUnavailablePage
-          title="Reminders"
-          description="Studio reminder delivery is planned for a future release."
-        />,
+        element: <StudioRemindersPage />,
       },
       {
         path: "learning-assistant",
@@ -457,11 +459,35 @@ const routes: RouteObject[] = [
       },
       {
         path: "learning-record",
-        element: <StudioUnavailablePage
-          title="Learning Record"
-          description="Studio learning records will be introduced with an approved learner-data integration."
-        />,
+        element: <StudioLearningRecordPage />,
       },
+    ],
+  },
+  // Staff/admin learner preview: the identity is explicit in the URL so the
+  // Studio hooks can reuse the canonical learner read APIs without changing
+  // the signed-in account or opening a bare Studio to staff.
+  {
+    path: "/studio/:kind/:learnerId",
+    element: <StudioLayout />,
+    children: [
+      { path: "assignments", element: <StudioAssignmentsPage /> },
+      { path: "assignments/:componentId", element: <StudioAssignmentsPage /> },
+      { index: true, element: <StudioHomePage /> },
+      { path: "week/:moduleId/:weekId", element: <StudioWeekPage /> },
+      { path: "week/:moduleId/:weekId/point/:pointId", element: <StudioPointPage /> },
+      { path: "week/:moduleId/:weekId/point/:pointId/activity/:activityId", element: <StudioPointPage /> },
+      { path: "week/:moduleId/:weekId/activity/:activityId", element: <StudioActivityPage /> },
+      {
+        path: "my-learning",
+        element: <Navigate to=".." replace />,
+      },
+      {
+        path: "calendar",
+        element: <StudioCalendarPage />,
+      },
+      { path: "reminders", element: <StudioRemindersPage /> },
+      { path: "learning-assistant", element: <StudioUnavailablePage title="Learning Assistant" description="The Learning Assistant is not implemented in this release." /> },
+      { path: "learning-record", element: <StudioLearningRecordPage /> },
     ],
   },
   {

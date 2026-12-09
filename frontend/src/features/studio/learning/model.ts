@@ -37,18 +37,60 @@ export function studioWeekGroups(
     moduleId: week.moduleId,
     weekId: week.weekId ?? null,
   }));
-  return webPointGroups(activities, points, activity => activity.componentId, true).map(group => ({
+  // The learner endpoint returns a plan for every assigned week. Scope the
+  // presentation metadata to the selected canonical week before grouping;
+  // otherwise authored empty Points from other weeks appear on this screen.
+  const scopedPoints = week.weekId && points?.weeks[week.weekId]
+    && points.weeks[week.weekId].moduleId === week.moduleId
+    ? { weeks: { [week.weekId]: points.weeks[week.weekId] } }
+    : null;
+  return webPointGroups(activities, scopedPoints, activity => activity.componentId, true).map(group => ({
     point: group.point,
     activities: group.components,
   })).filter(group => group.point || group.activities.length > 0);
 }
 
+/** Authored Points only; ungrouped activities are deliberately not fabricated into cards. */
+export function studioAuthoredPointGroups(
+  week: CanonicalWeek,
+  selected: CanonicalSelectedWeek,
+  points: WebPointPlan | null,
+): StudioPointGroup[] {
+  return studioWeekGroups(week, selected, points).filter(group => !!group.point);
+}
+
+export function studioUngroupedActivities(
+  week: CanonicalWeek,
+  selected: CanonicalSelectedWeek,
+  points: WebPointPlan | null,
+): StudioActivity[] {
+  return studioWeekGroups(week, selected, points).find(group => !group.point)?.activities ?? [];
+}
+
 export function studioWeekHref(week: CanonicalWeek): string {
-  return `/studio/week/${encodeURIComponent(week.moduleId)}/${encodeURIComponent(studentWeekId(week))}`;
+  return `${studioBasePath()}/week/${encodeURIComponent(week.moduleId)}/${encodeURIComponent(studentWeekId(week))}`;
 }
 
 export function studioPointHref(week: CanonicalWeek, pointId: string): string {
   return `${studioWeekHref(week)}/point/${encodeURIComponent(pointId)}`;
+}
+
+export function studioActivityStudioHref(week: CanonicalWeek, activityId: string, pointId?: string): string {
+  const base = pointId
+    ? `${studioPointHref(week, pointId)}/activity`
+    : `${studioWeekHref(week)}/activity`;
+  return `${base}/${encodeURIComponent(activityId)}`;
+}
+
+/** Preserve the selected learner while navigating inside an admin/staff preview. */
+export function studioBasePath(): string {
+  if (typeof window === 'undefined') return '/studio';
+  const match = window.location.pathname.match(/^\/studio\/(commercial|apprenticeship)\/[1-9]\d*(?=\/|$)/);
+  return match?.[0] ?? '/studio';
+}
+
+export function studioHomeHref(): string {
+  return studioBasePath();
 }
 
 export function adjacentStudioPoints(

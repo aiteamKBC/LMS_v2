@@ -1,21 +1,40 @@
 .theme {
-  --studio-accent-surface: #F1EAF8;
-  --studio-accent-strong: #755298;
-  --studio-accent-ink: #563a73;
-  --studio-canvas: #faf8f4;
-  --studio-surface: #ffffff;
-  --studio-surface-muted: #f5f2ed;
-  --studio-text: #29262d;
-  --studio-text-muted: #69636c;
-  --studio-border: #e4dfd8;
-  --studio-border-strong: #d7cddd;
-  --studio-sage-surface: #e8f0df;
-  --studio-sage-ink: #496b35;
-  --studio-shadow: 0 16px 40px rgba(45, 38, 50, 0.06);
+  /* Source: kentbusinesscollege.com/assets/point-reader/reader.css */
+  --studio-accent-surface: #e7efeb;
+  --studio-accent-strong: #075e63;
+  --studio-accent-ink: #174c40;
+  --studio-canvas: #ffffff;
+  --studio-surface: #fffefb;
+  --studio-surface-muted: #e4eeea;
+  --studio-text: #21353d;
+  --studio-text-muted: #50656c;
+  --studio-heading: #102d39;
+  --studio-border: #d7e0df;
+  --studio-border-strong: #c8d4d1;
+  --studio-sage-surface: #e4eee8;
+  --studio-sage-ink: #38665c;
+  --studio-gold: #ad8847;
+  --studio-gold-surface: #f6f2e7;
+  --studio-gold-ink: #203b3f;
+  --studio-brand-surface: #e9f3ed;
+  --studio-brand-border: #ccdfd2;
+  --studio-input-surface: #ffffff;
+  --studio-on-accent: #ffffff;
+  --studio-progress-track: #e2e9e5;
+  --studio-wave-muted: #8cac9b;
+  --studio-danger: #a52c3b;
+  --studio-shadow: 0 6px 20px #28443708;
+  --studio-audio-shadow: 0 8px 24px -18px #17393b40;
+  --studio-audio-disc-shadow: inset 0 2px 8px #fffefb, 0 5px 12px -8px #17393b;
+  --studio-audio-button-shadow: 0 4px 10px #17393b40, inset 0 2px 3px #ffffff30;
+  --reading-paper-background: #fffefb;
+  --reading-paper-text: #22383f;
   --studio-radius-sm: 0.75rem;
   --studio-radius-md: 1rem;
   --studio-radius-lg: 1.35rem;
   --studio-content-width: 92rem;
   --studio-sidebar-width: 15.5rem;
-  --studio-focus: #8a65ad;
+  --studio-focus: #dcae4c;
 }
+
+.theme :global(:where(h1, h2, h3, h4)) { color: var(--studio-heading); }

@@ -1,12 +1,11 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import StudioWeekPage from './StudioWeekPage';
 
 const mocks = vi.hoisted(() => ({ learning: {} as Record<string, unknown>, detail: {} as Record<string, unknown> }));
-vi.mock('../learning/useStudioLearning', () => ({
-  useStudioLearning: () => mocks.learning,
-  useStudioWeekDetail: () => mocks.detail,
+vi.mock('../home/useStudioHome', () => ({
+  useStudioHome: () => mocks.learning,
 }));
 
 const week = (slot: number) => ({ id: `M1:${slot}`, moduleId: 'M1', weekId: `W${slot}`, weekNumber: slot, slotNumber: slot,
@@ -31,6 +30,8 @@ function prepare(kind: 'commercial' | 'apprenticeship' = 'commercial') {
       { id: 'QUIZ', title: 'Canonical quiz', type: 'quiz', isQuiz: true, quizId: 7, status: 'not-started', expectedHours: 1, actualHours: 0, durationMinutes: null, quizDuration: 10, quizTimeUnit: 'minutes', ksbCodes: [], contentAvailable: true },
     ],
   } }, loading: false, error: null, refresh: vi.fn() };
+  // Unified routes now receive one full Studio response, not a plan + detail.
+  mocks.learning.weekly = { real: mocks.detail.data, loading: false, loadError: null, refresh: vi.fn() };
 }
 
 function view() {
@@ -48,10 +49,12 @@ describe('Studio Week Overview', () => {
     expect(screen.getByRole('heading', { name: 'Week 2' })).toBeVisible();
     expect(screen.getByText('Use this week to compare suitable channels.')).toBeVisible();
     expect(screen.getByText('Choose a channel using campaign evidence')).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Channel choices' })).toBeVisible();
-    const point = screen.getByRole('heading', { name: 'Channel choices' }).closest('article')!;
-    expect(within(point).getByRole('link', { name: 'View learning point' }))
+    expect(screen.getByText('Channel choices')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open Channel choices' }))
       .toHaveAttribute('href', '/studio/week/M1/slot%3AM1%3A2/point/P1');
+    expect(screen.queryByText('Canonical reading')).toBeNull();
+    expect(screen.queryByText('Canonical quiz')).toBeNull();
+    expect(screen.getByText('1/2 activities complete')).toBeVisible();
   });
 
   it('navigates only to adjacent weeks returned by the canonical module spine', () => {

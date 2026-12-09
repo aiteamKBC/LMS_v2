@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CertificateDocument } from '@/components/feature/CertificateDocument';
 import type { CertificateTemplate } from '@/api/platformAdmin';
@@ -56,8 +56,30 @@ function FieldCard({ label, value }: { label: string; value: string | number }) 
   );
 }
 
-export default function CertificateVerificationPage({ personal = false }: { personal?: boolean }) {
-  const { token = '' } = useParams();
+export interface CertificatePresentation {
+  loading: boolean;
+  error: VerificationFailure | null;
+  certificate: VerificationCertificate | undefined;
+  title: string;
+  awardTarget: string;
+  awardedOn: string;
+  revisionLabel: string | undefined;
+  preview: ReactNode;
+  printDocument: ReactNode;
+  documentStyles: ReactNode;
+  pdfBusy: boolean;
+  pdfError: string;
+  downloadPdf: () => Promise<void>;
+  retry: () => void;
+}
+
+export default function CertificateVerificationPage({ personal = false, certificateToken, frame }: {
+  personal?: boolean;
+  certificateToken?: string;
+  frame?: (presentation: CertificatePresentation) => ReactNode;
+}) {
+  const { token: routeToken = '' } = useParams();
+  const token = certificateToken ?? routeToken;
   const [data, setData] = useState<VerificationResponse | null>(null);
   const [error, setError] = useState<VerificationFailure | null>(null);
   const [retryCount, setRetryCount] = useState(0);
@@ -151,9 +173,28 @@ export default function CertificateVerificationPage({ personal = false }: { pers
     }
   };
 
-  return (
-    <main className="certificate-verify-page min-h-screen bg-gradient-to-br from-slate-50 via-white to-primary-50/40 px-6 py-10 text-slate-950">
-      <style>
+
+  const printDocument = certificate ? (
+        <div id="certificate-print-area" aria-hidden="true">
+          {/* Export at a fixed width so small mobile previews cannot reduce QR resolution. */}
+          <div ref={pdfSourceRef} className="w-full">
+            <CertificateDocument
+              className="certificate-print-document"
+              title={title}
+              bodyText={bodyText}
+              learnerName={learner?.name || 'Learner'}
+              programmeName={awardTarget}
+              progressLabel={`${certificate.progressPercent}%`}
+              otjHours={certificate.otjHours}
+              certificateNumber={certificate.certificateNumber}
+              awardedOn={formatDate(certificate.issuedAt)}
+              verificationUrl={verificationUrl}
+              layoutConfig={layoutConfig}
+            />
+          </div>
+        </div>
+      ) : null;
+  const documentStyles = <style>
         {`
           @media print {
             @page {
@@ -258,7 +299,21 @@ export default function CertificateVerificationPage({ personal = false }: { pers
             }
           }
         `}
-      </style>
+      </style>;
+  if (frame) return frame({ loading, error, certificate, title, awardTarget,
+    awardedOn: formatDate(certificate?.issuedAt), revisionLabel,
+    preview: certificate ? <CertificateDocument title={title} bodyText={bodyText}
+      learnerName={learner?.name || 'Learner'} programmeName={awardTarget}
+      progressLabel={`${certificate.progressPercent}%`} otjHours={certificate.otjHours}
+      certificateNumber={certificate.certificateNumber} awardedOn={formatDate(certificate.issuedAt)}
+      verificationUrl={verificationUrl} layoutConfig={layoutConfig} /> : null,
+    printDocument, documentStyles, pdfBusy, pdfError, downloadPdf: downloadCertificatePdf,
+    retry: () => setRetryCount(count => count + 1),
+  });
+
+  return (
+    <main className="certificate-verify-page min-h-screen bg-gradient-to-br from-slate-50 via-white to-primary-50/40 px-6 py-10 text-slate-950">
+      {documentStyles}
       <div className="certificate-screen-content mx-auto max-w-5xl">
         <div className="mb-8 flex items-center justify-between gap-4">
           <Link to="/" className="inline-flex items-center gap-3 text-sm font-black text-primary-700">
@@ -357,26 +412,7 @@ export default function CertificateVerificationPage({ personal = false }: { pers
           </div>
         </section>
       </div>
-      {certificate ? (
-        <div id="certificate-print-area" aria-hidden="true">
-          {/* Export at a fixed width so small mobile previews cannot reduce QR resolution. */}
-          <div ref={pdfSourceRef} className="w-full">
-            <CertificateDocument
-              className="certificate-print-document"
-              title={title}
-              bodyText={bodyText}
-              learnerName={learner?.name || 'Learner'}
-              programmeName={awardTarget}
-              progressLabel={`${certificate.progressPercent}%`}
-              otjHours={certificate.otjHours}
-              certificateNumber={certificate.certificateNumber}
-              awardedOn={formatDate(certificate.issuedAt)}
-              verificationUrl={verificationUrl}
-              layoutConfig={layoutConfig}
-            />
-          </div>
-        </div>
-      ) : null}
+      {printDocument}
     </main>
   );
 }

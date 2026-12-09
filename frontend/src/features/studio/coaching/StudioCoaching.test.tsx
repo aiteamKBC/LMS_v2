@@ -1,0 +1,99 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fetchLearnerCalendarEvents, fetchReviewSlots, bookLearnerCalendarSession, rescheduleLearnerCalendarSession } from '@/api/learnerCalendar';
+import { fetchLearnerReviewSessions } from '@/api/reviewSessions';
+import { StudioCoachingProvider } from './StudioCoachingProvider';
+import { StudioCoachingSection } from './StudioCoachingSection';
+import { useStudioCoaching } from './context';
+import { calendar, meeting } from '../reminders/fixtures';
+
+const auth = vi.hoisted(() => ({ account: { id: 1, role: 'learner', subjectId: 125, learnerType: 'commercial' } }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth }) }));
+vi.mock('@/api/learnerCalendar', async original => ({ ...await original<typeof import('@/api/learnerCalendar')>(),
+  fetchLearnerCalendarEvents: vi.fn(), fetchReviewSlots: vi.fn(), bookLearnerCalendarSession: vi.fn(), rescheduleLearnerCalendarSession: vi.fn(),
+  fetchCalendarConnections: vi.fn(async () => ({ connections: [] })),
+}));
+vi.mock('@/api/reviewSessions', () => ({ fetchLearnerReviewSessions: vi.fn() }));
+
+const rules = { division: 'england-and-wales' as const, today: '2026-12-08', coveredYears: [2026, 2027], bankHolidays: [] };
+beforeAll(async () => { await import('@/pages/learner/reviews/MeetingBookingDialog'); });
+function data() { return { ...calendar(), bookingCalendar: rules, events: [meeting({ status: 'not-scheduled', scheduledDate: null, scheduledTime: null, coachEmail: 'coach@example.test' })] }; }
+function Load() { const coaching = useStudioCoaching(); return <button onClick={coaching?.requestLoad}>Primary content settled</button>; }
+function view(path = '/studio') { return render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/studio/*" element={<StudioCoachingProvider><Load /><StudioCoachingSection /></StudioCoachingProvider>} /><Route path="/studio/:kind/:learnerId/*" element={<StudioCoachingProvider><Load /><StudioCoachingSection /></StudioCoachingProvider>} /></Routes></MemoryRouter>); }
+beforeEach(() => {
+  vi.clearAllMocks(); vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-08T10:00:00Z'));
+  auth.account = { id: 1, role: 'learner', subjectId: 125, learnerType: 'commercial' };
+  vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Unexpected network request'); }));
+  vi.mocked(fetchLearnerCalendarEvents).mockResolvedValue(data());
+  vi.mocked(fetchLearnerReviewSessions).mockResolvedValue({ ...data(), events: [meeting({ source: 'progress-review', id: 'pr', eventKey: 'pr', status: 'completed' })] });
+  vi.mocked(fetchReviewSlots).mockResolvedValue(['11:00']);
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value: function (this: HTMLDialogElement) { this.setAttribute('open', ''); } },
+    close: { configurable: true, value: function (this: HTMLDialogElement) { this.removeAttribute('open'); } },
+  });
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal'); Reflect.deleteProperty(HTMLDialogElement.prototype, 'close'); });
+
+describe('Studio coaching integration', () => {
+  it.each(['/studio', '/studio/week/module/week'])('defers optional reads until primary content settles on %s', async path => {
+    view(path); expect(fetchLearnerCalendarEvents).not.toHaveBeenCalled(); expect(fetchLearnerReviewSessions).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Primary content settled'));
+    await screen.findByRole('button', { name: 'Schedule' });
+    expect(fetchLearnerCalendarEvents).toHaveBeenCalledTimes(1); expect(fetchLearnerReviewSessions).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('heading', { name: 'BR · Progress Review' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Completed' })).toBeVisible();
+  });
+  it.each(['/studio/calendar', '/studio/reminders'])('loads immediately on %s', async path => {
+    view(path); await screen.findByRole('button', { name: 'Schedule' }); expect(fetchLearnerCalendarEvents).toHaveBeenCalledTimes(1);
+  });
+  it('keeps the canonical modal in Studio, prevents double submission and refreshes after success', async () => {
+    let finish!: (value: Awaited<ReturnType<typeof bookLearnerCalendarSession>>) => void;
+    vi.mocked(bookLearnerCalendarSession).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    view('/studio/reminders'); fireEvent.click(await screen.findByRole('button', { name: 'Schedule' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Book monthly coaching' });
+    await within(dialog).findByRole('option', { name: '11:00' });
+    expect(within(dialog).getByText('Assigned coach: Coach')).toBeVisible();
+    expect(within(dialog).getByRole('link', { name: /Connect your personal calendar/ })).toHaveAttribute('href', '/studio/calendar?connect=calendar');
+    fireEvent.change(within(dialog).getByLabelText('Time'), { target: { value: '11:00' } });
+    const submit = within(dialog).getByRole('button', { name: 'Book session' });
+    fireEvent.click(submit); fireEvent.click(submit);
+    expect(bookLearnerCalendarSession).toHaveBeenCalledTimes(1);
+    expect(bookLearnerCalendarSession).toHaveBeenCalledWith('commercial', '125', expect.objectContaining({ eventKey: 'mcr:1' }));
+    finish({ event: meeting() });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(fetchLearnerCalendarEvents).toHaveBeenCalledTimes(3);
+    expect(fetchLearnerReviewSessions).toHaveBeenCalledTimes(2);
+  });
+  it('uses reschedule with the same durable occurrence and preserves the original booking until confirmation', async () => {
+    const source = { ...data(), events: [meeting({ scheduledDate: '2026-12-07', reviewAttendance: 'missed', coachEmail: 'coach@example.test' })] };
+    vi.mocked(fetchLearnerCalendarEvents).mockResolvedValue(source);
+    view('/studio/calendar'); fireEvent.click(await screen.findByRole('button', { name: 'Reschedule' }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText(/Current booking:/);
+    expect(within(dialog).getByRole('heading', { name: 'Reschedule monthly coaching' })).toBeVisible();
+    expect(bookLearnerCalendarSession).not.toHaveBeenCalled(); expect(rescheduleLearnerCalendarSession).not.toHaveBeenCalled();
+    expect(source.events[0].scheduledDate).toBe('2026-12-07');
+  });
+  it('fails closed for another learner response', async () => {
+    vi.mocked(fetchLearnerCalendarEvents).mockResolvedValue({ ...data(), learner: { kind: 'commercial', id: 999 } });
+    vi.mocked(fetchLearnerReviewSessions).mockResolvedValue({ ...data(), learner: { kind: 'commercial', id: 999 } });
+    view('/studio/reminders'); await screen.findByRole('alert');
+    expect(screen.queryByRole('button', { name: 'Schedule' })).not.toBeInTheDocument();
+    expect(bookLearnerCalendarSession).not.toHaveBeenCalled();
+  });
+  it('shows authorization errors without exposing a booking action', async () => {
+    vi.mocked(fetchLearnerCalendarEvents).mockRejectedValue(new Error('Forbidden'));
+    view('/studio/calendar'); await screen.findByRole('alert'); expect(screen.queryByRole('button', { name: 'Schedule' })).not.toBeInTheDocument();
+  });
+  it('keeps staff preview read-only', async () => {
+    auth.account.role = 'staff'; view('/studio/commercial/125/calendar');
+    await screen.findAllByText('Read-only learner preview');
+    expect(screen.queryByRole('button', { name: 'Schedule' })).not.toBeInTheDocument();
+  });
+  it('shows empty-slot feedback without enabling booking', async () => {
+    vi.mocked(fetchReviewSlots).mockResolvedValue([]);
+    view('/studio/calendar'); fireEvent.click(await screen.findByRole('button', { name: 'Schedule' }));
+    await screen.findByText(/No bookable times on/); expect(screen.getByRole('button', { name: 'Book session' })).toBeDisabled();
+  });
+});

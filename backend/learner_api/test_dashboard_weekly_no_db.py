@@ -229,7 +229,8 @@ class DashboardWeeklyTests(SimpleTestCase):
              patch.object(weekly, '_resolve_from_master', return_value=([], [], [{'componentId': 'C1', 'type': 'reflection'}])) as routing, \
              patch.object(weekly, '_apply_programme_assignment_template', side_effect=lambda rows, programme: rows), \
              patch.object(weekly, 'reflection_ksbs', return_value={'C1': [{'status': 'draft', 'codes': ['K1']}]}) as selections, \
-             patch.object(weekly, 'recorded_ksbs', return_value={'C1': ['S2']}) as recorded:
+             patch.object(weekly, 'recorded_ksbs', return_value={'C1': ['S2']}) as recorded, \
+             patch.object(weekly, 'weekly_presentation', return_value={'C1': {'sourceContentType': 'point_reading'}}) as presentation:
             result = weekly.read_dashboard_weekly(source, 265, module_id='M1', week_id='slot:M1:1')
         self.assertEqual(routing.call_args.kwargs['week_ids'], ['W1'])
         self.assertEqual(routing.call_args.kwargs['assigned_modules'], [canonical_module])
@@ -240,6 +241,8 @@ class DashboardWeeklyTests(SimpleTestCase):
         selections.assert_called_once_with({'id': 17}, ['C1'])
         self.assertEqual(result['selectedWeek']['activities'][0]['recordedKsbCodes'], ['S2'])
         recorded.assert_called_once_with({'id': 17}, ['C1'])
+        presentation.assert_called_once_with('M1', 'W1', ['C1'])
+        self.assertEqual(result['selectedWeek']['activities'][0]['sourceContentType'], 'point_reading')
         self.assertNotIn('components', result)
 
     def test_repeated_authored_week_slots_have_distinct_request_ids(self):

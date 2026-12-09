@@ -12,16 +12,12 @@ import {
 import type { CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import type { CanonicalSelectedWeek, CanonicalWeek } from '@/api/weeklyLearning';
-import type { WebPointPlan } from '@/api/webWeekPoints';
 import type { StudioLearnerIdentity } from './useStudioLearning';
 import {
   formatStudioWeekRange,
   studioActivityHref,
   studioActivityType,
-  studioPointHref,
   studioStatusLabel,
-  studioWeekGroups,
-  studioWeekHref,
 } from './model';
 import styles from './studioLearning.module.css';
 
@@ -60,17 +56,19 @@ export function StudioWeekHero({
   week,
   action,
   headingLevel = 'h1',
+  compact = false,
 }: {
   programme: string;
   moduleTitle: string;
   week: CanonicalWeek;
   action?: { label: string; to: string };
   headingLevel?: 'h1' | 'h2';
+  compact?: boolean;
 }) {
   const percent = Math.max(0, Math.min(100, week.progress));
   const Heading = headingLevel;
   return (
-    <section className={styles.hero} aria-labelledby="studio-week-title">
+    <section className={[styles.hero, compact ? styles.heroCompact : ''].filter(Boolean).join(' ')} aria-labelledby="studio-week-title">
       <div className={styles.heroCopy}>
         <p className={styles.eyebrow}>{week.status === 'current' ? 'Current learning week' : 'Learning week'}</p>
         <Heading id="studio-week-title">{week.title}</Heading>
@@ -111,71 +109,6 @@ export function StudioWeekContent({ selected }: { selected: CanonicalSelectedWee
           </div>
         )}
       </div>
-    </section>
-  );
-}
-
-export function StudioPointCards({
-  week,
-  selected,
-  points,
-  pointsError,
-  identity,
-  detail = false,
-}: {
-  week: CanonicalWeek;
-  selected: CanonicalSelectedWeek;
-  points: WebPointPlan | null;
-  pointsError?: string;
-  identity: StudioLearnerIdentity;
-  detail?: boolean;
-}) {
-  const groups = studioWeekGroups(week, selected, pointsError ? null : points);
-  const weekHref = studioWeekHref(week);
-
-  return (
-    <section className={styles.pointsSection} aria-labelledby="studio-points-title">
-      <div className={styles.sectionHeading}>
-        <div><p>Week overview</p><h2 id="studio-points-title">Your learning points</h2></div>
-        <span>{selected.activities.length} assigned {selected.activities.length === 1 ? 'activity' : 'activities'}</span>
-      </div>
-      {pointsError && (
-        <p className={styles.inlineNotice} role="status">
-          Point grouping is temporarily unavailable. All assigned activities are still shown below.
-        </p>
-      )}
-      {!groups.length ? <StudioLearningEmpty title="No activities are assigned to this week" /> : (
-        <div className={detail ? styles.pointDetails : styles.pointGrid}>
-          {groups.map((group, index) => {
-            const pointId = group.point?.id ?? 'ungrouped';
-            const heading = group.point?.title ?? 'Other assigned activities';
-            const complete = group.activities.filter(activity => activity.status === 'completed').length;
-            return (
-              <article className={styles.pointCard} key={pointId} id={`point-${pointId}`}>
-                <div className={styles.pointHeader}>
-                  <span className={styles.pointNumber}>{group.point ? String(index + 1).padStart(2, '0') : '＋'}</span>
-                  <div><p>{group.point ? `Learning point ${String(index + 1).padStart(2, '0')}` : 'Assigned learning'}</p><h3>{heading}</h3></div>
-                  <span className={styles.pointCount}>{complete}/{group.activities.length} complete</span>
-                </div>
-                {detail ? (
-                  <StudioActivityList activities={group.activities} identity={identity} weekTitle={week.title} />
-                ) : (
-                  <>
-                    <ul className={styles.activityPreview}>
-                      {group.activities.slice(0, 3).map(activity => (
-                        <li key={activity.id}><StatusIcon status={activity.status} /><span>{activity.title}</span><small>{studioStatusLabel(activity.status)}</small></li>
-                      ))}
-                    </ul>
-                    <Link className={styles.pointAction} to={group.point ? studioPointHref(week, pointId) : `${weekHref}#point-${pointId}`}>
-                      View {group.point ? 'learning point' : 'activities'}<ArrowRight aria-hidden="true" />
-                    </Link>
-                  </>
-                )}
-              </article>
-            );
-          })}
-        </div>
-      )}
     </section>
   );
 }
