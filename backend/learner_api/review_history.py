@@ -1,6 +1,7 @@
 """Read-only learner access to reviews imported into the Learner schema."""
 
 import json
+import logging
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -14,6 +15,9 @@ from login.permissions import learner_self_or_staff
 from .learner_detail import SOURCE_MODELS
 from .mappers import _s
 from coach_api.review_sources import review_profile_for_source, source_for_learner
+
+
+logger = logging.getLogger(__name__)
 
 
 REVIEW_TYPES = {
@@ -212,6 +216,8 @@ def _field_value(sections, label):
 
 
 def _serialize_review(row, sections, *, historical_presentation=False):
+    from .aptem_review_visibility import modern_review_state
+
     data = _json_value(row.get("review_data"), dict, {})
     metadata = _json_value(data.get("source_metadata"), dict, {})
     source_plan = _json_value(data.get("live_odata"), dict, {})
@@ -247,6 +253,7 @@ def _serialize_review(row, sections, *, historical_presentation=False):
         "id": str(row["id"]),
         "aptemReviewId": _s(row.get("aptem_review_id")),
         "aptemLearnerId": _s(data.get("aptem_learner_id")),
+        "modernVisibility": modern_review_state(row),
         "name": _s(row.get("review_name")) or _s(row.get("review_type")) or "Review",
         "type": _s(row.get("review_type")),
         "reviewerName": _s(row.get("reviewer_name")) or _s(metadata.get("Reviewer")),
@@ -303,6 +310,18 @@ def learner_review_history(request, kind, pk):
     serialized = [_serialize_review(row, sections, historical_presentation=True) for row in rows]
     serialized = [review for review in serialized if not review.get("aptemLearnerId")
                   or review["aptemLearnerId"] == str(review_source.aptem_id)]
+    if serialized:
+        from coach_api.models import ImportedReviewInstance
+        try:
+            saved_links = dict(ImportedReviewInstance.objects.filter(
+                learner_id=learner_id,
+                source_review_id__in=[int(review["id"]) for review in serialized],
+            ).values_list("source_review_id", "event_key"))
+        except DatabaseError:
+            logger.warning("Could not load saved LMS review links for imported history", exc_info=True)
+            saved_links = {}
+        for review in serialized:
+            review["lmsEventKey"] = saved_links.get(int(review["id"]))
     serialized.sort(
         key=lambda item: (
             item["completedDate"] or item["plannedDate"] or "",

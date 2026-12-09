@@ -38,6 +38,8 @@ export interface ImportedReviewSection {
 export interface ImportedReview {
   id: string;
   aptemReviewId: string;
+  modernVisibility?: 'current' | 'absent' | 'unknown';
+  lmsEventKey?: string | null;
   name: string;
   type: string;
   reviewerName: string;

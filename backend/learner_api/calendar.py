@@ -607,7 +607,11 @@ def _assignment_imported_mcm_month(profile_id, review_id):
         row = cursor.fetchone()
     if row is None:
         return None, ("This Monthly Coaching Meeting is not available for your assignment.", 404)
-    review = _serialize_review(dict(zip(columns, row)), {})
+    source_row = dict(zip(columns, row))
+    from .aptem_review_visibility import ABSENT, modern_review_state
+    if modern_review_state(source_row) == ABSENT:
+        return None, ("This Monthly Coaching Meeting is no longer in Aptem's current reviews.", 409)
+    review = _serialize_review(source_row, {})
     if review["completedDate"] or review["status"] in {
         CoachCalendarEvent.STATUS_COMPLETED,
         CoachCalendarEvent.STATUS_AWAITING_SIGNATURE,

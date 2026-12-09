@@ -4,13 +4,14 @@ from collections import defaultdict
 from django.db import connections, router
 
 from learner_api.models import LearnerProfile
+from learner_api.aptem_review_visibility import confirmed_absent_sql
 from .models import CoachCalendarEvent
 
 
 MONTHLY_TYPES = ("monthly coaching meeting", "monthly coaching", "mcm")
 
 
-def _review_rows(where, params):
+def _review_rows(where, params, *, current_only=False):
     alias = router.db_for_read(LearnerProfile) or "default"
     with connections[alias].cursor() as cursor:
         cursor.execute(
@@ -21,7 +22,10 @@ def _review_rows(where, params):
               JOIN "Learner".learners p ON p.id = r.learner_id
              WHERE LOWER(TRIM(r.review_type)) IN (%s, %s, %s)
                AND NULLIF(TRIM(r.aptem_review_id), '') IS NOT NULL
-               AND """ + where,
+               AND """ + where + (
+                " AND NOT COALESCE(" + confirmed_absent_sql("r") + ", FALSE)"
+                if current_only else ""
+               ),
             [*MONTHLY_TYPES, *params],
         )
         return cursor.fetchall()
@@ -29,7 +33,7 @@ def _review_rows(where, params):
 
 def local_mcm_event_key(learner_id, review_id):
     """Only the exact learner-owned local review can name a shared meeting."""
-    rows = _review_rows("r.id = %s AND r.learner_id = %s", [review_id, learner_id])
+    rows = _review_rows("r.id = %s AND r.learner_id = %s", [review_id, learner_id], current_only=True)
     if len(rows) != 1:
         raise ValueError("This Monthly Coaching Meeting is not available for this learner.")
     return "imported-review:" + rows[0][2].strip()
