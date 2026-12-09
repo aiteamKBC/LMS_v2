@@ -182,7 +182,8 @@ export default function ReviewsHome(props: ReviewsHomeProps) {
     </header>
     {sessions.length > 0 && <ProgrammeReviewTimeline label={employer || basePath === '/learner/reviews' ? 'Review' : 'Progress review'} activeId={current?.session.id || null} onSelect={selectTimelineItem} items={overview.all.map(state => ({
       id: state.session.id, title: titleOf(state.session), topic: reviewDisplayTopic(state.session),
-      date: reviewTargetDate(state.session) || state.date,
+      date: isAptemProgressReview(state.session) && (state.sourceScheduled || state.booked)
+        ? state.date : reviewTargetDate(state.session) || state.date,
       status: progressTimelineStatus(state, definitions),
       markerSelection: isAptemReview(state.session),
     }))} />}

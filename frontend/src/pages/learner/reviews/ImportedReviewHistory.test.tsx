@@ -45,3 +45,13 @@ it('does not present an unverified old target as a confirmed Aptem appointment',
   expect(screen.getByText('Date not verified')).toBeVisible();
   expect(screen.queryByText('25 Nov 2026 at 09:00')).not.toBeInTheDocument();
 });
+
+it('keeps a saved LMS continuation reachable from an absent source review in history', async () => {
+  api.fetchReviewHistory.mockResolvedValue({ reviews: [{ ...importedMcm,
+    modernVisibility: 'absent', lmsEventKey: 'imported-review:source-7',
+  }] });
+  render(<ImportedReviewHistory kind="apprenticeship" learnerId="42" category="monthly-coaching" />);
+  const table = within(await screen.findByRole('table'));
+  await userEvent.click(table.getByRole('button', { name: /View Monthly Coaching Meeting/ }));
+  expect(screen.getByRole('button', { name: 'View saved LMS review' })).toBeVisible();
+});

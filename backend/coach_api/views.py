@@ -135,6 +135,7 @@ from learner_api.attendance import (
     fetch_recent_kbc_attendance_rows,
 )
 from learner_api.review_history import REVIEW_TYPES, _sections_by_review, _serialize_review
+from learner_api.aptem_review_visibility import ABSENT, UNKNOWN, confirmed_absent_sql, modern_review_state
 from learner_api.teams_attendance import fetch_verified_teams_attendance_rows
 from curriculum_api.views import (
     slugify as curriculum_slugify,
@@ -10836,6 +10837,7 @@ def fetch_aptem_review_events(
                lr.review_type, lr.reviewer_name, lr.learner_name,
                lr.planned_scheduled_date, lr.completed_date, lr.status,
                jsonb_build_object(
+                   'aptem_learner_id', lr.review_data ->> 'aptem_learner_id',
                    'source_metadata', jsonb_build_object(
                        'Planned / Scheduled Date', lr.review_data #>> '{{source_metadata,Planned / Scheduled Date}}',
                        'Completed Date', lr.review_data #>> '{{source_metadata,Completed Date}}',
@@ -10917,6 +10919,7 @@ def fetch_aptem_review_events(
     events: list[dict] = []
     contributing_profiles: set[int] = set()
     seen_review_ids: set[str] = set()
+    unknown_visibility = 0
     for row in rows:
         try:
             profile_id = int(row.get("learner_id"))
@@ -10934,6 +10937,11 @@ def fetch_aptem_review_events(
         # Learner.reviews.learner_id -> profile -> effective Aptem bridge.
         if source_learner_id and source_learner_id != str(effective_aptem_id):
             continue
+        visibility = modern_review_state(row)
+        if visibility == ABSENT:
+            continue
+        if visibility == UNKNOWN:
+            unknown_visibility += 1
         review = _serialize_review(row, {})
         review_type = clean_text(review.get("type"))
         event_type = "mcr" if review_type.casefold() in monthly_types else "progress-review"
@@ -11026,6 +11034,8 @@ def fetch_aptem_review_events(
             "platform": "--",
             "location": "--",
         })
+    if unknown_visibility:
+        logger.info("aptem_modern_visibility_unknown source=calendar count=%s", unknown_visibility)
     numbered = number_imported_events(events)
     return [event for event in numbered
             if (not start_date or event["date"] >= start_date.isoformat())
@@ -13172,6 +13182,8 @@ def dashboard_review_history(
     rows,
     *,
     aptem_by_profile: dict[int, int] | None = None,
+    current_only: bool = False,
+    absent_only: bool = False,
 ) -> dict[int, dict]:
     """Read imported Aptem reviews for the dashboard caseload in one query.
 
@@ -13186,13 +13198,15 @@ def dashboard_review_history(
 
     profile_ids = sorted(aptem_by_profile)
     placeholders = ", ".join(["%s"] * len(profile_ids))
+    absent_condition = f"AND COALESCE({confirmed_absent_sql('reviews')}, FALSE)" if absent_only else ""
     query = f"""
         SELECT learner_id, id, aptem_review_id, review_name, review_type,
                reviewer_name, learner_name, planned_scheduled_date,
                completed_date, status, review_data, extraction_status, last_error
-        FROM "Learner".reviews
+        FROM "Learner".reviews reviews
         WHERE learner_id IN ({placeholders})
           AND NULLIF(BTRIM(review_type), '') IS NOT NULL
+          {absent_condition}
         ORDER BY COALESCE(completed_date, planned_scheduled_date) DESC NULLS LAST,
                  id DESC
     """
@@ -13222,6 +13236,7 @@ def dashboard_review_history(
         }
         for profile_id in profile_ids
     }
+    unknown_visibility = 0
     for row in raw_rows:
         try:
             profile_id = int(row.get("learner_id"))
@@ -13230,6 +13245,12 @@ def dashboard_review_history(
         learner_history = grouped.get(profile_id)
         if learner_history is None:
             continue
+        if current_only:
+            visibility = modern_review_state(row)
+            if visibility == ABSENT:
+                continue
+            if visibility == UNKNOWN:
+                unknown_visibility += 1
 
         review = _serialize_review(row, {})
         category = (
@@ -13239,6 +13260,8 @@ def dashboard_review_history(
         )
         learner_history[category].append(review)
 
+    if unknown_visibility:
+        logger.info("aptem_modern_visibility_unknown source=coach_dashboard count=%s", unknown_visibility)
     return {
         profile_id: history
         for profile_id, history in grouped.items()
@@ -13381,7 +13404,7 @@ def coach_imported_review_history(request):
     owner_email = authenticated_coach_email(request)
     try:
         rows = fetch_caseload_dashboard_profiles(owner_email)
-        history = dashboard_review_history(rows)
+        history = dashboard_review_history(rows, absent_only=request.GET.get("visibility") == "absent")
     except Exception:
         logger.exception("coach_imported_review_history_failed coach_account_id=%s", owner_email)
         return coach_error(
@@ -13956,8 +13979,9 @@ def coach_performance_metrics_by_coach(
               FROM learner_profiles AS profiles
               JOIN "Learner".reviews AS reviews
                 ON reviews.learner_id = profiles.profile_id
-             WHERE lower(trim(reviews.review_type)) = ANY(%s)
-                OR lower(trim(reviews.review_type)) = ANY(%s)
+             WHERE (lower(trim(reviews.review_type)) = ANY(%s)
+                OR lower(trim(reviews.review_type)) = ANY(%s))
+               AND NOT COALESCE({confirmed_absent_sql('reviews')}, FALSE)
         ), review_metrics AS (
             SELECT email,
                    count(*) FILTER (WHERE is_completed)::int AS completed_reviews,
@@ -14675,7 +14699,7 @@ def coach_caseload(request):
         # Paginated rows use the shared OLD/Aptem vs NEW/Curriculum resolver
         # below. Loading imported Aptem history here as well duplicated review
         # I/O and could not improve the selected source's result.
-        review_history = run_optional(dashboard_review_history) if not paginated else {}
+        review_history = run_optional(lambda selected: dashboard_review_history(selected, current_only=True)) if not paginated else {}
         latest_activities = run_optional(caseload_latest_learning_activities) if paginated else {}
         aptem_by_profile = caseload_aptem_ids(rows)
         for row, learner in zip(rows, learners):
@@ -16326,6 +16350,7 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
     # Keep completed LMS forms and their archived correction cycles accessible.
     # Source-only history and drafts without LMS completion remain historical.
     historical_completed = source_completed and not has_lms_completion_history(saved_instance)
+    archived_source_only = review.get("modernVisibility") == ABSENT and not saved_instance
     migrated_form = not historical_completed and isinstance(snapshot, dict) and bool(snapshot.get("sections"))
     if migrated_form and not getattr(saved_instance, "source_review_id", None):
         return None
@@ -16349,7 +16374,8 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
         getattr(learner, "programme_id", None), getattr(learner, "programme", None),
     )
     eligible_for_template = bool(
-        not saved_instance and not historical_completed and (not form_available or family == "PSP")
+        review.get("modernVisibility") != ABSENT
+        and not saved_instance and not historical_completed and (not form_available or family == "PSP")
         and family and (initial_local_status(review.get("status")) or psp_initial_status)
     )
     approved_template = None
@@ -16486,18 +16512,18 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
         signatures = signature_states(saved_instance)
     instance_status = (
         clean_text(review.get("status")) or CoachCalendarEvent.STATUS_NOT_SCHEDULED
-        if summary_only or historical_completed or is_template_preview
+        if summary_only or historical_completed or is_template_preview or archived_source_only
         else saved_instance.status if saved_instance else ImportedReviewInstance.STATUS_IN_PROGRESS
     )
     instance_completed_at = (
         review.get("completedDate")
-        if summary_only or historical_completed or is_template_preview
+        if summary_only or historical_completed or is_template_preview or archived_source_only
         else saved_instance.completed_at.isoformat() if saved_instance and saved_instance.completed_at else None
     )
     definition = {
         **_review_learner_identity(learner),
         **({"programme": review["historicalProgramme"]} if historical_completed and review.get("historicalProgramme") else {}),
-        "readOnly": preview_only or summary_only or historical_completed or (family == "PSP" and not migrated_form) or (
+        "readOnly": preview_only or summary_only or historical_completed or archived_source_only or (family == "PSP" and not migrated_form) or (
             migrated_form and saved_instance.status not in MIGRATED_EDITABLE_STATUSES
         ),
         "source": "aptem",
@@ -16625,7 +16651,8 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             "booked": booked,
             "conflict": booking_conflict or bool(calendar and not association_valid),
             "canReschedule": bool(
-                association_valid and not booking_conflict and not preview_only
+                review.get("modernVisibility") != ABSENT
+                and association_valid and not booking_conflict and not preview_only
                 and migrated_form and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
                 and can_reschedule(saved_instance, calendar, family=family)
@@ -16637,7 +16664,8 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
                 and not preview_only
             ),
             "canBook": bool(
-                migrated_form and saved_instance and booking_template
+                review.get("modernVisibility") != ABSENT
+                and migrated_form and saved_instance and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
                 and saved_instance.status in {
                     ImportedReviewInstance.STATUS_NOT_SCHEDULED,
@@ -16890,6 +16918,8 @@ def coach_review_instance_book(request, instance_id):
     definition = _imported_review_definition(owner_email, instance_id)
     if not definition:
         return coach_error(request, code="UNAUTHORIZED", message="Imported review not found for this coach.", status=404)
+    if (definition.get("historicalReview") or {}).get("modernVisibility") == ABSENT:
+        return coach_error(request, code="BOOKING_CONFLICT", message="This review is no longer in Aptem's current reviews.", status=409)
     from .personal_support_booking import is_personal_support_plan, book
     if is_personal_support_plan((definition.get("historicalReview") or {}).get("type")):
         return book(request, instance_id, definition)

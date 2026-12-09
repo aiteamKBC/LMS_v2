@@ -83,3 +83,21 @@ class ImportedReviewDateTests(SimpleTestCase):
         with patch("learner_api.calendar.connection", connection):
             month, error = _assignment_imported_mcm_month(42, 1)
         self.assertEqual((month, error), ("2026-11", None))
+
+    def test_confirmed_absent_mcm_cannot_be_booked_from_assignment_history(self):
+        row = self.row()
+        row["review_type"] = "Monthly Coaching Meeting"
+        row["review_data"]["aptem_learner_id"] = "700"
+        row["review_data"]["aptem_modern"].update({
+            "aptem_review_id": row["aptem_review_id"],
+            "aptem_learner_id": "700", "both_tabs_complete": True,
+            "current": False,
+        })
+        cursor = MagicMock()
+        cursor.__enter__.return_value = cursor
+        cursor.description = [(key,) for key in row]
+        cursor.fetchone.return_value = tuple(row.values())
+        with patch("learner_api.calendar.connection", SimpleNamespace(cursor=lambda: cursor)):
+            month, error = _assignment_imported_mcm_month(42, 1)
+        self.assertIsNone(month)
+        self.assertEqual(error[1], 409)

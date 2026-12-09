@@ -11,6 +11,8 @@ import {
 } from '@/api/reviewHistory';
 import { RowsSkeleton } from '@/components/feature/Skeletons';
 import { ReviewPdfDownload } from '@/components/reviews/ReviewPdfDownload';
+import { LearnerReviewInstanceForm } from './LearnerReviewInstanceForm';
+import { useLearnerReviewInstance } from './LearnerReviewInstanceForm.helpers';
 
 interface ImportedReviewHistoryProps {
   kind: LearnerKind;
@@ -71,6 +73,24 @@ function ReviewSection({ section, open, onToggle }: { section: HistorySection; o
       )}
     </section>
   );
+}
+
+function SavedLmsReviewDetails({ kind, learnerId, eventKey }: { kind: LearnerKind; learnerId: string; eventKey: string }) {
+  const saved = useLearnerReviewInstance(kind, learnerId, eventKey);
+  if (saved.loading) return <p className="text-sm text-foreground-600">Loading saved LMS review…</p>;
+  if (saved.error) return <p role="alert" className="text-sm text-red-700">{saved.error}</p>;
+  return saved.definition ? <LearnerReviewInstanceForm definition={saved.definition} />
+    : <p className="text-sm text-foreground-600">The saved LMS review is unavailable.</p>;
+}
+
+function SavedLmsReview({ kind, learnerId, eventKey }: { kind: LearnerKind; learnerId: string; eventKey: string }) {
+  const [open, setOpen] = useState(false);
+  return <section className="rounded-xl border border-primary-200 bg-white p-4">
+    <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className="text-sm font-semibold text-primary-700 underline underline-offset-2">
+      {open ? 'Hide' : 'View'} saved LMS review
+    </button>
+    {open && <div className="mt-4"><SavedLmsReviewDetails kind={kind} learnerId={learnerId} eventKey={eventKey} /></div>}
+  </section>;
 }
 
 export function ImportedReviewHistory({ kind, learnerId, category, hideHeader = false, reviewId, downloadPdf }: ImportedReviewHistoryProps) {
@@ -198,6 +218,8 @@ export function ImportedReviewHistory({ kind, learnerId, category, hideHeader = 
                     const sectionId = String(section.id);
                     return <ReviewSection key={section.id} section={section} open={openSections.includes(sectionId)} onToggle={() => setOpenSections((current) => current.includes(sectionId) ? current.filter((value) => value !== sectionId) : [...current, sectionId])} />;
                   }) : <div className="rounded-xl border border-dashed border-background-300 bg-white p-6 text-center text-sm text-foreground-500">This review has a summary only; no section details were imported.</div>}
+                  {selected.modernVisibility === 'absent' && selected.lmsEventKey &&
+                    <SavedLmsReview key={selected.id} kind={kind} learnerId={learnerId} eventKey={selected.lmsEventKey} />}
                 </div>
             </div>
           </div>}

@@ -34,6 +34,7 @@ import { ReviewCompletedDate, ReviewScheduledDate } from '../shared/ReviewDates'
 import { plannedMonthLabel } from '../shared/plannedMonth';
 import { LearnerReviewTimelineDialog } from '../shared/LearnerReviewTimelineDialog';
 import { ReviewIdentityNotice } from '../shared/ReviewIdentityNotice';
+import { CoachImportedArchive } from '../shared/CoachImportedArchive';
 import ImportedReviewBookingDialog from '../shared/ImportedReviewBookingDialog';
 import type { CoachReviewGenerationIssue } from '../shared/calendarEvents';
 import {
@@ -729,6 +730,7 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
           onClose={() => setPptxModalReview(null)}
           onGenerated={() => { if (pptxModalReview) markReviewSlidesGenerated(pptxModalReview); }}
         />
+        <CoachImportedArchive family={otherReviews ? 'other' : 'progress-review'} />
       </PageContainer>
       {timelineEvent?.learnerId ? <LearnerReviewTimelineDialog key={`${timelineEvent.learnerId}:${eventIdentity(timelineEvent)}`}
         learnerId={String(timelineEvent.learnerId)} learnerName={timelineEvent.learner || 'Learner'}
