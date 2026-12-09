@@ -1,11 +1,11 @@
 import { StrictMode } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchReviewInstanceForm, fetchMigratedReviewIntelligence, saveProgressReviewSummary, uploadMigratedSummaryTranscript, type ReviewInstanceFormDefinition } from '@/api/reviewInstances';
+import { fetchReviewInstanceForm, fetchMigratedReviewIntelligence, saveProgressReviewSummary, uploadMigratedSummaryTranscript, generateMigratedTeamsSummary, type ReviewInstanceFormDefinition } from '@/api/reviewInstances';
 import { ProgressReviewSummaryDialog } from './ProgressReviewSummaryDialog';
 
 vi.mock('@/api/reviewInstances', () => ({ fetchReviewInstanceForm: vi.fn(), fetchMigratedReviewIntelligence: vi.fn(),
-  saveProgressReviewSummary: vi.fn(), uploadMigratedSummaryTranscript: vi.fn() }));
+  saveProgressReviewSummary: vi.fn(), uploadMigratedSummaryTranscript: vi.fn(), generateMigratedTeamsSummary: vi.fn() }));
 
 function fixture(allSigned = true): ReviewInstanceFormDefinition {
   return { migratedForm: true, readOnly: true, answerVersion: 'v1', reviewRevision: 0,
@@ -43,22 +43,50 @@ function open() {
 }
 
 describe('Progress Review summary after signing', () => {
-  it.each(['scheduled', 'in-progress'])('shows the transcript controls with a submission explanation while %s', async status => {
+  it('uses the linked Quality transcript with one Generate from Teams click and waits for explicit save', async () => {
+    vi.mocked(fetchReviewInstanceForm).mockResolvedValue({ ...fixture(), booking: undefined });
+    vi.mocked(generateMigratedTeamsSummary).mockResolvedValue({ artifacts: [], answerVersion: 'v2', summaryBinding: {
+      fieldKey: 'summary', suggestionText: 'Summary from saved Quality transcript', generationStatus: 'ready', suggestionSource: 'quality_transcript' } });
+    open();
+    expect(await screen.findByRole('button', { name: 'Generate from Teams' })).toBeEnabled();
+    expect(generateMigratedTeamsSummary).not.toHaveBeenCalled();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Generate from Quality' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Generate from Teams' }));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Meeting Summary' })).toHaveValue('Summary from saved Quality transcript'));
+    expect(generateMigratedTeamsSummary).toHaveBeenCalledExactlyOnceWith('imported-review:synthetic', 'v1', 0, undefined);
+    expect(fetchMigratedReviewIntelligence).not.toHaveBeenCalled();
+    expect(saveProgressReviewSummary).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save & complete review' }));
+    await waitFor(() => expect(saveProgressReviewSummary).toHaveBeenCalledWith('imported-review:synthetic', 'Summary from saved Quality transcript', 'v2', 0));
+  });
+
+  it('preserves coach edits and reports a missing linked transcript without saving', async () => {
+    vi.mocked(generateMigratedTeamsSummary).mockRejectedValue(new Error('No saved transcript is available.'));
+    open();
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Meeting Summary' }), { target: { value: 'Coach draft' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate from Teams' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No saved transcript');
+    expect(screen.getByRole('textbox', { name: 'Meeting Summary' })).toHaveValue('Coach draft');
+    expect(saveProgressReviewSummary).not.toHaveBeenCalled();
+  });
+
+  it.each(['scheduled', 'in-progress'])('can generate and save a summary draft while %s without completing', async status => {
     const data = fixture();
-    vi.mocked(fetchReviewInstanceForm).mockResolvedValue({ ...data, instance: { ...data.instance, status },
+    vi.mocked(fetchReviewInstanceForm).mockResolvedValue({ ...data, readOnly: false, instance: { ...data.instance, status },
       progressReviewCompletion: { ...data.progressReviewCompletion!, stage: 'preparing' } });
+    vi.mocked(generateMigratedTeamsSummary).mockResolvedValue({ artifacts: [], answerVersion: 'v2', summaryBinding: {
+      fieldKey: 'summary', suggestionText: 'Draft summary', generationStatus: 'ready' } });
     open();
     for (const name of ['Generate from Teams', 'Upload Transcript', 'Paste Transcript']) {
-      const button = await screen.findByRole('button', { name });
-      expect(button).toBeDisabled();
-      expect(button).toHaveAccessibleDescription(/Complete the review questions and select Submit Review first/);
-      fireEvent.click(button);
+      expect(await screen.findByRole('button', { name })).toBeEnabled();
     }
-    expect(screen.queryByText('Available to the assigned Coach only.')).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Meeting Summary' })).toBeDisabled();
-    expect(fetchMigratedReviewIntelligence).not.toHaveBeenCalled();
-    expect(uploadMigratedSummaryTranscript).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Save & complete review' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Generate from Teams' }));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Meeting Summary' })).toHaveValue('Draft summary'));
     expect(saveProgressReviewSummary).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save Meeting Summary' }));
+    await waitFor(() => expect(saveProgressReviewSummary).toHaveBeenCalledWith('imported-review:synthetic', 'Draft summary', 'v2', 0));
   });
 
   it('keeps upload and manual entry available without a synced Teams meeting', async () => {
@@ -66,11 +94,10 @@ describe('Progress Review summary after signing', () => {
     vi.mocked(uploadMigratedSummaryTranscript).mockResolvedValue({ artifacts: [], summaryBinding: {
       fieldKey: 'summary', suggestionText: 'Uploaded transcript summary', generationStatus: 'ready' } });
     open();
-    expect(await screen.findByRole('button', { name: 'Generate from Teams' })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: 'Generate from Teams' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Upload Transcript' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Paste Transcript' })).toBeEnabled();
     expect(screen.getByRole('textbox', { name: 'Meeting Summary' })).toBeEnabled();
-    expect(screen.getByText('No synced Teams meeting is associated. You can upload a transcript instead.')).toBeInTheDocument();
     const file = new File(['Learner: I will send the evidence.'], 'review.txt', { type: 'text/plain' });
     fireEvent.change(screen.getByLabelText('Select migrated review transcript'), { target: { files: [file] } });
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Meeting Summary' })).toHaveValue('Uploaded transcript summary'));
@@ -100,7 +127,7 @@ describe('Progress Review summary after signing', () => {
   });
 
   it('generates from Teams without saving or completing until the coach saves', async () => {
-    vi.mocked(fetchMigratedReviewIntelligence).mockResolvedValue({ artifacts: [], answerVersion: 'v2',
+    vi.mocked(generateMigratedTeamsSummary).mockResolvedValue({ artifacts: [], answerVersion: 'v2',
       summaryBinding: { fieldKey: 'summary', suggestionText: 'AI draft', generationStatus: 'ready' } });
     open();
     fireEvent.click(await screen.findByRole('button', { name: 'Generate from Teams' }));
@@ -173,7 +200,7 @@ describe('Progress Review summary after signing', () => {
   });
 
   it('does not insert an old AI suggestion when generation fails', async () => {
-    vi.mocked(fetchMigratedReviewIntelligence).mockResolvedValue({ artifacts: [], answerVersion: 'v2',
+    vi.mocked(generateMigratedTeamsSummary).mockResolvedValue({ artifacts: [], answerVersion: 'v2',
       summaryBinding: { fieldKey: 'summary', suggestionText: 'Old AI text', generationStatus: 'failed' } });
     open();
     fireEvent.click(await screen.findByRole('button', { name: 'Generate from Teams' }));

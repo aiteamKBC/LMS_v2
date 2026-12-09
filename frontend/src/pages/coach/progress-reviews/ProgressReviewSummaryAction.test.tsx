@@ -56,7 +56,9 @@ it('shows the summary action on scheduled, in-progress and submitted rows and op
   }
   fireEvent.click(within(screen.getByText('Synthetic scheduled learner').closest('tr')!).getByRole('button', { name: 'Meeting Summary' }));
   const popup = await screen.findByRole('dialog', { name: 'Meeting Summary' });
-  expect(await within(popup).findByText(/Complete the review questions and select Submit Review first/)).toBeVisible();
+  expect(await within(popup).findByRole('button', { name: 'Generate from Teams' })).toBeEnabled();
+  expect(within(popup).getByText(/Save your summary draft, then submit the review form for signatures/)).toBeVisible();
+  expect(within(popup).getByRole('button', { name: 'Save Meeting Summary' })).toBeDisabled();
   expect(within(popup).queryByRole('button', { name: 'Save & complete review' })).not.toBeInTheDocument();
   expect(fetchReviewInstanceForm).toHaveBeenCalledWith('imported-review:0', expect.any(AbortSignal));
 });

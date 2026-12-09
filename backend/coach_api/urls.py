@@ -42,6 +42,7 @@ from .migrated_intelligence_views import (
     migrated_review_intelligence, migrated_review_check_session, migrated_review_summary,
 )
 from .migrated_summary_upload import migrated_review_summary_upload
+from .migrated_quality_summary import migrated_review_teams_summary
 from .migrated_progress_views import migrated_review_progress
 from .dashboard_view import coach_dashboard, coach_dashboard_section
 from .dashboard_activity_plan import coach_dashboard_activity_plan, coach_dashboard_activity_plans
@@ -133,6 +134,7 @@ urlpatterns = [
     path('migrated-reviews/<str:review_id>/check-session', migrated_review_check_session, name='migrated-review-check-session'),
     path('migrated-reviews/<str:review_id>/summary', migrated_review_summary, name='migrated-review-summary'),
     path('migrated-reviews/<str:review_id>/summary/from-upload', migrated_review_summary_upload, name='migrated-review-summary-upload'),
+    path('migrated-reviews/<str:review_id>/summary/from-teams', migrated_review_teams_summary, name='migrated-review-teams-summary'),
     path('migrated-reviews/<str:review_id>/summary/finalise', progress_review_summary_save, name='progress-review-summary-save'),
     path('migrated-reviews/<str:review_id>/submit', migrated_review_submit, name='migrated-review-submit'),
     path('migrated-reviews/<str:review_id>/reopen', reopen_review, name='migrated-review-reopen'),
