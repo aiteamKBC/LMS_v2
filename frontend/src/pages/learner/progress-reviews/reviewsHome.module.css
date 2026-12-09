@@ -99,10 +99,12 @@
 .badge[data-tone="success"] { background: var(--review-success-bg); color: var(--review-success-text); }
 .badge[data-tone="attention"] { background: var(--review-attention-bg); color: var(--review-attention-text); }
 .title { margin-block: 9px 13px !important; font-size: clamp(19px, 2.1vw, 23px); font-weight: 700; line-height: 1.3; letter-spacing: -.02em; }
-.appointment { display: flex; align-items: center; gap: 11px; min-width: 0; }
-.appointment > div { min-width: 0; }
+.meetingDates { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px; }
+.dateDetail { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 11px 12px; border: 1px solid var(--review-border); border-radius: var(--lms-radius, 16px); background: var(--review-soft); }
+.dateDetail > div { min-width: 0; }
+.dateDetailLabel { display: block; color: var(--review-muted); font-size: 11px; font-weight: 650; }
+.dateDetail p { font-size: 14px; line-height: 1.35; font-weight: 700; overflow-wrap: anywhere; }
 .appointmentIcon { display: grid; place-items: center; flex-shrink: 0; width: 42px; height: 44px; background: var(--review-purple-soft); color: var(--review-purple); border-radius: var(--lms-radius, 16px); }
-.dateLabel { display: block; font-size: 16px; font-weight: 650; line-height: 1.4; }
 .timeLabel { display: block; margin-top: 2px !important; color: var(--review-muted); font-size: 12px; line-height: 1.5; }
 .meta { display: flex; flex-wrap: wrap; gap: 10px 26px; padding-block: 11px; margin-block: 13px 11px !important; border-block: 1px solid var(--review-border); }
 .meta > * { min-width: 0; max-width: 100%; }
@@ -220,9 +222,7 @@
   .current { padding: 16px 14px; border-radius: var(--lms-radius, 16px); }
   .currentTop { align-items: flex-start; }
   .title { margin-bottom: 13px !important; }
-  .appointment { align-items: flex-start; gap: 12px; }
-  .appointmentIcon { width: 42px; height: 44px; border-radius: var(--lms-radius, 16px); }
-  .dateLabel { font-size: 16px; }
+  .dateDetail { align-items: flex-start; }
   .meta { gap: 14px; }
   .meta > * { flex-basis: 100%; }
   .actions { align-items: stretch; gap: 8px; }

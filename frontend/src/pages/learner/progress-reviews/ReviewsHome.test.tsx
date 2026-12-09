@@ -55,6 +55,12 @@ it.each(['card', 'list'])('shows an Aptem appointment in the %s while preserving
   const display = within(view === 'card' ? screen.getByRole('article', { name: 'Current review' })
     : screen.getByRole('link', { name: row.title }).closest('li')!);
   expect(display.getByText('Scheduled')).toBeVisible();
+  if (view === 'card') {
+    expect(display.getByText('Planned date')).toBeVisible();
+    expect(display.getByText('Booked meeting')).toBeVisible();
+    expect(display.getByText('Scheduled in Aptem')).toBeVisible();
+    expect(display.getByText('No LMS booking recorded')).toBeVisible();
+  }
   expect(display.getByText('8 December 2026')).toBeVisible();
   expect(display.getByText('12:00 · Europe/London')).toBeVisible();
   expect(display.queryByText(/meeting time has not been booked/)).not.toBeInTheDocument();
@@ -63,4 +69,24 @@ it.each(['card', 'list'])('shows an Aptem appointment in the %s while preserving
   fireEvent.click(display.getByRole('button', { name: 'Book a time' }));
   expect(onSchedule).toHaveBeenCalledExactlyOnceWith(row);
   expect(row).toEqual(before);
+});
+
+it('shows the separate LMS appointment for an imported review', () => {
+  const row: LearnerCalendarEvent = { ...review, id: 'imported-review:42', eventKey: 'imported-review:42',
+    source: 'progress-review', reviewSource: 'aptem', status: 'scheduled',
+    date: '2027-01-14', targetDate: '2027-01-12', scheduledDate: '2027-01-14', scheduledTime: '15:00',
+    calendarEventKey: 'review:42', bookingStatus: 'scheduled', syncState: 'synced',
+    importedReview: { id: '42', aptemReviewId: '42', name: 'Progress Review 2', type: 'Progress Review',
+      reviewerName: 'Synthetic Coach', plannedDate: '2027-01-12', plannedTime: '14:00', completedDate: null,
+      status: 'scheduled', extractionStatus: 'partial', detailsAvailable: false, sections: [] } };
+  render(<MemoryRouter><ReviewsHome sessions={[row]} attendance={[]}
+    learner={{ kind: 'apprenticeship', id: '11' }} today="2026-12-09" timeZone="Europe/London"
+    loading={false} error="" busy={false} canAct titleOf={event => event.title}
+    onSchedule={vi.fn()} onAttend={vi.fn()} onReport={vi.fn()} /></MemoryRouter>);
+  const card = within(screen.getByRole('article', { name: 'Current review' }));
+  expect(card.getByText('12 January 2027')).toBeVisible();
+  expect(card.getByText('14 January 2027')).toBeVisible();
+  expect(card.getByText('14:00 · Europe/London')).toBeVisible();
+  expect(card.getByText('15:00 · Europe/London · 60 minutes')).toBeVisible();
+  expect(card.queryByText('No LMS booking recorded')).not.toBeInTheDocument();
 });

@@ -194,6 +194,18 @@ def _serialize_review(row, sections, *, historical_presentation=False):
     data = _json_value(row.get("review_data"), dict, {})
     metadata = _json_value(data.get("source_metadata"), dict, {})
     planned_raw = row.get("planned_scheduled_date") or metadata.get("Planned / Scheduled Date")
+    modern = _json_value(data.get("aptem_modern"), dict, {})
+    source_status = _normalise_status(row.get("status") or metadata.get("Status"))
+    # The verified current Aptem capture can be newer than the legacy date
+    # column. Its planned_at is a source wall clock, not a UTC instant.
+    if (_s(row.get("review_type")).strip().casefold()
+            in {value.casefold() for value in REVIEW_TYPES["progress-review"]}
+            and source_status not in {"completed", "cancelled", "awaiting-signature"}
+            and modern.get("current") is True and modern.get("verified") is True
+            and modern.get("date_semantics") == "source_wall_clock"
+            and (current_planned := _parse_imported_datetime(modern.get("planned_at")))
+            and current_planned.tzinfo is None):
+        planned_raw = current_planned
     completed_raw = row.get("completed_date") or metadata.get("Completed Date")
     review_sections = sections.get(row["id"], [])
     if not review_sections:
