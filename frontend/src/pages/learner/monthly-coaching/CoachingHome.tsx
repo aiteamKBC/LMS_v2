@@ -147,7 +147,7 @@ export default function CoachingHome(props: CoachingHomeProps) {
       : current?.isToday ? "TODAY'S MEETING" : current?.booked ? 'YOUR NEXT MEETING' : 'PLAN YOUR MEETING';
   const imported = current?.session.reviewSource === 'aptem';
   const plannedDate = imported
-    ? current?.session.importedReview?.targetDate || current?.session.targetDate
+    ? current?.session.importedReview?.targetDate
     : current?.session.targetDate;
   const aptemReview = imported ? current?.session.importedReview : null;
   const aptemMeetingScheduled = Boolean(aptemReview && ['scheduled', 'in-progress'].includes(aptemReview.status));

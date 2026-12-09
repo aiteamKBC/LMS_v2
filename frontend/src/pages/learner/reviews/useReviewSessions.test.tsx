@@ -96,6 +96,9 @@ describe('monthly coaching programme sessions', () => {
     render(<MemoryRouter><Home /></MemoryRouter>);
 
     const card = within(await screen.findByRole('article', { name: 'Current coaching meeting' }));
+    const timeline = within(screen.getByRole('region', { name: 'Monthly coaching programme timeline' }));
+    expect(timeline.getByText('12 Jan 2027')).toBeVisible();
+    expect(timeline.queryByText('25 Nov 2026')).not.toBeInTheDocument();
     expect(card.getByText('Original target date')).toBeVisible();
     expect(card.getByText(/25 Nov 2026/)).toBeVisible();
     expect(card.getByText('Scheduled in Aptem')).toBeVisible();
@@ -127,7 +130,7 @@ describe('monthly coaching programme sessions', () => {
       importedReview: {
         id: '2', aptemReviewId: 'source-2', name: 'Monthly Coaching Meeting 2',
         type: 'Monthly Coaching Meeting', reviewerName: 'Synthetic Coach',
-        targetDate: '2027-01-15', plannedDate: '2027-01-15', plannedTime: '09:00',
+        targetDate: null, plannedDate: '2027-01-15', plannedTime: '09:00',
         aptemDateVerified: false, completedDate: null, status: 'scheduled',
         extractionStatus: 'partial', detailsAvailable: false, sections: [],
       },
@@ -136,6 +139,7 @@ describe('monthly coaching programme sessions', () => {
 
     const card = within(await screen.findByRole('article', { name: 'Current coaching meeting' }));
     expect(card.getByText('Original target date')).toBeVisible();
+    expect(card.getByText('Not recorded')).toBeVisible();
     expect(card.getByText('Scheduled in Aptem')).toBeVisible();
     expect(card.getByText('Date not verified')).toBeVisible();
     expect(card.queryByText('09:00 · Europe/London')).not.toBeInTheDocument();

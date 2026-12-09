@@ -54,6 +54,9 @@ it.each(['card', 'list'])('shows an Aptem appointment in the %s while preserving
   </MemoryRouter>);
   const display = within(view === 'card' ? screen.getByRole('article', { name: 'Current review' })
     : screen.getByRole('link', { name: row.title }).closest('li')!);
+  const timeline = within(screen.getByRole('region', { name: 'Scroll through progress review meetings' }));
+  expect(timeline.getByText('8 Dec 2026')).toBeVisible();
+  expect(timeline.queryByText('25 Nov 2026')).not.toBeInTheDocument();
   expect(display.getByText('Scheduled')).toBeVisible();
   if (view === 'card') {
     expect(display.getByText('Original target date')).toBeVisible();
@@ -85,6 +88,9 @@ it('shows the separate LMS appointment for an imported review', () => {
     loading={false} error="" busy={false} canAct titleOf={event => event.title}
     onSchedule={vi.fn()} onAttend={vi.fn()} onReport={vi.fn()} /></MemoryRouter>);
   const card = within(screen.getByRole('article', { name: 'Current review' }));
+  const timeline = within(screen.getByRole('region', { name: 'Scroll through progress review meetings' }));
+  expect(timeline.getByText('14 Jan 2027')).toBeVisible();
+  expect(timeline.queryByText('25 Nov 2026')).not.toBeInTheDocument();
   expect(card.getByText('25 November 2026')).toBeVisible();
   expect(card.getByText('12 January 2027')).toBeVisible();
   expect(card.getByText('14 January 2027')).toBeVisible();
