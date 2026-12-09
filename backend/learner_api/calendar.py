@@ -614,7 +614,7 @@ def _assignment_imported_mcm_month(profile_id, review_id):
         CoachCalendarEvent.STATUS_CANCELLED,
     }:
         return None, ("A submitted or completed review cannot be scheduled again.", 409)
-    return (review["plannedDate"] or "")[:7] or None, None
+    return (review["targetDate"] or review["plannedDate"] or "")[:7] or None, None
 
 
 def coaching_events_for_learner(learner, mirror, *, month=None, only_sources=None, dates_only=False, header_only=False,

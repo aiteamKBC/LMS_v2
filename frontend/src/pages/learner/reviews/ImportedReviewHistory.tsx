@@ -28,7 +28,10 @@ const monthOptions = [
 ];
 
 function reviewDate(review: ImportedReview): string | null {
-  return review.completedDate || review.plannedDate;
+  const importedMcm = ['Monthly Coaching Meeting', 'Monthly Coaching', 'MCM']
+    .includes(review.type);
+  return importedMcm ? review.targetDate || review.plannedDate || review.completedDate
+    : review.completedDate || review.plannedDate;
 }
 
 function formatDate(value?: string | null): string {
@@ -107,6 +110,8 @@ export function ImportedReviewHistory({ kind, learnerId, category, hideHeader = 
     });
   }, [month, reviews, search, status, year]);
   const selected = filtered.find((review) => review.id === selectedId) || null;
+  const selectedAptemScheduled = category === 'monthly-coaching' && selected
+    && ['scheduled', 'in-progress'].includes(selected.status);
   const title = category === 'monthly-coaching' ? 'Imported coaching history' : category === 'reviews' ? 'Imported review history' : 'Imported progress review history';
 
   useEffect(() => {
@@ -160,7 +165,7 @@ export function ImportedReviewHistory({ kind, learnerId, category, hideHeader = 
           {!selected && !reviewId && <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-left">
               <thead className="border-b border-background-200 bg-primary-50/60 text-[10px] font-bold uppercase tracking-wide text-foreground-500">
-                <tr><th className="px-5 py-3">Review</th><th className="px-5 py-3">Type</th><th className="px-5 py-3">Reviewer</th><th className="px-5 py-3">Planned date</th><th className="px-5 py-3">Status</th><th className="px-5 py-3 text-right">Details</th></tr>
+                <tr><th className="px-5 py-3">Review</th><th className="px-5 py-3">Type</th><th className="px-5 py-3">Reviewer</th><th className="px-5 py-3">{category === 'monthly-coaching' ? 'Target date' : 'Planned date'}</th><th className="px-5 py-3">Status</th><th className="px-5 py-3 text-right">Details</th></tr>
               </thead>
               <tbody className="divide-y divide-background-200">
                 {filtered.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-sm text-foreground-500">No reviews match these filters.</td></tr>}
@@ -168,7 +173,7 @@ export function ImportedReviewHistory({ kind, learnerId, category, hideHeader = 
                   <td className="px-5 py-4 text-xs font-bold text-foreground-900">{reviewDisplayTitle(review)}<ReviewTopic review={review} /></td>
                   <td className="px-5 py-4 text-xs text-foreground-600">{review.type}</td>
                   <td className="px-5 py-4 text-xs text-foreground-600">{review.reviewerName || '-'}</td>
-                  <td className="px-5 py-4 text-xs text-foreground-600">{formatDate(reviewDate(review))}{review.plannedTime ? ` · ${review.plannedTime}` : ''}</td>
+                  <td className="px-5 py-4 text-xs text-foreground-600">{formatDate(category === 'monthly-coaching' ? review.targetDate || review.plannedDate : reviewDate(review))}{category !== 'monthly-coaching' && review.plannedTime ? ` · ${review.plannedTime}` : ''}</td>
                   <td className="px-5 py-4"><span className={`rounded-full border px-2 py-1 text-[10px] font-bold ${statusStyle(review.status)}`}>{statusLabel(review.status)}</span></td>
                   <td className="px-5 py-4 text-right"><button type="button" aria-label={`View ${reviewDisplayTitle(review)}`} onClick={() => selectReview(review)} className="rounded-lg bg-primary-50 px-3 py-2 text-xs font-bold text-primary-700 hover:bg-primary-100">View</button></td>
                 </tr>)}
@@ -181,7 +186,12 @@ export function ImportedReviewHistory({ kind, learnerId, category, hideHeader = 
                 <div className="space-y-4">
                   <div className="rounded-2xl border border-primary-100 bg-white p-4 shadow-sm">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-[10px] font-bold uppercase tracking-wide text-primary-600">Imported review</p><h3 className="mt-1 text-lg font-bold text-foreground-900">{reviewDisplayTitle(selected)}</h3><ReviewTopic review={selected} /><p className="mt-1 text-xs text-foreground-500">{selected.type}</p></div><div className="flex flex-wrap items-center gap-2"><span className={`w-fit rounded-full border px-3 py-1 text-[10px] font-bold ${statusStyle(selected.status)}`}>{statusLabel(selected.status)}</span>{downloadPdf && <ReviewPdfDownload availability={{ available: true, reason: '' }} label="Download PDF" onDownload={() => downloadPdf(selected)} />}</div></div>
-                    <div className="mt-4 grid gap-2 sm:grid-cols-3"><div className="rounded-xl bg-background-100 p-3"><p className="text-[9px] uppercase text-foreground-400">Reviewer</p><p className="mt-1 text-xs font-bold text-foreground-800">{selected.reviewerName || '-'}</p></div><div className="rounded-xl bg-background-100 p-3"><p className="text-[9px] uppercase text-foreground-400">Planned</p><p className="mt-1 text-xs font-bold text-foreground-800">{formatDate(selected.plannedDate)}{selected.plannedTime ? ` at ${selected.plannedTime}` : ''}</p></div><div className="rounded-xl bg-background-100 p-3"><p className="text-[9px] uppercase text-foreground-400">Completed</p><p className="mt-1 text-xs font-bold text-foreground-800">{formatDate(selected.completedDate)}</p></div></div>
+                    <div className="mt-4 grid gap-2 sm:grid-cols-3">
+                      <div className="rounded-xl bg-background-100 p-3"><p className="text-[9px] uppercase text-foreground-400">Reviewer</p><p className="mt-1 text-xs font-bold text-foreground-800">{selected.reviewerName || '-'}</p></div>
+                      <div className="rounded-xl bg-background-100 p-3"><p className="text-[9px] uppercase text-foreground-400">{category === 'monthly-coaching' ? 'Original target date' : 'Planned'}</p><p className="mt-1 text-xs font-bold text-foreground-800">{formatDate(category === 'monthly-coaching' ? selected.targetDate || selected.plannedDate : selected.plannedDate)}{category !== 'monthly-coaching' && selected.plannedTime ? ` at ${selected.plannedTime}` : ''}</p></div>
+                      {selectedAptemScheduled && <div className="rounded-xl bg-background-100 p-3"><p className="text-[9px] uppercase text-foreground-400">Scheduled in Aptem</p><p className="mt-1 text-xs font-bold text-foreground-800">{selected.aptemDateVerified ? formatDate(selected.plannedDate) : 'Date not verified'}{selected.aptemDateVerified && selected.plannedTime ? ` at ${selected.plannedTime}` : ''}</p></div>}
+                      <div className="rounded-xl bg-background-100 p-3"><p className="text-[9px] uppercase text-foreground-400">Completed</p><p className="mt-1 text-xs font-bold text-foreground-800">{formatDate(selected.completedDate)}</p></div>
+                    </div>
                     {!['success', 'complete'].includes(selected.extractionStatus.toLowerCase()) && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-800"><AppIcon className="ri-information-line mr-1" />Some details may not have been available in the imported Aptem record.</p>}
                   </div>
                   {selected.sections.length > 0 ? selected.sections.map((section) => {

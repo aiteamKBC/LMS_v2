@@ -25,7 +25,8 @@ def validate_targets(value, *, require_complete=False):
         target_id = item.get('id')
         focus = item.get('focus')
         evidence = item.get('evidence')
-        due_at = item.get('dueAt')
+        due_at = item.get('dueAt', '')
+        due_month = item.get('dueMonth', '')
         if not isinstance(target_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', target_id) or target_id in seen:
             raise ValueError('Each agreed target needs a unique ID.')
         if not isinstance(focus, str) or len(focus.strip()) > 300:
@@ -34,10 +35,14 @@ def validate_targets(value, *, require_complete=False):
             raise ValueError('Each expected evidence entry must be at most 300 characters.')
         if not isinstance(due_at, str) or len(due_at) > 40:
             raise ValueError('Each deadline must be a date and time.')
+        if not isinstance(due_month, str) or (due_month and not re.fullmatch(r'[1-9][0-9]{3}-(0[1-9]|1[0-2])', due_month)):
+            raise ValueError('Choose a valid target month and year.')
+        if due_month and due_at:
+            raise ValueError('Choose either a target month or an exact deadline.')
         if item.get('dueLocal') and not due_at:
             raise ValueError('Choose a valid UK deadline date and time.')
-        if require_complete and (not focus.strip() or not evidence.strip() or not due_at):
-            raise ValueError('Complete the focus, expected evidence and deadline for every target.')
+        if require_complete and (not focus.strip() or not evidence.strip() or not (due_month or due_at)):
+            raise ValueError('Complete the focus, expected evidence and target month for every target.')
         instant = None
         if due_at:
             try:
@@ -52,6 +57,7 @@ def validate_targets(value, *, require_complete=False):
             'focus': focus.strip(),
             'evidence': evidence.strip(),
             'dueAt': instant.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z') if instant else '',
+            **({'dueMonth': due_month} if due_month else {}),
         })
     return result
 
