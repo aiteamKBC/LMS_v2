@@ -10833,7 +10833,8 @@ def fetch_aptem_review_events(
                        'Completed Date', lr.review_data #>> '{{source_metadata,Completed Date}}',
                        'Reviewer', lr.review_data #>> '{{source_metadata,Reviewer}}',
                        'Status', lr.review_data #>> '{{source_metadata,Status}}'
-                   )
+                   ),
+                   'aptem_modern', lr.review_data -> 'aptem_modern'
                ) AS review_data,
                lr.extraction_status, lr.last_error,
                (

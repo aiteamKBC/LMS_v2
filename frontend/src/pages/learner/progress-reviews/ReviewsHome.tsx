@@ -4,7 +4,7 @@ import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { StatusBadge } from '@/components/ui/StatusBadge';
-import { ArrowLeft, ArrowRight, CalendarDays, ChevronDown, FileText, List, Video } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronDown, Clock3, FileText, List, Video } from 'lucide-react';
 import type { LearnerCalendarEvent } from '@/api/learnerCalendar';
 import type { MeetingAttendance } from '@/api/meetingAttendance';
 import MeetingAttendanceActions from '../reviews/MeetingAttendanceActions';
@@ -87,6 +87,16 @@ export default function ReviewsHome(props: ReviewsHomeProps) {
   // overview.current also retains the existing Native historical fallback.
   const current = selectedReview || nextActionableReview || overview.current;
   const isSelected = Boolean(selectedReview && selectedReview.session.id !== overview.current?.session.id);
+  const importedCurrent = Boolean(current?.session.importedReview);
+  const plannedDate = importedCurrent ? current?.session.importedReview?.plannedDate || current?.session.targetDate
+    : current?.session.targetDate || current?.session.date;
+  const plannedTime = importedCurrent ? current?.session.importedReview?.plannedTime : null;
+  const hasLmsBooking = Boolean(current && (importedCurrent
+    ? current.session.calendarEventKey || current.attendance?.calendarEventKey
+    : current.session.scheduledDate));
+  const lmsBookingDate = hasLmsBooking ? current?.attendance?.date || current?.session.scheduledDate : null;
+  const lmsBookingTime = lmsBookingDate ? current?.attendance?.startTime || current?.session.scheduledTime : null;
+  const completedDate = current?.session.importedReview?.completedDate;
   const selectTimelineItem = (id: string) => {
     setSelectedId(id);
     if (allView) setParams(new URLSearchParams({ kind: learner.kind, learner: learner.id }));
@@ -188,7 +198,14 @@ export default function ReviewsHome(props: ReviewsHomeProps) {
           {current ? <article className={styles.current} aria-label={isSelected ? 'Selected review' : 'Current review'}>
             <div className={styles.currentTop}><p className={styles.eyebrow}>{isSelected ? 'Selected review' : current.isToday ? "Today's review" : current.action === 'sign' || current.past ? 'Your next step' : 'Your next review'}</p>{status(current)}</div>
             <h2 className={styles.title}>{titleOf(current.session)}</h2><ReviewTopic review={current.session} />
-            <div className={styles.appointment}><span className={styles.appointmentIcon}><CalendarDays size={28} aria-hidden="true"/></span><div><p className={styles.dateLabel}>{dateLabel(current.date)}</p><p className={styles.timeLabel}>{current.sourceScheduled ? appointmentTime(current) : current.action === 'schedule' ? 'Target date — a meeting time has not been booked' : current.booked ? appointmentTime(current) : 'Review record'}</p></div></div>
+            <div className={styles.meetingDates}>
+              <div className={styles.dateDetail}><span className={styles.appointmentIcon}><CalendarDays size={23} aria-hidden="true"/></span><div><span className={styles.dateDetailLabel}>Planned date</span><p>{plannedDate ? dateLabel(plannedDate) : 'Not recorded'}</p>
+                {plannedTime && <span className={styles.timeLabel}>{plannedTime} · {props.timeZone || 'Europe/London'}</span>}
+                {importedCurrent && <span className={styles.timeLabel}>{current.sourceScheduled ? 'Scheduled in Aptem' : 'From Aptem'}</span>}</div></div>
+              <div className={styles.dateDetail}><span className={styles.appointmentIcon}><Clock3 size={23} aria-hidden="true"/></span><div><span className={styles.dateDetailLabel}>{lmsBookingDate && current.session.syncState && current.session.syncState !== 'synced' ? 'Saved meeting time' : 'Booked meeting'}</span><p>{lmsBookingDate ? dateLabel(lmsBookingDate) : importedCurrent ? 'No LMS booking recorded' : 'Not booked yet'}</p>
+                {lmsBookingDate && <span className={styles.timeLabel}>{lmsBookingTime ? `${lmsBookingTime.slice(0, 5)} · ` : ''}{props.timeZone || 'Europe/London'}{current.session.durationMinutes > 0 ? ` · ${current.session.durationMinutes} minutes` : ''}</span>}</div></div>
+              {completedDate && <div className={styles.dateDetail}><span className={styles.appointmentIcon}><Check size={23} aria-hidden="true"/></span><div><span className={styles.dateDetailLabel}>Review completed</span><p>{dateLabel(completedDate)}</p></div></div>}
+            </div>
             <div className={styles.meta}><div><small>{current.session.reviewSource === 'aptem' ? current.status === 'completed' ? 'Historical Reviewer / Coach' : 'Responsible Coach' : 'Reviewer / Coach'}</small><strong>{current.session.coachName || 'Not assigned yet'}</strong></div>{props.lineManager && <div><small>Line manager</small><strong>{props.lineManager}</strong></div>}{current.booked && <div><small>Meeting</small><strong>{current.attendance?.meetingProvider || current.session.meetingProvider || 'Location to be confirmed'}{(current.attendance?.durationMinutes ?? current.session.durationMinutes) > 0 ? ` · ${current.attendance?.durationMinutes ?? current.session.durationMinutes} minutes` : ''}</strong></div>}</div>
             <p className={styles.help}>{current.description}</p>{warning(current)}
             <div className={styles.actions}>{action(current)}{options(current)}</div>
