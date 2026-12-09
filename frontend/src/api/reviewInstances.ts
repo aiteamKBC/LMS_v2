@@ -176,6 +176,8 @@ export interface McmTarget {
   focus: string;
   evidence: string;
   dueAt: string | null;
+  /** Calendar month for imported Aptem MCM targets (YYYY-MM). */
+  dueMonth?: string;
   /** Local editor value retained until a valid UK time can be converted. */
   dueLocal?: string;
 }

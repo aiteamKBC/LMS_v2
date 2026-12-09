@@ -409,7 +409,7 @@ export function LearnerReviewInstanceForm({
           return fields ? <><McmPlanningSection planning={planning} targets={planning.targets}
               previousOutcomes={planning.previousOutcomes} readOnly
               reviewLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'Progress Review' : 'MCM'}
-              periodLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'next review' : 'next month'}
+              periodLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'next review' : 'this review'}
               onTargetsChange={() => undefined} onOutcomeChange={() => undefined} />
               {renderRemaining(planningDisplayFields(section, fields.preserveOriginal ? section.fields : section.fields.filter(field => field.id !== fields.focus.id && field.id !== fields.evidence?.id)))}</>
           : renderRemaining(section.fields);

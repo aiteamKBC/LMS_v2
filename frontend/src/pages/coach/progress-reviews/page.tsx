@@ -665,7 +665,11 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
               ? normalizeResolvedReview({ ...event, status: updated.instance.status as CoachCalendarEvent['status'], reviewCompletedAt: updated.instance.completedAt }) : event));
             setEvents(nextEvents);
             writeCoachSessionCache(cacheKey, { events: nextEvents, ownerName, issues });
-            setActionNotice(updated.instance.status === 'completed' ? 'Meeting Summary saved. Review completed.' : 'Meeting Summary saved. Waiting for the remaining signatures.');
+            setActionNotice(updated.instance.status === 'completed'
+              ? 'Meeting Summary saved. Review completed.'
+              : updated.instance.status === 'awaiting-signature'
+                ? 'Meeting Summary saved. Waiting for the remaining signatures.'
+                : 'Meeting Summary draft saved. Submit the review for signatures when ready.');
           }} />}
         {importedBookingEvent ? <ImportedReviewBookingDialog
           key={`${coach.email}:${eventIdentity(importedBookingEvent)}`}
