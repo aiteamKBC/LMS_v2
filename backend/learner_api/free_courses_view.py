@@ -38,7 +38,7 @@ from .models import FREE_PROGRESS_ACTIVE, LearnerFreeCourseProgress, LearnerProf
 from .free_course_progress import ACTIVITY_STATES, save_activity_state, save_completion
 from .free_course_ksbs import achievements_by_course, empty_achievement
 from .free_course_hours import accepted_activity_seconds
-from . import free_course_attempts
+from . import free_course_attempts, free_course_history
 from .quizzes import _fetch_quiz, _scrub_answer_key
 from quiz_api.grading import _grade_question
 from quiz_api.answer_keys import quiz_submission_error
@@ -339,6 +339,7 @@ def free_courses(request, kind, pk):
         accepted_seconds = accepted_activity_seconds(source.pk, assigned_ids)
         saved_times = free_course_attempts.activity_times(source.pk, assigned_ids)
         ksb_achievements = achievements_by_course(source.pk, assigned_ids)
+        historical = free_course_history.activities(source.pk, list(courses_by_id))
     except DatabaseError:
         return _error("Could not read the learner's free course progress.", 503)
 
@@ -350,19 +351,25 @@ def free_courses(request, kind, pk):
     for (course_id, _component), at in saved_times.items():
         course_times[course_id] = max(at, course_times.get(course_id, at))
 
+    reused = {r["existing_free_component_ref"] for r in historical if r["existing_free_component_ref"]}
     activity_totals = {}
     completed_totals = {}
     accepted_totals = {}
     for row in component_rows:
         component_id = clean_str(row.get("id"))
         course_id = course_by_week.get(clean_str(row.get("free_module_id")))
-        if not component_id or not course_id:
+        if not component_id or not course_id or component_id in reused:
             continue
         activity_totals[course_id] = activity_totals.get(course_id, 0) + 1
         if (course_id, component_id) in completed_refs:
             completed_totals[course_id] = completed_totals.get(course_id, 0) + 1
         if (course_id, component_id) in accepted_seconds:
             accepted_totals[course_id] = accepted_totals.get(course_id, 0) + accepted_seconds[(course_id, component_id)]
+
+    for row in historical:
+        course_id = row["free_course_ref"]
+        activity_totals[course_id] = activity_totals.get(course_id, 0) + 1
+        completed_totals[course_id] = completed_totals.get(course_id, 0) + int(row["completed"])
 
     week_totals = {}
     for week in week_rows:
@@ -431,15 +438,16 @@ def free_course_detail(request, kind, pk, course_id):
         accepted_seconds = accepted_activity_seconds(source.pk, [course_id])
         saved_times = free_course_attempts.activity_times(source.pk, [course_id])
         ksb_achievements = achievements_by_course(source.pk, [course_id])
+        historical = free_course_history.activities(source.pk, [course_id])
     except DatabaseError:
         return _error("Could not read the learner's free course progress.", 503)
 
     response = JsonResponse({
-        "freeCourse": _course_detail(
+        "freeCourse": free_course_history.merge_detail(_course_detail(
             course_id, course, week_rows, component_rows, completed_refs,
             activity_states, accepted_seconds, saved_times,
             ksb_achievements.get(course_id, empty_achievement()),
-        ),
+        ), historical),
     })
     response["Cache-Control"] = "private, no-store"
     return response
@@ -470,6 +478,8 @@ def complete_free_course_activity(request, kind, pk):
     component_id = _s(payload.get("componentId")) if isinstance(payload, dict) else ""
     if not component_id:
         return _error("componentId is required.", 400)
+    if free_course_history.is_historical(component_id):
+        return _error("Historical activities are review-only.", 409)
     activity_state = payload.get('activityState', 'completed')
     if not isinstance(activity_state, str) or activity_state not in ACTIVITY_STATES:
         return _error("Invalid activityState.", 400)
@@ -540,6 +550,8 @@ def _resolve_quiz_component(source, component_id):
     an assigned quiz with a linked quiz — otherwise a 404/400 is returned so a
     stray id can never reach an unassigned or unlinked quiz.
     """
+    if free_course_history.is_historical(component_id):
+        return None, None, _error("Historical activities are review-only.", 409)
     assigned_ids = assigned_course_ids(source)
     if not assigned_ids:
         return None, None, _error("Activity not found.", 404)
@@ -605,6 +617,17 @@ def free_course_quiz(request, kind, pk, component_id):
     access_error = _withdrawn_access(request, source)
     if access_error is not None:
         return access_error
+
+    if free_course_history.is_historical(component_id):
+        try:
+            result = free_course_history.review(source.pk, component_id, assigned_course_ids(source))
+        except DatabaseError:
+            return _error('Could not read historical quiz results.', 503)
+        if result is None:
+            return _error('Activity not found.', 404)
+        response = JsonResponse(result)
+        response['Cache-Control'] = 'private, no-store'
+        return response
 
     # Staff history must survive an unpublished/unlinked current quiz. This
     # branch is reachable only by staff: withdrawn learners were denied above.

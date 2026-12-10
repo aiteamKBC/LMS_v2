@@ -164,3 +164,21 @@ describe('migrated activity states', () => {
     expect(markFreeCourseActivityComplete).not.toHaveBeenCalled();
   });
 });
+
+it('counts historical denominator rows and opens them only for review', async () => {
+  const native = Array.from({ length: 24 }, (_, i) => ({ componentId: `N${i}`, title: `Native ${i}`,
+    type: 'reading', contentHtml: '<p>Retained</p>', is_completed: true }));
+  const historical = Array.from({ length: 6 }, (_, i) => ({ componentId: `history:H${i}`, title: `Historical ${i}`,
+    type: 'quiz', historyOnly: true, quizId: null, is_completed: false }));
+  vi.mocked(fetchLearnerFreeCourses).mockResolvedValue([{ ...summary, activityCount: 30, completedActivities: 24 }]);
+  vi.mocked(fetchLearnerFreeCourse).mockResolvedValue({ ...detail,
+    activityOrder: [...native, ...historical].map(a => a.componentId),
+    weeks: [{ ...detail.weeks[0], activities: native }, { ...detail.weeks[1], activities: historical }] });
+  mount();
+  fireEvent.click(await screen.findByRole('button', { name: /Canonical course/ }));
+  expect(await screen.findByText('24 of 30 completed')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /Historical 0/ }));
+  expect(await screen.findByText('Read-only quiz preview')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Mark as complete' })).not.toBeInTheDocument();
+  expect(markFreeCourseActivityComplete).not.toHaveBeenCalled();
+});
