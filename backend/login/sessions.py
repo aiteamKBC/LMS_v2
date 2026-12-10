@@ -484,7 +484,8 @@ def _refresh_staff_role(account):
 
         from learner_api.models import StaffUser
 
-        from .identity import accesses_for_staff, role_for_staff
+        from .identity import role_for_staff
+        from .workspace_grants import staff_accesses
 
         row = (
             StaffUser.objects.filter(pk=account.subject_id)
@@ -494,8 +495,10 @@ def _refresh_staff_role(account):
         if row is None:
             account._staff_access_unavailable = True
             return
-        account._staff_access = (row.access or '').strip().lower()
-        account._staff_accesses = accesses_for_staff(row)
+        account._staff_accesses = staff_accesses(row)
+        account._staff_access_unavailable = False
+        primary = (row.access or '').strip().lower()
+        account._staff_access = primary if primary != 'coach' or 'coach' in account._staff_accesses else ''
         derived = role_for_staff(row.position, row.access)
         if derived != account.role:
             account.role = derived

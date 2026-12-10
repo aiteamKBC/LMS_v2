@@ -8,8 +8,5 @@ def staff_download_allowed(account):
         return True
     if account.role != "staff" or account.subject_type != "staff":
         return False
-    from learner_api.models import StaffUser
-    from .identity import accesses_for_staff
-
-    staff = StaffUser.objects.filter(pk=account.subject_id).first()
-    return bool(staff and "coach" in accesses_for_staff(staff))
+    from coach_api.identities import coach_for_staff
+    return coach_for_staff(account.subject_id) is not None

@@ -417,12 +417,12 @@ class ManualAttendanceMutationTests(SimpleTestCase):
     @patch("coach_api.views._manual_attendance_learner")
     @patch("coach_api.views.CoachManualAttendance.objects")
     def test_create_persists_a_coach_owned_manual_record(self, objects, find_learner):
-        profile = SimpleNamespace(_caseload_source=SimpleNamespace(id=901))
+        profile = SimpleNamespace(coach_id="synthetic-coach", _caseload_source=SimpleNamespace(id=901))
         find_learner.return_value = (profile, {
             "id": "315", "name": "A Learner", "email": "learner@example.com",
         })
         created = SimpleNamespace(
-            id=9, learner_id=315, session_title="Extra session", module_name="Data",
+            id=9, learner_id=315, learner_profile_id=315, session_title="Extra session", module_name="Data",
             session_date=date(2026, 10, 1), status="absent",
         )
         objects.create.return_value = created
@@ -442,7 +442,7 @@ class ManualAttendanceMutationTests(SimpleTestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual((payload["manualId"], payload["source"]), ("9", "coach-manual"))
         objects.create.assert_called_once_with(
-            owner_email="coach@example.com", learner_id=315, enrolment_id=901,
+            owner_email="coach@example.com", owner_coach_id="synthetic-coach", learner_profile_id=315,
             learner_name="A Learner", learner_email="learner@example.com",
             created_by="coach@example.com", session_date=date(2026, 10, 1),
             module_name="Data", session_title="Extra session", status="absent",
@@ -470,7 +470,7 @@ class ManualAttendanceMutationTests(SimpleTestCase):
         self.assertEqual(response.status_code, 403)
         objects.create.assert_not_called()
 
-    @patch("coach_api.views._manual_attendance_learner", return_value=(SimpleNamespace(id=315, _caseload_source=SimpleNamespace(id=901)), {"id": "315"}))
+    @patch("coach_api.views._manual_attendance_learner", return_value=(SimpleNamespace(id=315, coach_id="synthetic-coach", _caseload_source=SimpleNamespace(id=901)), {"id": "315"}))
     @patch("coach_api.views.CoachAttendanceSourceAdjustment.objects")
     @patch("learner_api.attendance_lectures.lecture_register", return_value=[{"source": "microsoft-teams", "session_id": "occ-8"}])
     def test_source_edit_is_saved_for_the_authorised_learner(self, register, objects, _find_learner):
@@ -488,7 +488,7 @@ class ManualAttendanceMutationTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 200)
         objects.update_or_create.assert_called_once_with(
-            learner_id=315, source="microsoft-teams", source_id="occ-8",
+            owner_coach_id="synthetic-coach", learner_profile_id=315, source="microsoft-teams", source_id="occ-8",
             defaults={
                 "owner_email": "coach@example.com", "session_date": date(2026, 10, 1),
                 "module_name": "Data", "session_title": "Session 8", "status": "present",
@@ -496,7 +496,7 @@ class ManualAttendanceMutationTests(SimpleTestCase):
             },
         )
 
-    @patch("coach_api.views._manual_attendance_learner", return_value=(SimpleNamespace(id=315, _caseload_source=SimpleNamespace(id=901)), {"id": "315"}))
+    @patch("coach_api.views._manual_attendance_learner", return_value=(SimpleNamespace(id=315, coach_id="synthetic-coach", _caseload_source=SimpleNamespace(id=901)), {"id": "315"}))
     @patch("coach_api.views.CoachAttendanceSourceAdjustment.objects")
     @patch("learner_api.attendance_lectures.lecture_register", return_value=[{"source": "kbc-attendance", "session_id": "kbc-1"}])
     def test_source_delete_hides_only_that_learners_attendance(self, register, objects, _find_learner):
@@ -510,11 +510,11 @@ class ManualAttendanceMutationTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 204)
         objects.update_or_create.assert_called_once_with(
-            learner_id=315, source="kbc-attendance", source_id="kbc-1",
+            owner_coach_id="synthetic-coach", learner_profile_id=315, source="kbc-attendance", source_id="kbc-1",
             defaults={"owner_email": "coach@example.com", "updated_by": "coach@example.com", "is_deleted": True},
         )
 
-    @patch("coach_api.views._manual_attendance_learner", return_value=(SimpleNamespace(id=315, _caseload_source=SimpleNamespace(id=901)), {"id": "315"}))
+    @patch("coach_api.views._manual_attendance_learner", return_value=(SimpleNamespace(id=315, coach_id="synthetic-coach", _caseload_source=SimpleNamespace(id=901)), {"id": "315"}))
     @patch("coach_api.views.CoachAttendanceSourceAdjustment.objects")
     @patch("learner_api.attendance_lectures.lecture_register", return_value=[])
     def test_orphan_source_edit_and_delete_are_rejected_before_writes(self, register, objects, find_learner):
@@ -2527,26 +2527,23 @@ class MonthlyRiskHistoryTests(SimpleTestCase):
 
 
 class CoachTimetableWindowTests(SimpleTestCase):
-    @patch("coach_api.views.StaffUser.objects.annotate")
-    def test_live_session_access_comes_from_staff_user_coach_grant(self, annotate):
-        annotate.return_value.filter.return_value.exists.return_value = True
+    @patch("coach_api.identities.coach_for_email")
+    def test_live_session_access_comes_from_primary_coach_profile_grant(self, lookup):
+        lookup.return_value = SimpleNamespace(directory_visible=True)
 
         self.assertTrue(coach_has_live_session_access(" Coach@Example.com "))
-        annotate.return_value.filter.assert_called_once_with(
-            staff_email_key="coach@example.com",
-            staff_access_key="coach",
-        )
+        lookup.assert_called_once_with(" Coach@Example.com ")
 
-    @patch("coach_api.views.StaffUser.objects.annotate")
-    def test_live_session_access_rejects_non_coach_staff(self, annotate):
-        annotate.return_value.filter.return_value.exists.return_value = False
+    @patch("coach_api.identities.coach_for_email")
+    def test_live_session_access_rejects_non_coach_staff(self, lookup):
+        lookup.return_value = None
 
         self.assertFalse(coach_has_live_session_access("enrolment@example.com"))
 
-    @patch("coach_api.views.StaffUser.objects.annotate")
-    def test_coach_display_name_comes_from_staff_user(self, annotate):
-        annotate.return_value.filter.return_value.only.return_value.first.return_value = SimpleNamespace(
-            username="Test Coach"
+    @patch("coach_api.identities.coach_for_email")
+    def test_coach_display_name_comes_from_coach_profile(self, lookup):
+        lookup.return_value = SimpleNamespace(
+            username="Test Coach", directory_visible=True
         )
 
         self.assertEqual(coach_staff_display_name("coach@example.com"), "Test Coach")

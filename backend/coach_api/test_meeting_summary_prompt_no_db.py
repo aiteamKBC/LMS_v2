@@ -193,8 +193,8 @@ class MeetingSummaryPromptTests(SimpleTestCase):
         self.assertEqual(summary['actions'], [])
         self.assertEqual(summary['agreedTargets'], [])
         rendered = meeting_summary_plain_text(summary)
-        self.assertIn('Agreed targets\nThe commitments agreed in this meeting are listed '
-                      'in the action plan above.', rendered)
+        self.assertIn('Agreed targets\nNo agreed target found in the available transcript.', rendered)
+        self.assertNotIn('commitments agreed', rendered)
         self.assertNotIn('Strengths', rendered)
 
     def test_summaries_stored_under_the_earlier_schemas_keep_their_own_sections(self):

@@ -23,6 +23,31 @@ def field(key, answer=None, **extra):
 
 
 class ReviewContextTests(SimpleTestCase):
+    def test_previous_targets_prioritize_outstanding_cap_at_three_and_keep_recorded_outcomes(self):
+        for key in ('mcmPlanning', 'reviewPlanning'):
+            definition = {key: {'previousTargets': [
+                {'id': 'done', 'focus': 'Completed target'},
+                {'id': 'partial', 'focus': 'Partly completed target'},
+                {'id': 'open', 'focus': 'Open target'},
+                {'id': 'unknown', 'focus': 'Unreviewed target'},
+                {'id': 'fourth', 'focus': 'Fourth outstanding target'},
+            ], 'previousOutcomes': {'done': 'achieved', 'partial': 'partial', 'open': 'not-achieved'}}}
+            before = deepcopy(definition)
+            result = build_review_context(definition)['previousTargets']
+            self.assertEqual([row['outcome'] for row in result], ['Partly achieved', 'Not achieved', 'Not reviewed'])
+            self.assertEqual([row['focus'] for row in result], ['Partly completed target', 'Open target', 'Unreviewed target'])
+            self.assertTrue(all(row['outstanding'] for row in result))
+            self.assertEqual(definition, before)
+
+    def test_imported_calendar_context_queries_only_the_owned_profile_and_event(self):
+        from .meeting_summary_context import context_for_calendar_record
+        record = SimpleNamespace(event_key='imported-review:synthetic', learner_profile_id=42,
+                                 owner_email='coach@example.invalid')
+        with patch('coach_api.models.ImportedReviewInstance.objects.filter') as query:
+            query.return_value.first.return_value = None
+            self.assertEqual(context_for_calendar_record(record)['questions'], [])
+            query.assert_called_once_with(event_key=record.event_key, learner_profile_id=42,
+                                          owner_email__iexact=record.owner_email)
     def test_previous_imported_mcm_target_keeps_its_calendar_month_in_summary_context(self):
         definition = {'reviewPlanning': {'previousTargets': [
             {'id': 'target-1', 'focus': 'Complete module', 'evidence': 'Portfolio entry',
@@ -83,7 +108,7 @@ class ReviewContextTests(SimpleTestCase):
 
     def test_calendar_context_cannot_load_another_learners_questions(self):
         from .meeting_summary_context import context_for_calendar_record
-        record = SimpleNamespace(review_instance_id='synthetic', learner_id=1, owner_email='coach@example.invalid', pk=7)
+        record = SimpleNamespace(review_instance_id='synthetic', learner_profile_id=1, owner_email='coach@example.invalid', pk=7)
         with patch('curriculum_api.review_management.infrastructure.instance_rows.get_review_instance', return_value={
                 'learner_id': 2, 'coach_email': record.owner_email, 'calendar_event_id': 7}), \
                 patch('curriculum_api.review_management.application.instance_definitions.review_instance_form_definition') as definition:
@@ -144,6 +169,25 @@ class NativeSummaryContextTests(SimpleTestCase):
             self.assertEqual(unwrap(views.coach_review_instance_meeting_summary)(request, 'synthetic').status_code, 200)
             graph.assert_not_called()
             self.assertEqual(generate.call_args.kwargs['review_context']['questions'][0]['answer'], 'Changed')
+
+    def test_edited_summary_is_preserved_even_when_context_changes(self):
+        self.calendar.return_value = SimpleNamespace(event_type='mcr')
+        with patch.object(views, 'stored_coach_meeting_summary', return_value={'status': 'edited', 'contextFingerprint': 'old'}), \
+                patch.object(views, 'fetch_coach_meeting_graph_snapshot') as graph, \
+                patch.object(views, 'ensure_coach_meeting_summary') as generate, \
+                patch.object(views, '_review_instance_meeting_summary_source', return_value={'summaryText': 'Coach edit'}):
+            request = RequestFactory().post('/', {'reviewAnswers': {'question': 'Changed'}}, content_type='application/json')
+            response = unwrap(views.coach_review_instance_meeting_summary)(request, 'synthetic')
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(json.loads(response.content)['meetingSummarySource']['summaryText'], 'Coach edit')
+            graph.assert_not_called()
+            generate.assert_not_called()
+
+    def test_malformed_draft_is_rejected_before_any_provider_call(self):
+        request = RequestFactory().post('/', {'reviewAnswers': []}, content_type='application/json')
+        response = unwrap(views.coach_review_instance_meeting_summary)(request, 'synthetic')
+        self.assertEqual(response.status_code, 400)
+        self.ai.assert_not_called()
 
 
 class ImportedUploadContextTests(SimpleTestCase):

@@ -22,7 +22,9 @@ def account(primary='record-monitor'):
 class WorkspaceGrantTests(SimpleTestCase):
     def setUp(self):
         self.account = account()
-        self.staff = SimpleNamespace(position='Admin', access='record-monitor', access_extra='coach')
+        self.staff = SimpleNamespace(pk=17, position='Admin', access='record-monitor', access_extra='coach')
+        self.enterContext(patch('coach_api.identities.coach_for_staff',
+            side_effect=lambda _: self.staff if 'coach' in self.staff.access_extra.split(',') else None))
 
     def refresh(self):
         with patch('learner_api.models.StaffUser.objects') as manager:

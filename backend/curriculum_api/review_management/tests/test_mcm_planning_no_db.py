@@ -1,7 +1,7 @@
 """MCM target and follow-up contracts; no database or external services."""
 from unittest import TestCase
 
-from curriculum_api.mcm_planning import legacy_target, validate_outcomes, validate_targets
+from curriculum_api.review_management.domain.target_planning import legacy_target, validate_outcomes, validate_targets
 
 
 class McmPlanningTests(TestCase):

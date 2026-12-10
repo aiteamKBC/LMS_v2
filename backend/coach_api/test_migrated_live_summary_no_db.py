@@ -41,7 +41,7 @@ class LiveReviewSummaryTests(SimpleTestCase):
         self.enterContext(patch('socket.socket', side_effect=AssertionError('Live network forbidden')))
         self.enterContext(patch('django.utils.timezone.now', return_value=NOW))
         self.record = CoachCalendarEvent(
-            pk=901, event_key='imported-review:dummy', learner_id=902,
+            pk=901, event_key='imported-review:dummy', learner_profile_id=902,
             owner_email='coach@example.invalid', owner_name='Dummy Coach',
             learner_email='learner@example.invalid', learner_name='Dummy Learner',
             event_type='progress-review', status='in-progress',
@@ -56,7 +56,7 @@ class LiveReviewSummaryTests(SimpleTestCase):
             }],
         }]}
         self.overlay = SimpleNamespace(
-            pk=903, event_key=self.record.event_key, learner_id=902, source_review_id=904,
+            pk=903, event_key=self.record.event_key, learner_profile_id=902, source_review_id=904,
             owner_email=self.record.owner_email, status='in-progress', completed_at=None,
             template_snapshot=template, answers={}, meeting_intelligence={},
             updated_at=NOW, save=Mock(), migrated_signatures=Mock(),
@@ -197,6 +197,31 @@ class LiveReviewSummaryTests(SimpleTestCase):
         self.check(generate=True, answers={'progress': 'Changed draft'})
         self.ai.assert_called_once()
         self.assertEqual(self.ai.call_args.kwargs['review_context']['questions'][0]['answer'], 'Changed draft')
+
+    def test_context_change_does_not_replace_a_coach_edited_teams_recap(self):
+        self.published = True
+        self.assertEqual(self.check(generate=True)[0], 200)
+        self.overlay.meeting_intelligence.update(summaryStatus='edited', summary={
+            **deepcopy(SUMMARY), 'overview': 'The coach edited this recap.'})
+        self.definition['sections'] = [{'fields': [{'id': 'progress', 'title': 'What improved?',
+            'fieldType': 'text_multiline', 'answer': 'Saved answer'}]}]
+        self.ai.reset_mock()
+        self.graph.reset_mock()
+        status, _ = self.check(generate=True, answers={'progress': 'Changed draft'})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.overlay.meeting_intelligence['summary']['overview'], 'The coach edited this recap.')
+        self.assertEqual(self.overlay.meeting_intelligence['summaryStatus'], 'edited')
+        self.ai.assert_not_called()
+        self.graph.assert_not_called()
+
+    def test_previous_targets_and_recorded_outcomes_reach_ai_without_rewriting_history(self):
+        self.published = True
+        self.definition['reviewPlanning'] = {'previousTargets': [{'id': 'old', 'focus': 'Compare work examples'}],
+                                             'previousOutcomes': {'old': 'partial'}}
+        before = deepcopy(self.definition['reviewPlanning'])
+        self.assertEqual(self.check(generate=True)[0], 200)
+        self.assertEqual(self.ai.call_args.kwargs['review_context']['previousTargets'][0]['outcome'], 'Partly achieved')
+        self.assertEqual(self.definition['reviewPlanning'], before)
 
     def test_pending_then_published_transcript_recovers_while_call_remains_open(self):
         status, payload = self.check(generate=True)

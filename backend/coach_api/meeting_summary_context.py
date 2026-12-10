@@ -151,7 +151,7 @@ def context_for_calendar_record(record):
         from curriculum_api.review_management.infrastructure.instance_rows import get_review_instance
         from curriculum_api.review_management.application.instance_definitions import review_instance_form_definition
         instance = get_review_instance(instance_id)
-        if (instance and instance.get('learner_id') == getattr(record, 'learner_id', None)
+        if (instance and instance.get('learner_id') == getattr(record, 'learner_profile_id', None)
                 and str(instance.get('coach_email') or '').casefold() == str(getattr(record, 'owner_email', '')).casefold()
                 and instance.get('calendar_event_id') == getattr(record, 'pk', None)):
             return build_review_context(review_instance_form_definition(instance))
@@ -161,7 +161,7 @@ def context_for_calendar_record(record):
         from .models import ImportedReviewInstance
         from .migrated_reviews import render_sections
         overlay = ImportedReviewInstance.objects.filter(event_key=event_key,
-            learner_id=record.learner_id, owner_email__iexact=record.owner_email).first()
+            learner_profile_id=record.learner_profile_id, owner_email__iexact=record.owner_email).first()
         if overlay and overlay.template_snapshot:
             sections, _warnings = render_sections(overlay.template_snapshot, overlay.answers or {})
             return build_review_context({'sections': sections})

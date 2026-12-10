@@ -26,6 +26,7 @@ def dashboard_marking_projection(context: CoachDashboardContext) -> dict:
           FROM "Learner".learning_reflection_submissions
          WHERE (learner_id,learner_kind) IN (""" + placeholders + """)
            AND status IN ('submitted_for_tutor_review', 'escalated')
+           AND activity_type <> 'extra_activity'
          GROUP BY learner_id
          ORDER BY oldest_pending, learner_id
     """
@@ -36,7 +37,6 @@ def dashboard_marking_projection(context: CoachDashboardContext) -> dict:
     profile_by_id = {
         str(row.id): row
         for row in context.rows
-        if getattr(row, "enrolment_id", None)
     }
     items = []
     total = 0

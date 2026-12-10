@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import RequestFactory, SimpleTestCase, override_settings
 
+from coach_api.meeting_summary_context import build_review_context, context_fingerprint
 from coach_api.models import CoachCalendarEvent
 from coach_api.views import (
     COACH_MEETING_SUMMARY_TRANSCRIPT_CHARS,
@@ -41,6 +42,7 @@ class CoachMeetingSummaryGenerationTests(SimpleTestCase):
         payload = {
             "title": "Monthly Coaching Recap",
             "overview": "The learner and coach reviewed progress.",
+            "strengths": [], "developmentAreas": [], "previousTargets": [], "agreedTargets": [],
             "keyPoints": [],
             "actions": [],
             "nextSteps": [],
@@ -96,6 +98,7 @@ class CoachMeetingSummaryGenerationTests(SimpleTestCase):
         payload = {
             "title": "Monthly Coaching Recap",
             "overview": "",
+            "strengths": [], "developmentAreas": [], "previousTargets": [], "agreedTargets": [],
             "keyPoints": ["Progress was discussed."],
             "actions": [],
             "nextSteps": [],
@@ -289,7 +292,8 @@ class ReviewMeetingSummaryEndpointTests(SimpleTestCase):
     def test_valid_stored_summary_is_returned_without_graph_or_openai(self):
         contexts = self.patches()
         with contexts[0], contexts[1], contexts[2], contexts[3], patch(
-            "coach_api.views.stored_coach_meeting_summary", return_value={"status": "ready"},
+            "coach_api.views.stored_coach_meeting_summary", return_value={"status": "ready",
+                "contextFingerprint": context_fingerprint(build_review_context(self.definition))},
         ), patch(
             "coach_api.views._review_instance_meeting_summary_source",
             return_value={"fieldId": "REVF-SUMMARY", "status": "ready", "summaryText": "Stored"},
@@ -333,7 +337,7 @@ class ReviewMeetingSummaryEndpointTests(SimpleTestCase):
         ):
             response = unwrap(coach_review_instance_meeting_summary)(self.request, "REVI-1")
         self.assertEqual(response.status_code, 200)
-        generate.assert_called_once_with(self.record, retry_failed=True)
+        generate.assert_called_once_with(self.record, retry_failed=True, review_context=build_review_context(self.definition))
 
     def test_uploaded_vtt_generates_without_graph_or_artifact_storage(self):
         request = RequestFactory().post(
@@ -364,7 +368,7 @@ class ReviewMeetingSummaryEndpointTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(payload["meetingSummarySource"]["status"], "ready")
         self.assertIn("uploaded discussion was summarised", payload["meetingSummarySource"]["summaryText"])
-        generate.assert_called_once_with(self.record, "Uploaded discussion.")
+        generate.assert_called_once_with(self.record, "Uploaded discussion.", review_context=build_review_context(self.definition))
         graph.assert_not_called()
         stored_generation.assert_not_called()
 
@@ -461,7 +465,7 @@ class ReviewMeetingSummaryEndpointTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(payload["meetingSummarySource"]["status"], "ready")
         self.assertIn("call was summarised", payload["meetingSummarySource"]["summaryText"])
-        generate.assert_called_once_with(context, "Held over a phone call.")
+        generate.assert_called_once_with(context, "Held over a phone call.", review_context=build_review_context(self.definition))
         graph.assert_not_called()
 
     def test_generating_from_teams_still_requires_a_linked_meeting(self):

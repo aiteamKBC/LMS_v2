@@ -6,10 +6,24 @@ import { hasCoachAccess, loadCompletionNotifications, updateCompletionNotificati
 vi.mock('@/lib/coachFetch', () => ({ coachFetch: vi.fn() }));
 const account = { id: 1, role: 'staff', access: 'coach' } as AuthUser;
 const item = { id: 'completion:1', reminderId: 1, text: 'Synthetic MCM session', unread: true,
-  createdAt: '2026-10-24T12:00:00Z', link: '/coach/coaching-recordings?date=2026-10-23' };
+  createdAt: '2026-10-24T12:00:00Z', link: '/coach/recordings?date=2026-10-23&view=day&zone=Europe%2FLondon&status=all&meeting=0123456789abcdef0123456789abcdef&on=2026-10-23' };
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 describe('completion reminders client', () => {
   beforeEach(() => { clearAllCachedResources(); vi.mocked(coachFetch).mockReset(); });
+  it('accepts the server meeting route and preserves the occurrence and time-zone query', async () => {
+    vi.mocked(coachFetch).mockResolvedValue(response({ items: [item] }));
+    expect(await loadCompletionNotifications(account)).toEqual([item]);
+  });
+  it.each([
+    '/coach/coaching-recordings?date=2026-10-23',
+    '/coach/recordings-other?date=2026-10-23',
+    '/curriculum/coaching-recordings?date=2026-10-23',
+    '//other.invalid/coach/recordings?date=2026-10-23',
+    'https://other.invalid/coach/recordings?date=2026-10-23',
+  ])('rejects an unsupported meeting target: %s', async link => {
+    vi.mocked(coachFetch).mockResolvedValue(response({ items: [{ ...item, link }] }));
+    await expect(loadCompletionNotifications(account)).rejects.toThrow('could not be loaded');
+  });
   it('coalesces reads and keeps accounts separate without polling or document requests', async () => {
     vi.mocked(coachFetch).mockImplementation(async () => response({ items: [item], available: true, message: '' }));
     await Promise.all([loadCompletionNotifications(account), loadCompletionNotifications(account)]);

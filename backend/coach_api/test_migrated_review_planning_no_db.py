@@ -49,7 +49,7 @@ class MigratedReviewPlanningTests(TestCase):
     def test_imported_review_endpoint_selects_month_validation_from_server_template(self):
         from coach_api.views import _validated_imported_review_planning
 
-        overlay = SimpleNamespace(event_key='imported-review:synthetic',
+        overlay = SimpleNamespace(event_key='imported-review:synthetic', learner_profile_id=42,
                                   template_snapshot={'templateSource': {'family': 'MCM'},
                                                      'sections': [{'fields': MCM_FIELDS}]},
                                   meeting_intelligence={})

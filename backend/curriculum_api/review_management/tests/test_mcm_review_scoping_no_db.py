@@ -16,7 +16,7 @@ class McmPreviousReviewScopingTests(TestCase):
 
     def test_only_immediately_previous_review_for_same_learner_and_coach_is_read(self):
         from curriculum_api.review_management.application import instance_planning as review_instances
-        from curriculum_api.mcm_planning import TARGETS_KEY
+        from curriculum_api.review_management.domain.target_planning import TARGETS_KEY
 
         current = {'review_template_id': 'template-1', 'learner_id': 7,
                    'occurrence_number': 2, 'coach_email': 'coach@example.test'}
@@ -38,8 +38,8 @@ class McmPreviousReviewScopingTests(TestCase):
         get_answers.assert_not_called()
 
     def test_previous_native_target_keeps_its_month_for_the_next_review(self):
-        from curriculum_api import review_instances
-        from curriculum_api.mcm_planning import TARGETS_KEY
+        from curriculum_api.review_management.application import instance_planning as review_instances
+        from curriculum_api.review_management.domain.target_planning import TARGETS_KEY
 
         current = {'review_template_id': 'template-1', 'learner_id': 7,
                    'occurrence_number': 2, 'coach_email': 'coach@example.test'}

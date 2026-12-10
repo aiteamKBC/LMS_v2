@@ -14,7 +14,7 @@ export const EMPTY_MARKING_PAGINATION: MarkingQueuePagination = {
 
 export function useMarkingQueue(request: MarkingQueueRequest, enabled: boolean) {
   const coach = useCoachIdentity();
-  const cacheKey = coachSessionKey('marking', coach.email, request.scope, request.status, request.kind, request.page, request.pageSize);
+  const cacheKey = coachSessionKey('marking', coach.email, request.scope, request.status, request.kind, request.learnerId, request.page, request.pageSize);
   const initialCache = readCoachSessionCache<{ items: MarkingSubmission[]; summary: MarkingQueueSummary; pagination: MarkingQueuePagination }>(cacheKey);
   const [items, setItems] = useState<MarkingSubmission[]>(() => initialCache?.items || []);
   const [summary, setSummary] = useState(() => initialCache?.summary || EMPTY_MARKING_SUMMARY);
@@ -28,10 +28,12 @@ export function useMarkingQueue(request: MarkingQueueRequest, enabled: boolean) 
     const cached = readCoachSessionCache<{ items: MarkingSubmission[]; summary: MarkingQueueSummary; pagination: MarkingQueuePagination }>(cacheKey);
     if (cached) {
       setItems(cached.items); setSummary(cached.summary); setPagination(cached.pagination); setLoading(false);
-    } else setLoading(true);
+    } else {
+      setItems([]); setSummary(EMPTY_MARKING_SUMMARY); setPagination(EMPTY_MARKING_PAGINATION); setLoading(true);
+    }
     setError('');
     try {
-      const data = await fetchMarkingQueue({ kind: request.kind, page: request.page, pageSize: request.pageSize, scope: request.scope, status: request.status });
+      const data = await fetchMarkingQueue({ kind: request.kind, learnerId: request.learnerId, page: request.page, pageSize: request.pageSize, scope: request.scope, status: request.status });
       if (current !== sequence.current) return;
       const next = {
         items: data.items || [],
@@ -44,11 +46,10 @@ export function useMarkingQueue(request: MarkingQueueRequest, enabled: boolean) 
       setPagination(next.pagination);
     } catch (reason) {
       if (current !== sequence.current) return;
-      if (cached) return;
       setItems([]);
       setError(reason instanceof Error ? reason.message : 'Unable to load the marking queue.');
     } finally { if (current === sequence.current) setLoading(false); }
-  }, [cacheKey, enabled, request.kind, request.page, request.pageSize, request.scope, request.status]);
+  }, [cacheKey, enabled, request.kind, request.learnerId, request.page, request.pageSize, request.scope, request.status]);
   useEffect(() => { const counter = sequence; void load(); return () => { ++counter.current; }; }, [load]);
   return { items, summary, pagination, loading, error, refresh: load };
 }
