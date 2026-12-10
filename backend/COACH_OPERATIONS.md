@@ -29,15 +29,24 @@ continuously supervised Graph-capable worker process, including startup, health
 checks, restart policy, and deployment ownership. The HTTP `202` contract must not
 be enabled until that worker is deployed and verified.
 
-## Coach Dashboard read models
+## Coach Dashboard refresh - automatic scheduler retired
 
-Coach Dashboard projections are stored in `public.platform_read_models` and
-rebuilt through the shared read-model refresh queue. Serving processes do not
-start a Coach-specific snapshot scheduler. The retired
-`refresh_coach_dashboard_snapshots` command must not be scheduled.
+Serving processes do not start a Coach-specific snapshot scheduler.
+`start_scheduler()` always returns `False`, even when an old environment flag
+remains enabled. Dashboard requests read current, coach-scoped domain data and
+do not schedule snapshot refreshes or rebuild a persistent snapshot.
 
-Verify shared rows by `model_key`, `scope_type`, `scope_id`, `schema_version`,
-`status`, and `built_at`.
+The old `CoachDashboardSnapshot` model and
+`refresh_coach_dashboard_snapshots` command are retired. Do not schedule the
+command or use it for manual recovery. Shared projections, where still consumed,
+use `public.platform_read_models` and the application refresh queue.
+
+The visible-row activity-plan stream remains scoped to selected learners. It
+does not update every attendance/hour field. A disconnected stream offers an
+explicit reconnect without timed retries. Worker delivery and provisioning must
+be verified separately; this merge does not activate workers, cron jobs or
+production settings. Do not substitute repeated discovery scans for a missing
+event integration.
 
 ## Monthly Coach Effectiveness email
 

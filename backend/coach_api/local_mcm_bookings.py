@@ -52,7 +52,7 @@ def local_mcm_metadata(record):
     return str(review_id), planned.strftime("%Y-%m") if planned else ""
 
 
-def legacy_mcm_calendar_records(owner_email, event_keys, *, lock=False):
+def legacy_mcm_calendar_records(owner_email, event_keys, *, lock=False, owner_emails=None, review_ids=None):
     """Map exact local review IDs in learner booking keys to coach review keys.
 
     A date, name, or email alone never associates a meeting. Both the local
@@ -65,8 +65,19 @@ def legacy_mcm_calendar_records(owner_email, event_keys, *, lock=False):
     query = CoachCalendarEvent.objects.filter(
         event_type="mcr", idempotency_key__startswith="learner-book:mcm:",
     )
+    if review_ids is not None:
+        ids = sorted({int(value) for value in review_ids})
+        if not ids:
+            return {}
+        # A windowed calendar already knows the source reviews it must hydrate.
+        # Keep the month unrestricted for moved appointments and old bookings.
+        query = query.filter(idempotency_key__regex=(
+            r'^learner-book:mcm:[^:]+:[0-9]+:[^:]*:(' + '|'.join(map(str, ids)) + ')$'))
     if owner_email is not None:
         query = query.filter(owner_email__iexact=owner_email)
+    if owner_emails is not None:
+        from django.db.models.functions import Lower, Trim
+        query = query.annotate(owner_key=Lower(Trim('owner_email'))).filter(owner_key__in=sorted(owner_emails))
     if lock:
         query = query.select_for_update()
     candidates = []

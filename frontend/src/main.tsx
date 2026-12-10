@@ -15,9 +15,11 @@ import './styles/search-fields.css'
 import { installAuditRequestContext } from './lib/auditRequestContext'
 import { installIdempotencyKeys } from './lib/idempotencyKey'
 import { installPerformanceDiagnostics } from './lib/performanceDiagnostics'
+import { installReviewHistoryGuard } from './lib/reviewHistoryGuard'
 
 installPerformanceDiagnostics()
 installAuditRequestContext()
+installReviewHistoryGuard()
 installIdempotencyKeys()
 
 createRoot(document.getElementById('root')!).render(

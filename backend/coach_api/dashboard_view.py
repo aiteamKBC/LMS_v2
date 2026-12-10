@@ -1,9 +1,7 @@
 """HTTP boundary for the Coach Dashboard read model."""
 
 import logging
-import hashlib
 from copy import deepcopy
-from threading import Lock
 from time import perf_counter
 
 from django.http import JsonResponse
@@ -14,18 +12,14 @@ from config.observability import metric_event
 
 from .auth import authenticated_coach_email, coach_access_required
 from . import dashboard_cache
-from .dashboard_refresh import annotate_snapshot_freshness, schedule_coach_dashboard_refresh, snapshot_needs_refresh
+# Compatibility patch points for existing consumers; GETs never invoke them.
+from .dashboard_refresh import schedule_coach_dashboard_refresh, snapshot_needs_refresh
 from .errors import coach_error
 from .services.dashboard.service import CoachDashboardService
 from .services.dashboard.sections import load_section, normalize_otjh_contract, paginate_learners, all_learners, summarize_meetings
 from .validation import ObjectValidator, ValidationError, validation_error_response
 from .services.dashboard.upcoming import next_work_week, upcoming_meetings
 from .services.dashboard.timing import dashboard_stage
-
-
-# Bound memory and serialize the one-time bootstrap for parallel section GETs.
-# Existing snapshots (including older versions) never take this cold path.
-_bootstrap_locks = [Lock() for _ in range(64)]
 
 
 def _dashboard_perf(stage, started, *, learner_count=None):
@@ -43,22 +37,13 @@ def _dashboard_perf(stage, started, *, learner_count=None):
 @coach_access_required
 @require_GET
 def coach_dashboard(request):
-    """Return the cached or persisted Dashboard read model for one effective coach."""
+    """Return current domain facts, with an owner-scoped response cache."""
     endpoint_started = perf_counter()
     owner_email = authenticated_coach_email(request)
     cached_dashboard = dashboard_cache.get_cached_coach_dashboard(owner_email)
+    if cached_dashboard is not None and (cached_dashboard.get('readModel') or {}).get('source') != 'current-tables':
+        cached_dashboard = None
     if cached_dashboard is not None:
-        try:
-            cached_dashboard = CoachDashboardService(owner_email).normalize_start_dates(cached_dashboard, refresh_otjh=True)
-            normalize_otjh_contract(cached_dashboard)
-        except Exception:
-            logging.getLogger(__name__).exception("coach_dashboard_start_date_read_failed")
-            # Use the normal guarded loader/error response if source reads fail.
-            cached_dashboard = None
-    if cached_dashboard is not None:
-        annotate_snapshot_freshness(cached_dashboard)
-        if snapshot_needs_refresh(cached_dashboard):
-            schedule_coach_dashboard_refresh(owner_email, reason="stale-cache-hit")
         _dashboard_perf(
             "cache_hit", endpoint_started,
             learner_count=len(cached_dashboard.get("learners", [])),
@@ -92,8 +77,6 @@ def coach_dashboard(request):
         "total", endpoint_started,
         learner_count=len(response_payload.get("learners", [])),
     )
-    if snapshot_needs_refresh(response_payload):
-        schedule_coach_dashboard_refresh(owner_email, reason="stale-snapshot-read")
     normalize_otjh_contract(response_payload)
     dashboard_cache.cache_coach_dashboard(owner_email, response_payload)
     response = JsonResponse(response_payload)
@@ -145,34 +128,18 @@ def coach_dashboard_section(request, section):
     try:
         payload = dashboard_cache.get_cached_dashboard_section(owner_email, section)
         cache_status = "HIT" if payload is not None else "MISS"
-        if payload is not None and section != "meetings":
-            # Keep the same read-time Profile date/hidden-status protection as
-            # the legacy endpoint, even while the durable snapshot is stale.
-            payload = CoachDashboardService(owner_email).normalize_start_dates(payload, refresh_otjh=True)
-            with dashboard_stage("otjh_enrichment"):
-                normalize_otjh_contract(payload)
-        if payload is not None:
-            annotate_snapshot_freshness(payload)
+        if payload is not None and (payload.get('readModel') or {}).get('source') != 'current-tables':
+            payload = None
+            cache_status = 'MISS'
         if payload is None:
             payload = load_section(owner_email, section)
-            if payload is None:
-                index = int.from_bytes(hashlib.sha256(owner_email.encode()).digest()[:2], "big") % len(_bootstrap_locks)
-                with _bootstrap_locks[index]:
-                    payload = load_section(owner_email, section)
-                    if payload is None:
-                        # Preserve first-use behavior for coaches with no durable
-                        # snapshot. Followers reuse that one persisted build.
-                        CoachDashboardService(owner_email).refresh()
-                        payload = load_section(owner_email, section)
-                if payload is None:
-                    raise RuntimeError("Dashboard snapshot was not persisted.")
             dashboard_cache.cache_dashboard_section(owner_email, section, payload)
-        if snapshot_needs_refresh(payload):
-            schedule_coach_dashboard_refresh(owner_email, reason=f"dashboard-{section}-read")
+        elif section != 'meetings':
+            payload = CoachDashboardService(owner_email).normalize_start_dates(payload, refresh_otjh=True)
+            normalize_otjh_contract(payload)
         if section == 'learners':
             from .activity_plan_snapshots import attach_snapshots
-            # Overlay fresh, learner-scoped summaries even when the rest of the
-            # dashboard came from its older hourly snapshot/response cache.
+            # Plan counts have their own entity-scoped projection and freshness state.
             payload = deepcopy(payload)
             attach_snapshots(owner_email, payload)
         with dashboard_stage("serialization"):

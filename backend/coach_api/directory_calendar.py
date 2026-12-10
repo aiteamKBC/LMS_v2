@@ -11,6 +11,30 @@ from django.db.models.functions import Lower, Trim
 from .models import CoachCalendarEvent
 
 
+def _event_identities(event):
+    return {
+        (kind, str(event[field])) for field, kind in (
+            ('eventKey', 'key'), ('calendarEventKey', 'key'),
+            ('calendarEventId', 'id'), ('operationId', 'operation'),
+        ) if event.get(field)
+    }
+
+
+def merge_calendar_events(preview, bookings):
+    """Keep review identity while overlaying a newer copy of the same booking."""
+    result = [dict(event) for event in preview]
+    for event in bookings:
+        identities = _event_identities(event)
+        match = next((index for index, current in enumerate(result)
+                      if identities & _event_identities(current)), None)
+        if match is None:
+            result.append(dict(event))
+        else:
+            previous = result[match]
+            result[match] = {**previous, **event, 'eventKey': previous.get('eventKey') or event.get('eventKey')}
+    return result
+
+
 def missing_booking_owners(coach_emails, rows, start_date, end_date):
     """Compare durable booking identities, never titles, dates or learner IDs."""
     represented = {email: set() for email in coach_emails}
@@ -104,6 +128,9 @@ def read_missing_bookings(coach_emails, rows, start_date, end_date):
         profile.id: profile
         for profile in LearnerProfile.objects.filter(id__in=sorted(learner_ids)).select_related(
             'programme_record', 'cohort_record', 'group_record',
+        ).only(
+            'id', 'full_name', 'email', 'learner_type', 'enrolment_id',
+            'programme_record__name', 'cohort_record__cohort_name', 'group_record__group_name',
         )
     }
     template_ids = {record.review_template_id for record in missing if record.review_template_id}

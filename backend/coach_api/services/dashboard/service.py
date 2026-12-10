@@ -41,28 +41,9 @@ class CoachDashboardService:
     SCHEMA_VERSION = 23
 
     def build(self) -> dict:
-        """Read the persistent projection; build once only if it is absent."""
-        from coach_api.read_model import MODEL_KEY, SCOPE_TYPE
-        from read_models.repository import get_read_model
-
-        shared = get_read_model(
-            MODEL_KEY,
-            SCOPE_TYPE,
-            self.context.owner_email,
-            schema_version=self.SCHEMA_VERSION,
-            cache_ttl=max(int(getattr(settings, "COACH_DASHBOARD_CACHE_TTL", 30)), 1),
-        )
-        if shared is not None:
-            from coach_api.dashboard_refresh import read_model_metadata
-
-            payload = dict(shared.payload)
-            payload["readModel"] = read_model_metadata(
-                version=shared.schema_version,
-                refreshed_at=shared.refreshed_at,
-                expires_at=shared.expires_at,
-            )
-            return self.normalize_start_dates(payload, refresh_otjh=True)
-        return self.refresh()
+        """Compose current domain facts; HTTP reads never persist a snapshot."""
+        from .current import build_current
+        return build_current(self.context.owner_email, today=self.context.today)
 
     def normalize_start_dates(self, previous_payload: dict, *, refresh_otjh=False) -> dict:
         """Correct persisted/cached dates with read-only, coach-scoped source reads.

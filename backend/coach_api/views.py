@@ -105,7 +105,6 @@ from learner_api import canonical_learning
 # write paths so all three record the same columns. See submission_audit.
 from learner_api.submission_audit import (
     SUBMISSION_AUDIT_COLUMNS,
-    SUBMISSION_AUDIT_SQL,
     record_submission_row,
 )
 from learner_api.active_users import components_target_to_date, completed_hours_value_from_progress, current_curriculum_ksb_items_for_learner, current_week_label, dedupe_otjh_progress_records, refresh_learner_ksb_snapshot
@@ -1463,7 +1462,7 @@ def contact_value(contact: dict, *keys: str):
 def learner_employer_attendee(
     learner: LearnerProfile | SimpleNamespace,
     source_row: CommercialUser | EnrolmentUser | SimpleNamespace | dict | None = None,
-    *, employers_by_id: dict | None = None,
+    *, employers_by_id: dict | None = None, employers=None,
 ) -> dict[str, str]:
     """Best effort employer contact for Progress Review invites.
 
@@ -1480,9 +1479,12 @@ def learner_employer_attendee(
     employer_id = row_value(source, "employer_id", "Employer_id", "employerId", "EmployerId")
     if employer_id not in (None, ""):
         try:
-            employer = employers_by_id.get(int(employer_id)) if employers_by_id is not None else (
-                Employer.objects.filter(pk=employer_id).only("first_name", "surname", "email").first()
-            )
+            if employers_by_id is not None:
+                employer = employers_by_id.get(int(employer_id))
+            elif employers is not None:
+                employer = employers.get(str(int(employer_id)))
+            else:
+                employer = Employer.objects.filter(pk=employer_id).only("first_name", "surname", "email").first()
         except (DatabaseError, ValueError, TypeError):
             employer = None
         if employer is not None:
@@ -3710,7 +3712,7 @@ def serialize_caseload_learner(
     }, latest_activity)
 
 
-def serialize_caseload_dashboard_learner(row: LearnerProfile | SimpleNamespace) -> dict:
+def serialize_caseload_dashboard_learner(row: LearnerProfile | SimpleNamespace, *, include_plan=True) -> dict:
     """Serialize only the fields the coach dashboard needs immediately."""
     schedule_planned, schedule_start, schedule_end = caseload_schedule_values(row)
     profile_start = caseload_profile_start_date(row)
@@ -3756,8 +3758,8 @@ def serialize_caseload_dashboard_learner(row: LearnerProfile | SimpleNamespace) 
     # Reading these values from LearnerProfile would lazy-load the full
     # training-plan relation once per learner after the lean `.only()` query.
     schedule_source = getattr(row, "_caseload_source", None) or row
-    current_week = current_week_label(schedule_source)
-    components_target = components_target_to_date(schedule_source)
+    current_week = current_week_label(schedule_source) if include_plan else None
+    components_target = components_target_to_date(schedule_source) if include_plan else None
 
     return {
         "id": str(row.id),
@@ -7269,8 +7271,62 @@ BRIEF_SUMMARY_LIMITS = {
     'agreedTargets': (2, 140),
     'support': (1, 130),
 }
+
+
+
 BRIEF_SUMMARY_ACTIONS = 3
+
+
+
 BRIEF_SUMMARY_ACTION_TITLE = 130
+
+
+
+def _brief_action_line(number: int, item: dict) -> str:
+    """One readable action line: what, who, by when, and how firm it is.
+
+    'Not agreed' is the model's marker for a detail nobody settled. Printed
+    raw it reads as a rejected action, and next to a named owner it is simply
+    confusing, so each is spelled out as the open question it actually is.
+    """
+    text = clean_text(item.get("title")).rstrip('.')
+    owner = clean_text(item.get("owner"))
+    due = clean_text(item.get("dueDate"))
+    detail = [
+        "owner to be agreed" if owner in {"", "Not agreed"} else owner,
+        "deadline to be agreed" if due in {"", "Not agreed"} else f"by {due}",
+    ]
+    status = clean_text(item.get("status")).casefold() or "proposed"
+    if item.get("carriedOver") is True:
+        status = f"{status}, carried over"
+    return f"{number}. {text} — {', '.join(detail)} ({status})"
+
+
+
+def _brief_summary_text(parts: list, summary: dict, layout) -> str:
+    """The brief layout: blank lines between sections and numbered actions.
+
+    Kept apart from the earlier schemas' renderer so a stored summary still
+    reads exactly as the answer that was saved from it.
+    """
+    for heading, key in layout:
+        values = summary.get(key) or []
+        if key == "agreedTargets" and not values:
+            # Empty targets must not imply agreement: actions may also be empty
+            # or contain proposals that neither party has accepted.
+            parts.extend(("", heading,
+                          "No agreed target found in the available transcript."))
+            continue
+        if not values:
+            continue
+        parts.extend(("", heading))
+        for position, item in enumerate(values, start=1):
+            if key == "actions" and isinstance(item, dict):
+                parts.append(_brief_action_line(position, item))
+            elif not isinstance(item, dict) and clean_text(item):
+                parts.append(f"• {clean_text(item)}")
+    return "\n".join(parts)
+
 
 
 def normalize_meeting_summary_payload(payload, event_type: str = "") -> dict:
@@ -7356,51 +7412,6 @@ def normalize_meeting_summary_payload(payload, event_type: str = "") -> dict:
     if has_agreed_targets:
         summary["agreedTargets"] = normalized_summary_list(payload.get("agreedTargets"), limit=4, item_limit=220)
     return summary
-
-
-def _brief_action_line(number: int, item: dict) -> str:
-    """One readable action line: what, who, by when, and how firm it is.
-
-    'Not agreed' is the model's marker for a detail nobody settled. Printed
-    raw it reads as a rejected action, and next to a named owner it is simply
-    confusing, so each is spelled out as the open question it actually is.
-    """
-    text = clean_text(item.get("title")).rstrip('.')
-    owner = clean_text(item.get("owner"))
-    due = clean_text(item.get("dueDate"))
-    detail = [
-        "owner to be agreed" if owner in {"", "Not agreed"} else owner,
-        "deadline to be agreed" if due in {"", "Not agreed"} else f"by {due}",
-    ]
-    status = clean_text(item.get("status")).casefold() or "proposed"
-    if item.get("carriedOver") is True:
-        status = f"{status}, carried over"
-    return f"{number}. {text} — {', '.join(detail)} ({status})"
-
-
-def _brief_summary_text(parts: list, summary: dict, layout) -> str:
-    """The brief layout: blank lines between sections and numbered actions.
-
-    Kept apart from the earlier schemas' renderer so a stored summary still
-    reads exactly as the answer that was saved from it.
-    """
-    for heading, key in layout:
-        values = summary.get(key) or []
-        if key == "agreedTargets" and not values:
-            # Saying a target was not "found" reads as a gap in the review. The
-            # commitments are above; only a separate development target is absent.
-            parts.extend(("", heading,
-                          "The commitments agreed in this meeting are listed in the action plan above."))
-            continue
-        if not values:
-            continue
-        parts.extend(("", heading))
-        for position, item in enumerate(values, start=1):
-            if key == "actions" and isinstance(item, dict):
-                parts.append(_brief_action_line(position, item))
-            elif not isinstance(item, dict) and clean_text(item):
-                parts.append(f"• {clean_text(item)}")
-    return "\n".join(parts)
 
 
 def meeting_summary_plain_text(summary: dict) -> str:
@@ -10121,55 +10132,22 @@ def build_live_session_calendar_event(
 
 
 def coach_has_live_session_access(owner_email: str) -> bool:
-    """Use the enrolment staff access grant as the coach authority.
-
-    Curriculum staff profiles used to gate live sessions through
-    ``assigned_group_ids``. Staff identity and workspace access now live in
-    enrolment."Staff_users", so the dashboard admits only the staff row whose
-    email matches the requested owner and whose Access grant is ``coach``.
-    """
-    requested_owner = normalize_email(owner_email)
-    if not requested_owner:
-        return False
+    """Keep the primary-Coach live-session rule using the Coach profile grant."""
+    from .identities import coach_for_email
     try:
-        return (
-            StaffUser.objects.annotate(
-                staff_email_key=Lower(Trim("email")),
-                staff_access_key=Lower(Trim("access")),
-            )
-            .filter(
-                staff_email_key=requested_owner,
-                staff_access_key=ACCESS_COACH,
-            )
-            .exists()
-        )
+        coach = coach_for_email(owner_email) if normalize_email(owner_email) else None
+        return bool(coach and coach.directory_visible)
     except DatabaseError:
         return False
 
 
 def coach_staff_display_name(owner_email: str) -> str:
-    requested_owner = normalize_email(owner_email)
-    if not requested_owner:
-        return ""
+    from .identities import coach_for_email
     try:
-        row = (
-            StaffUser.objects.annotate(
-                staff_email_key=Lower(Trim("email")),
-                staff_access_key=Lower(Trim("access")),
-            )
-            .filter(
-                staff_email_key=requested_owner,
-                staff_access_key=ACCESS_COACH,
-            )
-            .only("username")
-            .first()
-        )
-    except Exception:
-        # Display-name lookup is optional; coach data must remain available when
-        # the staff database is offline, unavailable in tests, or still on a
-        # legacy schema.
-        return ""
-    return clean_text(getattr(row, "username", None))
+        coach = coach_for_email(owner_email) if normalize_email(owner_email) else None
+        return coach.username if coach and coach.directory_visible else ''
+    except DatabaseError:
+        return ''
 
 
 def staff_assignment_match_key(value: str | None) -> str:
@@ -10709,6 +10687,7 @@ def fetch_aptem_review_events(
     projection_month: str | None = None,
     projection_review_ids: list | None = None,
     projection_event_keys: list | None = None,
+    calendar_window: tuple[date, date] | None = None,
 ) -> tuple[list[dict], set[int]]:
     """Shape verified Aptem rows as the common coach calendar event contract."""
     from .review_sources import imported_identity, imported_learner_identity, number_imported_events
@@ -10732,6 +10711,14 @@ def fetch_aptem_review_events(
         return [], set()
 
     profile_ids = sorted(int(row.id) for row in profiles_by_aptem.values())
+    window = None
+    if calendar_window is not None:
+        from .calendar_review_window import imported_review_window
+        window = imported_review_window(list(profiles_by_aptem.values()),
+            {pk: aptem_by_profile[pk] for pk in profile_ids},
+            start=calendar_window[0], end=calendar_window[1], using=get_learner_db_alias())
+        if not window.sequences:
+            return [], window.contributors
     source_identities = {row.id: imported_learner_identity(row) for row in profiles_by_aptem.values()}
     query_params: list = [profile_ids]
     monthly_types = {clean_text(value).casefold() for value in REVIEW_TYPES["monthly-coaching"]}
@@ -10787,6 +10774,10 @@ def fetch_aptem_review_events(
           AND NULLIF(BTRIM(lr.review_type), '') IS NOT NULL
         ORDER BY COALESCE(lr.completed_date, lr.planned_scheduled_date), lr.id
     """
+    if window is not None:
+        query, ordering = query.rsplit('ORDER BY', 1)
+        query += ' AND lr.id=ANY(%s) ORDER BY' + ordering
+        query_params.append(sorted(window.sequences))
     if projection_month:
         # Monthly Focus does not render sequence numbers. Keep legacy raw date
         # formats as candidates for the shared parser; indexed ISO rows and
@@ -10941,6 +10932,10 @@ def fetch_aptem_review_events(
     if unknown_visibility:
         logger.info("aptem_modern_visibility_unknown source=calendar count=%s", unknown_visibility)
     numbered = number_imported_events(events)
+    if window is not None:
+        for event in numbered:
+            event['sequence'] = window.sequences[int(event['reviewId'])]
+        contributing_profiles = window.contributors
     return [event for event in numbered
             if (not start_date or event["date"] >= start_date.isoformat())
             and (not end_date or event["date"] <= end_date.isoformat())], contributing_profiles
@@ -10980,6 +10975,7 @@ def resolve_coach_review_events(
     start_date: date | None = None,
     end_date: date | None = None,
     source_schedule_rows: tuple[dict, dict] | None = None,
+    imported_window: tuple[date, date] | None = None,
 ) -> dict:
     """An Aptem identity always owns its imported Review source, even if empty."""
     unavailable_profiles: frozenset[int] = frozenset()
@@ -11002,6 +10998,7 @@ def resolve_coach_review_events(
             # Window filtering follows local booking enrichment in the timetable.
             start_date=None,
             end_date=None,
+            **({'calendar_window': imported_window} if imported_window is not None else {}),
         )
     except DatabaseError as exc:
         # Imported reviews are one source in a mixed timetable. A slow or
@@ -11018,9 +11015,15 @@ def resolve_coach_review_events(
             learner, commercial_rows=commercial_rows, enrolment_rows=enrolment_rows,
         ) for learner in learners
     }
+    native_learners = [
+        learner for learner in learners
+        if int(learner.id) not in aptem_by_profile and int(learner.id) not in identity_conflicts
+    ]
+    contact_profiles = {str(row.id) for row in native_learners} | {
+        str(event.get('learnerId')) for event in aptem_events if review_event_category(event) == 'progress-review'}
     employer_sources = [
         sources_by_learner[str(learner.id)] or getattr(learner, "_caseload_source", None)
-        for learner in learners
+        for learner in learners if str(learner.id) in contact_profiles
     ]
     employer_ids = {parse_int(row_value(source, "employer_id", "Employer_id", "employerId", "EmployerId"), 0)
                     for source in employer_sources}
@@ -11032,11 +11035,8 @@ def resolve_coach_review_events(
     except DatabaseError:
         # Preserve the contact adapter's best-effort fallback without retrying
         # an unavailable employer table separately for every learner.
+        logger.warning('Review employer contacts could not be loaded; using linked source contacts.')
         employers_by_id = {}
-    native_learners = [
-        learner for learner in learners
-        if int(learner.id) not in aptem_by_profile and int(learner.id) not in identity_conflicts
-    ]
     events: list[dict] = list(aptem_events)
     # Imported PRs use the same linked employer as native PR invitations.
     # Resolve once per learner, using the already loaded source identities.
@@ -11084,10 +11084,14 @@ def resolve_coach_review_events(
         "curriculumLearners": len(native_learners),
         "curriculumMcmFallbackLearners": 0,
     }
-    review_template_cache: dict[str, list[dict]] = {}
+    review_template_cache = review_application_learner_occurrences.ReviewTemplateCache()
+    programme_cache = {}
 
     for learner in native_learners:
-        programme_id = resolve_curriculum_programme_id(getattr(learner, "programme_id", None) or getattr(learner, "programme", None))
+        programme_key = getattr(learner, "programme_id", None) or getattr(learner, "programme", None)
+        if programme_key not in programme_cache:
+            programme_cache[programme_key] = resolve_curriculum_programme_id(programme_key)
+        programme_id = programme_cache[programme_key]
         template_identifiers = review_application_learner_occurrences.programme_review_template_identifiers(
             programme_id, template_cache=review_template_cache,
         )
@@ -12292,7 +12296,7 @@ def coach_timetable_schedule_event(request):
     if session_type in {"catch-up", "student-support"}:
         current_session = CoachCalendarEvent.objects.filter(
             event_key=event_key, owner_email__iexact=owner_email,
-            learner_id=int(base_event["learnerId"]), event_type=session_type,
+            learner_profile_id=int(base_event["learnerId"]), event_type=session_type,
         ).only("event_type", "status", "scheduled_date", "scheduled_time", "duration_minutes").first()
         try:
             validate_coach_session_start(session_type, scheduled_date, scheduled_time, duration_minutes,
@@ -12511,7 +12515,7 @@ def coach_timetable_book_event(request):
             return None
         report = CoachAbsenceReport.objects.filter(
             pk=absence_report_id,
-            coach_id=owner_id,
+            owner_coach_id=owner_id,
             learner_profile_id=learner.id,
         ).first()
         if not report:
@@ -12576,7 +12580,7 @@ def coach_timetable_book_event(request):
             try:
                 report = linked_report(replay.event_key)
                 if report:
-                    from learner_api.session_recovery import _record_linked_catchup
+                    from learner_api.session_recovery import record_linked_catchup_for_profile
                     with transaction.atomic():
                         report = CoachAbsenceReport.objects.select_for_update().get(pk=report.pk)
                         if report.catchup_event_key and report.catchup_event_key != replay.event_key:
@@ -12586,7 +12590,7 @@ def coach_timetable_book_event(request):
                             report.recovery_method = "catch-up"
                             report.status = CoachAbsenceReport.STATUS_APPROVED
                             report.save(update_fields=["catchup_event_key", "recovery_method", "status", "updated_at"])
-                            _record_linked_catchup(learner.enrolment_id, report.attendance_id, replay.event_key)
+                            record_linked_catchup_for_profile(learner_id, report.attendance_id, replay.event_key)
             except LearnerCalendarConflict as exc:
                 return JsonResponse({"detail": str(exc)}, status=409)
         event = build_catchup_calendar_event(replay, owner_name=owner_name, learner=learner)
@@ -12673,12 +12677,12 @@ def coach_timetable_book_event(request):
 
     if absence_report_id:
         try:
-            from learner_api.session_recovery import _record_linked_catchup
+            from learner_api.session_recovery import record_linked_catchup_for_profile
             with transaction.atomic():
                 # learner_id is the canonical Learner.learners profile pk.
                 report = CoachAbsenceReport.objects.select_for_update().filter(
                     pk=absence_report_id,
-                    coach_id=owner_id,
+                    owner_coach_id=owner_id,
                     learner_profile_id=learner.id,
                 ).first()
                 if not report:
@@ -12693,7 +12697,7 @@ def coach_timetable_book_event(request):
                 report.recovery_method = "catch-up"
                 report.status = CoachAbsenceReport.STATUS_APPROVED
                 report.save(update_fields=["catchup_event_key", "recovery_method", "status", "updated_at"])
-                _record_linked_catchup(learner.enrolment_id, report.attendance_id, record.event_key)
+                record_linked_catchup_for_profile(learner_id, report.attendance_id, record.event_key)
         except LearnerCalendarConflict as exc:
             try:
                 cancel_reserved_calendar_event(record)
@@ -13220,8 +13224,9 @@ def dashboard_imported_completed_review_dates(profile_ids, *, owner_email, owner
         coach_email_key=Lower(Trim("coach_email")),
     ).filter(coach_email_key=normalize_email(owner_email), pk__in=profile_ids).only(
         "id", "aptem_id", "enrolment_id", "full_name", "email", "learner_type",
-        "programme_id", "cohort_id", "group_id",
-    ))
+        "programme_id", "cohort_id", "group_id", "programme_record__name",
+        "cohort_record__cohort_name", "group_record__group_name",
+    ).select_related("programme_record", "cohort_record", "group_record"))
     aptem_by_profile, _conflicts = resolve_effective_aptem_ids(profiles)
     if not aptem_by_profile:
         return {}
@@ -13590,7 +13595,7 @@ def coach_manual_attendance(request, record_id=None):
             return JsonResponse(serialize_manual_attendance(existing), status=200)
         record = CoachManualAttendance.objects.create(
             owner_email=owner_email,
-            coach_id=profile.coach_id,
+            owner_coach_id=profile.coach_id,
             learner_profile_id=int(learner["id"]),
             learner_name=learner["name"],
             learner_email=learner.get("email") or "",
@@ -13635,7 +13640,7 @@ def coach_source_attendance(request):
         return JsonResponse({"detail": "Attendance source does not belong to this learner register."}, status=404)
 
     lookup = {
-        "coach_id": profile.coach_id,
+        "owner_coach_id": profile.coach_id,
         "learner_profile_id": int(learner_id),
         "source": source_name,
         "source_id": source_id,
@@ -13807,14 +13812,11 @@ def caseload_counts_by_coach(coach_emails: set[str]) -> dict[str, dict[str, int]
 
 
 def coach_performance_metrics_by_coach(
-    coach_emails: set[str], *, today: date | None = None,
+    coach_emails: set[str], *, today: date | None = None, metric='all',
 ) -> dict[str, dict]:
     """Summarise coach performance from the authoritative learner sources.
 
-    Attendance and OTJH remain compact values in the shared dashboard read
-    model. PR and MCM figures come from ``Learner.reviews`` and pending work
-    comes from the assignment marking table; neither may be inferred from
-    generated calendar events in a read-model payload.
+    Figures combine current accepted hours, attendance, reviews and marking.
     """
     if not coach_emails:
         return {}
@@ -13822,61 +13824,43 @@ def coach_performance_metrics_by_coach(
     today = today or timezone.localdate()
     pr_start = today - timedelta(weeks=12)
     mcm_start = today - timedelta(weeks=4)
-    # Production model names use Django's schema-qualified ``Schema\".\"table``
-    # convention and therefore need the same outer quotes Django adds.
-    from coach_api.read_model import MODEL_KEY, SCOPE_TYPE
-    from coach_api.services.dashboard.service import CoachDashboardService
-    from read_models.models import ReadModel
+    from learner_api.learner_coach_columns import learner_coach_sql
+    from .services.dashboard.current import performance_learner_metrics
+    database = get_learner_db_alias()
+    coach_email_sql = learner_coach_sql('learners', using=database)
+    if metric == 'all':
+        current_metrics = performance_learner_metrics(coach_emails, today=today)
+    elif metric in {'otjh', 'attendance'}:
+        current_metrics = performance_learner_metrics(coach_emails, today=today, metric=metric)
+        return {email: {'available': True, 'reviewsAvailable': False,
+            **({'otjhAvailable': value['otjhAvailable'],
+                'otjh': {key: value[key] for key in ('onTrack', 'needAttention', 'atRisk', 'unavailable')}}
+               if metric == 'otjh' else {'otjhAvailable': False, 'attendanceRate': value['attendanceRate']})}
+            for email, value in current_metrics.items()}
+    elif metric == 'reviews':
+        current_metrics = {}
+    else:
+        raise ValueError('Unknown performance metric')
 
-    table = '"platform_read_models"'
-    database = router.db_for_read(ReadModel)
-
-    # Do not select ``payload`` into Python. A single projection can contain
-    # hundreds of full review-event objects; transferring and decoding all
-    # projections made this directory request hit the 60-second DB timeout. Let
-    # Postgres expand the JSONB and return only the small aggregate row.
     sql = f"""
-        WITH selected AS (
-            SELECT lower(trim(scope_id)) AS email, payload
-              FROM {table}
-             WHERE model_key = %s AND scope_type = %s AND schema_version = %s
-               AND status = 'ready' AND lower(trim(scope_id)) = ANY(%s)
+        WITH coaches AS (
+            SELECT unnest(%s::text[]) AS email
         ), coach_profiles AS (
-            SELECT lower(trim(coaches.email)) AS email,
-                   learners.id AS profile_id,
-                   learners.enrolment_id,
-                   learners.learner_type,
-                   learners.full_name,
-                   learners.programme_status
+            SELECT lower(trim({coach_email_sql})) AS email,
+                   id AS profile_id,
+                   enrolment_id,
+                   learner_type,
+                   full_name,
+                   programme_status
               FROM "Learner".learners AS learners
-              JOIN curriculum.coaches AS coaches
-                ON coaches.id = learners.coach_id
-             WHERE lower(trim(coaches.email)) = ANY(%s)
-               AND nullif(trim(learners.full_name), '') IS NOT NULL
+             WHERE lower(trim({coach_email_sql})) = ANY(%s)
+               AND nullif(trim(full_name), '') IS NOT NULL
         ), learner_profiles AS (
             SELECT email, profile_id, enrolment_id, learner_type
               FROM coach_profiles
-             WHERE enrolment_id IS NOT NULL
-               AND regexp_replace(
+             WHERE regexp_replace(
                    lower(coalesce(programme_status, '')), '[^a-z0-9]', '', 'g'
                ) IN ('active', 'delivery')
-        ), learner_metrics AS (
-            SELECT selected.email,
-                   round(avg((learner->>'attendanceRate')::numeric)
-                       FILTER (WHERE learner->>'enrollmentStatus' = 'active'
-                               AND learner->>'attendanceRateAvailable' = 'true'
-                               AND learner->>'attendanceRate' IS NOT NULL))::int AS attendance_rate,
-                   count(*) FILTER (WHERE learner->>'enrollmentStatus' = 'active'
-                                     AND learner->>'otjhRagStatus' = 'on-track')::int AS on_track,
-                   count(*) FILTER (WHERE learner->>'enrollmentStatus' = 'active'
-                                     AND learner->>'otjhRagStatus' = 'need-attention')::int AS need_attention,
-                   count(*) FILTER (WHERE learner->>'enrollmentStatus' = 'active'
-                                     AND learner->>'otjhRagStatus' = 'at-risk')::int AS at_risk
-              FROM selected
-              CROSS JOIN LATERAL jsonb_array_elements(
-                  coalesce(selected.payload->'learners', '[]'::jsonb)
-              ) AS learner
-             GROUP BY selected.email
         ), review_rows AS (
             SELECT profiles.email,
                    CASE
@@ -13917,38 +13901,36 @@ def coach_performance_metrics_by_coach(
                 ON assignments.learner_id = profiles.profile_id
                AND assignments.learner_kind = profiles.learner_type
              WHERE assignments.status IN ('submitted_for_tutor_review', 'escalated')
-               AND lower(trim(assignments.activity_type)) = ANY(%s)
+               AND assignments.activity_type <> 'extra_activity'
              GROUP BY profiles.email
         )
-        SELECT selected.email,
-               learner_metrics.attendance_rate,
+        SELECT coaches.email,
+               NULL::int,
                coalesce(pending_assignment_metrics.pending_assignments, 0),
-               coalesce(learner_metrics.on_track, 0),
-               coalesce(learner_metrics.need_attention, 0),
-               coalesce(learner_metrics.at_risk, 0),
+               0,
+               0,
+               0,
                coalesce(review_metrics.completed_reviews, 0),
                coalesce(review_metrics.pr_required, 0),
                coalesce(review_metrics.pr_completed, 0),
                coalesce(review_metrics.pr_overdue, 0),
                coalesce(review_metrics.mcm_required, 0),
                coalesce(review_metrics.mcm_completed, 0),
-               coalesce(review_metrics.mcm_overdue, 0)
-          FROM selected
-          LEFT JOIN learner_metrics USING (email)
+               coalesce(review_metrics.mcm_overdue, 0),
+               TRUE AS projection_available
+          FROM coaches
           LEFT JOIN review_metrics USING (email)
           LEFT JOIN pending_assignment_metrics USING (email)
     """
     progress_review_types = [value.casefold() for value in REVIEW_TYPES["progress-review"]]
     monthly_review_types = [value.casefold() for value in REVIEW_TYPES["monthly-coaching"]]
     params = [
-        MODEL_KEY, SCOPE_TYPE, CoachDashboardService.SCHEMA_VERSION,
         sorted(coach_emails),
         sorted(coach_emails),
         progress_review_types, monthly_review_types,
         progress_review_types, monthly_review_types,
         pr_start, today, pr_start, today, pr_start, today, today,
         mcm_start, today, mcm_start, today, mcm_start, today, today,
-        list(ASSIGNMENT_ACTIVITY_TYPES),
     ]
     with connections[database].cursor() as cursor:
         cursor.execute(sql, params)
@@ -13960,8 +13942,12 @@ def coach_performance_metrics_by_coach(
             email, attendance_rate, pending_marking,
             on_track, need_attention, at_risk, completed_reviews,
             pr_required, pr_completed, pr_overdue,
-            mcm_required, mcm_completed, mcm_overdue,
+            mcm_required, mcm_completed, mcm_overdue, projection_available,
         ) = row
+        live = current_metrics.get(email, {})
+        attendance_rate = live.get('attendanceRate')
+        projection_available = live.get('otjhAvailable', False)
+        on_track, need_attention, at_risk = (live.get(key, 0) for key in ('onTrack', 'needAttention', 'atRisk'))
         progress_reviews = {
             "required": pr_required,
             "completed": pr_completed,
@@ -13969,6 +13955,7 @@ def coach_performance_metrics_by_coach(
         }
         result[email] = {
             "available": True,
+            "otjhAvailable": projection_available,
             "attendanceRate": attendance_rate,
             "progressReviewRate": (
                 round(pr_completed / pr_required * 100) if pr_required else None
@@ -13979,6 +13966,7 @@ def coach_performance_metrics_by_coach(
                 "onTrack": on_track,
                 "needAttention": need_attention,
                 "atRisk": at_risk,
+                "unavailable": live.get('unavailable', 0),
             },
             "progressReviews": progress_reviews,
             "monthlyCoaching": {
@@ -13993,15 +13981,11 @@ def coach_performance_metrics_by_coach(
 @require_access(ACCESS_SUPER_ADMIN)
 @require_GET
 def coach_directory_calendar(request):
-    """Read the overview preview, filling bookings outside its stored window.
-
-    The overview used to call the full timetable endpoint once per coach. Each
-    call rebuilds live sessions and review schedules from Curriculum, so the
-    page waited for the slowest of twenty-plus expensive requests. The shared
-    read models hold a bounded preview; filter their JSON in PostgreSQL, then
-    use the normal timetable read only for coaches with missing bookings.
-    """
+    """Read current reviews, bookings and curriculum occurrences for this window."""
     validator = ObjectValidator(request.GET)
+    requested_coaches = request.GET.getlist('coach')
+    if len(requested_coaches) > 10 or any(not email.strip() or len(email) > 320 for email in requested_coaches):
+        validator.error('coach', 'Select at most ten valid coaches.')
     start_date = validator.iso_date("start")
     end_date = validator.iso_date("end")
     if start_date is None:
@@ -14019,62 +14003,23 @@ def coach_directory_calendar(request):
         return validation_error_response(exc)
 
     try:
-        coach_emails = {
-            clean_text(value).casefold()
-            for value in StaffUser.objects.annotate(
-                staff_access_key=Lower(Trim("access")),
-            )
-            .filter(staff_access_key=ACCESS_COACH)
-            .values_list("email", flat=True)
-            if clean_text(value)
-        }
+        from .identities import coach_identities
+        directory = coach_identities(directory_only=True)
+        coach_emails = {row.email for row in directory}
+        if requested_coaches:
+            selected = {email.strip().lower() for email in requested_coaches}
+            if not selected.issubset(coach_emails):
+                return JsonResponse({'message': 'Coach selection is unavailable.'}, status=403)
+            coach_emails = selected
+            directory = [row for row in directory if row.email in selected]
         if not coach_emails:
             return JsonResponse({"calendars": [], "missingCoaches": []})
 
-        from coach_api.read_model import MODEL_KEY, SCOPE_TYPE
-        from coach_api.services.dashboard.service import CoachDashboardService
-        from read_models.models import ReadModel
-
-        table = '"platform_read_models"'
-        database = router.db_for_read(ReadModel)
-        sql = f"""
-            WITH selected AS (
-                SELECT lower(trim(scope_id)) AS email, payload, refreshed_at
-                  FROM {table}
-                 WHERE model_key = %s AND scope_type = %s AND schema_version = %s
-                   AND status = 'ready' AND lower(trim(scope_id)) = ANY(%s)
-            ), event_rows AS (
-                SELECT selected.email,
-                       selected.refreshed_at,
-                       event,
-                       CASE
-                         WHEN coalesce(
-                             event->>'scheduledDate', event->>'date', event->>'targetDate', ''
-                         ) ~ '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}'
-                         THEN substring(coalesce(
-                             event->>'scheduledDate', event->>'date', event->>'targetDate'
-                         ) FROM 1 FOR 10)::date
-                       END AS event_date
-                  FROM selected
-                  LEFT JOIN LATERAL jsonb_array_elements(
-                      coalesce(selected.payload->'meetings'->'events', '[]'::jsonb)
-                  ) AS event ON TRUE
-            )
-            SELECT email, refreshed_at, event
-              FROM event_rows
-             WHERE event IS NULL OR event_date BETWEEN %s AND %s
-             ORDER BY email, event_date,
-                      coalesce(event->>'scheduledTime', '99:99'),
-                      coalesce(event->>'learner', event->>'title', '')
-        """
-        with connections[database].cursor() as cursor:
-            cursor.execute(sql, [
-                MODEL_KEY, SCOPE_TYPE, CoachDashboardService.SCHEMA_VERSION,
-                sorted(coach_emails), start_date, end_date,
-            ])
-            rows = cursor.fetchall()
-        from .directory_calendar import read_missing_bookings
-        current_bookings = read_missing_bookings(coach_emails, rows, start_date, end_date)
+        from .services.dashboard.current import load_profiles
+        from .services.dashboard.calendar import calendars
+        profiles = load_profiles(coach_emails, plans=False)
+        names = {row.email: row.username for row in directory}
+        current = calendars(names, profiles, start=start_date, end=end_date, bounded_imports=True)
     except DatabaseError:
         logger.exception("coach_directory_calendar_failed")
         return coach_error(
@@ -14084,61 +14029,13 @@ def coach_directory_calendar(request):
             status=503,
         )
 
-    events_by_email: dict[str, list[dict]] = {email: [] for email in coach_emails}
-    refreshed_by_email: dict[str, datetime] = {}
-    for email, refreshed_at, event in rows:
-        if event is None:
-            refreshed_by_email[email] = refreshed_at
-            continue
-        if isinstance(event, str):
-            try:
-                event = json.loads(event)
-            except (TypeError, ValueError):
-                continue
-        if not isinstance(event, dict):
-            continue
-        events_by_email.setdefault(email, []).append(event)
-        refreshed_by_email[email] = refreshed_at
-
-    # The LEFT LATERAL row above also represents a ready model with no events,
-    # so a second read-model query is unnecessary.
-    read_model_emails = set(refreshed_by_email)
-    for email, events in current_bookings.items():
-        # The bulk fallback contains only identities absent from the preview,
-        # so merge it rather than replacing the other coaching/review rows.
-        # Identity-based replacement also protects callers/tests passing a
-        # stale preview row with the same key as the fresher durable booking.
-        merged: dict[str, dict] = {}
-        anonymous: list[dict] = []
-        for event in [*events_by_email[email], *events]:
-            identity = clean_text(
-                event.get('eventKey') or event.get('calendarEventKey')
-                or event.get('calendarEventId') or event.get('operationId')
-            )
-            if identity:
-                merged[identity] = event
-            else:
-                anonymous.append(event)
-        events_by_email[email] = sorted([*merged.values(), *anonymous], key=lambda event: (
-            event.get('scheduledDate') or event.get('date') or event.get('targetDate') or '',
-            event.get('scheduledTime') or '', event.get('eventKey') or '',
-        ))
-        refreshed_by_email[email] = timezone.now()
-        read_model_emails.add(email)
+    refreshed = timezone.now().isoformat()
     return JsonResponse({
-        "calendars": [
-            {
-                "email": email,
-                "events": events_by_email[email],
-                "refreshedAt": (
-                    refreshed_by_email[email].isoformat()
-                    if email in refreshed_by_email else None
-                ),
-            }
-            for email in sorted(coach_emails)
-            if email in read_model_emails
-        ],
-        "missingCoaches": sorted(coach_emails - read_model_emails),
+        'calendars': [{'email': email, 'events': current[email]['events'], 'refreshedAt': refreshed}
+                      for email in sorted(coach_emails)],
+        'missingCoaches': sorted(email for email, data in current.items()
+                                if any(issue.get('code') == 'aptem_reviews_unavailable'
+                                       for issue in data['reviewGenerationIssues'])),
     })
 
 
@@ -14151,16 +14048,19 @@ def coach_directory(request):
     the one coach route where that grant is the requirement and not a bypass: a
     coach has no reason to enumerate their colleagues' caseloads.
     """
+    include_performance = request.GET.get('includePerformance', '1')
+    performance_section = request.GET.get('performanceSection', 'all')
+    requested_coaches = request.GET.getlist('coach')
+    if include_performance not in {'0', '1'} or performance_section not in {'all', 'reviews', 'otjh', 'attendance'} or (
+        performance_section != 'all' and (include_performance == '0' or not requested_coaches)
+    ) or len(requested_coaches) > 10 or any(
+        not email.strip() or len(email) > 320 for email in requested_coaches
+    ):
+        return JsonResponse({'message': 'Invalid coach directory selection.'}, status=400)
+
     try:
-        staff_rows = list(
-            StaffUser.objects.annotate(
-                staff_email_key=Lower(Trim("email")),
-                staff_access_key=Lower(Trim("access")),
-            )
-            .filter(staff_access_key=ACCESS_COACH)
-            .values("id", "username", "email", "staff_email_key")
-            .order_by("username", "id")
-        )
+        from .directory_roster import directory_staff_rows
+        staff_rows = directory_staff_rows(get_learner_db_alias())
     except DatabaseError:
         logger.exception("coach_directory_staff_lookup_failed")
         return coach_error(
@@ -14171,6 +14071,12 @@ def coach_directory(request):
         )
 
     emails = {row["staff_email_key"] for row in staff_rows if row["staff_email_key"]}
+    if requested_coaches:
+        selected = {email.strip().lower() for email in requested_coaches}
+        if not selected.issubset(emails):
+            return JsonResponse({'message': 'Coach selection is unavailable.'}, status=403)
+        emails = selected
+        staff_rows = [row for row in staff_rows if row['staff_email_key'] in selected]
     counts_available = True
     try:
         counts = caseload_counts_by_coach(emails)
@@ -14182,10 +14088,13 @@ def coach_directory(request):
         counts = {}
 
     try:
-        performance = coach_performance_metrics_by_coach(emails)
+        performance = (coach_performance_metrics_by_coach(emails) if performance_section == 'all'
+                       else coach_performance_metrics_by_coach(emails, metric=performance_section)) if include_performance == '1' else {}
+        performance_available = include_performance == '1'
     except DatabaseError:
         logger.exception("coach_directory_performance_metrics_failed")
         performance = {}
+        performance_available = False
 
     coaches: list[dict] = []
     seen: set[str] = set()
@@ -14214,6 +14123,7 @@ def coach_directory(request):
             "coaches": coaches,
             "count": len(coaches),
             "caseloadCountsAvailable": counts_available,
+            "performanceAvailable": performance_available,
         }
     )
 
@@ -15092,7 +15002,7 @@ def coach_absence_reports(request):
             return validation_error_response(exc)
         report = CoachAbsenceReport.objects.filter(
             id=report_id,
-            coach_id=owner_id,
+            owner_coach_id=owner_id,
             learner_profile_id__in=active_ids,
         ).first()
         if not report:
@@ -15178,7 +15088,7 @@ def coach_absence_reports(request):
         return JsonResponse({"detail": "Method not allowed."}, status=405)
 
     records = list(CoachAbsenceReport.objects.filter(
-        coach_id=owner_id,
+        owner_coach_id=owner_id,
         learner_profile_id__in=active_ids,
     ).order_by("-session_date", "learner_name"))
     report_profile_ids = {report.learner_profile_id for report in records}
@@ -15229,28 +15139,28 @@ def coach_absence_reports(request):
     })
 
 
-MARKING_QUEUE_LEARNER_NAME_SQL = """
-    (SELECT owner.full_name FROM "Learner".learners owner
-      WHERE owner.id=learning_reflection_submissions.learner_id
-        AND owner.learner_type=learning_reflection_submissions.learner_kind)
-"""
-
-MARKING_QUEUE_PROGRAMME_NAME_SQL = """
-    (SELECT programme.name
-       FROM "Learner".learners owner
-       LEFT JOIN curriculum.programmes programme
-         ON programme.programme_id=owner.programme_id
-      WHERE owner.id=learning_reflection_submissions.learner_id
-        AND owner.learner_type=learning_reflection_submissions.learner_kind)
-"""
+# Display labels belong to the canonical profile/programme, not to copied
+# columns on learning_reflection_submissions. Use the same projection for
+# list/detail, AI readers and the coach decision's audit RETURNING clause.
+MARKING_LEARNER_NAME_SQL = """(SELECT owner.full_name FROM "Learner".learners owner
+    WHERE owner.id=learning_reflection_submissions.learner_id
+      AND owner.learner_type=learning_reflection_submissions.learner_kind)"""
+MARKING_PROGRAMME_NAME_SQL = """(SELECT programme.name FROM "Learner".learners owner
+    LEFT JOIN curriculum.programmes programme ON programme.programme_id=owner.programme_id
+    WHERE owner.id=learning_reflection_submissions.learner_id
+      AND owner.learner_type=learning_reflection_submissions.learner_kind)"""
+MARKING_AUDIT_SQL = ', '.join({
+    'learner_name': f'{MARKING_LEARNER_NAME_SQL} AS learner_name',
+    'programme_name': f'{MARKING_PROGRAMME_NAME_SQL} AS programme_name',
+}.get(column, column) for column in SUBMISSION_AUDIT_COLUMNS)
 
 MARKING_QUEUE_COLUMNS = f"""
     id, learner_kind,
     (SELECT owner.enrolment_id FROM "Learner".learners owner
       WHERE owner.id=learning_reflection_submissions.learner_id
         AND owner.learner_type=learning_reflection_submissions.learner_kind) AS learner_id,
-    {MARKING_QUEUE_LEARNER_NAME_SQL} AS learner_name,
-    {MARKING_QUEUE_PROGRAMME_NAME_SQL} AS programme_name,
+    {MARKING_LEARNER_NAME_SQL} AS learner_name,
+    {MARKING_PROGRAMME_NAME_SQL} AS programme_name,
     activity_type, activity_id, activity_title, module_title,
     week_title, planned_otjh, status, learning_reflection,
     ksb_codes, ksb_weights, ksb_explanations, confidence_before, confidence_after,
@@ -15472,7 +15382,7 @@ def coach_marking_queue(request, submission_id=None):
                       and """ + MARKING_QUEUE_CANONICAL_OWNER_SQL + """
                       and not (""" + PENDING_KSB_REVIEW_SQL + """)
                       and """ + MARKING_QUEUE_EXCLUDE_DRAFTS_SQL + """
-                    returning """ + SUBMISSION_AUDIT_SQL + """
+                    returning """ + MARKING_AUDIT_SQL + """
                     """,
                     [decision, feedback, reviewed_by, timezone.now(), str(submission_id), allowed_learner_ids],
                 )
@@ -15543,6 +15453,9 @@ def coach_marking_queue(request, submission_id=None):
     if date_from and date_to and date_from > date_to:
         query_validator.error("date_to", "Must be on or after date_from.")
     learner_filter = query_validator.text("learner", max_length=128)
+    # Dashboard links use the canonical profile ID. Keep the separately named
+    # legacy enrolment filter for existing API callers; never guess namespaces.
+    learner_profile_filter = query_validator.integer("learnerId", minimum=1)
     search_filter = query_validator.text("search", max_length=200)
     try:
         query_validator.check()
@@ -15551,10 +15464,15 @@ def coach_marking_queue(request, submission_id=None):
     page_size = min(requested_page_size, 100)
     if not allowed_learner_ids:
         return empty_marking_queue_response(owner_email, page=page, page_size=page_size)
+    if learner_profile_filter is not None and learner_profile_filter not in allowed_learner_ids:
+        return empty_marking_queue_response(owner_email, page=page, page_size=page_size)
 
     base_clauses = ["learner_id = any(%s)", MARKING_QUEUE_CANONICAL_OWNER_SQL,
                     MARKING_QUEUE_EXCLUDE_DRAFTS_SQL]
     base_params = [allowed_learner_ids]
+    if learner_profile_filter is not None:
+        base_clauses.append("learner_id = %s")
+        base_params.append(learner_profile_filter)
     if learner_filter:
         selected = [owner for owner in allowed_owners if str(owner[1]) == learner_filter]
         if len(selected) != 1:
@@ -15570,8 +15488,7 @@ def coach_marking_queue(request, submission_id=None):
         base_params.append(date_to + timedelta(days=1))
     if search_filter:
         base_clauses.append(
-            f"({MARKING_QUEUE_LEARNER_NAME_SQL} ilike %s or activity_title ilike %s "
-            "or module_title ilike %s or week_title ilike %s)"
+            f"({MARKING_LEARNER_NAME_SQL} ilike %s or activity_title ilike %s or module_title ilike %s or week_title ilike %s)"
         )
         search_pattern = f"%{search_filter}%"
         base_params.extend([search_pattern] * 4)
@@ -17440,7 +17357,7 @@ def _validated_imported_review_planning(overlay, payload, owner_email, *, comple
             'statuses': (saved.get('previous') or {}).get('statuses', {}),
         }}
     from .migrated_previous import previous_review
-    previous_response = previous_review(owner_email, overlay.event_key)
+    previous_response = previous_review(owner_email, overlay.event_key, profile_id=overlay.learner_profile_id)
     if previous_response.status_code != 200:
         raise ValueError('The previous review could not be verified. Reload before saving targets.')
     previous = json.loads(previous_response.content)
@@ -17481,8 +17398,7 @@ def coach_review_instance_answers(request, instance_id):
                     if synchronize_definition_locked(imported, definition):
                         return JsonResponse({"detail": "The review template changed. Reopen the review to check its latest questions before saving. Your unsaved answers have been kept on screen.", "code": "template_sync_changed"}, status=409)
                     validate_migrated_answers(imported.template_snapshot, answers)
-                    planning = _validated_imported_review_planning(
-                        imported, payload, owner_email, completing=False)
+                    planning = _validated_imported_review_planning(imported, payload, owner_email, completing=False)
                     from .migrated_skills_radar import check_role_edits
                     check_role_edits(imported.template_snapshot, imported.answers or {}, answers, 'advisor')
                 except TemplateSyncConflict as exc:
@@ -17840,8 +17756,7 @@ def coach_review_instance_complete(request, instance_id):
                 try:
                     from coach_api.migrated_completion import submit
                     check_answer_version(imported, payload)
-                    planning = _validated_imported_review_planning(
-                        imported, payload, owner_email, completing=True)
+                    planning = _validated_imported_review_planning(imported, payload, owner_email, completing=True)
                     record_answer_edit(imported, final_answers, actor=owner_email,
                                        edited_fields=payload.get("editedFields") if isinstance(payload.get("editedFields"), list) else ())
                     submit(imported, final_answers)

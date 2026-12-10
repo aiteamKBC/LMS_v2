@@ -21,9 +21,9 @@ class AptemProgressReviewEmployerInvitesTests(SimpleTestCase):
         with patch.object(views, "resolve_effective_aptem_ids", return_value=({1: 101, 2: 102}, set())), \
                 patch.object(views, "fetch_aptem_review_events", return_value=(events, {1, 2})), \
                 patch.object(views.Employer.objects, "filter") as employer:
-            employer.return_value.only.return_value.first.return_value = SimpleNamespace(
-                full_name="Linked Employer", email=contact_email,
-            )
+            employer.return_value.only.return_value = [SimpleNamespace(
+                pk=77, full_name="Linked Employer", email=contact_email,
+            )]
             result = views.resolve_coach_review_events("coach@example.invalid", "Coach", profiles,
                 source_schedule_rows=({1: SimpleNamespace(employer_id=77),
                                        2: SimpleNamespace(manager_email="other@example.invalid")}, {}))
@@ -43,7 +43,7 @@ class AptemProgressReviewEmployerInvitesTests(SimpleTestCase):
         events, employer = self.resolve([
             (1, "Progress Review"), (1, "Progress Review (+ Skills Radar)"), (2, "Progress Review"),
         ])
-        employer.assert_called_once_with(pk=77)
+        employer.assert_called_once_with(pk__in={77})
         for event, expected in zip(events, ["employer@example.invalid", "employer@example.invalid", "other@example.invalid"]):
             with self.subTest(event=event["eventKey"]):
                 payload = views.build_graph_event_payload(self.record(), event)

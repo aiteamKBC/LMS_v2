@@ -396,7 +396,10 @@ function ReviewInstanceContent({
       setDefinition((current) => current ? { ...current, progressVersion: result.progressVersion } : current);
     }
     if (!result.answerVersion || !result.reviewAnswers) return;
-    const stored = result.reviewAnswers;
+    const stored = { ...result.reviewAnswers };
+    for (const key of [MCM_TARGETS_KEY, MCM_OUTCOMES_KEY]) {
+      if (key in savedAnswersRef.current) stored[key] = savedAnswersRef.current[key];
+    }
     const local = answersRef.current;
     const previous = savedAnswersRef.current;
     const merged = { ...stored };
@@ -605,7 +608,7 @@ function ReviewInstanceContent({
         editedFieldsRef.current.clear();
         setAnswers(initialAnswers);
         setOpenSectionId(data.sections.find((s) => s.enabled)?.id || '');
-        if (data.migratedForm && data.reviewPlanning) {
+        if (data.migratedForm && data.reviewPlanning && !['awaiting-signature', 'completed'].includes(data.instance.status)) {
           setPreviousSessionLoading(true);
           void fetchPreviousReviewSession(data.instance.id, controller.signal).then(previous => {
             if (active && !controller.signal.aborted) setPreviousSession(previous);
@@ -817,7 +820,7 @@ function ReviewInstanceContent({
   };
 
   const handleAnswerChange = (fieldId: string, value: unknown) => {
-    if (formReadOnly || saving || (checkingSession && !generatingMigratedSummary)) return;
+    if (formReadOnly || (saving && definition?.migratedForm) || (checkingSession && !generatingMigratedSummary)) return;
     if (fieldId === mcmConfirmationField?.id && String(value).toLowerCase() === 'yes' && !confirmedMcmBooking) return;
     if (definition?.migratedForm && fieldId !== MCM_TARGETS_KEY && fieldId !== MCM_OUTCOMES_KEY) editedFieldsRef.current.add(fieldId);
     setAnswers((current) => {
@@ -881,7 +884,7 @@ function ReviewInstanceContent({
 
   /** Resolves true only when the answers reached the server. */
   const saveDraft = async () => {
-    if (!definition || isViewingAsCoach) return false;
+    if (!definition || formReadOnly) return false;
     if (definition.reviewPlanning && !previousSession) {
       setError('Load the previous review context before saving targets.');
       return false;
@@ -894,7 +897,8 @@ function ReviewInstanceContent({
         ? await writeMigratedAnswers(answers, (answersToWrite, answerVersion) => {
           const write = migratedPlanningWrite(answersToWrite, definition.reviewPlanning, previousSession);
           return saveReviewInstanceAnswers(definition.instance.id, write.answers, {
-            answerVersion, editedFields: [...editedFieldsRef.current], reviewPlanning: write.reviewPlanning,
+            answerVersion, editedFields: [...editedFieldsRef.current],
+            ...(write.reviewPlanning ? { reviewPlanning: write.reviewPlanning } : {}),
           });
         })
         : await saveReviewInstanceAnswers(definition.instance.id, answers);
@@ -916,6 +920,11 @@ function ReviewInstanceContent({
         const savedCurrentSummary = answersRef.current[meetingSummaryFieldId] === summaryValueAtSave;
         setSummaryDraftSaved(savedCurrentSummary);
         if (savedCurrentSummary) setSummaryMessage('');
+      }
+      // Do not leave with a late edit that was not part of the saved snapshot.
+      if (JSON.stringify(answersRef.current) !== JSON.stringify(savedAnswersRef.current)) {
+        setError('There are newer changes that have not been saved. Save again before leaving.');
+        return false;
       }
       return true;
     } catch (err) {
@@ -974,7 +983,8 @@ function ReviewInstanceContent({
         ? await writeMigratedAnswers(answers, (answersToWrite, answerVersion) => {
           const write = migratedPlanningWrite(answersToWrite, definition.reviewPlanning, previousSession);
           return submitMigratedReview(definition.instance.id, write.answers, {
-            answerVersion, editedFields: [...editedFieldsRef.current], reviewPlanning: write.reviewPlanning,
+            answerVersion, editedFields: [...editedFieldsRef.current],
+            ...(write.reviewPlanning ? { reviewPlanning: write.reviewPlanning } : {}),
           });
         })
         : await completeReviewInstance(definition.instance.id, answers);
@@ -1085,7 +1095,8 @@ function ReviewInstanceContent({
     try {
       const { meetingSummarySource: source } = await generateReviewMeetingSummary(definition.instance.id, transcript, answersRef.current);
       setDefinition(current => current ? { ...current, meetingSummarySource: source } : current);
-      const currentText = typeof answers[source.fieldId] === 'string' ? String(answers[source.fieldId]).trim() : '';
+      // Include edits made while the generation request was pending.
+      const currentText = typeof answersRef.current[source.fieldId] === 'string' ? String(answersRef.current[source.fieldId]).trim() : '';
       // A server message alongside a generated summary is a caveat about that
       // summary -- currently, a transcript too long to be covered in full. It
       // is held separately from the step instruction below so that replacing
@@ -1203,14 +1214,8 @@ function ReviewInstanceContent({
   ) : null;
 
   const leaveDialog = leaveGuard.leavePending ? (
-    <UnsavedReviewChangesDialog
-      saving={saving}
-      canSave={!formReadOnly}
-      error={error}
-      onSaveAndLeave={() => { void saveDraftAndLeave(); }}
-      onLeave={leaveGuard.confirmLeave}
-      onStay={leaveGuard.cancelLeave}
-    />
+    <UnsavedReviewChangesDialog saving={busy} canSave={!formReadOnly} error={error}
+      onStay={leaveGuard.cancelLeave} onLeave={leaveGuard.confirmLeave} onSaveAndLeave={saveDraftAndLeave} />
   ) : null;
 
   if (expandedSummaryFieldId && meetingSummaryField) {
@@ -1691,7 +1696,7 @@ function ReviewInstanceContent({
               onAnswerChange={handleAnswerChange}
               errors={showErrors ? { missingFieldIds } : undefined}
               incompleteSectionIds={!formReadOnly && planningGap && planningSection ? new Set([planningSection.id]) : undefined}
-              readOnly={formReadOnly || saving || (checkingSession && !generatingMigratedSummary)}
+              readOnly={formReadOnly || (saving && definition.migratedForm) || (checkingSession && !generatingMigratedSummary)}
               renderSectionContent={definition.mcmPlanning || definition.reviewPlanning ? (section, renderFields) => {
                 const imported = definition.source === 'aptem';
                 const renderRemaining = (remaining: typeof section.fields) => imported
@@ -1705,13 +1710,16 @@ function ReviewInstanceContent({
                   ? reviewPlanningFields(section, definition.template.reviewFamily) : mcmPlanningFields(section);
                 if (!fields) return renderRemaining(section.fields);
                 const savedPlanning = (definition.mcmPlanning || definition.reviewPlanning)!;
-                const planning = imported && previousSession?.available && previousSession.instance
-                  ? { ...savedPlanning, previousInstanceId: previousSession.instance.id,
-                    previousTargets: previousSession.planningTargets || [] } : savedPlanning;
+                const planning = imported && !formReadOnly && previousSession
+                  ? { ...savedPlanning,
+                    previousInstanceId: previousSession.available ? previousSession.instance?.id || null : null,
+                    previousTargets: previousSession.available ? previousSession.planningTargets || [] : [],
+                  } : savedPlanning;
                 const targets = (answers[MCM_TARGETS_KEY] as McmTarget[] | undefined) || planning.targets;
                 const storedOutcomes = answers[MCM_OUTCOMES_KEY] as { previousInstanceId?: string; statuses?: Record<string, McmTargetOutcome> } | undefined;
                 const previousOutcomes = storedOutcomes?.previousInstanceId === planning.previousInstanceId
-                  ? storedOutcomes.statuses || {} : planning.previousOutcomes;
+                  ? storedOutcomes.statuses || {} : planning.previousInstanceId === savedPlanning.previousInstanceId
+                    ? savedPlanning.previousOutcomes : {};
                 return <><McmPlanningSection planning={planning} targets={targets} previousOutcomes={previousOutcomes}
                   reviewLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'Progress Review' : 'MCM'}
                   periodLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'next review' : 'this review'}
@@ -1782,7 +1790,7 @@ function ReviewInstanceContent({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <p className="text-[12px] font-bold text-primary-900">AI Meeting Summary</p>
-                        <p className="mt-0.5 text-[12px] leading-5 text-primary-700">Generate from the linked Teams transcript or upload a .vtt transcript. The transcript is required; available questions and current form answers provide context. Blank answers do not prevent generation. Review and edit the summary before saving.</p>
+                        <p className="mt-0.5 text-[12px] leading-5 text-primary-700">Generate from the linked Teams transcript or upload a .vtt transcript. The transcript is required; available questions and current form answers provide context. Blank answers do not prevent generation. Review and edit the summary before saving. It is not saved automatically.</p>
                       </div>
                       {!formReadOnly ? (
                         <div className="flex flex-wrap items-center gap-2">

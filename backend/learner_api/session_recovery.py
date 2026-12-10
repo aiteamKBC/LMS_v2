@@ -210,6 +210,16 @@ def _cancel_replaced_catchup(event_key):
 
 
 def _record_linked_catchup(learner_id, attendance_id, event_key):
+    """Legacy learner routes supply their source/enrolment ID."""
+    return _record_linked_catchup_rows({'source_learner_id': learner_id}, attendance_id, event_key)
+
+
+def record_linked_catchup_for_profile(learner_profile_id, attendance_id, event_key):
+    """Coach bookings select the absence ledger by the canonical LMS profile ID."""
+    return _record_linked_catchup_rows({'learner_profile_id': learner_profile_id}, attendance_id, event_key)
+
+
+def _record_linked_catchup_rows(identity, attendance_id, event_key):
     """Point the reported live-session absence at the newly linked catch-up.
 
     Completion is matched on the absence ledger (see complete_reported_catchup),
@@ -222,16 +232,29 @@ def _record_linked_catchup(learner_id, attendance_id, event_key):
     from .attendance_lectures import read_native_occurrences, report_id
     database = router.db_for_write(LiveSessionAbsence) or 'default'
     absences = LiveSessionAbsence.objects.using(database)
-    rows = list(absences.filter(source_learner_id=learner_id)
-                .values('id', 'occurrence_id', 'learner_profile_id', 'source_kind'))
+    rows = list(absences.filter(**identity)
+                .values('id', 'occurrence_id', 'learner_profile_id', 'source_kind', 'source_learner_id'))
+    # Historical report hashes use the source ID. It identifies the report,
+    # never a different learner's ledger when the caller supplies a profile ID.
+    def source_id(row):
+        return identity.get('source_learner_id', row.get('source_learner_id'))
+
     matches = [
         row for row in rows
-        if _kbc_attendance_report_id(f"{learner_id}:teams:{row['occurrence_id']}") == attendance_id
+        if source_id(row) is not None
+        and _kbc_attendance_report_id(f"{source_id(row)}:teams:{row['occurrence_id']}") == attendance_id
     ]
     if rows and not matches:
         # Shared-module reports retain the display identity used by the learner
         # and coach. Their ledger is attached to the stored source occurrence.
-        kind = rows[0].get('source_kind') or 'apprenticeship'
+        sources = {(row.get('source_kind') or 'apprenticeship', source_id(row)) for row in rows}
+        # Resolve one known source only; missing or ambiguous legacy mappings
+        # must not trigger a guessed identity or a scan of other learners.
+        if len(sources) != 1:
+            return 0
+        kind, learner_id = sources.pop()
+        if learner_id is None:
+            return 0
         source = _source_learner(kind, learner_id)
         scheduled = read_native_occurrences(source) if source is not None else []
         occurrence_ids = {

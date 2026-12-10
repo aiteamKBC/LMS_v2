@@ -15,6 +15,7 @@ const summary: CoachMeetingSummaryPayload = {
   strengths: ['Coach confirms clear explanation.'], developmentAreas: ['Evidence needs clearer links.'],
   agreedTargets: ['Demonstrate the skill with two examples.'],
   notAgreed: ['Learner declined a Friday deadline.'],
+  previousTargets: ['Not done: compare examples; carried forward.'],
   actions: [{ title: 'Consider a comparison', status: 'Proposed', owner: 'Not agreed', dueDate: 'Not agreed' }],
   nextSteps: ['Confirm: Agree a deadline.'], support: [],
 };
@@ -41,6 +42,7 @@ describe('review summary sections', () => {
     render(<CoachMeetingArtifactsPanel event={{ id: 'synthetic', eventKey: 'synthetic', source: 'mcr' }}
       fetchArtifacts={fetchArtifacts} saveSummary={saveSummary} showAttendance={false} canEditSummary hasTeamsMeeting />);
     expect(await screen.findByText('Coach confirms clear explanation.')).toBeInTheDocument();
+    expect(screen.getByText('Not done: compare examples; carried forward.')).toBeInTheDocument();
     expect(screen.getByText('Evidence needs clearer links.')).toBeInTheDocument();
     expect(screen.getByText('Learner declined a Friday deadline.')).toBeInTheDocument();
     expect(screen.getByText('Proposed: Consider a comparison')).toBeInTheDocument();

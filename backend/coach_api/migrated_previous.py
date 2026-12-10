@@ -33,10 +33,13 @@ def _previous_source_types(family):
     return [key for key, value in FAMILY_BY_SOURCE_TYPE.items() if value in families]
 
 
-def _sources(profile_id, family):
+def _sources(profile_id, family, *, include_progress_family=False):
     from .views import get_learner_db_alias
 
-    types = _previous_source_types(family)
+    # Skills Radar carry-forward also calls this reader and must retain its
+    # exact-family lookup. Only target follow-up combines both PR variants.
+    types = (_previous_source_types(family) if include_progress_family else
+             [key for key, value in FAMILY_BY_SOURCE_TYPE.items() if value == family])
     with connections[get_learner_db_alias()].cursor() as cursor:
         cursor.execute('''
             SELECT id, learner_id, aptem_review_id, review_name, review_type,
@@ -82,14 +85,29 @@ def _historical_summary(review):
     return "\n\n".join(values) if values else _text(section.get("rawText"))
 
 
-def previous_review(owner, event_key):
+def previous_review(owner, event_key, *, profile_id=None):
     from . import views
 
     owner = owner.strip().casefold()
     # This read only needs owned profile and Aptem identity. The dashboard
     # loader prefetches training plans and evidence for the whole caseload and
     # can outlast the request gateway before this single review is resolved.
-    learners = views.fetch_caseload_timetable_profiles(owner)
+    if profile_id is None:
+        # An editable overlay already identifies the affected learner. Do not
+        # load the coach's entire caseload to validate that review's targets.
+        profile_id = ImportedReviewInstance.objects.filter(
+            owner_email__iexact=owner, event_key=event_key,
+        ).values_list('learner_profile_id', flat=True).first()
+    if profile_id is not None:
+        learners = list(views.LearnerProfile.objects.annotate(
+            coach_email_key=views.Lower(views.Trim('coach_email')),
+        ).filter(id=profile_id, coach_email_key=owner).only(
+            'id', 'full_name', 'email', 'programme_id', 'cohort_id', 'group_id',
+            'coach_email', 'learner_type', 'enrolment_id', 'aptem_id',
+        ))
+    else:
+        # Historical imports without an overlay retain their existing lookup.
+        learners = views.fetch_caseload_timetable_profiles(owner)
     definition = views._imported_review_definition(owner, event_key, pdf_only=True, learners=learners)
     if not definition:
         return JsonResponse({"detail": "Imported review not found for this coach."}, status=404)
@@ -101,7 +119,9 @@ def previous_review(owner, event_key):
     if not family:
         return unavailable("Previous session context is not available for this review type.")
 
-    sources = _sources(profile_id, family)
+    sources = _sources(profile_id, family, **(
+        {'include_progress_family': True} if family in {'PR', 'PR_SKILLS_RADAR'} else {}
+    ))
     current_id = str(definition["historicalReview"]["id"])
     current = [(row, review) for row, review in sources if str(row["id"]) == current_id]
     if len(current) != 1 or not _source_identity(current[0][0], profile_id, aptem_ids[profile_id]):

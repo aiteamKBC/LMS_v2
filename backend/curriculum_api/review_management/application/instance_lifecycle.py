@@ -1,7 +1,5 @@
 """Guarded scheduling, manual-start and submission transactions."""
 from __future__ import annotations
-from curriculum_api.review_management.domain import mcm_planning
-from .instance_planning import _is_native_mcm_instance
 
 from curriculum_api.review_management.domain.instance_rules import MANUAL_OVERRIDE_REASON_CODES
 from curriculum_api.review_management.infrastructure.instance_relations import REVIEW_INSTANCES_TABLE
@@ -20,6 +18,8 @@ from curriculum_api.review_management.domain.instance_definitions import _visibl
 from curriculum_api.catalogue.domain.values import as_json_value
 from curriculum_api.catalogue.domain.values import clean_str
 from datetime import datetime
+from curriculum_api.review_management.domain import target_planning as mcm_planning
+from curriculum_api.review_management.application.instance_planning import _is_native_mcm_instance
 from curriculum_api.review_management.infrastructure.instance_schema import ensure_review_instance_manual_overrides_table
 from curriculum_api.review_management.infrastructure.instance_rows import get_review_instance
 from curriculum_api.review_management.infrastructure.instance_rows import get_review_instance_answers
@@ -296,7 +296,7 @@ def complete_review_instance(instance_row, *, actor='system', answers=None):
             try:
                 locked = _save_review_instance_answers_locked(locked, answers, actor=actor)
             except ValueError as exc:
-                return False, {"status": [str(exc)]}
+                return False, {'status': [str(exc)]}
         else:
             locked = _refresh_locked_editable_definition_snapshot(locked, actor=actor)
 

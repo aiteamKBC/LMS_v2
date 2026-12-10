@@ -1,6 +1,6 @@
 """LMS-local target planning for editable imported MCM and Progress Reviews."""
 
-from curriculum_api.mcm_planning import validate_outcomes, validate_targets
+from curriculum_api.review_management.domain.target_planning import validate_outcomes, validate_targets
 
 
 FAMILIES = frozenset({'MCM', 'PR', 'PR_SKILLS_RADAR'})

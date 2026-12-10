@@ -2,7 +2,6 @@
 from __future__ import annotations
 from curriculum_api.review_display import display_metadata
 from curriculum_api.review_management.domain.classification import REVIEW_TYPE_CODE_MCM
-from .instance_planning import _mcm_planning_payload
 
 from curriculum_api.review_management.domain.template_rules import CONDITIONAL_FIELD_TYPE
 from curriculum_api.review_management.domain.instance_rules import EDITABLE_DEFINITION_STATUSES
@@ -269,13 +268,14 @@ def review_instance_form_definition(instance_row):
         # never calculated reads as None and a signed one keeps its figures.
         'progressSnapshot': review_instance_progress_snapshot(instance_row),
     }
-    if result['template']['reviewTypeCode'] == REVIEW_TYPE_CODE_MCM:
-        result['mcmPlanning'] = _mcm_planning_payload(instance_row, answers_by_field, snapshot.get('sections', []))
     if result['template']['reviewTypeCode'] == REVIEW_TYPE_CODE_PROGRESS_REVIEW:
         # Only this Review Type presents a RAG history, and only from the
         # learner's own completed Progress Reviews -- each row showing the RAG
         # that review itself recorded, never the learner's current coach_rag.
         result['ragHistory'] = progress_review_rag_history(instance_row.get('learner_id'))
+    from .instance_planning import _is_native_mcm_instance, _mcm_planning_payload
+    if _is_native_mcm_instance(instance_row, snapshot):
+        result['mcmPlanning'] = _mcm_planning_payload(instance_row, answers_by_field, snapshot.get('sections', []))
     from ..domain.pdf_policy import pdf_availability
     result['pdf'] = pdf_availability(result)
     return result

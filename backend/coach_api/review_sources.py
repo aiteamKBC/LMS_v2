@@ -262,7 +262,7 @@ def linked_booking(event, records, overlay=None, *, reconciliations=None):
     return matches[0] if matches else None
 
 
-def load_imported_links(events, *, records=None, compact=False):
+def load_imported_links(events, *, records=None, compact=False, bounded=False):
     from .models import CoachCalendarEvent, ImportedReviewInstance, MigratedReviewRevision
     from .migrated_reviews import completed_lms_revisions
 
@@ -305,21 +305,45 @@ def load_imported_links(events, *, records=None, compact=False):
     for row in overlays:
         row._has_lms_completion_history = bool(row._has_lms_form and row.source_review_id and (
             (row.status == "completed" and row.completed_at) or row.pk in completed_history))
+    from .reconciliation_links import active_links
+    reconciliation_query = active_links(source_review_id__in=review_ids).select_related('overlay')
+    if bounded:
+        # Validation needs the overlay identity, never its frozen form/answers.
+        reconciliation_query = reconciliation_query.select_related('overlay__owner_coach').defer(
+            'overlay__template_snapshot', 'overlay__signature_requirements', 'overlay__answers',
+            'overlay__progress_snapshot', 'overlay__meeting_intelligence')
+    reconciliations = list(reconciliation_query)
+    if records is None and bounded:
+        from .calendar_review_window import bounded_booking_query
+        records = list(bounded_booking_query(events, overlays, reconciliations))
     if records is None:
         enrolment_ids = {int(event["enrolmentId"]) for event in events if str(event.get("enrolmentId", "")).isdigit()}
         records = list(CoachCalendarEvent.objects.filter(
             Q(event_key__in=keys) | Q(learner_profile_id__in=profile_ids | enrolment_ids,
                                      event_type__in={event["source"] for event in events})))
-    from .reconciliation_links import active_links
-    reconciliations = list(
-        active_links(source_review_id__in=review_ids)
-        .select_related("overlay")
-        .defer("overlay__owner_email")
-    )
+    from collections import defaultdict
+    overlays_by_learner, records_by_learner, records_by_key = defaultdict(list), defaultdict(set), defaultdict(set)
+    for overlay in overlays:
+        overlays_by_learner[str(overlay.learner_id)].append(overlay)
+    records = list(records)
+    reconciled_ids = {link.calendar_event_id for link in reconciliations}
+    reconciled_positions = set()
+    for position, record in enumerate(records):
+        records_by_learner[str(record.learner_id)].add(position)
+        records_by_key[record.event_key].add(position)
+        if record.pk in reconciled_ids:
+            reconciled_positions.add(position)
     booking_map, overlay_map = {}, {}
     for event in events:
-        overlay = linked_overlay(event, overlays)
-        booking_map[event["eventKey"]] = linked_booking(event, records, overlay, reconciliations=reconciliations)
+        overlay = linked_overlay(event, overlays_by_learner[str(event.get('learnerId'))])
+        # Keep exact-key conflicts even when they belong to another learner;
+        # the authoritative identity checks below must still reject them.
+        positions = (records_by_key[event['eventKey']] | records_by_learner[str(event.get('learnerId'))]
+                     | records_by_learner[str(event.get('enrolmentId'))] | reconciled_positions)
+        if overlay is not None:
+            positions |= records_by_key[overlay.event_key]
+        candidates = [records[position] for position in sorted(positions)]
+        booking_map[event["eventKey"]] = linked_booking(event, candidates, overlay, reconciliations=reconciliations)
         overlay_map[event["eventKey"]] = overlay
     return booking_map, overlay_map
 
@@ -394,10 +418,12 @@ def booking_for_overlay(overlay, *, lock=False):
     return matches[0] if matches else None
 
 
-def enrich_imported_events(events):
+def enrich_imported_events(events, *, bounded=False):
     from .views import overlay_calendar_record
 
-    bookings, overlays = load_imported_links(events)
+    # Calendar state needs proof of a form/history, not its answers, signatures
+    # or template body. The loader annotates both verdicts in bounded reads.
+    bookings, overlays = load_imported_links(events, compact=True, **({'bounded': True} if bounded else {}))
     return [overlay_calendar_record(event, bookings.get(event["eventKey"]), overlays.get(event["eventKey"]))
             for event in events]
 
@@ -470,12 +496,12 @@ def apply_imported_state(event, record=None, overlay=None, *, compact=False):
     event["bookingReserved"] = review_occupies_slot(record)
     source_status = _normalise_status(event.get("sourceStatus") or event.get("status"))
     lms_history = bool(overlay and (
-        getattr(overlay, "_has_lms_completion_history", False)
-        or (not compact and has_completed_lms_form(overlay))))
+        overlay._has_lms_completion_history if hasattr(overlay, "_has_lms_completion_history")
+        else not compact and has_completed_lms_form(overlay)))
     historical = (source_status == "completed" or bool(event.get("sourceCompletedDate"))) and not lms_history
     effective = "completed" if historical else source_status
     has_form = bool(overlay and overlay.source_review_id and (
-        getattr(overlay, "_has_lms_form", False) or (not compact
+        overlay._has_lms_form if hasattr(overlay, "_has_lms_form") else (not compact
         and isinstance(overlay.template_snapshot, dict)
         and isinstance(overlay.template_snapshot.get("sections"), list) and overlay.template_snapshot["sections"])))
     migrated = has_form and not historical

@@ -65,9 +65,10 @@ class CoachLearnerActionTests(SimpleTestCase):
 
 class CoachOwnsLearnerTests(SimpleTestCase):
     def owns(self, staff, profile_exists=True, account=COACH, learner_id=56):
-        with patch('learner_api.models.StaffUser.objects') as staff_rows, \
+        from login.identity import accesses_for_staff
+        with patch('coach_api.identities.coach_for_staff') as staff_rows, \
              patch('learner_api.models.LearnerProfile.objects') as profiles:
-            staff_rows.filter.return_value.only.return_value.first.return_value = staff
+            staff_rows.return_value = staff if staff and 'coach' in accesses_for_staff(staff) else None
             profiles.annotate.return_value.filter.return_value.exists.return_value = profile_exists
             return permissions.coach_owns_learner(account, learner_id), profiles
 
@@ -93,8 +94,8 @@ class CoachOwnsLearnerTests(SimpleTestCase):
                 self.assertFalse(self.owns(**case)[0])
 
     def test_an_unreadable_caseload_fails_closed(self):
-        with patch('learner_api.models.StaffUser.objects') as staff_rows:
-            staff_rows.filter.side_effect = DatabaseError('offline')
+        with patch('coach_api.identities.coach_for_staff') as staff_rows:
+            staff_rows.side_effect = DatabaseError('offline')
             self.assertFalse(permissions.coach_owns_learner(COACH, 56))
 
 

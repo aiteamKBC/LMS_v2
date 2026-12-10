@@ -521,20 +521,20 @@ def _staff_access_map(accounts):
     from learner_api.constants import ACCESS_CHOICES
     from learner_api.models import StaffUser
 
-    from .identity import accesses_for_staff
+    from .workspace_grants import staff_accesses, with_coach_grants
 
     try:
         with transaction.atomic(using="enrolment"):
             rows = list(
-                StaffUser.objects.filter(pk__in=ids).only(
+                with_coach_grants(StaffUser.objects.filter(pk__in=ids)).only(
                     "pk", "access", "access_extra"
                 )
             )
         return {
             row.pk: {
-                "access": (row.access or "").strip().lower(),
+                "access": '' if (row.access or '').strip().lower() == 'coach' and not row._coach_access_enabled else (row.access or "").strip().lower(),
                 "accesses": [
-                    value for value in ACCESS_CHOICES if value in accesses_for_staff(row)
+                    value for value in ACCESS_CHOICES if value in staff_accesses(row)
                 ],
             }
             for row in rows
