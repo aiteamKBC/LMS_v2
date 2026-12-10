@@ -4,13 +4,13 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ReviewInstanceFormDefinition } from '@/api/reviewInstances';
 import type { LearnerCalendarEvent, LearnerReviewDefinition } from '@/api/learnerCalendar';
-import { fetchReviewInstanceForm } from '@/api/reviewInstances';
+import { fetchReviewInstanceForm, submitMigratedReview } from '@/api/reviewInstances';
 import { LearnerReviewInstanceForm } from './LearnerReviewInstanceForm';
 import { ReviewInstanceModal } from '@/pages/coach/shared/ReviewInstanceModal';
 import { NEXT_MCM_DELAY_REASON, NEXT_MEETING_QUESTION, NEXT_REVIEW_DELAY_REASON } from '@/pages/shared/nextReviewBooking';
 
 vi.mock('@/api/reviewInstances', async original => ({
-  ...await original<typeof import('@/api/reviewInstances')>(), fetchReviewInstanceForm: vi.fn(),
+  ...await original<typeof import('@/api/reviewInstances')>(), fetchReviewInstanceForm: vi.fn(), submitMigratedReview: vi.fn(),
 }));
 vi.mock('@/hooks/useCoachIdentity', () => ({ useCoachIdentity: () => ({
   email: 'coach@example.test', name: 'Example Coach', isInitialized: true, isViewingAsCoach: false,
@@ -36,6 +36,82 @@ function definition(family: string): ReviewInstanceFormDefinition {
 }
 
 const families = [['MCM', 'Monthly Coaching Meeting'], ['PR', 'Progress Review'], ['PR_SKILLS_RADAR', 'Progress Review + Skills Radar']];
+
+function deferredProgressReview(): ReviewInstanceFormDefinition {
+  const data = definition('PR_SKILLS_RADAR');
+  data.readOnly = false;
+  data.localStatus = data.instance.status = 'scheduled';
+  data.answerVersion = 'v1';
+  data.progressReviewCompletion = { enabled: true, summaryFieldId: 'meeting-summary', stage: 'preparing',
+    signatureNotice: 'The coach adds the summary separately without asking you to sign again.' };
+  data.sections = ['Progress Checks', 'Learner Reflections', 'Manager Reflections', 'Tutor Reflections',
+    'Additional Support', 'Safeguarding', 'Careers', 'Progress Targets', 'Confirm Next Meeting', 'Meeting Summary', 'Skills Radar']
+    .map((title, index) => ({ id: `section-${index}`, title, estimatedMinutes: 0, displayOrder: index, enabled: true,
+      fields: [{ id: title === 'Meeting Summary' ? 'meeting-summary' : `answer-${index}`, title: `${title} answer`,
+        fieldType: 'text_multiline', required: true, displayOrder: 0,
+        configuration: title === 'Meeting Summary' ? { semanticKey: 'meeting_summary' } : {},
+        answer: title === 'Meeting Summary' ? '' : 'Recorded answer' }] }));
+  return data;
+}
+
+it('shows ten PR steps and submits without a summary while preserving the original answers', async () => {
+  const data = deferredProgressReview();
+  const original = JSON.stringify(data);
+  vi.mocked(fetchReviewInstanceForm).mockResolvedValue(data);
+  vi.mocked(submitMigratedReview).mockResolvedValue({ ...data, readOnly: true, localStatus: 'awaiting-signature',
+    instance: { ...data.instance, status: 'awaiting-signature' },
+    progressReviewCompletion: { ...data.progressReviewCompletion!, stage: 'awaiting-summary' } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><ReviewInstanceModal instanceId={data.instance.id}
+    onClose={vi.fn()} presentation="page" /></MemoryRouter></QueryClientProvider>);
+  const nav = await screen.findByRole('navigation', { name: 'Review steps' });
+  expect(nav.querySelectorAll('button')).toHaveLength(10);
+  expect(nav).not.toHaveTextContent('Meeting Summary');
+  expect(nav).toHaveTextContent('Skills Radar');
+  fireEvent.click(screen.getByRole('button', { name: /Step 10\s*Skills Radar/ }));
+  expect(screen.getByText('Step 10 of 10')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Submit Review' }));
+  await waitFor(() => expect(submitMigratedReview).toHaveBeenCalledOnce());
+  expect(vi.mocked(submitMigratedReview).mock.calls[0][1]).toEqual(Object.fromEntries(data.sections.flatMap(section => section.fields).map(field => [field.id, field.answer])));
+  expect(JSON.stringify(data)).toBe(original);
+});
+
+it.each(['participant', 'employer'] as const)('shows the %s a saved summary separately from the ten signing steps', viewerRole => {
+  const data = deferredProgressReview();
+  data.localStatus = data.instance.status = 'awaiting-signature';
+  data.readOnly = true;
+  data.progressReviewCompletion = { ...data.progressReviewCompletion!, stage: 'awaiting-signatures', summarySavedAt: '2026-12-08T10:00:00Z' };
+  data.sections[9].fields[0].answer = 'Separately saved summary';
+  render(<MemoryRouter><LearnerReviewInstanceForm definition={data} viewerRole={viewerRole} /></MemoryRouter>);
+  expect(screen.getAllByText(/^Section \d+ of 10$/)).toHaveLength(10);
+  expect(screen.queryByRole('button', { name: 'Meeting Summary' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('Saved Meeting Summary'));
+  expect(screen.getByText('Separately saved summary')).toBeVisible();
+  expect(screen.queryByRole('textbox', { name: 'Meeting Summary answer' })).not.toBeInTheDocument();
+});
+
+it.each(['MCM', 'PR_SKILLS_RADAR'])('preserves the inline summary for the original %s completion workflow', family => {
+  const data = deferredProgressReview();
+  data.template.reviewFamily = family;
+  data.template.reviewTypeCode = family === 'MCM' ? 'aptem_mcm' : 'aptem_progress_review';
+  delete data.progressReviewCompletion;
+  data.readOnly = true;
+  data.instance.status = 'completed';
+  render(<MemoryRouter><LearnerReviewInstanceForm definition={data} /></MemoryRouter>);
+  expect(screen.getAllByText(/^Section \d+ of 11$/)).toHaveLength(11);
+  expect(screen.getByRole('button', { name: 'Meeting Summary' })).toBeInTheDocument();
+});
+
+it('keeps additional custom questions when the summary shares their section', () => {
+  const data = deferredProgressReview();
+  data.sections[9].fields.push({ id: 'custom-note', title: 'Additional review note', fieldType: 'text_multiline',
+    required: false, displayOrder: 1, configuration: {}, answer: 'Keep this custom answer' });
+  render(<MemoryRouter><LearnerReviewInstanceForm definition={data} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: 'Meeting Summary' }));
+  expect(screen.getByText('Keep this custom answer')).toBeVisible();
+  expect(screen.queryByText('Meeting Summary answer')).not.toBeInTheDocument();
+  expect(data.sections[9].fields).toHaveLength(2);
+});
 
 it.each(families)('shows the public %s title on the actual coach form', async (family, title) => {
   const data = definition(family);

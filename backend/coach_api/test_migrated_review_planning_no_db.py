@@ -1,6 +1,9 @@
 """Imported target planning contracts; no database or external service calls."""
 from types import SimpleNamespace
 from unittest import TestCase
+from unittest.mock import patch
+
+from django.http import JsonResponse
 
 from coach_api.migrated_review_planning import (
     legacy_targets, planning_fields, planning_response, store_planning, validate_planning,
@@ -17,6 +20,46 @@ TARGET = {'id': 'target-1', 'focus': 'Complete module', 'evidence': 'Portfolio e
 
 
 class MigratedReviewPlanningTests(TestCase):
+    def test_imported_mcm_accepts_a_month_without_inventing_a_day_or_time(self):
+        month_target = {'id': 'target-1', 'focus': 'Complete module',
+                        'evidence': 'Portfolio entry', 'dueMonth': '2026-10'}
+        state = validate_planning({'targets': [month_target]}, family='MCM', completing=True)
+        self.assertEqual(state['targets'], [{**month_target, 'dueAt': ''}])
+        overlay = SimpleNamespace(template_snapshot={'sections': [{'fields': MCM_FIELDS}]},
+                                  answers={}, meeting_intelligence={})
+        store_planning(overlay, state)
+        self.assertEqual(planning_response(overlay, 'MCM')['targets'][0]['dueMonth'], '2026-10')
+
+        for invalid in ('0000-10', '2026-00', '2026-13', '2026-10-01', 'October 2026'):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'target month'):
+                validate_planning({'targets': [{**month_target, 'dueMonth': invalid}]}, family='MCM')
+        with self.assertRaisesRegex(ValueError, 'target month'):
+            validate_planning({'targets': [{**month_target, 'dueMonth': ''}]}, family='MCM', completing=True)
+        with self.assertRaisesRegex(ValueError, 'either a target month'):
+            validate_planning({'targets': [{**month_target, 'dueAt': TARGET['dueAt']}]}, family='MCM')
+
+    def test_old_exact_deadlines_remain_and_imported_progress_reviews_accept_months(self):
+        self.assertEqual(validate_planning({'targets': [TARGET]}, family='MCM', completing=True)['targets'], [TARGET])
+        for family in ('PR', 'PR_SKILLS_RADAR'):
+            month_target = {'id': 'target-1', 'focus': 'Complete module',
+                            'evidence': 'Portfolio entry', 'dueMonth': '2026-10'}
+            self.assertEqual(validate_planning({'targets': [month_target]}, family=family,
+                                               completing=True)['targets'], [{**month_target, 'dueAt': ''}])
+
+    def test_imported_review_endpoint_selects_month_validation_from_server_template(self):
+        from coach_api.views import _validated_imported_review_planning
+
+        overlay = SimpleNamespace(event_key='imported-review:synthetic',
+                                  template_snapshot={'templateSource': {'family': 'MCM'},
+                                                     'sections': [{'fields': MCM_FIELDS}]},
+                                  meeting_intelligence={})
+        payload = {'reviewPlanning': {'targets': [{'id': 'target-1', 'focus': 'Complete module',
+                                                   'evidence': 'Portfolio entry', 'dueMonth': '2026-12'}]}}
+        with patch('coach_api.migrated_previous.previous_review', return_value=JsonResponse({'available': False})):
+            state = _validated_imported_review_planning(overlay, payload, 'coach@example.invalid', completing=True)
+        self.assertEqual(state['targets'][0]['dueMonth'], '2026-12')
+        self.assertEqual(state['targets'][0]['dueAt'], '')
+
     def test_all_imported_target_families_use_their_actual_template_questions(self):
         self.assertEqual(planning_fields([{'fields': MCM_FIELDS}], 'MCM'), tuple(MCM_FIELDS))
         for family in ('PR', 'PR_SKILLS_RADAR'):

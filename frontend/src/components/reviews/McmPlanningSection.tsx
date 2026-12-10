@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { AppIcon } from '@/components/feature/AppIcon';
 import type { McmPlanning, McmTarget, McmTargetOutcome } from '@/api/reviewInstances';
-import { BUSINESS_TIME_ZONE, localClockToUtcIso } from '@/lib/timeZones';
 import { dueLabel, firstTargetGap, type TargetGap } from './McmPlanningSection.helpers';
 
 const MAX_TARGETS = 10;
@@ -13,17 +12,6 @@ const outcomes: { value: McmTargetOutcome; label: string }[] = [
   { value: 'not-achieved', label: 'Not achieved' },
 ];
 
-function dateInputValue(target: McmTarget): string {
-  if (target.dueLocal !== undefined) return target.dueLocal;
-  if (!target.dueAt) return '';
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: BUSINESS_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(new Date(target.dueAt));
-  const part = (type: string) => parts.find(item => item.type === type)?.value || '';
-  return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`;
-}
-
 function newTarget(legacy?: McmTarget): McmTarget {
   return {
     id: globalThis.crypto?.randomUUID?.() || `mcm-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -31,7 +19,7 @@ function newTarget(legacy?: McmTarget): McmTarget {
   };
 }
 
-export function McmPlanningSection({ planning, targets, previousOutcomes, onTargetsChange, onOutcomeChange, readOnly, invalid = false, focusRequest, reviewLabel = 'MCM', periodLabel = 'next month' }: {
+export function McmPlanningSection({ planning, targets, previousOutcomes, onTargetsChange, onOutcomeChange, readOnly, invalid = false, focusRequest, reviewLabel = 'MCM', periodLabel = 'this review' }: {
   planning: McmPlanning;
   targets: McmTarget[];
   previousOutcomes: Record<string, McmTargetOutcome>;
@@ -104,16 +92,16 @@ export function McmPlanningSection({ planning, targets, previousOutcomes, onTarg
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="flex items-center gap-2 text-base font-bold text-foreground-900">Agreed targets for {periodLabel}<span className="rounded-full bg-primary-50 px-2 py-0.5 text-xs font-bold text-primary-700">{targets.length}</span></h3>
-          <p className="mt-1 text-xs text-foreground-600">{readOnly ? 'Actions, evidence and deadlines agreed for this review.' : 'Add each action, its expected evidence and a UK deadline.'}</p>
+          <p className="mt-1 text-xs text-foreground-600">{readOnly ? 'Actions, evidence and target months agreed for this review.' : 'Add each action, its expected evidence and target month.'}</p>
         </div>
         {!readOnly && targets.length < MAX_TARGETS && <button ref={addTargetRef} type="button" onClick={() => addTarget()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-primary-300 bg-white px-3 text-xs font-semibold text-primary-700 hover:bg-primary-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"><AppIcon className="ri-add-line" />Add target</button>}
       </div>
-      {invalid && <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800">Add a target and complete its action, expected evidence and deadline before submitting this review.</p>}
+      {invalid && <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800">Add a target and complete its action, expected evidence and target month before submitting this review.</p>}
       {!targets.length && planning.legacyTargets.length > 0 && <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
         <p className="text-xs font-semibold text-amber-900">Existing notes</p>
         <p className="mt-1 whitespace-pre-wrap text-sm text-amber-950">{planning.legacyTargets[0].focus || 'Target not recorded'}</p>
         <p className="mt-1 whitespace-pre-wrap text-xs text-amber-900">Evidence: {planning.legacyTargets[0].evidence || 'Not recorded'}</p>
-        {!readOnly && <button type="button" onClick={() => addTarget(planning.legacyTargets[0])} className="mt-2 text-xs font-semibold text-amber-900 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-700">Add a deadline to these notes</button>}
+        {!readOnly && <button type="button" onClick={() => addTarget(planning.legacyTargets[0])} className="mt-2 text-xs font-semibold text-amber-900 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-700">Add a target month to these notes</button>}
       </div>}
       {targets.length ? <div className="divide-y divide-background-200 overflow-hidden rounded-xl border border-background-200 bg-white">
         {targets.map((target, index) => {
@@ -125,16 +113,16 @@ export function McmPlanningSection({ planning, targets, previousOutcomes, onTarg
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-semibold text-foreground-900">{target.focus.trim() || (readOnly ? 'Target not recorded' : 'New target')}</span>
                 <span className="mt-0.5 block truncate text-xs text-foreground-500">{target.evidence.trim() || (readOnly ? 'Evidence not recorded' : 'Add expected evidence')}</span>
-                <span className={`mt-1 block text-xs font-medium sm:hidden ${target.dueAt ? 'text-primary-700' : 'text-amber-700'}`}>{target.dueAt ? dueLabel(target) : readOnly ? 'No deadline recorded' : 'Add deadline'}</span>
+                <span className={`mt-1 block text-xs font-medium sm:hidden ${target.dueAt || target.dueMonth ? 'text-primary-700' : 'text-amber-700'}`}>{target.dueAt || target.dueMonth ? dueLabel(target) : readOnly ? 'No target month recorded' : 'Add target month'}</span>
               </span>
-              <span className={`hidden shrink-0 rounded-md px-2.5 py-1 text-right text-xs font-medium sm:block ${target.dueAt ? 'bg-background-100 text-foreground-700' : 'bg-amber-50 text-amber-800'}`}>{target.dueAt ? dueLabel(target) : readOnly ? 'No deadline recorded' : 'Add deadline'}</span>
+              <span className={`hidden shrink-0 rounded-md px-2.5 py-1 text-right text-xs font-medium sm:block ${target.dueAt || target.dueMonth ? 'bg-background-100 text-foreground-700' : 'bg-amber-50 text-amber-800'}`}>{target.dueAt || target.dueMonth ? dueLabel(target) : readOnly ? 'No target month recorded' : 'Add target month'}</span>
               <AppIcon className={`shrink-0 text-foreground-500 ${open ? 'ri-arrow-up-s-line' : 'ri-arrow-down-s-line'}`} />
             </button>
             {open && <div id={detailsId} className="border-t border-background-200 bg-background-50 px-4 py-4 sm:pl-14">
               {readOnly ? <div className="grid gap-3 text-sm text-foreground-800 sm:grid-cols-2">
                 <p className="whitespace-pre-wrap"><span className="block text-xs font-semibold text-foreground-500">Target / action</span>{target.focus || 'Not recorded'}</p>
                 <p className="whitespace-pre-wrap"><span className="block text-xs font-semibold text-foreground-500">Expected evidence</span>{target.evidence || 'Not recorded'}</p>
-                <p className="text-xs font-semibold text-primary-800 sm:col-span-2">Deadline: {dueLabel(target)}</p>
+                <p className="text-xs font-semibold text-primary-800 sm:col-span-2">{target.dueMonth ? 'Target month' : 'Previously saved deadline'}: {dueLabel(target)}</p>
               </div> : <>
                 <div className="space-y-3">
                   <label className="block text-xs font-semibold text-foreground-800">Target / action *
@@ -145,18 +133,12 @@ export function McmPlanningSection({ planning, targets, previousOutcomes, onTarg
                   </label>
                 </div>
                 <div className="mt-4 flex flex-wrap items-end justify-between gap-3 border-t border-background-200 pt-3">
-                  <label className="block w-full text-xs font-semibold text-foreground-800 sm:w-auto">Deadline date and time (UK time) *
-                    <input ref={element => { if (focusRequest?.targetId === target.id && focusRequest.field === 'dueAt') missingFieldRef.current = element; }} type="datetime-local" lang="en-GB" value={dateInputValue(target)} onChange={event => {
-                      const dueLocal = event.target.value;
-                      let dueAt = '';
-                      try { if (dueLocal) dueAt = localClockToUtcIso(dueLocal, BUSINESS_TIME_ZONE); } catch { /* Keep the invalid input visible until corrected. */ }
-                      updateTarget(index, { dueLocal, dueAt });
-                    }} aria-invalid={Boolean(dateInputValue(target) && !target.dueAt)} className="mt-1 block h-10 w-full rounded-lg border border-background-300 bg-white px-3 text-sm font-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 sm:w-64" />
-                    {target.dueAt && <span className="mt-1 block text-xs font-medium text-foreground-600">Selected: {dueLabel(target)}</span>}
+                  <label className="block w-full text-xs font-semibold text-foreground-800 sm:w-auto">Target month and year *
+                    <input ref={element => { if (focusRequest?.targetId === target.id && focusRequest.field === 'dueAt') missingFieldRef.current = element; }} type="month" value={target.dueMonth || ''} onChange={event => updateTarget(index, { dueMonth: event.target.value, dueAt: '', dueLocal: undefined })} className="mt-1 block h-10 w-full rounded-lg border border-background-300 bg-white px-3 text-sm font-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 sm:w-64" />
+                    {(target.dueMonth || target.dueAt) && <span className="mt-1 block text-xs font-medium text-foreground-600">{target.dueAt && !target.dueMonth ? 'Previously saved exact deadline' : 'Selected'}: {dueLabel(target)}</span>}
                   </label>
                   <button type="button" aria-label={`Remove target ${index + 1}`} onClick={() => { onTargetsChange(targets.filter((_, position) => position !== index)); setOpenTargetId(null); }} className="rounded-lg px-2 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600">Remove target</button>
                 </div>
-                {dateInputValue(target) && !target.dueAt && <p role="alert" className="mt-2 text-xs text-red-700">Choose a valid UK date and time. Clock-change times that do not exist or occur twice are unavailable.</p>}
               </>}
             </div>}
           </article>;

@@ -13,8 +13,8 @@ export interface CoachImportedReviewLearner {
   reviews: ImportedReview[];
 }
 
-export async function fetchCoachImportedReviews(signal?: AbortSignal) {
-  const response = await coachFetch('/coach_api/coach/imported-review-history', { signal });
+export async function fetchCoachImportedReviews(signal?: AbortSignal, visibility?: 'absent') {
+  const response = await coachFetch(`/coach_api/coach/imported-review-history${visibility ? '?visibility=absent' : ''}`, { signal });
   const payload = await response.json().catch(() => ({})) as {
     learners?: CoachImportedReviewLearner[];
     detail?: string;

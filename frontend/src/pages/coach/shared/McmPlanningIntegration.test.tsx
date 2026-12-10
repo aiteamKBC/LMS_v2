@@ -239,10 +239,10 @@ it('returns from the final step to each missing target detail before submitting'
 
   fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
   fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
-  expect(screen.getByLabelText(/Deadline date and time/)).toHaveFocus();
+  expect(screen.getByLabelText(/Target month and year/)).toHaveFocus();
   expect(submitMigratedReview).not.toHaveBeenCalled();
 
-  fireEvent.change(screen.getByLabelText(/Deadline date and time/), { target: { value: '2026-07-20T10:30' } });
+  fireEvent.change(screen.getByLabelText(/Target month and year/), { target: { value: '2026-07' } });
   expect(screen.queryByRole('button', { name: /Agreed targets incomplete/ })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
   await waitFor(() => expect(submitMigratedReview).toHaveBeenCalledOnce());
@@ -274,7 +274,7 @@ it('focuses Add target when native MCM planning answers are still required', asy
   expect(completeReviewInstance).not.toHaveBeenCalled();
 });
 
-it('saves current target deadlines and prior outcomes on the current MCM', async () => {
+it('saves a target month and prior outcomes on the native MCM', async () => {
   vi.mocked(fetchReviewInstanceForm).mockResolvedValue(definition);
   vi.mocked(saveReviewInstanceAnswers).mockResolvedValue(definition);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -286,14 +286,14 @@ it('saves current target deadlines and prior outcomes on the current MCM', async
   fireEvent.click(screen.getByRole('button', { name: 'Add target' }));
   fireEvent.change(screen.getByRole('textbox', { name: /Target \/ action \*/ }), { target: { value: 'Finish module two' } });
   fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
-  fireEvent.change(screen.getByLabelText(/Deadline date and time/), { target: { value: '2026-07-20T10:30' } });
+  fireEvent.change(screen.getByLabelText(/Target month and year/), { target: { value: '2026-07' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
 
   await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalledOnce());
   const [instanceId, answers] = vi.mocked(saveReviewInstanceAnswers).mock.calls[0];
   expect(instanceId).toBe('mcm-2');
   expect(answers[MCM_TARGETS_KEY]).toEqual([expect.objectContaining({
-    focus: 'Finish module two', evidence: 'Portfolio item two', dueAt: '2026-07-20T09:30:00.000Z',
+    focus: 'Finish module two', evidence: 'Portfolio item two', dueAt: '', dueMonth: '2026-07',
   })]);
   expect(answers[MCM_OUTCOMES_KEY]).toEqual({ previousInstanceId: 'mcm-1', statuses: { 'prior-goal': 'achieved' } });
   expect(answers['focus-field']).toContain('Finish module two');
@@ -331,15 +331,50 @@ it('saves imported PR targets separately from template answers and follows up th
   fireEvent.click(screen.getByRole('button', { name: 'Add target' }));
   fireEvent.change(screen.getByRole('textbox', { name: /Target \/ action \*/ }), { target: { value: 'Finish module two' } });
   fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
-  fireEvent.change(screen.getByLabelText(/Deadline date and time/), { target: { value: '2026-07-20T10:30' } });
+  fireEvent.change(screen.getByLabelText(/Target month and year/), { target: { value: '2026-07' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
 
   await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalledOnce());
   const [, answers, options] = vi.mocked(saveReviewInstanceAnswers).mock.calls[0];
   expect(answers).not.toHaveProperty(MCM_TARGETS_KEY);
   expect(answers['agreed-actions']).toContain('Finish module two');
-  expect(options?.reviewPlanning?.targets).toEqual([expect.objectContaining({ dueAt: '2026-07-20T09:30:00.000Z' })]);
+  expect(options?.reviewPlanning?.targets).toEqual([expect.objectContaining({ dueAt: '', dueMonth: '2026-07' })]);
   expect(options?.reviewPlanning?.previousOutcomes).toEqual({
     previousInstanceId: 'imported-review:pr-1', statuses: { 'prior-goal': 'achieved' },
   });
+});
+
+it('saves imported Aptem MCM targets as months too', async () => {
+  const imported: ReviewInstanceFormDefinition = {
+    ...definition, source: 'aptem', migratedForm: true, answerVersion: 'version-1',
+    instance: { ...definition.instance, id: 'imported-review:mcm-2', occurrenceNumber: null },
+    template: { ...definition.template, reviewTypeCode: 'aptem_mcm', reviewFamily: 'MCM' },
+    mcmPlanning: undefined,
+    reviewPlanning: { targets: [], legacyTargets: [], previousInstanceId: null,
+      previousTargets: [], previousOutcomes: {} },
+  };
+  vi.mocked(fetchReviewInstanceForm).mockResolvedValue(imported);
+  vi.mocked(fetchPreviousReviewSession).mockResolvedValue({
+    available: false, instance: null, review: null, summaryText: '', transcriptText: '',
+    transcriptAvailable: false, transcriptTruncated: false, planningTargets: [],
+  });
+  vi.mocked(saveReviewInstanceAnswers).mockResolvedValue(imported);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><ReviewInstanceModal
+    instanceId="imported-review:mcm-2" onClose={vi.fn()} presentation="page" /></MemoryRouter></QueryClientProvider>);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Add target' }));
+  fireEvent.change(screen.getByRole('textbox', { name: /Target \/ action \*/ }), { target: { value: 'Finish module two' } });
+  fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
+  fireEvent.change(screen.getByLabelText(/Target month and year/), { target: { value: '2026-12' } });
+  expect(screen.queryByLabelText(/Deadline date and time/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+
+  await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalledOnce());
+  const [, answers, options] = vi.mocked(saveReviewInstanceAnswers).mock.calls[0];
+  expect(answers).not.toHaveProperty(MCM_TARGETS_KEY);
+  expect(answers['evidence-field']).toContain('December 2026');
+  expect(options?.reviewPlanning?.targets).toEqual([expect.objectContaining({
+    focus: 'Finish module two', evidence: 'Portfolio item two', dueAt: '', dueMonth: '2026-12',
+  })]);
 });

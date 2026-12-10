@@ -10,6 +10,16 @@ from .tutor_video_vision import CameraTracker, crop
 
 
 class TutorVideoSpeakerTests(unittest.TestCase):
+    def test_contrast_revision_preserves_six_rollout_edges_and_requires_a_new_render(self):
+        from .tutor_video_speaker import VISUAL_REVISION, supports_visual_request
+        self.assertEqual(VISUAL_REVISION, 'shared-and-verified-speaker-7')
+        for revision in range(1, 6):
+            self.assertTrue(supports_visual_request(f'shared-and-verified-speaker-{revision}',
+                                                 'shared-and-verified-speaker-6'))
+        self.assertTrue(supports_visual_request('shared-and-verified-speaker-6', VISUAL_REVISION))
+        self.assertFalse(satisfies_visual_receipt(VISUAL_REVISION,
+            {'visual_revision':'shared-and-verified-speaker-6'}))
+
     def test_confirmed_bootstrap_revision_requires_acknowledgement_and_never_reuses_an_older_render(self):
         from .tutor_video_speaker import VISUAL_REVISION
         old = 'shared-and-verified-speaker-4'

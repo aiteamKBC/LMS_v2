@@ -36,3 +36,17 @@ class McmPreviousReviewScopingTests(TestCase):
              patch.object(review_instances, 'get_review_instance_answers') as get_answers:
             self.assertEqual(review_instances._mcm_previous_targets(current), (None, []))
         get_answers.assert_not_called()
+
+    def test_previous_native_target_keeps_its_month_for_the_next_review(self):
+        from curriculum_api import review_instances
+        from curriculum_api.mcm_planning import TARGETS_KEY
+
+        current = {'review_template_id': 'template-1', 'learner_id': 7,
+                   'occurrence_number': 2, 'coach_email': 'coach@example.test'}
+        previous = {'id': 'mcm-1', 'status': 'completed', 'coach_email': 'coach@example.test'}
+        target = {'id': 'goal-1', 'focus': 'Complete module', 'evidence': 'Portfolio',
+                  'dueAt': '', 'dueMonth': '2026-12'}
+        with patch.object(review_instances, 'find_review_instance', return_value=previous), \
+             patch.object(review_instances, 'get_review_instance_answers',
+                          return_value={TARGETS_KEY: {'answer': [target]}}):
+            self.assertEqual(review_instances._mcm_previous_targets(current), ('mcm-1', [target]))

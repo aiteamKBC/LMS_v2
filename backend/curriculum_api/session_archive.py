@@ -13,7 +13,7 @@ from django.db import connections
 
 from .session_results import read, result_rows
 from .session_results_policy import archive_prefix, attendance_csv, transcript_text
-from .session_media_policy import artifact_metadata, transcript_timing_ready
+from .session_media_policy import artifact_metadata, transcript_timing_ready, active_artifacts
 from .session_transcripts import parse_vtt_cues
 from .session_transfer_progress import TransferProgress, byte_count
 from .session_cloud_archive import copy_matched_recording, verify_existing_recording
@@ -107,6 +107,7 @@ def archive_series(series_id, *, lease_id=None, artifact_ids=None):
         JOIN curriculum.live_session_occurrences o ON o.id=a.occurrence_id
         LEFT JOIN curriculum.session_result_archive r ON r.artifact_id=a.id WHERE o.live_session_id=%s
         AND a.artifact_type IN ('recording','transcript')''', [series_id])
+    artifacts = active_artifacts(artifacts)
     if artifact_ids is not None:
         selected = set(artifact_ids)
         artifacts = [artifact for artifact in artifacts if artifact['id'] in selected]

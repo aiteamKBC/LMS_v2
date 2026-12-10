@@ -591,7 +591,7 @@ _LIVE_MODULE_SQL = f"""
     SELECT m.module_catalogue_id, m.title, m.programme_id, {module_placement_names_sql('m')},
            {module_expected_otjh_sql('m')} AS total_otjh,
            (SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id AND {visible_week_sql('w')}) AS weeks_number,
-           m.source_type, m.start_date, m.end_date, m.learner_roster_mode
+           m.source_type, m.sessions_number, m.start_date, m.end_date, m.learner_roster_mode
     FROM curriculum.modules m
     WHERE TRUE
 """

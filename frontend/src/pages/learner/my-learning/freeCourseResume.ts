@@ -5,7 +5,7 @@ const timestamp = (value?: string | null) => value && Number.isFinite(Date.parse
 
 /** Same saved-work rule as programme resume; migration times and hours are not activity. */
 export function nextFreeCourseActivity(activities: FreeCourseActivity[]) {
-  const available = activities.filter(hasContent);
+  const available = activities.filter(activity => !activity.historyOnly && hasContent(activity));
   const remaining = (activity: FreeCourseActivity) => !isFreeCourseActivityCompleted(activity);
   const latest = [...available].sort((a, b) => timestamp(b.lastActivityAt) - timestamp(a.lastActivityAt))[0];
   if (latest && timestamp(latest.lastActivityAt)) {

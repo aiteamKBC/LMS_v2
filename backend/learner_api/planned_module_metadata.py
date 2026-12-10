@@ -27,7 +27,7 @@ def with_legacy_targets(subjects, modules, *, links=None):
             (SELECT COUNT(*) FROM curriculum.weeks w
              WHERE w.module_catalogue_id=m.module_catalogue_id
                AND {visible_week_sql('w')}) AS weeks_number,
-            m.source_type
+            m.source_type,m.sessions_number,m.start_date,m.end_date
             FROM curriculum.modules m WHERE m.module_catalogue_id=ANY(%s)
               AND {current_module_sql('m')}''', cursor.db), [missing])
         return {**modules, **{row['id']: row for row in rows(cursor)}}

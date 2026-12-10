@@ -289,7 +289,7 @@ export interface MigratedSummaryBinding {
   suggestionText?: string;
   answerPresent?: boolean;
   answer?: unknown;
-  suggestionSource?: 'teams' | 'uploaded_transcript';
+  suggestionSource?: 'teams' | 'uploaded_transcript' | 'quality_transcript';
   generatedAt?: string;
   generationStatus?: 'ready' | 'failed' | 'unavailable';
   generationAttemptedAt?: string | null;

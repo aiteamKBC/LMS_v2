@@ -144,12 +144,16 @@ export type QualityReviewTicket = FeedbackQualityTicket & {
   unavailable?: boolean; error?: string;
   /** The review's current status; a ticket stays visible if it was saved back to draft. */
   reviewStatus?: 'draft' | 'completed' | null;
-  /** The audit was edited and no longer has a Red rating (the ticket is not closed automatically). */
+  /** The review currently has no Red rating (Amber may remain); the ticket is not closed automatically. */
   redCleared?: boolean;
   /** The audit no longer has either a Red or Amber rating; ticket closure is still manual. */
   concernCleared?: boolean;
 };
 export type QualityTicketBucket = 'open' | 'closed' | 'pending' | 'unavailable' | 'none';
+export interface QualityReviewTicketListItem {
+  reviewId: string; formTitle: string; coachName: string; learnerName: string;
+  meetingStartsAt: string | null; requestedAt: string; ticket: QualityReviewTicket;
+}
 /** One shared classification so dialog rows and table chips always agree. */
 export function qualityTicketBucket(ticket?: QualityReviewTicket | null): QualityTicketBucket {
   if (!ticket) return 'none';
@@ -159,21 +163,42 @@ export function qualityTicketBucket(ticket?: QualityReviewTicket | null): Qualit
 }
 // 100 UUIDs keep each query string near 4 KB, well under common 8 KB request-line limits.
 export const QUALITY_TICKET_BATCH = 100;
+export async function allQualityReviewTickets(signal?: AbortSignal): Promise<QualityReviewTicketListItem[]> {
+  const tickets: QualityReviewTicketListItem[] = [];
+  let offset = 0;
+  while (true) {
+    const page = await withCallerSignal(request<{ tickets: QualityReviewTicketListItem[]; nextOffset: number | null }>(
+      `${base}/tickets?${new URLSearchParams({ index: '1', offset: String(offset), pageSize: '500' })}`), signal);
+    tickets.push(...page.tickets);
+    if (page.nextOffset === null) return tickets;
+    if (page.nextOffset <= offset || page.nextOffset > 100000) throw new QualityReviewError('The quality ticket history is too large to load.', 503);
+    offset = page.nextOffset;
+  }
+}
 export async function qualityReviewTickets(ids: string[]) {
   const tickets: Record<string, QualityReviewTicket> = {};
-  for (let index = 0; index < ids.length; index += QUALITY_TICKET_BATCH) {
-    const page = await request<{ tickets: Record<string, QualityReviewTicket> }>(
-      `${base}/tickets?${new URLSearchParams({ reviews: ids.slice(index, index + QUALITY_TICKET_BATCH).join(',') })}`);
-    Object.assign(tickets, page.tickets);
+  // Bounded parallel reads remove a network round trip for each additional batch.
+  for (let index = 0; index < ids.length; index += QUALITY_TICKET_BATCH * 3) {
+    const pages = await Promise.all(Array.from({ length: Math.min(3, Math.ceil((ids.length - index) / QUALITY_TICKET_BATCH)) }, (_, page) =>
+      request<{ tickets: Record<string, QualityReviewTicket> }>(`${base}/tickets?${new URLSearchParams({
+        reviews: ids.slice(index + page * QUALITY_TICKET_BATCH, index + (page + 1) * QUALITY_TICKET_BATCH).join(','),
+      })}`)));
+    pages.forEach(page => Object.assign(tickets, page.tickets));
   }
   return tickets;
 }
+/** `canWrite`: this viewer is the assignee or an admin, so may add notes and attachments. */
 export const qualityReviewTicketDetail = (id: string) =>
-  request<{ ticket: QualityReviewTicket | null; assignees: { id: number; name: string }[] }>(`${base}/tickets/${encodeURIComponent(id)}`);
+  request<{ ticket: QualityReviewTicket | null; assignees: { id: number; name: string }[]; canWrite?: boolean }>(`${base}/tickets/${encodeURIComponent(id)}`);
 export const updateQualityReviewTicket = (id: string, payload: FeedbackQualityTicketAction & { requestId: string; expectedVersion: string }) =>
-  request<{ ticket: QualityReviewTicket }>(`${base}/tickets/${encodeURIComponent(id)}`, {
+  request<{ ticket: QualityReviewTicket; canWrite?: boolean }>(`${base}/tickets/${encodeURIComponent(id)}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   });
+/** Attach one evidence file to a Quality ticket (assignee or admin only; 25 MB). */
+export function uploadQualityReviewTicketFile(id: string, file: File) {
+  const data = new FormData(); data.set('file', file);
+  return request<{ ticket: QualityReviewTicket; canWrite?: boolean }>(`${base}/tickets/${encodeURIComponent(id)}/files`, { method: 'POST', body: data }, 120000);
+}
 export async function saveQualityReview(payload: { learnerId?: string; expectedVersion: number; requestId: string; status: string; form: QualityForm; templateVersion?: number; reviewType?: QualityReviewType },
   id?: string, eventKey = '', reference?: string) {
   const params = new URLSearchParams({ eventKey });

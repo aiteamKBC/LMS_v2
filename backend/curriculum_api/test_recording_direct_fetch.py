@@ -668,6 +668,126 @@ class DirectRecordingTests(unittest.TestCase):
         asset.status = 'failed'; asset.save(update_fields=['status'])
         self.assertEqual(retained_events(OWNER, first, last, []), [])
 
+    def prepare_missing_calendar_transfer(self):
+        job, asset = self.prepare_transfer()
+        event = {'id': CONTEXT['event'], 'start': {'dateTime': CONTEXT['start']},
+                 'end': {'dateTime': CONTEXT['end']}, 'isCancelled': False,
+                 'organizer': {'emailAddress': {'address': OWNER}},
+                 'onlineMeeting': {'joinUrl': 'https://teams.microsoft.com/l/meetup-join/synthetic-saved-call'}}
+        job.result = {**job.result, 'event': event}
+        job.last_success_at = datetime(2026, 11, 26, 12, tzinfo=timezone.utc)
+        job.save(update_fields=['result', 'last_success_at'])
+        current = {'id': 'file', 'createdDateTime': CONTEXT['start'], 'endDateTime': CONTEXT['end']}
+        return job, asset, event, current
+
+    def test_missing_calendar_uses_verified_completed_evidence_and_retains_its_player(self):
+        from coach_api import recordings_calendar_sync as calendar_sync
+        from coach_api.graph_transport import GraphRequestError
+        from coach_api.recordings_retained import retained_events
+        original_target = calendar_sync.graph_target
+        job, asset, event, current = self.prepare_missing_calendar_transfer()
+        link = event['onlineMeeting']['joinUrl']
+        self.graph.side_effect = [GraphRequestError('Calendar item not found', status=404),
+                                 {'value': [{'id': 'meeting', 'joinWebUrl': link}]}, current]
+        self.client.find_import.side_effect = [None, self.video()]
+        with patch.object(calendar_sync, 'graph_target', wraps=original_target), \
+                patch.object(calendar_sync, 'recent_read', side_effect=lambda kind, key, fetch, **kw: fetch()), \
+                patch('coach_api.views.get_graph_settings', return_value={'base_url': 'https://graph.microsoft.com/v1.0'}), \
+                patch('curriculum_api.views.teams_online_meeting_owner_id', return_value='owner') as organizer:
+            outcome = video_imports.process(asset.pk)
+        self.assertEqual(outcome.status, 'ready')
+        asset.refresh_from_db(); job.refresh_from_db()
+        self.assertTrue(asset.scope['original_occurrence_retained'])
+        self.assertEqual(asset.scope['context'], CONTEXT)
+        self.assertEqual(job.context, CONTEXT)
+        self.assertEqual(job.result['event'], event)
+        self.assertEqual(job.result['artifacts'][0]['lmsBunnyRecording']['videoId'], VIDEO)
+        organizer.assert_called_once_with(OWNER, link)
+        self.assertTrue(all(call.args[0] == 'GET' for call in self.graph.call_args_list))
+        self.assertEqual(len(self.graph.call_args_list), 3)
+        self.assertTrue(self.graph.call_args_list[-1].args[1].endswith('/recordings/file'))
+        first = datetime(2026, 11, 26, tzinfo=timezone.utc)
+        self.assertEqual(retained_events(OWNER, first, first + timedelta(days=1), []),
+                         [{**event, 'lmsHistoricalRecording': True}])
+        self.assertEqual(retained_events('another@example.invalid', first, first + timedelta(days=1), []), [])
+        coach.enqueue_evidence(job, [self.artifact()])
+        self.assertEqual(CurriculumVideoImport.objects.filter(target_kind=coach.KIND).count(), 1)
+        self.client.request.assert_called_once()
+        self.client.upload.assert_not_called(); self.client.create.assert_not_called()
+        self.client.verify_embed.assert_called_once()
+
+    def test_calendar_errors_other_than_structured_not_found_never_use_saved_evidence(self):
+        from coach_api.graph_transport import GraphRequestError
+        for status in (None, 401, 403, 410, 429, 500, 503):
+            with self.subTest(status=status):
+                CurriculumVideoImport.objects.all().delete(); CoachingRecordingJob.objects.all().delete()
+                self.client.reset_mock()
+                job, asset, event, current = self.prepare_missing_calendar_transfer()
+                self.client.find_import.side_effect = [None, self.video()]
+                self.graph.side_effect = [GraphRequestError('Read unavailable, even if text mentions 404', status=status), current]
+                outcome = video_imports.process(asset.pk)
+                self.assertEqual(outcome.status, 'failed')
+                self.assertEqual(self.graph.call_count, 1)
+                self.client.request.assert_not_called(); self.client.verify_embed.assert_not_called()
+
+    def test_missing_calendar_requires_a_matching_successful_completed_snapshot(self):
+        from coach_api.graph_transport import GraphRequestError
+        for change in ('missing-event', 'cancelled', 'event-id', 'event-times', 'success',
+                       'success-before-start', 'unfinished', 'owner', 'job-kind', 'missing-join'):
+            with self.subTest(change=change):
+                CurriculumVideoImport.objects.all().delete(); CoachingRecordingJob.objects.all().delete()
+                self.client.reset_mock()
+                job, asset, event, current = self.prepare_missing_calendar_transfer()
+                self.client.find_import.side_effect = [None, self.video()]
+                saved = deepcopy(event)
+                if change == 'missing-event': saved = {}
+                if change == 'cancelled': saved['isCancelled'] = True
+                if change == 'event-id': saved['id'] = 'another-event'
+                if change == 'event-times': saved['start']['dateTime'] = '2026-11-26T09:00:00Z'
+                if change == 'success': job.last_success_at = None
+                if change == 'success-before-start': job.last_success_at = datetime(2026, 11, 26, 9, tzinfo=timezone.utc)
+                if change == 'job-kind': job.kind = 'calendar'
+                if change == 'missing-join': saved.pop('onlineMeeting')
+                if change == 'owner':
+                    job.context = {**CONTEXT, 'owner': 'another@example.invalid'}
+                    asset.scope = {**asset.scope, 'context': job.context}
+                    asset.target_id = coach.calendar_key(job.context)
+                    asset.save(update_fields=['scope', 'target_id'])
+                job.result = {**job.result, 'event': saved}
+                job.save(update_fields=['result', 'last_success_at', 'kind', 'context'])
+                now = datetime(2026, 11, 26, 10, 30, tzinfo=timezone.utc) if change == 'unfinished' else datetime(2026, 11, 27, tzinfo=timezone.utc)
+                self.graph.side_effect = [GraphRequestError('Calendar item not found', status=404), current]
+                with patch.object(coach.timezone, 'now', return_value=now):
+                    outcome = video_imports.process(asset.pk)
+                self.assertEqual(outcome.status, 'failed')
+                self.client.request.assert_not_called(); self.client.verify_embed.assert_not_called()
+
+    def test_missing_calendar_still_requires_current_matching_recording_evidence(self):
+        from coach_api.graph_transport import GraphRequestError
+        for change in ('wrong-meeting', 'wrong-recording', 'wrong-occurrence', 'removed-artifact', 'changed-source', 'source-403', 'source-404'):
+            with self.subTest(change=change):
+                CurriculumVideoImport.objects.all().delete(); CoachingRecordingJob.objects.all().delete()
+                self.client.reset_mock()
+                job, asset, event, current = self.prepare_missing_calendar_transfer()
+                self.client.find_import.side_effect = [None, self.video()]
+                if change == 'wrong-meeting':
+                    patch('coach_api.recordings_calendar_sync.graph_target',
+                          return_value=('users/owner/onlineMeetings/another-meeting', OWNER)).start()
+                if change == 'wrong-recording': current = {**current, 'id': 'another-file'}
+                if change == 'wrong-occurrence':
+                    current = {**current, 'createdDateTime': '2026-11-27T10:00:00Z', 'endDateTime': '2026-11-27T11:00:00Z'}
+                if change == 'removed-artifact':
+                    job.result = {**job.result, 'artifacts': []}; job.save(update_fields=['result'])
+                if change == 'changed-source':
+                    asset.source_url = SOURCE + '?changed=1'; asset.save(update_fields=['source_url'])
+                if change in ('source-403', 'source-404'):
+                    current = GraphRequestError('Recording read unavailable', status=int(change[-3:]))
+                self.graph.side_effect = [GraphRequestError('Calendar item not found', status=404), current]
+                with patch('curriculum_api.session_graph.collection', return_value=[current]):
+                    outcome = video_imports.process(asset.pk)
+                self.assertEqual(outcome.status, 'failed')
+                self.client.request.assert_not_called(); self.client.verify_embed.assert_not_called()
+
     def test_early_part_requires_a_fresh_timed_part_of_the_same_physical_call(self):
         for matching in (True, False):
             with self.subTest(matching=matching):

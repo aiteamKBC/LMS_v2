@@ -64,3 +64,18 @@ it('does not apply a delayed submission to a different activity', async () => {
   await waitFor(() => expect(screen.getByRole('button', { name: 'Submit quiz' })).toBeEnabled());
   expect(passed).not.toHaveBeenCalled();
 });
+
+it('renders historical content without inputs, invented thresholds or write actions', async () => {
+  vi.mocked(fetchFreeCourseQuiz).mockResolvedValue({ ...quiz, id: 'history-id', historyOnly: true,
+    historicalReview: true, questions: [], attempts: [], passingGrade: null,
+    reviewQuestions: [{ id: 'old', text: 'Frozen text', options: [{ text: 'Frozen option' }] }] });
+  const passed = vi.fn();
+  render(<FreeCourseQuiz kind="commercial" learnerId="19" componentId="history:old" onPassed={passed} />);
+  expect(await screen.findByText('No recorded attempt.')).toBeVisible();
+  expect(screen.getByText('Historical passing threshold unavailable.')).toBeVisible();
+  expect(screen.getByText('Frozen option')).toBeVisible();
+  expect(screen.queryByText('Question input')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  expect(submitFreeCourseQuiz).not.toHaveBeenCalled();
+  expect(passed).not.toHaveBeenCalled();
+});

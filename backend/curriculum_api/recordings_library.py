@@ -70,6 +70,9 @@ RECORDINGS_SQL = '''SELECT a.id AS artifact_id, a.created_datetime, a.end_dateti
     JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
     LEFT JOIN curriculum.session_result_archive r ON r.artifact_id=a.id
     WHERE a.artifact_type='recording' AND s.status NOT IN ('deleted','superseded','failed')
+      AND NOT (coalesce(a.metadata->'lmsRetainedDuplicate'->'version'='1'::jsonb,false)
+          AND jsonb_typeof(a.metadata->'lmsRetainedDuplicate'->'targetOccurrenceId')='string'
+          AND coalesce(a.metadata->'lmsRetainedDuplicate'->>'targetOccurrenceId','') NOT IN ('',a.occurrence_id))
     ORDER BY o.scheduled_start, a.created_datetime, a.id'''
 
 # Every query here reaches its weeks/components through their module

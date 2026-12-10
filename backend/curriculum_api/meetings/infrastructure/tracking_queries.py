@@ -10,7 +10,9 @@ from curriculum_api.catalogue.infrastructure.database_reads import curriculum_in
 from curriculum_api.catalogue.infrastructure.database_reads import rows_as_dicts
 from curriculum_api.catalogue.infrastructure.placement_runtime import tutor_workspace_session_payload
 from curriculum_api.catalogue.infrastructure.runtime_config import logger
-from curriculum_api.catalogue.infrastructure.write_composition import authoring_delete
+from curriculum_api.catalogue.infrastructure.authoring_storage import update_authoring_rows
+from curriculum_api.catalogue.domain.values import parse_json_value
+from curriculum_api.catalogue.infrastructure.row_queries import json_db_value
 from curriculum_api.meetings.domain.read_contracts import LIVE_SESSIONS_TABLE
 from curriculum_api.meetings.domain.read_contracts import LIVE_SESSION_ARTIFACTS_TABLE
 from curriculum_api.meetings.domain.read_contracts import LIVE_SESSION_OCCURRENCES_TABLE
@@ -25,7 +27,8 @@ def remove_artifact_from_wrong_occurrences(occurrences, target_occurrence, artif
     from curriculum_api.meetings.infrastructure.artifact_storage import remove_artifact_from_wrong_occurrences as implementation
     return implementation(
         occurrences, target_occurrence, artifact_type, artifact,
-        LIVE_SESSION_ARTIFACTS_TABLE=LIVE_SESSION_ARTIFACTS_TABLE, authoring_delete=authoring_delete,
+        LIVE_SESSION_ARTIFACTS_TABLE=LIVE_SESSION_ARTIFACTS_TABLE, update_authoring_rows=update_authoring_rows,
+        parse_json_value=parse_json_value, json_db_value=json_db_value,
         authoring_fetch_all=authoring_fetch_all, clean_str=clean_str,
     )
 
@@ -48,7 +51,7 @@ def tutor_workspace_next_session_by_module(module_ids):
     invitation no longer exists. Cancelled occurrences go for the same reason.
 
     Every upcoming occurrence is fetched in one query and reduced per module in
-    Python rather than with ``distinct on``, which is PostgreSQL-only — this
+    Python rather than with ``distinct on``, which is PostgreSQL-only â€” this
     module also runs against SQLite under test. The volume is a handful of rows
     per module, so the difference is not worth the portability.
     """
