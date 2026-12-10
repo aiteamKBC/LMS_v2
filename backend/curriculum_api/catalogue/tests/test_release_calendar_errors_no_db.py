@@ -5,7 +5,9 @@ from unittest.mock import patch
 
 from django.test import RequestFactory, SimpleTestCase
 
-from curriculum_api import calendar_endpoints, country_calendars, england_holidays
+from curriculum_api import country_calendars
+from curriculum_api.catalogue.application import england_holidays
+from curriculum_api.catalogue.api import calendar_endpoints
 from curriculum_api.catalogue.domain.calendar_policy import CalendarReferenceUnavailable
 
 

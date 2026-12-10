@@ -24,7 +24,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 from django.utils import timezone
 
-from curriculum_api import upload_storage
+from curriculum_api.catalogue.infrastructure import upload_storage
 from learner_api import evidence_storage
 
 

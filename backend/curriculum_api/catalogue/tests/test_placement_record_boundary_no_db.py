@@ -11,7 +11,8 @@ from types import FunctionType
 from unittest.mock import Mock, patch
 
 from django.test import RequestFactory, SimpleTestCase
-from curriculum_api import record_snapshots, views
+from curriculum_api import views
+from curriculum_api.catalogue.api import record_snapshots
 
 SNAPSHOT = json.loads((Path(__file__).parents[2] / 'catalogue/tests/fixtures/legacy_snapshots/placement_records_snapshot.json').read_text(encoding='utf-8'))
 

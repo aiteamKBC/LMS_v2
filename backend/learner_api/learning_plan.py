@@ -1082,6 +1082,16 @@ def _editor_authorization(request, profile, enrolment_id):
     )
 
 
+def _in_bulk_columns(model, ids, fields, chunk_size=200):
+    """in_bulk over the Training Plan database, loading only ``fields``, in chunks."""
+    unique_ids = list(dict.fromkeys(ids))
+    rows = {}
+    manager = model._base_manager.using(TRAINING_PLAN_DATABASE)
+    for start in range(0, len(unique_ids), chunk_size):
+        rows.update(manager.only(*fields).in_bulk(unique_ids[start:start + chunk_size]))
+    return rows
+
+
 def _compatibility_projection(canonical_plan):
     """Derive legacy JSON and title summaries from canonical assignments only."""
     module_ids = [row["moduleId"] for row in canonical_plan]
@@ -1095,12 +1105,14 @@ def _compatibility_projection(canonical_plan):
         for component in week.get("components", [])
     ]
     module_payloads = _modules_by_id(module_ids, using=TRAINING_PLAN_DATABASE)
-    weeks = ModuleAuthoringWeek._base_manager.using(
-        TRAINING_PLAN_DATABASE
-    ).in_bulk(week_ids)
-    components = ModuleAuthoringComponent._base_manager.using(
-        TRAINING_PLAN_DATABASE
-    ).in_bulk(component_ids)
+    # Only the columns the projection reads, a page of ids at a time. Loading
+    # whole component rows (their authored content included) for a large plan
+    # in one statement hit the statement timeout, so that learner's legacy
+    # mirror could never be refreshed.
+    weeks = _in_bulk_columns(ModuleAuthoringWeek, week_ids, ("id", "title", "week_number"))
+    components = _in_bulk_columns(
+        ModuleAuthoringComponent, component_ids, ("id", "title", "type", "expected_otjh"),
+    )
     missing = {
         "moduleIds": [value for value in module_ids if value not in module_payloads],
         "weekIds": [value for value in week_ids if value not in weeks],

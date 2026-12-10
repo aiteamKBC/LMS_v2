@@ -15,9 +15,9 @@ from django.test import override_settings
 from curriculum_api.bunny_stream import VideoImportError, MissingProgrammeCollection
 from curriculum_api.models import CurriculumVideoImport
 from curriculum_api import recording_direct_fetch as direct
-from curriculum_api import live_recording_routing as routing
+from curriculum_api.meetings.infrastructure import live_recording_routing as routing
 from curriculum_api import video_imports
-from curriculum_api import shared_recordings as shared
+from curriculum_api.meetings.infrastructure import shared_recordings as shared
 from coach_api.models import CoachingRecordingJob
 from coach_api import recordings_bunny as coach
 from coach_api import recordings_jobs as jobs
@@ -42,13 +42,13 @@ class DirectSourceIdentityTests(unittest.TestCase):
     def test_recording_owner_guid_resolves_drive_when_organizer_email_is_an_alias(self):
         owner = 'aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb'
         source = SOURCE.replace('/owner/', '/' + owner + '/')
-        with patch('curriculum_api.session_cloud_archive.matched_recording_download', return_value=('safe-url', FILE)) as match:
+        with patch('curriculum_api.meetings.infrastructure.session_cloud_archive.matched_recording_download', return_value=('safe-url', FILE)) as match:
             self.assertEqual(direct.resolve_source(source, 'token', {'organizer_email': OWNER}), ('safe-url', FILE))
         self.assertEqual(match.call_args.args[1], owner)
         self.assertTrue(match.call_args.kwargs['include_identity'])
 
     def test_non_guid_owner_retains_existing_organizer_lookup(self):
-        with patch('curriculum_api.session_cloud_archive.matched_recording_download', return_value=('safe-url', FILE)) as match:
+        with patch('curriculum_api.meetings.infrastructure.session_cloud_archive.matched_recording_download', return_value=('safe-url', FILE)) as match:
             direct.resolve_source(SOURCE, 'token', {'organizer_email': OWNER})
         self.assertEqual(match.call_args.args[1], OWNER)
 
@@ -57,13 +57,13 @@ class DirectSourceIdentityTests(unittest.TestCase):
         valid = SOURCE.replace('/owner/', '/' + owner + '/')
         for source in (valid.replace('graph.microsoft.com', 'other.example.invalid'), valid + '?owner=override',
                        valid.replace('/recordings/', '/other/'), valid + '#fragment'):
-            with self.subTest(source=source), patch('curriculum_api.session_cloud_archive.matched_recording_download', return_value=('safe-url', FILE)) as match:
+            with self.subTest(source=source), patch('curriculum_api.meetings.infrastructure.session_cloud_archive.matched_recording_download', return_value=('safe-url', FILE)) as match:
                 direct.resolve_source(source, 'token', {'organizer_email': OWNER})
                 self.assertEqual(match.call_args.args[1], OWNER)
 
     def test_source_identity_failure_still_blocks_the_transfer(self):
         owner = 'aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb'
-        with patch('curriculum_api.session_cloud_archive.matched_recording_download', return_value=False):
+        with patch('curriculum_api.meetings.infrastructure.session_cloud_archive.matched_recording_download', return_value=False):
             with self.assertRaisesRegex(VideoImportError, 'unique Microsoft file'):
                 direct.resolve_source(SOURCE.replace('/owner/', '/' + owner + '/'), 'token', {'organizer_email': OWNER})
 
@@ -267,7 +267,7 @@ class DirectRecordingTests(unittest.TestCase):
         with patch.dict(os.environ, {'BUNNY_LIVE_STREAM_LIBRARY_ID': '999002',
                 'BUNNY_LIVE_STREAM_TOKEN_KEY': 'synthetic-live-token'}), \
                 patch.object(shared, 'BunnyStream', return_value=live_client), \
-                patch('curriculum_api.live_recording_routing.find_existing_recording', return_value=None):
+                patch('curriculum_api.meetings.infrastructure.live_recording_routing.find_existing_recording', return_value=None):
             self.assertIsNone(direct.transfer_direct(coach_asset, self.client, SOURCE, {}))
             self.client.request.assert_not_called()
             direct.transfer_direct(tutor, live_client, SOURCE, {})
@@ -374,7 +374,8 @@ class DirectRecordingTests(unittest.TestCase):
 
     def test_shared_tutor_reference_to_existing_coach_original_keeps_own_occurrence_and_protected_player(self):
         from types import SimpleNamespace
-        from curriculum_api import session_bunny, live_recording_migration
+        from curriculum_api import session_bunny
+        from curriculum_api.meetings.infrastructure import live_recording_migration
         original = self.asset(status='ready', video_id=VIDEO, scope={'owner_email': OWNER,
             'event_key': 'original', 'direct_source': FILE, 'captions_state': 'ready'})
         scope = {'module_id': 'module', 'series_id': 'series', 'occurrence_id': 'lecture',
@@ -866,7 +867,7 @@ class DirectRecordingTests(unittest.TestCase):
             coach.playback(job, job.result['artifacts'][0])
 
     def test_direct_source_uses_versioned_drive_identity_and_only_bounded_byte_probes(self):
-        from curriculum_api import session_cloud_archive as archive
+        from curriculum_api.meetings.infrastructure import session_cloud_archive as archive
         metadata = {'id': 'file', 'name': 'Recording.mp4', 'file': {}, 'size': 2*archive.EDGE_BYTES,
                     'createdDateTime': CONTEXT['start'], 'parentReference': {'driveId': 'drive'},
                     'cTag': 'v1', '@microsoft.graph.downloadUrl': 'https://tenant.sharepoint.com/file?secret'}
@@ -881,7 +882,7 @@ class DirectRecordingTests(unittest.TestCase):
         self.assertEqual(detail.call_count, 2)
 
     def test_direct_source_rejects_version_changes_and_incomplete_file_identity(self):
-        from curriculum_api import session_cloud_archive as archive
+        from curriculum_api.meetings.infrastructure import session_cloud_archive as archive
         metadata = {'id': 'file', 'name': 'Recording.mp4', 'file': {}, 'size': 2*archive.EDGE_BYTES,
                     'createdDateTime': CONTEXT['start'], 'parentReference': {'driveId': 'drive'},
                     'cTag': 'v1', '@microsoft.graph.downloadUrl': 'https://tenant.sharepoint.com/file?secret'}

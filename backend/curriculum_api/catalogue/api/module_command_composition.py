@@ -177,13 +177,13 @@ def curriculum_module_collection(request):
 def curriculum_module_structure(request, module_catalogue_id):
     from curriculum_api.catalogue.api.module_structure import curriculum_module_structure as implementation
     def collaboration_enabled(*args, **kwargs):
-        from curriculum_api.module_collaboration import enabled as operation
+        from curriculum_api.catalogue.api.module_collaboration import enabled as operation
         return operation(*args, **kwargs)
     def check_structure_save(*args, **kwargs):
-        from curriculum_api.module_collaboration import check_structure_save as operation
+        from curriculum_api.catalogue.api.module_collaboration import check_structure_save as operation
         return operation(*args, **kwargs)
     def announce_saved(*args, **kwargs):
-        from curriculum_api.module_collaboration import announce_saved as operation
+        from curriculum_api.catalogue.api.module_collaboration import announce_saved as operation
         return operation(*args, **kwargs)
     def creation_unavailable_response(*args, **kwargs):
         from curriculum_api.learning_storage import creation_unavailable_response as operation
@@ -257,7 +257,7 @@ def curriculum_module_settings(request, module_catalogue_id):
 def curriculum_module_component_detail(request, module_catalogue_id, component_id):
     from curriculum_api.catalogue.api.lifecycle_commands import curriculum_module_component_detail as implementation
     def check_removal(*args, **kwargs):
-        from curriculum_api.module_collaboration import check_removal as operation
+        from curriculum_api.catalogue.api.module_collaboration import check_removal as operation
         return operation(*args, **kwargs)
     return implementation(
         request, module_catalogue_id, component_id,
@@ -282,7 +282,7 @@ def curriculum_module_component_detail(request, module_catalogue_id, component_i
 def curriculum_module_week_detail(request, module_catalogue_id, week_id):
     from curriculum_api.catalogue.api.lifecycle_commands import curriculum_module_week_detail as implementation
     def check_removal(*args, **kwargs):
-        from curriculum_api.module_collaboration import check_removal as operation
+        from curriculum_api.catalogue.api.module_collaboration import check_removal as operation
         return operation(*args, **kwargs)
     return implementation(
         request, module_catalogue_id, week_id,
@@ -340,16 +340,16 @@ def curriculum_module_detail(request, identifier):
     def persist_module_calendar(module_id, changes):
         return persist_module_decision_change(module_id, changes, invalidate=invalidate_curriculum_cache)
     def check_structure_save(*args, **kwargs):
-        from curriculum_api.module_collaboration import check_structure_save as operation
+        from curriculum_api.catalogue.api.module_collaboration import check_structure_save as operation
         return operation(*args, **kwargs)
     def announce_saved(*args, **kwargs):
-        from curriculum_api.module_collaboration import announce_saved as operation
+        from curriculum_api.catalogue.api.module_collaboration import announce_saved as operation
         return operation(*args, **kwargs)
     def collaboration_enabled(*args, **kwargs):
-        from curriculum_api.module_collaboration import enabled as operation
+        from curriculum_api.catalogue.api.module_collaboration import enabled as operation
         return operation(*args, **kwargs)
     def check_removal(*args, **kwargs):
-        from curriculum_api.module_collaboration import check_removal as operation
+        from curriculum_api.catalogue.api.module_collaboration import check_removal as operation
         return operation(*args, **kwargs)
     def free_course_errors(*args, **kwargs):
         from curriculum_api.catalogue.application.free_course_policy import free_course_errors as operation

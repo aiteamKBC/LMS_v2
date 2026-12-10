@@ -22,7 +22,7 @@ def invalidate_curriculum_cache(content_scope=None):
     from curriculum_api.catalogue.infrastructure.cache_invalidation import invalidate_curriculum_cache as query
 
     def retire_all_content():
-        from curriculum_api import content_cache
+        from curriculum_api.catalogue.infrastructure import content_cache
         return content_cache.retire_all()
 
     def enqueue_all_curriculum_home_refreshes(*, reason):

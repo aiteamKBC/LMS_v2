@@ -59,7 +59,7 @@ def _verified_remote(asset, client, receipt, *, video_id=None):
 
 
 def _upload(asset, client, output, receipt, remember, heartbeat=lambda: None):
-    from .live_recording_transfer import create_video_once
+    from .meetings.infrastructure.live_recording_transfer import create_video_once
     from .tutor_video_jobs import media_for
     media = media_for(asset)
     create_video_once(media, client)
@@ -128,8 +128,8 @@ def recoverable_upload(asset, client, output, receipt, remember, heartbeat):
 
 def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda receipt: None):
     from .tutor_video_evidence import current_recording, evidence
-    from .tutor_video_rebuild import verify_visual_source
-    from .live_recording_transfer import original_stream
+    from .meetings.infrastructure.tutor_video_rebuild import verify_visual_source
+    from .meetings.infrastructure.live_recording_transfer import original_stream
     from coach_api.views import microsoft_graph_token
     import cv2
     import imageio_ffmpeg

@@ -60,7 +60,7 @@ def unhook_programme_reusables(plan, removed):
 def set_programme_modules_ksb_source(programme_values, source_value):
     from curriculum_api.catalogue.infrastructure.content_source_writes import set_programme_modules_ksb_source as implementation
     def load_content_cache():
-        from curriculum_api import content_cache as operation
+        from curriculum_api.catalogue.infrastructure import content_cache as operation
         return operation
     return implementation(
         programme_values, source_value,

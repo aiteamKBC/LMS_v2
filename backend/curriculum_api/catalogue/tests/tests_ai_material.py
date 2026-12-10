@@ -31,7 +31,8 @@ from unittest.mock import patch
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, SimpleTestCase, override_settings
 
-from curriculum_api import upload_storage, views
+from curriculum_api import views
+from curriculum_api.catalogue.infrastructure import upload_storage
 
 MODULE_ID = 'MOD-AIMAT-1'
 AI_MATERIAL_URL = f'/curriculum_api/curriculum/modules/{MODULE_ID}/ai-material/'

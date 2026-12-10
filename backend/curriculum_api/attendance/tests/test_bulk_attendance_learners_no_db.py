@@ -30,8 +30,7 @@ django.setup()
 
 from django.db import DatabaseError
 from django.test import RequestFactory, SimpleTestCase
-from psycopg.conninfo import conninfo_to_dict
-from curriculum_api import bulk_attendance_learners as directory
+from curriculum_api.attendance.api import bulk_attendance_learners as directory
 from curriculum_api.attendance.infrastructure import kbc_source as source
 from login.api_gate import ApiSessionGateMiddleware
 
@@ -43,14 +42,10 @@ class LearnerDirectoryTests(SimpleTestCase):
         self.addCleanup(patch.stopall)
         patch.dict(os.environ, {'API_REQUIRE_AUTH': '1'}, clear=True).start()
 
-    def test_legacy_history_server_connection_still_uses_aiteamkbc(self):
-        with patch.dict(os.environ, {'KBCDATABASE': 'postgresql://test:fake@localhost/neondb'}):
-            config = conninfo_to_dict(directory.learner_directory_dsn())
-        self.assertEqual(config['dbname'], 'AiTeamKBC')
-
-    def test_explicit_history_connection_still_wins(self):
-        with patch.dict(os.environ, {'KBC_ATTENDANCE_DATABASE_URL': 'explicit', 'KBCDATABASE': 'legacy'}):
-            self.assertEqual(directory.learner_directory_dsn(), 'explicit')
+    def test_no_direct_kbc_connection_is_offered(self):
+        # KBC attendance is reached only through the new database's kbc_sync link.
+        self.assertFalse(hasattr(directory, 'learner_directory_dsn'))
+        self.assertFalse(hasattr(source, 'learner_directory_dsn'))
 
     def test_success_has_no_shared_cache_or_direct_kbc_dependency(self):
         with patch.object(directory, 'read_lms_directory', return_value=[]) as read, \

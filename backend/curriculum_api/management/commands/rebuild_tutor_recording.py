@@ -15,7 +15,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         from curriculum_api.models import CurriculumVideoImport
-        from curriculum_api.tutor_video_rebuild import queue_visual_upgrade
+        from curriculum_api.meetings.infrastructure.tutor_video_rebuild import queue_visual_upgrade
         from curriculum_api.bunny_stream import VideoImportError
         try:
             asset = CurriculumVideoImport.objects.get(pk=options['import_id'], target_kind='live_session')

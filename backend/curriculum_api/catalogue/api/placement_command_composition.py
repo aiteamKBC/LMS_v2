@@ -149,7 +149,7 @@ def curriculum_cohort_collection(request):
 def curriculum_cohort_detail(request, identifier):
     from curriculum_api.catalogue.api.cohort_commands import curriculum_cohort_detail as implementation
     def cohort_rename_bindings():
-        from curriculum_api.cohort_rename import CohortRenameConflict, propagate_cohort_name
+        from curriculum_api.catalogue.infrastructure.cohort_rename import CohortRenameConflict, propagate_cohort_name
         return CohortRenameConflict, propagate_cohort_name
     def policy_write(*args, **kwargs):
         from curriculum_api.catalogue.infrastructure.delivery_calendar_runtime import policy_write as operation
@@ -258,7 +258,7 @@ def curriculum_cohort_group_collection(request, cohort_id):
 def curriculum_group_detail(request, identifier):
     from curriculum_api.catalogue.api.group_commands import curriculum_group_detail as implementation
     def propagate_group_name_to_learners(*args, **kwargs):
-        from curriculum_api.placement_rename import propagate_group_name_to_learners as operation
+        from curriculum_api.catalogue.infrastructure.placement_rename import propagate_group_name_to_learners as operation
         return operation(*args, **kwargs)
     return implementation(
         request, identifier,

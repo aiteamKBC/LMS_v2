@@ -33,12 +33,10 @@ class TransportRouting(SimpleTestCase):
         from curriculum_api.catalogue.infrastructure import learning_read_routes as routes
         from curriculum_api.catalogue.infrastructure import ksb_read_store
 
-        with patch.object(routes, 'native_only', return_value=False), \
-             patch.object(routes, 'enabled', return_value=False):
-            self.assertEqual(routes.read_table('ksb_mappings', db=SimpleNamespace(vendor='postgresql')),
-                             '"curriculum"."ksb_component_mappings"')
-            self.assertEqual(transport._read_source('ksb_mappings'), ksb_read_store.relation())
-            self.assertIn('"ksb_standard_definitions"', transport._read_source('ksb_mappings'))
+        self.assertEqual(routes.read_table('ksb_mappings', db=SimpleNamespace(vendor='postgresql')),
+                         '"curriculum"."ksb_component_mappings"')
+        self.assertEqual(transport._read_source('ksb_mappings'), ksb_read_store.relation())
+        self.assertIn('"ksb_standard_definitions"', transport._read_source('ksb_mappings'))
         self.assertIn(
             "where nullif(trim(m.component_id), '') is not null",
             transport._read_source('ksb_mappings'),

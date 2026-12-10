@@ -8,7 +8,8 @@ from types import FunctionType
 from unittest.mock import Mock, patch
 
 from django.test import RequestFactory, SimpleTestCase
-from curriculum_api import views, calendar_holidays as calendar, england_holidays
+from curriculum_api import views, calendar_holidays as calendar
+from curriculum_api.catalogue.application import england_holidays
 from curriculum_api.catalogue.api import holiday_commands, cohort_preview
 from curriculum_api.catalogue.application import cohort_calendar
 from curriculum_api.catalogue.tests.parity.holiday_boundary_oracle import SNAPSHOT

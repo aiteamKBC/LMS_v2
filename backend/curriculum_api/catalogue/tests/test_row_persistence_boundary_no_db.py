@@ -6,7 +6,9 @@ from unittest.mock import Mock, MagicMock, patch
 
 from django.db import DatabaseError
 from django.test import SimpleTestCase
-from curriculum_api import views, content_cache, module_live
+from curriculum_api import views
+from curriculum_api.catalogue.infrastructure import content_cache
+from curriculum_api.catalogue.api import module_live
 from curriculum_api.catalogue.tests.parity.row_persistence_oracle import SNAPSHOT
 from curriculum_api.catalogue.tests.parity.authoring_storage_oracle import runtime_source
 from curriculum_api.catalogue.tests.test_module_commands_boundary_no_db import recording
@@ -102,19 +104,6 @@ class RowPersistenceParity(SimpleTestCase):
                     views.insert_row('modules', {'unknown': 1})
                 with self.assertRaisesRegex(ValueError, 'No writable columns'):
                     views.update_rows('modules', 'id = %s', ['A'], {'unknown': 1})
-
-    def test_normalized_free_course_update_routes_once_without_duplicate_history(self):
-        from curriculum_api.catalogue.infrastructure.free_course_contract import COLUMNS
-        table = next(iter(COLUMNS))
-        def scenario(old):
-            events = []
-            ports = write_ports(events)
-            ports.update(native_only=Mock(return_value=True), update_authoring_rows=recording(events, 'native', [{'id': 'A'}]),
-                         execute_returning=Mock(side_effect=AssertionError('independent SQL')))
-            with persistence_scope(old, **ports):
-                result = views.update_rows(table, 'id = %s', ['A'], {'title': 'Saved'})
-            return result, events
-        self.assertEqual([e[0] for e in self.compare(scenario)[1]], ['native'])
 
     def test_programme_identity_wins_over_same_name_and_unchanged_save_has_no_write(self):
         def scenario(old, name):

@@ -7,7 +7,7 @@ from django.db import connection, transaction
 from curriculum_api.catalogue.infrastructure.database_reads import fetch_all, AUTHORING_MODULES_TABLE, AUTHORING_WEEKS_TABLE, AUTHORING_COMPONENTS_TABLE, AUTHORING_KSB_MAPPINGS_TABLE, AUTHORING_COMPLETION_TABLE, AUTHORING_ADVANCED_TABLE
 from curriculum_api.catalogue.infrastructure.authoring_schema_runtime import GROUPS_TABLE, MODULE_TEAMS_SHARES_TABLE
 from curriculum_api.meetings.domain.read_contracts import LIVE_SESSIONS_TABLE
-logger = logging.getLogger('curriculum_api.module_live')
+logger = logging.getLogger('curriculum_api.catalogue.api.module_live')
 
 WATCH_MEMO_SECONDS = 1.0
 

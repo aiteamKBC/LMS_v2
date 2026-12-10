@@ -167,8 +167,8 @@ class IndependentFreeCourseStorageTests(CurriculumPersistenceHarness):
                        CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}})
     def test_native_tool_edit_rejects_stale_revision_without_losing_builder_content(self):
         from curriculum_api.catalogue.api import free_course_authoring as api
-        from curriculum_api import module_collaboration as collaboration
-        from curriculum_api.module_collaboration_store import MemoryRoomStore
+        from curriculum_api.catalogue.api import module_collaboration as collaboration
+        from curriculum_api.catalogue.infrastructure.module_collaboration_store import MemoryRoomStore
         schema.detach(connection)
         course_id = store.course(self.reference)['id']
         with connection.cursor() as cursor:

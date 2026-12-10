@@ -11,7 +11,7 @@ ROOT = Path(__file__).parents[2]
 
 
 def load_functions(names, namespace):
-    path = ROOT / 'live_session_absences.py'
+    path = ROOT / 'attendance' / 'infrastructure' / 'live_session_absences.py'
     tree = ast.parse(path.read_text(encoding='utf-8-sig'))
     nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
     assert len(nodes) == len(names)

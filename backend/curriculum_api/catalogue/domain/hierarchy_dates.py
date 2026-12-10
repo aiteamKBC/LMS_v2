@@ -310,7 +310,7 @@ def module_calendar_end_date(
     arrives with no explicit ``endDate`` to fall back on.
     """
     if module_week_boundary_mode(module):
-        from curriculum_api.study_weeks import study_week_end_date
+        from curriculum_api.catalogue.domain.study_weeks import study_week_end_date
         return study_week_end_date(start_value, week_count, module_week_starts_on(module))
     start = parse_date(start_value)
     weeks = max(0, parse_int(week_count, 0))

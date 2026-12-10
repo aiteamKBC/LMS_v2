@@ -9,9 +9,9 @@ from django.utils import timezone
 
 from curriculum_api.models import CurriculumVideoImport
 from curriculum_api.tutor_video_evidence import APPROVAL_KIND, guest_approval_id
-from curriculum_api.tutor_video_guests import confirmed_guest_group
+from curriculum_api.meetings.infrastructure.tutor_video_guests import confirmed_guest_group
 from curriculum_api.tutor_video_policy import binding, name_key
-from curriculum_api.tutor_video_rebuild import processed_source
+from curriculum_api.meetings.infrastructure.tutor_video_rebuild import processed_source
 
 
 class Command(BaseCommand):
@@ -27,9 +27,9 @@ class Command(BaseCommand):
         parser.add_argument('--source-reviewed', action='store_true', required=True)
 
     def handle(self, *args, **options):
-        from curriculum_api.live_recording_migration import REPLACEMENT
+        from curriculum_api.meetings.infrastructure.live_recording_migration import REPLACEMENT
         from curriculum_api.tutor_video_evidence import current_recording, evidence
-        from curriculum_api.tutor_video_guests import guest_approver
+        from curriculum_api.meetings.infrastructure.tutor_video_guests import guest_approver
         try:
             uuid.UUID(options['import_id'])
             ids = options['participant_id']

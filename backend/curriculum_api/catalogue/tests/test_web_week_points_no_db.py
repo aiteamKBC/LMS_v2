@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from django.db import DatabaseError
 from django.test import SimpleTestCase, RequestFactory
-from curriculum_api import web_week_points as author
+from curriculum_api.catalogue.api import web_week_points as author
 from curriculum_api.web_week_points_schema import provision
 from learner_api import web_week_points as learner
 from learner_api.models import EnrolmentUser

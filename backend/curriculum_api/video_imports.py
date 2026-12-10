@@ -27,7 +27,7 @@ from login.permissions import require_role
 
 from .bunny_stream import BunnyStream, FREE_COURSE_COLLECTION, VideoImportError, is_bunny_url, playback_url
 from .models import CurriculumVideoImport
-from .video_sources import download_url, download_video, source_url, validate_video, youtube_url
+from .catalogue.infrastructure.video_sources import download_url, download_video, source_url, validate_video, youtube_url
 from .video_uploads import save_mp4, stored_video, stored_video_path
 
 logger = logging.getLogger(__name__)
@@ -101,13 +101,7 @@ def target(kind, target_id):
     if kind == 'free_course':
         from curriculum_api.catalogue.infrastructure.free_course_video_jobs import target as free_course_target
         return free_course_target(target_id)
-    from .learning_storage import course, native_authoring_scope
-
-    # A standalone course's public reference is not an ordinary module row.
-    # Keep status, upload and worker reads on its own authoring projections.
-    native = kind == 'module' and course(target_id) is not None
-    with native_authoring_scope() if native else nullcontext():
-        return _target(kind, target_id)
+    return _target(kind, target_id)
 
 
 def _target(kind, target_id):
@@ -225,7 +219,7 @@ def _matches_current_source(asset):
 def _import_collection(asset, client):
     course_id = asset.scope.get('free_course_module_id')
     if not course_id:
-        from .bunny_programme_collections import programme_collection
+        from .catalogue.infrastructure.bunny_programme_collections import programme_collection
         return programme_collection(asset, client)
     # Serialize collection discovery/creation for all free courses in this
     # library. Course names identify videos, never separate collections.
@@ -243,7 +237,7 @@ def _import_collection(asset, client):
 
 def process(import_id, file_obj=None, *, session_lease_id=None):
     from . import recording_retry
-    from .bunny_module_collections import KIND, process_collection
+    from .meetings.infrastructure.bunny_module_collections import KIND, process_collection
     from coach_api.recordings_bunny import KIND as COACH_KIND, COLLECTION_KIND
     coach_container = CurriculumVideoImport.objects.filter(pk=import_id, target_kind=COLLECTION_KIND).first()
     if coach_container is not None:
@@ -291,7 +285,7 @@ def process(import_id, file_obj=None, *, session_lease_id=None):
             from .session_bunny import transfer_recording
             transfer_recording(asset, lease_id=session_lease_id)
             return asset
-        from .video_dedup import upload_owner, reuse_owner
+        from .catalogue.infrastructure.video_dedup import upload_owner, reuse_owner
         owner = upload_owner(asset, file_obj)
         # Existing duplicate copies remain intact. New imports share the owner's
         # copy, and a shared reference always follows its owner's upload lease.
@@ -381,7 +375,7 @@ def process(import_id, file_obj=None, *, session_lease_id=None):
 
 
 def run_pending(limit=20):
-    from .video_changes import capture_pending
+    from .catalogue.infrastructure.video_changes import capture_pending
     from .tutor_video_jobs import exclude_deferred_imports
 
     capture_pending(limit)

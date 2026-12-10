@@ -26,12 +26,12 @@ sys.modules.setdefault('curriculum_api', package)
 from curriculum_api.session_results_policy import (attendance_display_name, attendance_name_key, attendance_seconds, evidence_seconds, session_roster,
     attendance_csv, archive_prefix, transcript_text, instant, session_runs)
 from curriculum_api.attendance_link_policy import apply_reviewed_identities, identity_key, link_specs, record_key, unmatched_roster, attendance_bot, series_identity_emails
-from curriculum_api.session_graph import collection
-from curriculum_api.session_transfer_progress import byte_count
-from curriculum_api.session_media_policy import (hidden_artifact_ids, recordings_for_transcript,
+from curriculum_api.meetings.domain.session_graph import collection
+from curriculum_api.meetings.infrastructure.session_transfer_progress import byte_count
+from curriculum_api.meetings.domain.session_media_policy import (hidden_artifact_ids, recordings_for_transcript,
     recording_transcript_links, transcript_timing_ready, artifact_metadata, active_artifacts)
-from curriculum_api.canonical_read_sql import current_status_sql
-from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
+from curriculum_api.catalogue.infrastructure.canonical_read_sql import current_status_sql
+from curriculum_api.catalogue.infrastructure.week_visibility import visible_child_sql, visible_week_sql
 
 
 def functions(path, names, namespace):
@@ -611,7 +611,7 @@ class EndpointTests(unittest.TestCase):
             'module_results', 'stored_content', 'queue_sync', 'learner_join', 'apply_recovery', 'unavailable', 'archive_schema_missing',
             'attendance_alias_rows', 'attendance_identity_link_rows', 'learner_series', 'join_url_for', 'learner_join_failure',
             'recording_visibility', 'export_attendance', 'link_attendance_alias'}, self.ns)
-        functions(ROOT / 'attendance_link_store.py', {'save_rule'}, self.ns)
+        functions(ROOT / 'attendance' / 'infrastructure' / 'attendance_link_store.py', {'save_rule'}, self.ns)
         self.real_attendance_identity_link_rows = self.ns['attendance_identity_link_rows']
         self.ns['attendance_identity_link_rows'] = Mock(return_value=[])
         self.ns['replaced_module_register_rows'] = Mock(return_value=[])
@@ -738,9 +738,9 @@ class EndpointTests(unittest.TestCase):
         self.ns['read'].return_value = [{'id': 'S'}]
         saved = {'id': 'O', 'attendance': []}
         self.ns['result_rows'] = Mock(return_value=[saved])
-        pdf = types.ModuleType('curriculum_api.session_attendance_pdf')
+        pdf = types.ModuleType('curriculum_api.attendance.domain.session_attendance_pdf')
         pdf.build_attendance_pdf = Mock(return_value=b'%PDF-synthetic')
-        with patch.dict(sys.modules, {'curriculum_api.session_attendance_pdf': pdf}):
+        with patch.dict(sys.modules, {'curriculum_api.attendance.domain.session_attendance_pdf': pdf}):
             response = self.ns['export_attendance'](self.req('staff'), series_id='S', session_number=1, file_format='pdf')
         pdf.build_attendance_pdf.assert_called_once_with(saved)
         self.assertEqual(response.content, b'%PDF-synthetic')
@@ -2317,7 +2317,7 @@ class ArchiveWorkerTests(unittest.TestCase):
         self.storage.upload_blob.assert_not_called()
 
     def test_missing_recording_is_stored_as_a_not_found_diagnostic(self):
-        from curriculum_api.session_sync_issues import parse_sync_error
+        from curriculum_api.meetings.domain.session_sync_issues import parse_sync_error
         errors, _ = self.archive(exists=False, http_status=404)
 
         self.assertEqual(self.http.stream.call_count, 1)

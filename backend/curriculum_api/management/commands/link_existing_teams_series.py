@@ -81,7 +81,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         from coach_api.views import get_graph_settings, microsoft_graph_request
         from curriculum_api import views as v
-        from curriculum_api.session_graph import collection
+        from curriculum_api.meetings.domain.session_graph import collection
 
         module_id = options['module_id'].strip()
         if options.get('join_url'):
@@ -317,7 +317,7 @@ class Command(BaseCommand):
             # The components above were written with raw SQL. Inside the
             # transaction, so the shared epoch moves only if the link commits;
             # every cached curriculum payload and content row is then retired.
-            from curriculum_api import content_cache
+            from curriculum_api.catalogue.infrastructure import content_cache
             content_cache.note_modules([module_id])  # components updated by raw SQL
             v.invalidate_curriculum_cache()
         linked_count = len(linked_ids)

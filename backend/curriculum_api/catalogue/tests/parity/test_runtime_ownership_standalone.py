@@ -29,7 +29,7 @@ class OwnerImports(ast.NodeTransformer):
         if node.level:
             node.module = importlib.util.resolve_name('.' * node.level + (node.module or ''), 'curriculum_api')
             node.level = 0
-        if node.module == 'curriculum_api.module_live':
+        if node.module == 'curriculum_api.catalogue.api.module_live':
             node.module = 'curriculum_api.catalogue.infrastructure.module_epochs'
         if node.module == 'curriculum_api.cache_scope':
             node.module = 'curriculum_api.catalogue.infrastructure.scoped_epochs'
@@ -88,7 +88,7 @@ class RuntimeOwnershipContracts(unittest.TestCase):
         for module in MANIFEST['modules']:
             for node in ast.walk(tree(module.replace('.', '/') + '.py')):
                 if isinstance(node, ast.ImportFrom):
-                    self.assertNotIn(node.module, ('curriculum_api.views', 'curriculum_api.cache_scope', 'curriculum_api.module_live'), module)
+                    self.assertNotIn(node.module, ('curriculum_api.views', 'curriculum_api.cache_scope', 'curriculum_api.catalogue.api.module_live'), module)
                     if '.domain.' in module:
                         self.assertFalse(any(x in (node.module or '') for x in ('django', '.infrastructure.', '.api.', 'settings')), (module, node.module))
                     if '.infrastructure.' in module:

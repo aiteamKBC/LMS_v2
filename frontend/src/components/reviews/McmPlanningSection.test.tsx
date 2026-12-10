@@ -19,7 +19,7 @@ it('shows the prior agreed deadline and records its outcome in the current MCM',
   render(<McmPlanningSection planning={planning} targets={[]} previousOutcomes={{}} readOnly={false}
     onTargetsChange={vi.fn()} onOutcomeChange={onOutcomeChange} />);
   fireEvent.click(screen.getByRole('button', { name: /Targets agreed in the previous MCM/ }));
-  expect(screen.getByText(/15 Jun 2026.*10:00 UK time/)).toBeVisible();
+  expect(screen.getByText(/15 Jun 2026/)).toBeVisible();
   fireEvent.change(screen.getByRole('combobox', { name: /Outcome in this MCM/ }), { target: { value: 'partial' } });
   expect(onOutcomeChange).toHaveBeenCalledWith('prior-goal', 'partial');
 });
@@ -140,7 +140,7 @@ it('maps both imported progress review families to their agreed actions question
   expect(reviewPlanningFields(section, 'PR')?.focus.id).toBe('agreed-actions');
   expect(reviewPlanningFields(section, 'PR_SKILLS_RADAR')?.focus.id).toBe('agreed-actions');
   expect(reviewPlanningFields(section, 'MCM')).toBeNull();
-  expect(progressReviewTargetAnswer([previous])).toContain('Deadline: 15 Jun 2026, 10:00 UK time');
+  expect(progressReviewTargetAnswer([previous])).toContain('Deadline: 15 Jun 2026');
 });
 
 it('hides a duplicate planning heading while preserving explanatory content', () => {

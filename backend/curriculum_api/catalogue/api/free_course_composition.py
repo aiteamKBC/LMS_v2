@@ -73,7 +73,7 @@ def get_free_programme_modules_payload(programme_id):
     from curriculum_api.catalogue.application.content_preparation import get_free_programme_modules_payload as implementation
 
     def adopted_courses(*args, **kwargs):
-        from curriculum_api.legacy_free_course_adoption import adopted_courses as capability
+        from curriculum_api.catalogue.application.legacy_free_course_adoption import adopted_courses as capability
         return capability(*args, **kwargs)
     return implementation(
         programme_id,
@@ -90,7 +90,7 @@ def get_free_programme_modules_payload(programme_id):
 def delete_free_programme_data(programme_id):
     from curriculum_api.catalogue.application.free_programme_commands import delete_free_programme_data as implementation
     def adopted_courses(*args, **kwargs):
-        from curriculum_api.legacy_free_course_adoption import adopted_courses as operation
+        from curriculum_api.catalogue.application.legacy_free_course_adoption import adopted_courses as operation
         return operation(*args, **kwargs)
     return implementation(
         programme_id,
@@ -115,7 +115,7 @@ def delete_free_programme_data(programme_id):
 def save_free_programme_modules(programme_id, payload):
     from curriculum_api.catalogue.application.free_programme_commands import save_free_programme_modules as implementation
     def adopted_courses(*args, **kwargs):
-        from curriculum_api.legacy_free_course_adoption import adopted_courses as operation
+        from curriculum_api.catalogue.application.legacy_free_course_adoption import adopted_courses as operation
         return operation(*args, **kwargs)
     def load_free_course_catalogue_store():
         from curriculum_api.catalogue.infrastructure import free_course_catalogue_store as operation

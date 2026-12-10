@@ -162,12 +162,12 @@ class DeliveryParity(unittest.TestCase):
             'coach_api.views': {'get_graph_settings': lambda: {'base_url': 'https://graph.example.invalid/v1.0'},
                                 'microsoft_graph_token': token},
             'coach_api.recording_archive': {'archived_live_session_recording_url': lambda *a: archived},
-            'curriculum_api.session_bunny_policy': {'bunny_recording': lambda m: m,
+            'curriculum_api.meetings.infrastructure.session_bunny_policy': {'bunny_recording': lambda m: m,
                                                    'recording_uses_bunny': lambda *a: False},
             'curriculum_api.bunny_stream': {'VideoImportError': VideoImportError},
             'curriculum_api.session_bunny': {'recording_player': player},
             'curriculum_api.session_results': {'admin_content': admin_content},
-            'curriculum_api.transcript_transport': {'open_transcript': open_content},
+            'curriculum_api.meetings.infrastructure.transcript_transport': {'open_transcript': open_content},
         }
         modules = {}
         for module, attrs in dependencies.items():

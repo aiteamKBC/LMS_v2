@@ -13,7 +13,8 @@ from unittest.mock import Mock, MagicMock, patch
 
 from django.test import SimpleTestCase
 
-from curriculum_api import views, delivery_calendar, learning_storage, legacy_free_course_adoption
+from curriculum_api import views, delivery_calendar, learning_storage
+from curriculum_api.catalogue.application import legacy_free_course_adoption
 
 SNAPSHOT = json.loads((Path(__file__).parents[2] / 'catalogue/tests/fixtures/legacy_snapshots/hierarchy_preparation_snapshot.json').read_text())
 

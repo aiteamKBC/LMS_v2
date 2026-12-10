@@ -56,7 +56,7 @@ def install_stubs(views):
         for attribute in names:
             setattr(module, attribute, getattr(views, attribute))
         stubs[name] = module
-    spec = importlib.util.spec_from_file_location('snapshot_pkg.record_snapshots', ROOT / 'record_snapshots.py')
+    spec = importlib.util.spec_from_file_location('snapshot_pkg.record_snapshots', ROOT / 'catalogue/api/record_snapshots.py')
     module = importlib.util.module_from_spec(spec)
     with patch.dict(sys.modules, stubs):
         spec.loader.exec_module(module)

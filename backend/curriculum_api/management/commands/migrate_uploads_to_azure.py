@@ -25,7 +25,7 @@ from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 
-from curriculum_api import upload_storage
+from curriculum_api.catalogue.infrastructure import upload_storage
 from curriculum_api.views import COMPONENT_UPLOAD_ROOT
 
 #: Derived, host-local, and regenerated on demand — not worth moving.

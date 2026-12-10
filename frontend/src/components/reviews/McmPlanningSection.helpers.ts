@@ -44,7 +44,7 @@ export function planningDisplayFields(section: ReviewSectionDefinition, fields: 
 export function dueLabel(target: McmTarget): string {
   if (target.dueMonth) {
     const [year, month] = target.dueMonth.split('-').map(Number);
-    return new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' }).format(new Date(Date.UTC(year, month - 1, 1)));
+    return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(new Date(Date.UTC(year, month - 1, 1)));
   }
   if (!target.dueAt) return 'No target month recorded';
   return `${new Intl.DateTimeFormat('en-GB', {

@@ -8,7 +8,7 @@ from django.db import DatabaseError
 from django.test import SimpleTestCase
 
 from curriculum_api.attendance.infrastructure.module_register import read_attendance
-from curriculum_api import learner_activity_status as status
+from curriculum_api.reporting.api import learner_activity_status as status
 
 NOW = datetime(2026, 10, 30, 12, tzinfo=timezone.utc)
 

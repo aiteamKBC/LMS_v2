@@ -673,7 +673,7 @@ class MigrationHistoryTests(unittest.TestCase):
         base.functions(base.ROOT / 'migrations/0071_attendance_identity_rules.py', {'provision'}, namespace)
         namespace['provision'](None, types.SimpleNamespace(connection=types.SimpleNamespace(vendor='sqlite', cursor=Cursor)))
         self.db.commit()
-        base.functions(base.ROOT / 'attendance_link_store.py', {'save_rule'}, namespace)
+        base.functions(base.ROOT / 'attendance' / 'infrastructure' / 'attendance_link_store.py', {'save_rule'}, namespace)
         self.save = namespace['save_rule']
 
     def test_migration_and_corrections_keep_immutable_before_after_history(self):

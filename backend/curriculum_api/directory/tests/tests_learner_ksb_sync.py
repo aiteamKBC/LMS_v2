@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
-from curriculum_api import learner_ksb_sync as sync
+from curriculum_api.catalogue.application import learner_ksb_sync as sync
 
 
 class FakeCursor:

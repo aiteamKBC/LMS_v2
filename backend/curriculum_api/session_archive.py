@@ -13,10 +13,10 @@ from django.db import connections
 
 from .session_results import read, result_rows
 from .session_results_policy import archive_prefix, attendance_csv, transcript_text
-from .session_media_policy import artifact_metadata, transcript_timing_ready, active_artifacts
+from .meetings.domain.session_media_policy import artifact_metadata, transcript_timing_ready, active_artifacts
 from .session_transcripts import parse_vtt_cues
-from .session_transfer_progress import TransferProgress, byte_count
-from .session_cloud_archive import copy_matched_recording, verify_existing_recording
+from .meetings.infrastructure.session_transfer_progress import TransferProgress, byte_count
+from .meetings.infrastructure.session_cloud_archive import copy_matched_recording, verify_existing_recording
 
 log = logging.getLogger(__name__)
 CONTAINER = os.environ.get('AZURE_SESSION_RECORDINGS_CONTAINER', 'session-recordings')
@@ -117,7 +117,7 @@ def archive_series(series_id, *, lease_id=None, artifact_ids=None):
     drive_cache = {}
     caption_candidates = False
     for artifact in artifacts:
-        from .session_bunny_policy import recording_uses_bunny
+        from .meetings.infrastructure.session_bunny_policy import recording_uses_bunny
         occurrence = by_id[artifact['occurrence_id']]
         if recording_uses_bunny(occurrence, artifact):
             from .bunny_stream import VideoImportError
@@ -252,7 +252,7 @@ def archive_series(series_id, *, lease_id=None, artifact_ids=None):
                                 progress = TransferProgress(series_id, artifact['id'], lease_id)
                             progress.update('downloading', offset, total, force=True)
                             try:
-                                from .transcript_transport import transcript_stream
+                                from .meetings.infrastructure.transcript_transport import transcript_stream
                                 source_response = (transcript_stream(transport, f'{base}/{path}', headers=request_headers)
                                                    if kind == 'transcript' else transport.stream('GET', f'{base}/{path}', headers=request_headers))
                                 with source_response as response:

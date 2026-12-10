@@ -656,13 +656,12 @@ export function cohortDeliveryWindow(
 }
 
 /**
- * Why a module's dates are outside its cohort, or null when they are inside.
+ * Why a module's dates sit outside its cohort, or null when they are inside.
  *
- * The same three refusals the backend enforces, worded the same way, so the
- * drawer can say it before the save is attempted: a module can soft-start up
- * to one calendar month before the cohort opens, cannot start after it has
- * finished, and cannot run past the end -- which is the one a generated
- * session plan reaches on its own.
+ * A heads-up, not a refusal: since 2026-12-07 a module may start or finish
+ * anywhere, before or after its cohort, and the backend saves it. The drawer
+ * shows this beside the date so the author knows the module runs outside the
+ * cohort's own window (soft start one month before it opens, up to its end).
  */
 export function moduleCohortDateError(
   cohort: Partial<Pick<CurriculumCohort, 'startDate' | 'endDate' | 'practicalEndDate'>> | null | undefined,
@@ -675,14 +674,13 @@ export function moduleCohortDateError(
   const moduleEnd = dateKey(endDate);
 
   if (moduleStart && softStart && moduleStart < softStart) {
-    return `The module cannot start more than one month before the cohort start date (${formatDateLabel(cohortStart)}).`;
+    return `This module starts more than one month before the cohort start date (${formatDateLabel(cohortStart)}).`;
   }
   if (moduleStart && cohortEnd && moduleStart > cohortEnd) {
-    return `The module cannot start after the cohort end date (${formatDateLabel(cohortEnd)}).`;
+    return `This module starts after the cohort end date (${formatDateLabel(cohortEnd)}).`;
   }
   if (moduleEnd && cohortEnd && moduleEnd > cohortEnd) {
-    return `The module cannot finish after the cohort end date (${formatDateLabel(cohortEnd)}). `
-      + `It currently finishes ${formatDateLabel(moduleEnd)} - move the start date earlier or reduce the number of sessions.`;
+    return `This module finishes ${formatDateLabel(moduleEnd)}, after the cohort end date (${formatDateLabel(cohortEnd)}).`;
   }
   return null;
 }

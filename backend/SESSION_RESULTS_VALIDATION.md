@@ -67,7 +67,7 @@ Final local checks (backend module commands run from `backend/`):
 | `npm --prefix frontend run lint` | PASS. |
 | `npm --prefix frontend run build -- --outDir <temporary directory>` | PASS — 4435 modules; existing library eval/chunk/plugin warnings. |
 | `python -B -m curriculum_api.test_session_results_no_db` | PASS — 148 tests. |
-| `python -B -m curriculum_api.test_recordings_library_no_db` | PASS — 35 tests. |
+| `python -B -m curriculum_api.meetings.tests.test_recordings_library_projection_no_db` | PASS — 35 tests. |
 | `python -B -m curriculum_api.test_session_recording_review_no_db` | PASS — 9 tests. |
 | `python -B curriculum_api/test_session_media_no_db.py` with backend and curriculum_api on PYTHONPATH | PASS — 11 tests, including preserving trusted Bunny metadata across Graph refresh/re-issued IDs and rejecting an injected reference. |
 | Focused Bunny/live-session/source-selection suites | PASS — 49 tests; journal migrations applied only to new SQLite `:memory:`, external sockets blocked. |

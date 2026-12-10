@@ -67,10 +67,10 @@ manually to their exact session.
 
 ## Checks
 
-Run `python -m curriculum_api.run_session_attachment_tests` from backend for
+Run `python -m curriculum_api.meetings.tests.run_session_attachment_tests` from backend for
 mocked I/O checks against an explicitly isolated in-memory configuration.
 The existing verified PostgreSQL runner is extended by
-`run_session_attachment_postgres_tests`, requiring an empty owned loopback
+`meetings.tests.run_session_attachment_postgres_tests`, requiring an empty owned loopback
 `lms_gate_*` database and the matching cluster directory. It also runs the
 expanded Teams suites. The PR workflow runs these checks, recording regressions,
 the attachment UI tests, lint, type checking and a build. The existing Teams

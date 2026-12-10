@@ -149,7 +149,7 @@ class HolidaySourcesIdentityTests(TestCase):
                              policy.england_calendar_rows(rows))
 
     def test_england_endpoint_applies_same_scope_before_serializing(self):
-        from curriculum_api import calendar_endpoints
+        from curriculum_api.catalogue.api import calendar_endpoints
         rows = [ch._shape(OFFICIAL_ROW), ch._shape(LOCAL_ROW), ch._shape(COUNTRY_ROW)]
         from curriculum_api.catalogue.tests.test_delivery_calendar_no_db import REFERENCE
         with mock.patch.object(calendar_endpoints, 'read_calendar_countries', return_value=REFERENCE), holiday_scope(False, [], values={'get_holiday_rows': mock.Mock(return_value=rows)}):

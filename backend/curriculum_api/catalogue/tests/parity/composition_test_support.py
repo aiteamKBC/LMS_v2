@@ -61,7 +61,7 @@ class composition_fixture:
         self.stack = ExitStack()
         try:
             replacement = self.stack.enter_context(patch.object(self.target, self.attribute, *self.args, **self.kwargs))
-            if getattr(self.target, '__name__', None) in {'curriculum_api.views', 'curriculum_api.cache_scope', 'curriculum_api.module_live', 'curriculum_api.learning_storage', 'curriculum_api.country_calendars', 'curriculum_api.delivery_calendar', 'curriculum_api.delivery_dashboard', 'curriculum_api.calendar_read_rows', 'curriculum_api.learner_status_counts', 'curriculum_api.read_model', 'curriculum_api.video_uploads'} and original is not _MISSING:
+            if getattr(self.target, '__name__', None) in {'curriculum_api.views', 'curriculum_api.cache_scope', 'curriculum_api.catalogue.api.module_live', 'curriculum_api.learning_storage', 'curriculum_api.country_calendars', 'curriculum_api.delivery_calendar', 'curriculum_api.delivery_dashboard', 'curriculum_api.calendar_read_rows', 'curriculum_api.learner_status_counts', 'curriculum_api.read_model', 'curriculum_api.video_uploads'} and original is not _MISSING:
                 for name in OWNERS:
                     owner = sys.modules.get(name)
                     if owner is not None and getattr(owner, self.attribute, _MISSING) is original:

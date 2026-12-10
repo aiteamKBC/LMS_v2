@@ -12,7 +12,7 @@ import unittest
 
 
 ROOT = Path(__file__).parents[2]
-SOURCE = ROOT / "bulk_attendance_live_day.py"
+SOURCE = ROOT / "attendance" / "api" / "bulk_attendance_live_day.py"
 
 
 def load_members(names, namespace):

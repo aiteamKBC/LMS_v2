@@ -16,7 +16,7 @@ class Command(BaseCommand):
         from curriculum_api.tutor_video_jobs import JOB_KIND, JOURNAL_STATUS, media_for
         from curriculum_api.tutor_video_pipeline import _verified_remote
         from curriculum_api.bunny_stream import BunnyStream
-        from curriculum_api.live_recording_migration import verify_live_playback
+        from curriculum_api.meetings.infrastructure.live_recording_migration import verify_live_playback
         job = CurriculumVideoImport.objects.get(pk=options['job_id'], target_kind=JOB_KIND)
         receipt = job.scope.get('receipt', {})
         result = {'job_id': str(job.pk), 'state': job.scope.get('state'), 'reason': job.scope.get('reason', ''),

@@ -3,7 +3,7 @@
 Owns HTTP/decorator and runtime capability composition. Application operations,
 domain policies, SQL and transaction behavior remain in their existing owners.
 Public signatures and response contracts are unchanged."""
-from curriculum_api import tutor_notifications
+from curriculum_api.catalogue.api import tutor_notifications
 from curriculum_api.catalogue.api.adapters import group_tutor_assignment_delivery_day_error
 from curriculum_api.catalogue.api.adapters import tutor_assignment_delivery_day_error
 from curriculum_api.catalogue.api.adapters import tutor_conflict_error

@@ -12,7 +12,8 @@ from unittest import mock
 
 from django.test import RequestFactory, SimpleTestCase, override_settings
 
-from curriculum_api import module_uploads, upload_storage
+from curriculum_api.catalogue.infrastructure import upload_storage
+from curriculum_api.catalogue.api import module_uploads
 from curriculum_api.views import COMPONENT_UPLOAD_ROOT
 
 PREFIX = '/curriculum_api/curriculum/uploads/'

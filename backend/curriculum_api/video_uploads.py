@@ -42,7 +42,6 @@ def save_mp4(kind, target_id, component, scope, uploaded, *, title='', expected_
     Source persistence and queue creation commit together. Bunny IO happens later.
     """
     from . import video_imports as imports
-    from .learning_storage import course
 
     if kind not in ('module', 'template', 'free_course') or not all(
         re.fullmatch(r'[\w-]+', value, re.ASCII) for value in (target_id, component['id'])
@@ -69,9 +68,6 @@ def save_mp4(kind, target_id, component, scope, uploaded, *, title='', expected_
     }
     views = imports._views()
     with transaction.atomic():
-        # Lock the physical owner before resolving the component. This also
-        # serializes a native course conversion against attaching the file.
-        owner = course(target_id, lock=True) if kind == 'module' else None
         if kind == 'free_course':
             from curriculum_api.catalogue.api.free_course_videos import check_revision
             check_revision(target_id, expected_revision)
@@ -79,11 +75,6 @@ def save_mp4(kind, target_id, component, scope, uploaded, *, title='', expected_
             weeks_sql = views.authoring_table_name('free_course_weeks')
             where = f'id = %s AND deleted_at IS NULL AND free_module_id IN (SELECT id FROM {weeks_sql} WHERE course_id = %s AND deleted_at IS NULL)'
             identity = [component['id'], target_id]
-        elif owner is not None:
-            table_sql = views.authoring_table_name('free_programme_components')
-            weeks_sql = views.authoring_table_name('free_course_weeks')
-            where = f'content_ref = %s AND free_module_id IN (SELECT id FROM {weeks_sql} WHERE course_id = %s)'
-            identity = [component['id'], owner['id']]
         else:
             table = views.AUTHORING_COMPONENTS_TABLE if kind == 'module' else views.WEEK_TEMPLATE_COMPONENTS_TABLE
             table_sql = views.authoring_table_name(table)
