@@ -387,6 +387,19 @@ it('shows every Aptem MCM in plan order without recommending or selecting one fo
   })));
 });
 
+it('omits confirmed absent Aptem MCMs from the current assignment plan', async () => {
+  withAptemMcms(
+    { ...aptemMcm('1', '2026-10-27'), modernVisibility: 'current' },
+    { ...aptemMcm('2', '2026-11-27'), modernVisibility: 'absent' },
+    { ...aptemMcm('3', '2026-12-27'), modernVisibility: 'unknown' },
+  );
+  render(<AssignmentCoachingBooking {...props} />);
+  const timeline = await openAptemTimeline();
+  expect(timeline).toHaveTextContent('2 meetings');
+  expect(within(timeline).getAllByRole('button', { name: /MCM \d, Not booked/ })).toHaveLength(2);
+  expect(timeline).not.toHaveTextContent('27 Nov 2026');
+});
+
 it.each(['2026-09', '2026-10'])('keeps an existing Aptem booking a manual choice for assignment month %s', async month => {
   withAptemMcms(aptemMcm('9840', '2026-10-27'));
   vi.mocked(fetchLearnerCalendarEvents).mockResolvedValueOnce({ learner: { kind: 'commercial', id: 1 }, events: [{ ...slot, eventKey: 'imported-review:A-9840', reviewSource: 'aptem', calendarEventKey: 'booked-1', bookingStatus: 'scheduled', status: 'scheduled', scheduledDate: '2026-10-27', scheduledTime: '10:00', reviewId: '9840' }], bookingCalendar: { division: 'england-and-wales', today: '2026-09-12', coveredYears: [2026], bankHolidays: [] } });

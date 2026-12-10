@@ -29,6 +29,37 @@ class CameraNameReaderTests(TestCase):
         reader.engine.assert_not_called()
         self.assertEqual(reader.passes, 1)
 
+    def test_grayscale_retry_preserves_dim_letter_strokes_and_has_a_separate_exact_cache(self):
+        frame = self.frame()
+        frame[20, 14] = 100  # A dim crossbar inside the already located name.
+        reader = self.reader()
+        def recognize(patches):
+            return SimpleNamespace(txts=['Known Teacher' if np.any(patch == 155) else 'Known Teacber'
+                                        for patch in patches], scores=[.99]*len(patches))
+        reader.engine.recognize_txt.side_effect = recognize
+        rects = [(0, 0, 240, 40)]
+        self.assertEqual(reader.read(frame, rects), {0: 'knownteacber'})
+        self.assertEqual(reader.read_grayscale(frame, rects), {0: 'knownteacher'})
+        self.assertEqual(reader.read_grayscale(frame, rects), {0: 'knownteacher'})
+        self.assertEqual(reader.engine.recognize_txt.call_count, 2)
+        changed = frame.copy(); changed[20, 14] = 110
+        self.assertEqual(reader.read(changed, rects), {0: 'knownteacber'})
+        reader.read_grayscale(changed, rects)
+        self.assertEqual(reader.engine.recognize_txt.call_count, 3)
+
+    def test_grayscale_retry_keeps_confidence_completeness_and_cache_limits(self):
+        reader = self.reader(cache_size=2)
+        for text in ('Teacher', 'Student1', 'Student2'):
+            reader.read_grayscale(self.frame(text), [(0, 0, 240, 40)])
+        self.assertEqual(len(reader.grayscale_lines), 2)
+        reader = self.reader()
+        reader.engine.recognize_txt.side_effect = None
+        reader.engine.recognize_txt.return_value = SimpleNamespace(txts=['Known Teacher'], scores=[.79])
+        self.assertEqual(reader.read_grayscale(self.frame(), [(0, 0, 240, 40)]), {})
+        reader.engine.recognize_txt.return_value = SimpleNamespace(txts=[], scores=[])
+        with self.assertRaises(RuntimeError):
+            reader.read_grayscale(self.frame('Other'), [(0, 0, 240, 40)])
+
     def test_changed_name_pixels_force_recognition_and_cache_is_bounded(self):
         reader = self.reader(cache_size=2)
         for text in ('Teacher', 'Student1', 'Student2', 'Teacher'):

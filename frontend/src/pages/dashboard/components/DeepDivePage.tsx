@@ -1,3 +1,4 @@
+import { QualityPageHeader } from '@/pages/quality/QualityPageHeader';
 import { RecordingButton } from '@/components/feature/RecordingControls';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { SelectMenu } from '@/components/feature/SelectField';
@@ -590,19 +591,14 @@ export default function DeepDivePage() {
 
   return (
     <div className={styles.page}>
-      <header className={styles.hero}>
-        <div className={styles.heroCopy}>
-          <p className={styles.heroEyebrow}>Quality Assurance</p>
-          <h1>Deep Dive</h1>
-          <p className={styles.heroDescription}>A monthly review workspace for planned learner milestones, programme progress and review coverage.</p>
-        </div>
-        <div className={styles.heroActions}>
+      <QualityPageHeader title="Deep Dive"
+        description="A monthly review workspace for planned learner milestones, programme progress and review coverage."
+        actions={<div className={styles.heroActions}>
           <input ref={fileInput} type="file" accept=".ods,.xlsx,.xls" className="hidden" aria-label="Deep Dive workbook" onChange={(event) => { const file = event.target.files?.[0]; if (file) void handleWorkbookImport(file); }} />
           <RecordingButton variant="primary" type="button" disabled={importing || syncing} onClick={() => fileInput.current?.click()} className={styles.importButton}><Upload size={17} aria-hidden="true" />{importing ? "Importing…" : "Import Deep Dive workbook"}</RecordingButton>
           <RecordingButton type="button" disabled={importing || syncing || monthlySyncCount >= 30} onClick={() => void handleCreatedUsersSync()} className={styles.syncButton}>{syncing ? <RefreshCw size={17} className="animate-spin" aria-hidden="true" /> : <Users size={17} aria-hidden="true" />}{syncing ? "Syncing…" : monthlySyncCount >= 30 ? "30 learners synced this month" : "Sync up to 30 learners"}</RecordingButton>
           <span className={styles.period}>{monthlySyncCount}/30 synced in {monthLabel(currentMonth)}</span>
-        </div>
-      </header>
+        </div>} />
 
       {deepDiveError ? <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12px] text-amber-950">{deepDiveError}<RecordingButton type="button" className="ml-3 font-semibold underline" onClick={() => setRetry((value) => value + 1)}>Retry</RecordingButton></div> : null}
       {importMessage ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[12px] text-emerald-900">{importMessage}</div> : null}

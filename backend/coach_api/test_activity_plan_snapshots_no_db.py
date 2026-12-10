@@ -141,12 +141,16 @@ class ActivitySnapshotTests(SimpleTestCase):
         with patch.object(snapshots, '_claim', return_value=self.row), \
              patch.object(snapshots, 'build_payload', side_effect=RuntimeError('private detail')), \
              patch.object(snapshots, 'store', return_value=store), patch.object(snapshots.connections, 'close_all'), \
-             patch.object(snapshots.log, 'warning') as log:
+             patch.object(snapshots.log, 'warning') as log, \
+             patch.object(snapshots.timezone, 'now', return_value=self.now), \
+             patch.object(snapshots, 'request_refresh') as retry:
             self.assertFalse(snapshots.refresh_one([7]))
         change = store.filter.return_value.update.call_args.kwargs
         self.assertEqual(set(change), {'source_revision'})
         self.assertTrue(change['source_revision']['error'])
-        self.assertNotIn('leaseUntil', change['source_revision'])
+        self.assertEqual(change['source_revision']['failures'], 1)
+        self.assertEqual(change['source_revision']['leaseUntil'], (self.now + timedelta(minutes=1)).isoformat())
+        retry.assert_not_called()
         self.assertNotIn('private detail', str(log.call_args))
 
     def test_invalidations_wait_for_commit_and_do_not_replace_values(self):
@@ -160,6 +164,8 @@ class ActivitySnapshotTests(SimpleTestCase):
             refresh.assert_called_once_with((7,))
         self.assertEqual(commit.call_args.kwargs, {'using': 'enrolment'})
         store.filter.assert_called_once_with(scope_id__in=['7'])
+        store.filter.return_value.filter.assert_called_once_with(source_revision__error=True)
+        store.filter.return_value.filter.return_value.update.assert_called_once_with(source_revision={})
         self.assertEqual(set(store.filter.return_value.update.call_args.kwargs), {'expires_at'})
 
     def test_refresh_requires_explicit_ids_and_empty_scope_never_queries(self):

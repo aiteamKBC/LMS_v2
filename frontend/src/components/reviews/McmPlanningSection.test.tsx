@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { McmPlanning, McmTarget } from '@/api/reviewInstances';
 import { McmPlanningSection } from './McmPlanningSection';
-import { mcmPlanningFields, mcmSummaryAnswers, planningDisplayFields, progressReviewTargetAnswer, reviewPlanningFields } from './McmPlanningSection.helpers';
+import { firstTargetGap, mcmPlanningFields, mcmSummaryAnswers, planningDisplayFields, progressReviewTargetAnswer, reviewPlanningFields } from './McmPlanningSection.helpers';
 
 afterEach(cleanup);
 
@@ -30,17 +30,58 @@ it('does not show an empty previous-target accordion', () => {
   expect(screen.queryByRole('button', { name: /Targets agreed in the previous MCM/ })).not.toBeInTheDocument();
 });
 
-it('keeps separate target deadlines in UK time and the previous record read only', () => {
+it('chooses a target month in the native MCM without changing the previous exact deadline', () => {
   const target: McmTarget = { id: 'new-goal', focus: 'Prepare module two', evidence: 'Draft report', dueAt: '' };
   const onTargetsChange = vi.fn();
   render(<McmPlanningSection planning={planning} targets={[target]} previousOutcomes={{ 'prior-goal': 'achieved' }} readOnly={false}
     onTargetsChange={onTargetsChange} onOutcomeChange={vi.fn()} />);
-  expect(screen.queryByLabelText(/Deadline date/)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/Target month and year/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /Edit target 1/ }));
-  fireEvent.change(screen.getByLabelText(/Deadline date/), { target: { value: '2026-06-20' } });
-  expect(onTargetsChange).toHaveBeenCalledWith([{ ...target, dueLocal: '2026-06-20', dueAt: '2026-06-20T22:59:00.000Z' }]);
-  expect(mcmSummaryAnswers([{ ...target, dueAt: '2026-06-20T09:30:00.000Z' }]).evidence).toContain('20 Jun 2026');
+  fireEvent.change(screen.getByLabelText(/Target month and year/), { target: { value: '2026-06' } });
+  expect(onTargetsChange).toHaveBeenCalledWith([{ ...target, dueMonth: '2026-06', dueAt: '', dueLocal: undefined }]);
+  expect(mcmSummaryAnswers([{ ...target, dueMonth: '2026-06' }]).evidence).toContain('June 2026');
   expect(previous.dueAt).toBe('2026-06-15T09:00:00Z');
+});
+
+it('records a calendar month for new targets without an invented deadline', () => {
+  const target: McmTarget = { id: 'new-goal', focus: 'Prepare module two', evidence: 'Draft report', dueAt: '' };
+  function Harness() {
+    const [targets, setTargets] = useState([target]);
+    return <McmPlanningSection planning={planning} targets={targets} previousOutcomes={{}} readOnly={false}
+      periodLabel="this review" onTargetsChange={setTargets} onOutcomeChange={vi.fn()} />;
+  }
+  render(<Harness />);
+  fireEvent.click(screen.getByRole('button', { name: /Edit target 1/ }));
+  const month = screen.getByLabelText(/Target month and year/);
+  expect(month).toHaveAttribute('type', 'month');
+  expect(screen.queryByLabelText(/Deadline date and time/)).not.toBeInTheDocument();
+  fireEvent.change(month, { target: { value: '2026-10' } });
+  expect(screen.getAllByText('October 2026').length).toBeGreaterThan(0);
+  const saved = { ...target, dueAt: '', dueMonth: '2026-10' };
+  expect(firstTargetGap([saved])).toBeNull();
+  expect(mcmSummaryAnswers([saved]).evidence).toContain('October 2026');
+  expect(progressReviewTargetAnswer([saved])).toContain('Target month: October 2026');
+});
+
+it('shows an older exact deadline until the coach replaces it with a month', () => {
+  const onTargetsChange = vi.fn();
+  render(<McmPlanningSection planning={planning} targets={[previous]} previousOutcomes={{}} readOnly={false}
+    onTargetsChange={onTargetsChange} onOutcomeChange={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: /Edit target 1/ }));
+  expect(screen.getByText(/Previously saved exact deadline/)).toHaveTextContent('15 Jun 2026');
+  expect(firstTargetGap([previous])).toBeNull();
+  fireEvent.change(screen.getByLabelText(/Target month and year/), { target: { value: '2026-12' } });
+  expect(onTargetsChange).toHaveBeenCalledWith([{ ...previous, dueMonth: '2026-12', dueAt: '', dueLocal: undefined }]);
+});
+
+it('shows a saved target month without a day on the learner view', () => {
+  const target: McmTarget = { id: 'target-1', focus: 'Complete module',
+    evidence: 'Portfolio entry', dueAt: '', dueMonth: '2026-12' };
+  render(<McmPlanningSection planning={planning} targets={[target]} previousOutcomes={{}} readOnly
+    onTargetsChange={vi.fn()} onOutcomeChange={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: /View target 1/ }));
+  expect(screen.getByText(/Target month: December 2026/)).toBeVisible();
+  expect(screen.queryByLabelText(/Target month and year/)).not.toBeInTheDocument();
 });
 
 it('keeps entered values while switching between compact target rows', () => {

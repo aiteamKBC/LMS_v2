@@ -50,6 +50,7 @@ import { normalizeResolvedReview, normalizeResolvedReviews, reviewActionMatrix }
 import { MeetingActionsMenu } from './components/MeetingActionsMenu';
 import styles from './monthlyCoaching.module.css';
 import { ReviewIdentityNotice } from '../shared/ReviewIdentityNotice';
+import { CoachImportedArchive } from '../shared/CoachImportedArchive';
 import ImportedReviewBookingDialog from '../shared/ImportedReviewBookingDialog';
 import type { CoachReviewGenerationIssue } from '../shared/calendarEvents';
 
@@ -670,6 +671,7 @@ export default function CoachMonthlyCoaching() {
         {slidesEvent ? (
           <ProgressReviewPptxModal kind="mcm" access="viewer" open target={slidesTargetFromEvent(slidesEvent)} onClose={() => setSlidesEvent(null)} />
         ) : null}
+        <CoachImportedArchive family="mcm" />
       </PageContainer>
       {timelineEvent?.learnerId ? <LearnerReviewTimelineDialog key={`${timelineEvent.learnerId}:${eventIdentity(timelineEvent)}`}
         learnerId={String(timelineEvent.learnerId)} learnerName={timelineEvent.learner || 'Learner'}

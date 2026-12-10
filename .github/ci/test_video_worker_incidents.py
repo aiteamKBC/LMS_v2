@@ -22,6 +22,15 @@ def snapshot():
 
 
 class IncidentTests(unittest.TestCase):
+    def test_rolling_release_accepts_only_the_exact_legacy_or_layout_aware_source_bundle(self):
+        for names in (incidents.SOURCE_FILES, incidents.LEGACY_SOURCE_FILES):
+            value=snapshot();value['source_hashes']={name:'a'*64 for name in names}
+            incidents.validate_snapshot(value,NOW)
+            self.assertEqual(incidents.source_names(value['source_hashes']),sorted(names))
+        value=snapshot();value['source_hashes'].pop('coach_api/recordings_jobs.py')
+        with self.assertRaises(incidents.InvalidSnapshot):incidents.validate_snapshot(value,NOW)
+        with self.assertRaises(incidents.InvalidSnapshot):incidents.deployed_source_commit({'../../private':'a'*64})
+
     def test_ready_video_caption_bug_needs_repeated_failures_before_paid_code_repair(self):
         value=snapshot();row=value['rows'][0]
         row.update(status='ready',published=True,component_linked=True,transcript_ready=True,

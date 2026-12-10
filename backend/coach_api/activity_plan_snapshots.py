@@ -52,7 +52,11 @@ def mark_dirty(ids, *, using=ALIAS):
         return
     def invalidate():
         try:
-            store().filter(scope_id__in=[str(pk) for pk in ids]).update(expires_at=timezone.now())
+            selected = store().filter(scope_id__in=[str(pk) for pk in ids])
+            # New source data supersedes a failed build's backoff. Keep an
+            # active builder's token/lease so concurrent builds still serialize.
+            selected.filter(source_revision__error=True).update(source_revision={})
+            selected.update(expires_at=timezone.now())
             request_refresh(ids)
         except Exception:
             log.warning('activity_plan_invalidation_failed', exc_info=True)
@@ -126,6 +130,9 @@ def _claim(scope_ids):
         if row is None:
             return None
         claim = {'token': str(uuid.uuid4()), 'leaseUntil': (now + LEASE).isoformat()}
+        previous = row.source_revision if isinstance(row.source_revision, dict) else {}
+        if previous.get('failures'):
+            claim['failures'] = int(previous['failures'])  # keeps the retry backoff growing
         store().filter(pk=row.pk).update(source_revision=claim)
         row.source_revision = claim
         return row
@@ -166,10 +173,14 @@ def refresh_one(scope_ids):
             store().filter(pk=row.pk, source_revision=row.source_revision).update(source_revision={})
         return bool(saved)
     except Exception as error:
-        log.warning('activity_plan_snapshot_refresh_failed error=%s', type(error).__name__)
+        failures = 1
+        if row is not None and isinstance(row.source_revision, dict):
+            failures = int(row.source_revision.get('failures') or 0) + 1
+        log.warning('activity_plan_snapshot_refresh_failed %s', failure_summary(error, failures))
         if row is not None:
             failed = store().filter(pk=row.pk, source_revision=row.source_revision,
-                expires_at=row.expires_at).update(source_revision={'error': True})
+                expires_at=row.expires_at).update(source_revision={'error': True, 'failures': failures,
+                    'leaseUntil': (timezone.now() + retry_after(failures)).isoformat()})
             if not failed:
                 # A committed source change superseded this build. Releasing
                 # the dirty lease publishes that pending change to any viewer,
@@ -178,6 +189,19 @@ def refresh_one(scope_ids):
         return False
     finally:
         connections.close_all()
+
+
+def failure_summary(error, failures):
+    """Keep retry diagnostics without logging private exception messages."""
+    kind = f'{type(error).__module__}.{type(error).__name__}'
+    return (f'error={kind} status={getattr(error, "status", "")} code={getattr(error, "code", "") or ""} '
+            f'failures={failures}')
+
+
+def retry_after(failures):
+    """1, 2, 4 ... minutes after each failure in a row, at most 1 hour, so a
+    learner whose snapshot keeps failing isn't rebuilt every minute."""
+    return timedelta(minutes=min(60, 2 ** max(0, failures - 1)))
 
 
 RECONCILE_CLAIM_KEY = 'coach:activity-plan-reconcile'

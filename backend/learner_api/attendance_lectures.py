@@ -762,6 +762,39 @@ def _apply_completed_catchups(rows, learner_id, *, completed=None):
     ]
 
 
+# Explicit, reviewed links from a KBC register module title to the native
+# module whose Teams occurrences record the same deliveries under another
+# name. Only the titles listed here are matched across differing names; every
+# other legacy title keeps the exact-title matching below.
+LEGACY_REGISTER_MODULE_LINKS = {
+    _module_key('Ray | PMP – June 2026'): 'MOD-20260822F0AC1422DF9E',
+}
+
+
+def _apply_register_outcome(row, status):
+    """Show a linked KBC register outcome on its Teams occurrence.
+
+    Staff take attendance in the KBC register (for example, a learner who joined
+    under another account). Its 'present' wins unless Teams already shows
+    present; its 'absent' fills only a Teams row without evidence. A saved
+    Bulk Attendance/resolved outcome is never replaced, and the Teams status is
+    kept as raw_attendance_status, so live-session credit inputs are unchanged.
+    """
+    status = _text(status).lower()
+    current = _text(row.get('effective_attendance_status') or row.get('attendance_status')).lower()
+    if row.get('resolved_attendance_status') or row.get('effective_attendance') is not None:
+        return row
+    if not ((status == 'present' and current in {'absent', 'unmarked', 'pending'})
+            or (status == 'absent' and current in {'unmarked', 'pending'})):
+        return row
+    return {**row,
+            'raw_attendance_status': row.get('raw_attendance_status') or row['attendance_status'],
+            'attendance_status': status,
+            'effective_attendance': 1 if status == 'present' else 0,
+            'effective_attendance_status': status,
+            'final_outcome': status}
+
+
 def _merge_register_duplicates(rows):
     """Suppress only a deterministic legacy mirror; occurrences remain authoritative."""
     # Source evidence may contain stale dates or multiple representations of
@@ -779,29 +812,46 @@ def _merge_register_duplicates(rows):
             unique[key] = row
     rows = list(unique.values())
     teams = {}
+    linked_teams = {}
     for row in rows:
         if row.get('source') == 'microsoft-teams':
             teams.setdefault((row['session_date'], _module_key(row.get('module_title'))), []).append(row)
+            if row.get('module_catalogue_id'):
+                linked_teams.setdefault((row['session_date'], str(row['module_catalogue_id'])), []).append(row)
     candidates = {}
+    linked = set()
     for index, row in enumerate(rows):
         if row.get('source') != 'kbc-attendance':
             continue
         key = _module_key(row.get('module_title'))
         matches = teams.get((row['session_date'], key), []) if key else []
+        if not matches and key in LEGACY_REGISTER_MODULE_LINKS:
+            matches = linked_teams.get((row['session_date'], LEGACY_REGISTER_MODULE_LINKS[key]), [])
+            if matches:
+                linked.add(index)
         if row.get('session_start_time'):
             matches = [target for target in matches if target.get('session_start_time') == row['session_start_time']]
         candidates[index] = matches
-    merged = []
-    for index, original in enumerate(rows):
-        row = dict(original)
-        matches = candidates.get(index, [])
+    suppressed = set()
+    register_outcomes = {}
+    for index, matches in candidates.items():
         if len(matches) == 1:
             target_id = session_key(matches[0])
             competing = sum(any(session_key(target) == target_id for target in options) for options in candidates.values())
             if competing == 1:
-                continue
+                suppressed.add(index)
+                if index in linked:
+                    register_outcomes[target_id] = rows[index].get('attendance_status')
+    merged = []
+    for index, original in enumerate(rows):
+        if index in suppressed:
+            continue
+        row = dict(original)
+        matches = candidates.get(index, [])
         if matches:
             row['legacy_ambiguity'] = [session_key(target) for target in matches]
+        if row.get('source') == 'microsoft-teams' and session_key(row) in register_outcomes:
+            row = _apply_register_outcome(row, register_outcomes[session_key(row)])
         merged.append(row)
     return merged
 

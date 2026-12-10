@@ -1,12 +1,14 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { QualityRecord } from '@/types/qms';
 import { qualityReviewTickets } from '@/api/coachingQualityReviews';
 import MeetingTypesModal from './MeetingTypesModal';
 
 vi.mock('@/api/coachingQualityReviews', async importOriginal => ({
   ...await importOriginal<typeof import('@/api/coachingQualityReviews')>(),
-  qualityReviewTickets: vi.fn(), qualityReviewTicketDetail: vi.fn(), updateQualityReviewTicket: vi.fn(),
+  qualityReviewTickets: vi.fn(),
 }));
 
 const audit = (id: string, formId: string, formName: string) => ({
@@ -18,76 +20,47 @@ const ticket = (status: string) => ({
   notesCount: 0, lastUpdate: '', version: 'a'.repeat(64), syncPending: false, notes: [],
 });
 
+function Destination() {
+  const location = useLocation();
+  return <p role="status">{location.pathname}{location.search}</p>;
+}
+
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-it('opens a Quality audit and ticket table inside the same modal', async () => {
+it('opens the ticketing page for the selected meeting type on the first click', async () => {
+  const user = userEvent.setup();
   vi.mocked(qualityReviewTickets).mockResolvedValue({ one: ticket('Open'), two: ticket('Closed') });
-  render(<MeetingTypesModal records={[
-    audit('one', 'MCM', 'Monthly Coaching'), audit('two', 'MCM', 'Monthly Coaching'),
-    audit('three', 'PR', 'Progress Review'),
-    { ...audit('draft', 'MCM', 'Monthly Coaching'), reviewStatus: 'draft' },
-  ]} onClose={vi.fn()} />);
+  render(<MemoryRouter initialEntries={['/executive']}><Routes>
+    <Route path="/executive" element={<MeetingTypesModal records={[
+      audit('one', 'MCM', 'Monthly Coaching'), audit('two', 'FORM_MONTHLY', 'Monthly Coaching Form'),
+      audit('three', 'PR', 'Progress Review'), audit('gateway', 'GATEWAY', 'Gateway Review'),
+      audit('epa', 'EPA', 'EPA Review'), audit('portfolio', 'PORTFOLIO', 'Portfolio Sampling Feedback Form'),
+    ]} onClose={vi.fn()} />} />
+    <Route path="/curriculum/quality-demo" element={<Destination />} />
+  </Routes></MemoryRouter>);
   expect(await screen.findByText('1 open · 1 closed Quality tickets')).toBeInTheDocument();
-  expect(screen.getByText('0 open · 0 closed Quality tickets')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /Monthly Coaching/ }));
-  expect(screen.getByRole('dialog', { name: 'Monthly Coaching' })).toBeInTheDocument();
-  expect(screen.getByRole('region', { name: 'Completed quality audits table' })).toHaveTextContent('Learner one');
-  expect(screen.getByRole('region', { name: 'Completed quality audits table' })).not.toHaveTextContent('Learner draft');
-  expect(screen.getAllByRole('button', { name: 'Manage ticket' })).toHaveLength(2);
-  expect(screen.getAllByRole('button', { name: /Change assignment for quality audit/ })).toHaveLength(2);
-  fireEvent.click(screen.getByRole('button', { name: '← Meeting types' }));
-  expect(screen.getByRole('dialog', { name: 'Meeting types' })).toBeInTheDocument();
-  expect(qualityReviewTickets).toHaveBeenCalledWith(['draft', 'one', 'three', 'two']);
+  expect(screen.getByRole('link', { name: /Monthly Coaching/ })).toHaveTextContent('2 audits');
+  expect(screen.getByRole('link', { name: /Progress Review/ })).toHaveAttribute('href', '/curriculum/quality-demo?view=tickets&form=Progress+Review');
+  expect(screen.getByRole('link', { name: /Gateway Review/ })).toHaveAttribute('href', '/curriculum/quality-demo?view=tickets&form=Gateway+Review');
+  expect(screen.getByRole('link', { name: /EPA Review/ })).toHaveAttribute('href', '/curriculum/quality-demo?view=tickets&form=EPA+Review');
+  expect(screen.getByRole('link', { name: /Portfolio Sampling/ })).toHaveAttribute('href', '/curriculum/quality-demo?view=tickets&form=Portfolio+Sampling+Feedback+Form');
+  await user.click(screen.getByRole('link', { name: /Monthly Coaching/ }));
+  expect(screen.getByRole('status')).toHaveTextContent('/curriculum/quality-demo?view=tickets&form=Monthly+Coaching');
+  expect(qualityReviewTickets).toHaveBeenCalledWith(['epa', 'gateway', 'one', 'portfolio', 'three', 'two']);
 });
 
-it('shows an explicit unavailable state when ticket counts fail', async () => {
+it('keeps the form link usable when ticket counts cannot load', async () => {
   vi.mocked(qualityReviewTickets).mockRejectedValue(new Error('Unavailable'));
-  render(<MeetingTypesModal records={[audit('one', 'MCM', 'Monthly Coaching')]} onClose={vi.fn()} />);
+  render(<MemoryRouter><MeetingTypesModal records={[audit('one', 'MCM', 'Monthly Coaching')]} onClose={vi.fn()} /></MemoryRouter>);
   expect(await screen.findByRole('alert')).toHaveTextContent('Quality ticket counts are unavailable');
-  expect(screen.getByText('Ticket count unavailable')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /Monthly Coaching/ }));
-  expect(screen.getByRole('region', { name: 'Completed quality audits table' })).toHaveTextContent('Unavailable');
+  expect(screen.getByRole('link', { name: /Monthly Coaching/ })).toHaveAttribute('href', '/curriculum/quality-demo?view=tickets&form=Monthly+Coaching');
 });
 
-it('groups forms by their label, pluralises, and counts syncing tickets the same way as the table', async () => {
-  vi.mocked(qualityReviewTickets).mockResolvedValue({
-    one: ticket('Open'), two: { ...ticket('Pending synchronization'), automationPending: true, syncPending: true },
-  });
-  render(<MeetingTypesModal records={[
-    audit('one', 'MCM', 'Monthly Coaching'), audit('two', 'FORM_MONTHLY', 'Monthly Coaching Form'),
-    audit('three', 'PR', 'Progress Review'),
-  ]} onClose={vi.fn()} />);
-  expect(await screen.findByText('1 open · 0 closed · 1 syncing Quality tickets')).toBeInTheDocument();
-  expect(screen.getAllByRole('button', { name: /Monthly Coaching/ })).toHaveLength(1);
-  expect(screen.getByRole('button', { name: /Monthly Coaching/ })).toHaveTextContent('2 audits');
-  expect(screen.getByRole('button', { name: /Progress Review/ })).toHaveTextContent('1 audit');
-  expect(screen.getByRole('button', { name: /Progress Review/ })).not.toHaveTextContent('1 audits');
-  fireEvent.click(screen.getByRole('button', { name: /Monthly Coaching/ }));
-  expect(screen.getByRole('button', { name: /Open tickets/ })).toHaveTextContent('1');
-  expect(screen.getByRole('button', { name: /Syncing tickets/ })).toHaveTextContent('1');
-});
-
-it('shows one unavailable ticket without hiding the other counts', async () => {
-  vi.mocked(qualityReviewTickets).mockResolvedValue({
-    one: ticket('Closed'), two: { ...ticket('unavailable'), unavailable: true, error: 'Ticketing copy unavailable' },
-  });
-  render(<MeetingTypesModal records={[audit('one', 'MCM', 'Monthly Coaching'), audit('two', 'MCM', 'Monthly Coaching')]} onClose={vi.fn()} />);
-  expect(await screen.findByText('0 open · 1 closed · 1 unavailable Quality tickets')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /Monthly Coaching/ }));
-  const table = screen.getByRole('region', { name: 'Completed quality audits table' });
-  expect(table).toHaveTextContent('Ticket unavailable');
-  expect(table).toHaveTextContent('KBC-000001');
-});
-
-it('keeps a ticket visible after its audit was saved back to draft and flags cleared concerns', async () => {
-  vi.mocked(qualityReviewTickets).mockResolvedValue({
-    draft: { ...ticket('Open'), reviewStatus: 'draft', redCleared: true, concernCleared: true },
-  });
-  render(<MeetingTypesModal records={[{ ...audit('draft', 'MCM', 'Monthly Coaching'), reviewStatus: 'draft' }]} onClose={vi.fn()} />);
+it('includes a historical ticket even when its review is saved as a draft', async () => {
+  vi.mocked(qualityReviewTickets).mockResolvedValue({ draft: { ...ticket('Open'), reviewStatus: 'draft' } });
+  render(<MemoryRouter><MeetingTypesModal records={[
+    { ...audit('draft', 'MCM', 'Monthly Coaching'), reviewStatus: 'draft' },
+  ]} onClose={vi.fn()} /></MemoryRouter>);
   expect(await screen.findByText('1 open · 0 closed Quality ticket')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /Monthly Coaching/ })).toHaveTextContent('0 audits');
-  fireEvent.click(screen.getByRole('button', { name: /Monthly Coaching/ }));
-  const table = screen.getByRole('region', { name: 'Completed quality audits table' });
-  expect(table).toHaveTextContent('Audit saved as a draft');
-  expect(table).toHaveTextContent('Audit no longer has a Red or Amber rating');
+  expect(screen.getByRole('link', { name: /Monthly Coaching/ })).toHaveTextContent('0 audits');
 });

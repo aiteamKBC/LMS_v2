@@ -29,8 +29,8 @@ from curriculum_api.attendance_link_policy import apply_reviewed_identities, ide
 from curriculum_api.meetings.domain.session_graph import collection
 from curriculum_api.meetings.infrastructure.session_transfer_progress import byte_count
 from curriculum_api.meetings.domain.session_media_policy import (hidden_artifact_ids, recordings_for_transcript,
-    recording_transcript_links, transcript_timing_ready, artifact_metadata)
-from curriculum_api.canonical_read_sql import current_status_sql
+    recording_transcript_links, transcript_timing_ready, artifact_metadata, active_artifacts)
+from curriculum_api.catalogue.infrastructure.canonical_read_sql import current_status_sql
 from curriculum_api.catalogue.infrastructure.week_visibility import visible_child_sql, visible_week_sql
 
 
@@ -604,6 +604,7 @@ class EndpointTests(unittest.TestCase):
             'known_learner_emails': Mock(return_value=set()),
             'hidden_artifact_ids': hidden_artifact_ids, 'recording_transcript_links': recording_transcript_links,
             'transcript_timing_ready': transcript_timing_ready, 'artifact_metadata': artifact_metadata,
+            'active_artifacts': active_artifacts,
             'timezone': types.SimpleNamespace(now=lambda: datetime(2026, 9, 16, 12, tzinfo=timezone.utc))}
         functions(ROOT.parent / 'login/permissions.py', {'require_role', '_learner_progress_gate', 'learner_self_or_staff'}, self.ns)
         functions(ROOT / 'session_results.py', {'json_value', 'merge_session_register_rows', 'replaced_module_register_rows', 'result_rows', 'admin_session', 'learner_results', 'learner_content',
@@ -796,6 +797,22 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(len(rows[0]['attendance']), 1)
         self.assertNotIn('raw_data', json.dumps(rows, default=str))
         self.assertEqual(self.ns['read'].call_args_list[0].args[1], ['S', 1])
+
+    def test_retained_wrong_week_transcript_is_not_in_current_staff_or_learner_results(self):
+        occurrence = {'id': 'O', 'session_number': 1, 'status': 'completed', 'attendance_report_id': 'R',
+            'actual_end': '2026-09-16T10:00Z', 'scheduled_start': '2026-09-16T09:00Z', 'scheduled_end': '2026-09-16T10:00Z'}
+        artifact = {'id': 'CURRENT', 'occurrence_id': 'O', 'artifact_type': 'transcript',
+            'created_datetime': '2026-09-16T09:00Z', 'end_datetime': '2026-09-16T10:00Z',
+            'archive_status': 'ready', 'transcript_text': 'Synthetic current transcript', 'metadata': {}}
+        retired = {**artifact, 'id': 'OLD-COPY', 'transcript_text': 'Synthetic other-week transcript',
+            'metadata': {'lmsRetainedDuplicate': {'version': 1, 'targetOccurrenceId': 'OTHER-WEEK'}}}
+        self.ns['attendance_alias_rows'] = Mock(return_value=[])
+        self.ns['apply_recovery'] = lambda rows: None
+        for email in (None, 'learner@example.invalid'):
+            self.ns['read'].side_effect = [[occurrence], [], [], [retired, artifact]]
+            rows = self.ns['result_rows']({'id': 'S', 'attendees': []}, session_number=1, email=email)
+            self.assertEqual([row['id'] for row in rows[0]['artifacts']], ['CURRENT'])
+            self.assertNotIn('other-week transcript', json.dumps(rows, default=str))
 
     def test_staff_register_contains_only_module_learners(self):
         self.ns['apply_recovery'] = lambda rows: None
@@ -2031,7 +2048,7 @@ class ArchiveWorkerTests(unittest.TestCase):
                   'saved_name': 'existing/module/session/recording.mp4' if exists else None}]]),
             'storage_client': lambda: client, 'CONTAINER': 'session-recordings', 'archive_prefix': archive_prefix,
             'transcript_text': transcript_text, 'transcript_timing_ready': lambda artifact: timed,
-            'artifact_metadata': artifact_metadata,
+            'artifact_metadata': artifact_metadata, 'active_artifacts': active_artifacts,
             'save_transcript_timing': Mock(), 'TransferProgress': Mock(), 'byte_count': byte_count,
             'save_archive': Mock(), 'tempfile': tempfile, 'sleep': Mock(),
             'copy_matched_recording': Mock(return_value=False),

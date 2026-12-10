@@ -101,6 +101,8 @@ const CurriculumDeliveryHub = lazyRoute(() => import("../pages/curriculum/hubs/p
 const CurriculumBulkAttendance = lazyRoute(() => import("../pages/curriculum/bulk-attendance/page"));
 const CurriculumQualityHub = lazyRoute(() => import("../pages/curriculum/hubs/page").then(module => ({ default: module.CurriculumQualityHub })));
 const CurriculumCoachEffectiveness = lazyRoute(() => import("../pages/curriculum/coach-effectiveness/page"));
+const CurriculumFreeCourses = lazyRoute(() => import("../pages/curriculum/free-courses/page"));
+const LegacyQualityTicketsRedirect = lazyRoute(() => import("../pages/curriculum/quality-tickets/LegacyRedirect"));
 const CoachingQualityReviewsPage = lazyRoute(() => import("../pages/coaching-recordings/QualityReviewsPage"));
 const CoachingQualityFormsPage = lazyRoute(() => import("../pages/coaching-recordings/QualityFormsPage"));
 const CoachAuditTrailPage = lazyRoute(() => import("../pages/coach/audit-trail/page"));
@@ -340,7 +342,7 @@ const routes: RouteObject[] = [
   {
     // Sign-in is the front door. LoginPage bounces an already-signed-in visitor
     // to their own workspace (see homeFor there), so "/" is the login form for a
-    // stranger and a redirect to your console when you have a session — which is
+    // stranger and a redirect to your console when you have a session â€” which is
     // also what makes the logo and the breadcrumb home icon do the right thing.
     path: "/",
     element: <LoginPage />,
@@ -384,7 +386,7 @@ const routes: RouteObject[] = [
   },
   {
     // Where a signed-in staff account with no access grant lands. Deliberately
-    // outside any workspace shell — there is no workspace they can open yet.
+    // outside any workspace shell â€” there is no workspace they can open yet.
     path: "/access-required",
     element: <AccessRequiredPage />,
   },
@@ -400,7 +402,7 @@ const routes: RouteObject[] = [
     element: <ForgotPasswordPage />,
   },
   {
-    // Target of the invitation email — set the first password for a new account.
+    // Target of the invitation email â€” set the first password for a new account.
     path: "/set-password",
     element: <SetPasswordPage mode="invitation" />,
   },
@@ -424,7 +426,7 @@ const routes: RouteObject[] = [
     element: <LearnerOnboardingPage />,
   },
   {
-    // The learner's statutory paperwork — generated from their own record and
+    // The learner's statutory paperwork â€” generated from their own record and
     // signed by them and their employer.
     path: "/learner/compliance-documents",
     element: <LearnerCompliancePage />,
@@ -622,7 +624,7 @@ const routes: RouteObject[] = [
   {
     // Canonical URL for the merged Overview/Modules/Quizzes page. The three
     // routes below it are the pre-merge URLs (training-plan, modules,
-    // quizzes) — kept working for staff/coach deep-links and saved links,
+    // quizzes) â€” kept working for staff/coach deep-links and saved links,
     // each landing on the tab that matches what used to live there.
     path: "/learner/my-learning",
     element: <MyLearningPage />,
@@ -954,7 +956,7 @@ const routes: RouteObject[] = [
   },
   {
     // ROUTE_PERMISSIONS lists a bare /coach entry (mocks/rbac.ts), so it gets
-    // typed and linked the same way /curriculum does below — send it to the
+    // typed and linked the same way /curriculum does below â€” send it to the
     // workspace dashboard instead of the catch-all 404.
     path: "/coach",
     element: <Navigate to="/workspace/coach" replace />,
@@ -1171,7 +1173,7 @@ const routes: RouteObject[] = [
   },
   {
     // Every Curriculum Studio page lives under /curriculum/*, so the bare path
-    // gets typed and linked (ROUTE_PERMISSIONS lists it too) — send it to the
+    // gets typed and linked (ROUTE_PERMISSIONS lists it too) â€” send it to the
     // workspace dashboard instead of the catch-all 404.
     path: "/curriculum",
     element: <Navigate to="/workspace/curriculum" replace />,
@@ -1221,6 +1223,14 @@ const routes: RouteObject[] = [
   {
     path: "/curriculum/coach-effectiveness",
     element: <CurriculumCoachEffectiveness />,
+  },
+  {
+    path: "/curriculum/quality/tickets",
+    element: <LegacyQualityTicketsRedirect />,
+  },
+  {
+    path: "/curriculum/free-courses",
+    element: <CurriculumFreeCourses />,
   },
   {
     path: "/curriculum/module-builder",
@@ -1931,7 +1941,7 @@ const routes: RouteObject[] = [
 /**
  * The only routes a signed-out visitor may render. Everything else in `routes`
  * is nested under <RequireAuth> below, so protection is the default and opening
- * a page to the public is an edit to this list — not something a new route gets
+ * a page to the public is an edit to this list â€” not something a new route gets
  * for free by being added to the array like every other one.
  *
  * What is here and why:
@@ -1942,7 +1952,7 @@ const routes: RouteObject[] = [
  *    emailed link by someone who by definition cannot sign in yet; each carries
  *    its own single-use token, which the backend validates.
  *  - "/access-required" is where a signed-in staff account with no access grant
- *    lands. It holds no data — only the request-access button.
+ *    lands. It holds no data â€” only the request-access button.
  *  - "/apprenticeship_application" is the eligibility form for applicants, who
  *    have no account. It only submits a new application and reads nothing back.
  *

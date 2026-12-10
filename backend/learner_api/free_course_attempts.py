@@ -49,14 +49,19 @@ def active_learner_write(learner_id):
 
 def require_active_component(cursor, learner_id, course_id, component_id):
     """Recheck assignment and active catalogue ownership inside the write."""
+    if str(component_id).startswith('history:'):
+        raise LookupError('Historical activities are review-only.')
     cursor.execute('''SELECT a.id FROM curriculum.free_programme_components a
       JOIN curriculum.free_course_weeks w ON w.id=a.free_module_id
       JOIN curriculum.free_courses course ON course.id=w.course_id
       WHERE a.id=%s AND w.course_id=%s AND a.deleted_at IS NULL
       AND w.deleted_at IS NULL AND w.status='active' AND course.status='active'
+      AND NOT EXISTS (SELECT 1 FROM "Learner".learner_free_course_historical_activities h
+        JOIN "Learner".learner_free_courses e ON e.id=h.assignment_id
+        WHERE e.learner_id=%s AND h.existing_free_component_ref=a.id)
       AND EXISTS (
         SELECT 1 FROM "Learner".learner_free_courses e WHERE e.learner_id=%s AND e.free_course_ref=w.course_id)''',
-      [component_id, course_id, learner_id])
+      [component_id, course_id, learner_id, learner_id])
     if cursor.fetchone() is None:
         raise LookupError('Activity is no longer available.')
 

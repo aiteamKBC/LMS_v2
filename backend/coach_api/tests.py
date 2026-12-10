@@ -614,6 +614,35 @@ class DashboardReviewHistoryTests(SimpleTestCase):
         self.assertEqual([item["type"] for item in payload[7]["reviews"]], ["Progress Review"])
         cursor.execute.assert_called_once()
 
+    @patch("coach_api.views.connections")
+    @patch("coach_api.views.caseload_aptem_ids", return_value={7: 4321})
+    def test_current_dashboard_excludes_absent_but_history_retains_it(self, _aptem_ids, connections):
+        columns = ("learner_id", "id", "aptem_review_id", "review_name", "review_type",
+                   "reviewer_name", "learner_name", "planned_scheduled_date", "completed_date",
+                   "status", "review_data", "extraction_status", "last_error")
+        cursor = connections["default"].cursor.return_value.__enter__.return_value
+        cursor.description = [(name,) for name in columns]
+
+        def source(index, current):
+            source_id = f"synthetic-{index}"
+            data = {"aptem_learner_id": "4321", "aptem_modern": {
+                "aptem_learner_id": "4321", "aptem_review_id": source_id,
+                "both_tabs_complete": True, "verified": True, "current": current,
+            }}
+            return (7, index, source_id, "Progress Review", "Progress Review",
+                    "Synthetic Coach", "Synthetic Learner", date(2026, 9, index),
+                    None, "Planned", data, "complete", None)
+
+        cursor.fetchall.return_value = [source(1, True), source(2, False)]
+        rows = [SimpleNamespace(id=7)]
+        current = dashboard_review_history(rows, current_only=True)
+        history = dashboard_review_history(rows)
+        dashboard_review_history(rows, absent_only=True)
+
+        self.assertEqual([review["aptemReviewId"] for review in current[7]["reviews"]], ["synthetic-1"])
+        self.assertEqual(len(history[7]["reviews"]), 2)
+        self.assertIn("aptem_modern,both_tabs_complete", cursor.execute.call_args.args[0])
+
 
 class AuditHourOverlayTests(SimpleTestCase):
     """The coach caseload must quote the same OTJ hours the learner's own

@@ -154,29 +154,88 @@ import { ModuleConflictPanel } from './ModuleConflictPanel';
 import { applyTheirs, conflictsFromCollisions, conflictsFromServer, mergeConflictLists, type ModuleConflict
 } from './moduleConflicts';
 import { announceModuleWrite, useModuleLiveSync } from './useModuleLiveSync';
-import { calculateQualityChecklist, componentTypes, copyComponentIntoWeek, createEmptyComponent, createEmptyWeek, groupWeeksByMonth, moduleWeekDeliveryDate, deleteModuleStructure, curriculumModuleToCatalogue, duplicateModuleStructure, duplicateWeekInModule, cloneComponentToWeek, isUnbookedCopiedLiveSession, getDefaultStructure, loadModuleStructure, loadModuleWeekSessionPlan, applyModuleWeekSessionPlan,
-// The one walk that pairs weeks with planned dates. A week owns a RUN of
-// dates, not one date, the moment a group delivers more than once a week.
-moduleWeekSessionDates, moduleWeekLiveSessionDates, moduleUsesSessionRows,
-// Every live session the module delivers: one entry per live-session
-// component, which is what the count in the rail and the Teams series are
-// both built from.
-moduleAuthoredLiveSessions, applyLiveSessionLinkToComponents, replaceModuleTeamsLinks, applyModuleComponentUpdate,
-// Which authored weeks a ticked holiday falls on. States the fact only --
-// the plan is unchanged, and what the week becomes is the author's call.
-weeksTouchedByHoliday,
-// Live sessions left behind on an old date when their week was re-planned.
-// States the fact; the correction is a button the author presses.
-moduleLiveSessionDateDrift,
-// Adding more live sessions to a week than its group has delivery days for.
-// The extras are allowed, they simply have no date to run on -- so the
-// author is told before it happens rather than finding "No date yet" later.
-liveSessionSlotOverflow, liveSessionSlotOverflowNotice, weekDeliverySlotCapacity, type LiveSessionSlotOverflow, resequenceWeekSessionDates, recalculateModule, restoreModuleTeamsMeeting, ModuleStructureConflictError, CurriculumRequestTimeout, loadModuleStructureChanges, saveModuleStructure, serverCopyOf, type ServerStructureCopy, uploadComponentResource, weekExpectedOtjhTotal, type AdvancedModuleDetails, type CompletionCriteria, type DuplicateKsbSource, type KsbRemapReport, type KsbWeightClass, type ModuleCatalogueItem, type ModuleComponent, type ModuleComponentType, type ModuleWeek, type ModuleWeekSessionPlan } from './moduleAuthoringData';
-// The shared week-authoring UI arrives through curriculum/shared/components rather
-// than from week-builder/page directly: these three components only render once a
-// week is expanded, so the lazy wrappers keep Week Builder's ~159 kB chunk (dnd-kit
-// and the RichTextEditor included) off the initial Module Builder load. Types come
-// from the non-lazy barrel — type imports are erased and pull in no runtime code.
+import {
+  calculateQualityChecklist,
+  componentTypeGroups,
+  componentTypes,
+  copyComponentIntoWeek,
+  createEmptyComponent,
+  createEmptyWeek,
+  createNewModule,
+  groupWeeksByMonth,
+  moduleWeekDeliveryDate,
+  deleteModuleStructure,
+  curriculumModuleToCatalogue,
+  duplicateModuleStructure,
+  duplicateWeekInModule,
+  cloneComponentToWeek,
+  isUnbookedCopiedLiveSession,
+  flattenKsbEntries,
+  getDefaultStructure,
+  getDefaultComponentSettings,
+  loadModuleStructure,
+  loadModuleWeekSessionPlan,
+  applyModuleWeekSessionPlan,
+  preserveComponentSessionSchedules,
+  // The live-session title each planned date carries, keyed by session number.
+  // Read from the weeks in the editor, so the timeline names a session the way
+  // the rail behind it does.
+  liveSessionNamesByNumber,
+  // The one walk that pairs weeks with planned dates. A week owns a RUN of
+  // dates, not one date, the moment a group delivers more than once a week.
+  moduleWeekSessionDates,
+  moduleWeekLiveSessionDates,
+  moduleUsesSessionRows,
+  // Every live session the module delivers: one entry per live-session
+  // component, which is what the count in the rail and the Teams series are
+  // both built from.
+  moduleAuthoredLiveSessions,
+  applyLiveSessionLinkToComponents,
+  replaceModuleTeamsLinks,
+  applyModuleComponentUpdate,
+  // Which authored weeks a ticked holiday falls on. States the fact only --
+  // the plan is unchanged, and what the week becomes is the author's call.
+  weeksTouchedByHoliday,
+  // Live sessions left behind on an old date when their week was re-planned.
+  // States the fact; the correction is a button the author presses.
+  moduleLiveSessionDateDrift,
+  // Adding more live sessions to a week than its group has delivery days for.
+  // The extras are allowed, they simply have no date to run on -- so the
+  // author is told before it happens rather than finding "No date yet" later.
+  liveSessionSlotOverflow,
+  liveSessionSlotOverflowNotice,
+  weekDeliverySlotCapacity,
+  type LiveSessionSlotOverflow,
+  resequenceWeekSessionDates,
+  makeAuthoringId,
+  recalculateModule,
+  restoreModuleTeamsMeeting,
+  ModuleStructureConflictError,
+  CurriculumRequestTimeout,
+  loadModuleStructureChanges,
+  saveModuleStructure,
+  serverCopyOf,
+  type ServerStructureCopy,
+  uploadComponentResource,
+  utcIsoToCalendarParts,
+  weekExpectedOtjhTotal,
+  weekPlacementLabel,
+  type AdvancedModuleDetails,
+  type CompletionCriteria,
+  type KsbMapping,
+  type DuplicateKsbSource,
+  type KsbRemapReport,
+  type KsbMappingType,
+  type KsbWeightClass,
+  type KsbOption,
+  type ModuleCatalogueItem,
+  type ModuleComponent,
+  type ModuleComponentType,
+  type ModuleWeek,
+  type ModuleWeekSessionPlan,
+  type TeamsMeetingInput,
+  type TeamsMeetingResult,
+} from './moduleAuthoringData';
 // The shared week-authoring UI arrives through curriculum/shared/components rather
 // than from week-builder/page directly: these three components only render once a
 // week is expanded, so the lazy wrappers keep Week Builder's ~159 kB chunk (dnd-kit
@@ -2253,10 +2312,9 @@ function ModuleBuilderContent() {
   // Move to another week. Linked within this module, the live session and all
   // its recordings move there together, from whatever weeks they were in, in
   // one update; unlinked, the component moves alone. A link into another
-  // module never moves anything there. Nothing in the settings changes -- an
-  // unbooked session is re-dated by the week plan like any other, and a booked
-  // one keeps its Teams date with the rail's date notice saying it no longer
-  // matches. Client state only, saved with the module like the copy above.
+  // module never moves anything there. Both unbooked and booked sessions retain
+  // their dates. Moving content retains its original delivery
+  // slot; it does not reschedule the session. Saved with the normal module save.
   const moveComponentToAnotherWeek = useCallback((component: ModuleComponent, targetWeekId: string) => {
     const current = workingModuleRef.current;
     if (!current || workingModuleProgrammeArchived || !current.weekStructure.some(week => week.id === targetWeekId)) return;
@@ -2271,7 +2329,7 @@ function ModuleBuilderContent() {
         ...point, componentIds: point.componentIds.filter(id => !removed.has(id)),
       })));
     }
-    updateWorkingModule(module => ({
+    updateWorkingModule(module => preserveComponentSessionSchedules(module, {
       ...module,
       weekStructure: moveComponentToWeek(module.weekStructure, component.id, targetWeekId, module.catalogueId || module.id),
     }));
@@ -3758,7 +3816,7 @@ function ModuleBuilderContent() {
                 }));
                 setDragState(null);
               }}
-              onComponentsChange={(weekId, components) => updateWorkingModule(module => ({
+              onComponentsChange={(weekId, components) => updateWorkingModule(module => preserveComponentSessionSchedules(module, {
                 ...module,
                 weekStructure: module.weekStructure.map(week => (week.id === weekId ? { ...week, components } : week)),
               }))}

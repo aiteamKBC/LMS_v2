@@ -34,6 +34,7 @@ export type FreeCourseActivityState = 'not_started' | 'reading_viewed' | 'comple
 
 /** One openable activity inside a free-course week. */
 export interface FreeCourseActivity {
+  historyOnly?: boolean;
   lastActivityAt?: string | null;
   /** Existing accepted ledger time; never additional awarded hours. */
   acceptedActualSeconds?: number;
@@ -81,6 +82,7 @@ export interface FreeCourse {
   description: string;
   coverImageUrl: string;
   weeks: FreeCourseWeek[];
+  activityOrder?: string[];
   /** Compatibility metadata; navigation always uses freeCourseId. */
   moduleId?: string;
   weekCount?: number;
@@ -188,7 +190,13 @@ export interface FreeCourseQuizAttempt {
   completed: boolean;
   submittedAt: string | null;
 }
-export type FreeCourseQuizData = Quiz & { attempts?: FreeCourseQuizAttempt[]; historyOnly?: boolean };
+export type FreeCourseQuizData = Omit<Quiz, 'id'> & {
+  id: number | string;
+  attempts?: FreeCourseQuizAttempt[];
+  historyOnly?: boolean;
+  historicalReview?: boolean;
+  reviewQuestions?: { id: string; text: string; options: { text: string }[] }[];
+};
 
 export interface FreeCourseQuizResult {
   attemptId?: string;

@@ -43,6 +43,48 @@ class TutorVisualRebuildTests(TestCase):
         options = {'expected_video_id':VIDEO, 'source_sha256':'a'*64, 'task_definition':TASK, **changes}
         return queue_visual_upgrade(self.asset, **options)
 
+    def reviewed_wide_source(self):
+        from .tutor_video_layouts import KIND, WIDE_SHARE, approval_id
+        from django.utils import timezone
+        self.asset.scope['tutor_video_receipt'].update(layout_profile=WIDE_SHARE,
+            visual_revision='shared-and-verified-speaker-6')
+        self.asset.save(update_fields=['scope'])
+        return CurriculumVideoImport.objects.create(pk=approval_id(self.asset), target_kind=KIND,
+            target_id=str(self.asset.pk), component_id=self.asset.component_id, status='reserved',
+            fingerprint='reviewed-wide-source', scope={'version':1,'profile':WIDE_SHARE,
+                'binding':binding(self.asset),'source_sha256':'a'*64,
+                'task_definition':TASK.rsplit(':',1)[0]+':8','approved_at':timezone.now().isoformat()})
+
+    def test_explicit_rebuild_carries_only_the_exact_reviewed_source_to_the_current_processor(self):
+        from .tutor_video_layouts import approval_id, approved_wide_share
+        review = self.reviewed_wide_source()
+        replacement = self.queue()
+        self.assertTrue(approved_wide_share(replacement, 'a'*64))
+        saved = CurriculumVideoImport.objects.get(pk=approval_id(replacement)).scope
+        self.assertEqual(saved['inherited_from_import_id'], str(self.asset.pk))
+        self.assertEqual(saved['task_definition'], TASK)
+        self.assertEqual(saved['binding'], binding(replacement))
+        self.assertNotEqual(saved['binding'], review.scope['binding'])
+        self.assertFalse(approved_wide_share(replacement, 'c'*64))
+        self.assertEqual(replacement_import(self.asset, include_pending=False).pk, self.asset.pk)
+        self.assertEqual(self.queue().pk, replacement.pk)
+
+    def test_rebuild_does_not_inherit_missing_or_changed_wide_source_review(self):
+        from .tutor_video_layouts import WIDE_SHARE
+        self.asset.scope['tutor_video_receipt']['layout_profile'] = WIDE_SHARE
+        self.asset.save(update_fields=['scope'])
+        with self.assertRaises(VideoImportError): self.queue()
+        self.assertEqual(CurriculumVideoImport.objects.filter(target_kind='live_session').count(), 1)
+        review = self.reviewed_wide_source()
+        for key,value in (('binding','wrong'),('source_sha256','c'*64),('profile','unrecognized'),
+                          ('approved_at','invalid'), ('task_definition','invalid'),
+                          ('task_definition',TASK.replace('123456789012','000000000000'))):
+            original = review.scope[key]; review.scope[key] = value; review.save(update_fields=['scope'])
+            with self.subTest(key=key), self.assertRaises(VideoImportError): self.queue()
+            review.scope[key] = original; review.save(update_fields=['scope'])
+        self.asset.refresh_from_db()
+        self.assertNotIn('live_replacement_import_id', self.asset.scope)
+
     def test_upgrade_is_idempotent_same_destination_and_keeps_the_current_ready_video(self):
         replacement = self.queue()
         again = self.queue()  # Stale object is also safe under the owner row lock.
