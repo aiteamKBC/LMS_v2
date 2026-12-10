@@ -2,6 +2,7 @@ import { ArrowLeftRight, FileText, ChevronDown, LogOut, Menu } from 'lucide-reac
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { StudioReminderBell } from '../reminders/StudioReminderSummary';
+import { StudioCoachingDropdown } from '../coaching/StudioCoachingDropdown';
 import styles from './studioShell.module.css';
 import { studioHomeHref } from '../learning/model';
 
@@ -61,7 +62,8 @@ export function StudioHeader({
         {pageLabel !== 'Home' && <><span aria-hidden="true">/</span><span aria-current="page">{pageLabel}</span></>}
       </nav>
       <div className={`${styles.account} flex items-center gap-1`} ref={container}>
-        <StudioReminderBell />
+        <StudioCoachingDropdown onOpen={() => setOpen(false)} />
+        <StudioReminderBell onOpen={() => setOpen(false)} />
         <Link to={`${studioHomeHref()}/learning-record`} className="rounded-xl p-3 hover:bg-[var(--studio-accent-surface)]" aria-label="Open learning record"><FileText size={20} aria-hidden="true" /></Link>
         <button type="button" className={styles.accountButton} aria-expanded={open}
           aria-controls={menuId} onClick={() => setOpen(value => !value)}>

@@ -7,6 +7,7 @@ import { useMonthlySubmission } from '@/pages/learner/monthly-submission/useMont
 import { useStudioIdentity, type StudioLearnerIdentity } from '../learning/useStudioLearning';
 import { studioBasePath } from '../learning/model';
 import { useStudioAssignmentPlan } from './useStudioAssignmentPlan';
+import styles from './studioAssignments.module.css';
 
 const AssignmentExperience = lazy(() => import('@/pages/learner/video-watch/page'));
 
@@ -15,7 +16,9 @@ export default function StudioAssignmentsPage() {
   const identity = useStudioIdentity();
   const { auth } = useAuth();
   if (!identity) return <p role="alert">We could not verify the learner linked to this account.</p>;
-  return <MonthlyAssignment key={`${auth.account?.id}:${auth.account?.role}:${identity.kind}:${identity.id}`} identity={identity} />;
+  return <div className={styles.assignments} data-studio-assignment>
+    <MonthlyAssignment key={`${auth.account?.id}:${auth.account?.role}:${identity.kind}:${identity.id}`} identity={identity} />
+  </div>;
 }
 
 function MonthlyAssignment({ identity }: { identity: StudioLearnerIdentity }) {

@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useLiveLearnerRead } from '@/hooks/useLiveLearnerRead';
@@ -66,7 +66,10 @@ function AccountReminders({ identity, accountId, preview, children }: { identity
   // Assignment content has no dependency on dashboard reminders. Load them
   // when requested, without competing with the assignment's own reads.
   const isAssignment = /^\/assignments(?:\/|$)/.test(normalizedPath.slice(basePath.length));
-  const data = useReminderData(identity, (!isHome && !isAssignment) || requested);
+  const sourcesActive = (!isHome && !isAssignment) || requested;
+  // Returning to a deferred page must not tear down and restart shared reads.
+  useEffect(() => { if (sourcesActive) requestLoad(); }, [sourcesActive, requestLoad]);
+  const data = useReminderData(identity, sourcesActive);
   const key = `student-home-notifications:${accountId}:${identity.kind}:${identity.id}`;
   const [seen, setSeen] = useState<string[]>(() => {
     try { const value: unknown = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []; }

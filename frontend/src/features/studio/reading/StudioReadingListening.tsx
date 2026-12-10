@@ -1,3 +1,4 @@
+import { StudioRequiredBadge } from '../shared/StudioRequiredBadge';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Headphones, Volume2 } from 'lucide-react';
 import type { LearnerKind } from '@/api/learnerDetail';
@@ -11,7 +12,7 @@ import { StudioRecordingTransport } from './StudioRecordingTransport';
 const action = 'inline-flex min-h-10 items-center justify-center gap-2 !rounded-lg border border-[var(--studio-border-strong)] px-3 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--studio-focus)] disabled:cursor-not-allowed disabled:opacity-50';
 const selectStyle = 'h-11 min-w-0 w-full !rounded-lg border border-[var(--studio-border-strong)] !bg-[var(--studio-surface)] px-3 text-sm text-[var(--studio-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--studio-focus)]';
 export function StudioReadingListening({ kind, learnerId, controls, companions }: {
-  kind: LearnerKind; learnerId: string; controls: ReadingListenControls; companions: { id: string; title: string }[];
+  kind: LearnerKind; learnerId: string; controls: ReadingListenControls; companions: { id: string; title: string; expectedHours?: number | null }[];
 }) {
   const id = useId();
   const [mode, setMode] = useState<'device' | 'conversation'>('device');
@@ -61,6 +62,7 @@ export function StudioReadingListening({ kind, learnerId, controls, companions }
       </div> : selected ? <>
         {companions.length > 1 ? <label className="mb-3 block text-xs font-semibold">Recording<select className={`${selectStyle} mt-2`} value={selected.id} onChange={event => setSelectedId(event.target.value)}>{companions.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
           : <h4 className="mb-2 text-base font-semibold">{selected.title}</h4>}
+        <StudioRequiredBadge hours={selected.expectedHours} />
         <p className="mb-4 text-sm text-[var(--studio-text-muted)]">A recorded companion to this reading.</p>
         <ReadingConversation key={selected.id} kind={kind} learnerId={learnerId} componentId={selected.id} title={selected.title} />
       </> : <p className="text-sm text-[var(--studio-text-muted)]">No tutor recording is linked to this reading. You can use Device read-aloud.</p>}

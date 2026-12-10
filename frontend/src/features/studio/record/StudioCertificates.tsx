@@ -12,21 +12,21 @@ import { ReadState, studioCard } from '../progress/StudioProgress';
 const peekTemplate = (kind: LearnerKind, id: string) => peekLearnerJson<Awaited<ReturnType<typeof fetchLearnerCertificateTemplate>>>(`/learner_api/certificates/${kind}/${id}/template/?summary=1`);
 const actionClass = 'rounded-xl border border-[var(--studio-border-strong)] bg-[var(--studio-accent-surface)] px-4 py-3 text-sm font-semibold disabled:opacity-50';
 
-export function StudioCertificates({ identity, subjects, preview }: { identity: StudioLearnerIdentity; subjects: Subject[]; preview: boolean }) {
+export function StudioCertificates({ identity, subjects, preview, weekRef }: { identity: StudioLearnerIdentity; subjects: Subject[]; preview: boolean; weekRef?: string }) {
   const template = useLiveLearnerRead(identity.kind, identity.id, true, fetchLearnerCertificateTemplate, peekTemplate);
   const [moduleRef, setModuleRef] = useState('');
   const refs = [...new Set([...subjects.map(subject => subject.id), ...(template.data?.template?.issuedModuleRefs ?? [])])];
   // The selector is deliberately local to this account-keyed component. A URL or another account cannot supply a certificate token.
   return <section className={studioCard} aria-labelledby="studio-certificates-heading">
     <h2 id="studio-certificates-heading" className="text-xl font-semibold">Certificates</h2>
-    <p className="mt-2 text-sm text-[var(--studio-text-muted)]">Issued learning certificates and eligibility confirmed by Kent Business College. Activity completion alone does not award a qualification.</p>
+    <p className="mt-2 text-sm text-[var(--studio-text-muted)]">{weekRef ? 'Complete all required activities in this week’s Points to request your weekly learning certificate. Optional activities do not block it.' : 'Issued learning certificates and eligibility confirmed by Kent Business College. Activity completion alone does not award a qualification.'}</p>
     <ReadState loading={template.loading} error={template.error} retry={template.refresh}>
-      <label className="mt-5 block text-sm font-semibold" htmlFor="studio-certificate-scope">Course or module</label>
+      {!weekRef && <><label className="mt-5 block text-sm font-semibold" htmlFor="studio-certificate-scope">Course or module</label>
       <select id="studio-certificate-scope" className="mt-2 w-full max-w-full rounded-xl border border-[var(--studio-border-strong)] bg-[var(--studio-surface)] p-3" value={moduleRef} onChange={event => setModuleRef(event.target.value)}>
         <option value="">Programme certificate</option>
         {refs.map(ref => <option key={ref} value={ref}>{subjects.find(subject => subject.id === ref)?.title ?? `Issued module · ${ref}`}</option>)}
-      </select>
-      <CertificateStatus key={moduleRef} identity={identity} moduleRef={moduleRef || undefined} csrfToken={template.data?.csrfToken ?? ''} preview={preview} />
+      </select></>}
+      <CertificateStatus key={weekRef ?? moduleRef} identity={identity} moduleRef={weekRef ?? (moduleRef || undefined)} csrfToken={template.data?.csrfToken ?? ''} preview={preview} />
     </ReadState>
   </section>;
 }

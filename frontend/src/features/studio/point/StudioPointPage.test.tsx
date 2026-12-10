@@ -75,7 +75,7 @@ describe('Studio Point workspace', () => {
     expect(screen.getByTestId('engine')).toHaveTextContent('READ1');
     const readings = within(screen.getByRole('navigation', { name: 'Point reading resources' })).getAllByRole('link');
     const readingIds = readings.map(link => link.closest('[data-component-id]')?.getAttribute('data-component-id'));
-    expect(readings.map(link => link.textContent)).toEqual(['Section guide', 'READ1', 'READ2']);
+    expect(readings.map(link => link.textContent)).toEqual(['Section guideRequired', 'READ1Required', 'READ2Required']);
     fireEvent.click(screen.getByRole('tab', { name: 'Activities' }));
     expect(screen.getByRole('region', { name: 'Videos' })).toBeVisible();
     expect(screen.getByRole('region', { name: 'Podcasts and audio' })).toBeVisible();
@@ -135,5 +135,67 @@ describe('Studio Point workspace', () => {
   it('does not infer specialized media roles from titles or reading links', () => {
     const groups = pointResources([activity('Narrated lesson', 'video'), activity('Narrated book', 'podcast', { sourceReadingComponentIds: ['READ1'] }), activity('explicit', 'podcast', { sourceContentType: 'point_narrated' })]).groups;
     expect(groups.map(item => item.title)).toEqual(['Videos', 'Podcasts and audio', 'Narrated lessons']);
+  });
+  it.each(['commercial', 'apprenticeship'].flatMap(kind => ['VIDEO1', 'AUDIO1'].map(id => ({ kind, id }))))('shows only non-reading Point activities beside $id for $kind', ({ kind, id }) => {
+    mocks.state = state(kind);
+    view(`${base}?tab=activities&resource=${id}`);
+    const sidebar = screen.getByRole('complementary', { name: 'Point activities' });
+    const links = within(sidebar);
+    expect(links.getAllByRole('heading', { level: 3 }).map(heading => heading.textContent)).toEqual([
+      'Videos2', 'Podcasts and audio3', 'Knowledge checks and quizzes1',
+    ]);
+    expect([...sidebar.querySelectorAll('[data-component-id]')].map(item => item.getAttribute('data-component-id'))).toEqual(activities.filter(item => item.type !== 'reading').map(item => item.id));
+    expect(links.getByRole('link', { name: new RegExp(id) })).toHaveAttribute('aria-current', 'page');
+    expect(links.queryByRole('region', { name: 'Reading Room' })).toBeNull();
+    expect(links.queryByRole('link', { name: /READ1|READ2|Section guide/ })).toBeNull();
+    expect(links.getByRole('link', { name: /QUIZ/ })).toHaveAttribute('href', `${base}?tab=activities&resource=QUIZ`);
+    expect(links.queryByText('CASE')).toBeNull();
+    expect(links.queryByText('WEEKLY')).toBeNull();
+    expect(links.queryByText('OTHER')).toBeNull();
+  });
+  it('navigates from a video deep link using the sidebar and preserves browser back', () => {
+    view(`${base}/activity/VIDEO1`);
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Current Point activities' })).getByRole('link', { name: /VIDEO2/ }));
+    expect(screen.getByTestId('engine')).toHaveTextContent('VIDEO2');
+    expect(mocks.mounts).toEqual(['VIDEO1', 'VIDEO2']);
+    expect(mocks.unmounts).toEqual(['VIDEO1']);
+    expect(screen.getByRole('link', { name: /VIDEO2/ })).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));
+    expect(screen.getByTestId('engine')).toHaveTextContent('VIDEO1');
+    fireEvent.click(screen.getByRole('tab', { name: 'Reading Room' }));
+    expect(screen.getByTestId('engine')).toHaveTextContent('READ1');
+    expect(screen.queryByRole('complementary', { name: 'Point activities' })).toBeNull();
+  });
+  it('shows completion and unavailable content without creating an unavailable link', () => {
+    const current = state();
+    mocks.state = { ...current, weekly: { ...current.weekly, real: { ...plan, selectedWeek: { ...plan.selectedWeek,
+      activities: plan.selectedWeek?.activities.map(item => item.id === 'VIDEO2' ? { ...item, status: 'completed' } : item.id === 'AUDIO1' ? { ...item, contentAvailable: false } : item),
+    } } } };
+    view(`${base}?tab=activities&resource=VIDEO1`);
+    const sidebar = within(screen.getByRole('complementary', { name: 'Point activities' }));
+    expect(sidebar.getByRole('link', { name: /VIDEO2/ })).toHaveTextContent('Completed');
+    expect(sidebar.queryByRole('link', { name: /AUDIO1/ })).toBeNull();
+    expect(sidebar.getByText('Content unavailable').closest('[aria-disabled]')).toHaveTextContent('AUDIO1');
+  });
+  it.each(['VIDEO1', 'AUDIO1'])('retains %s and its sidebar during plan revalidation without starting a second engine', id => {
+    const rendered = view(`${base}?tab=activities&resource=${id}`);
+    const current = state();
+    mocks.state = { ...current, weekly: { ...current.weekly, real: null, loading: true } };
+    rendered.rerender(<MemoryRouter initialEntries={[`${base}?tab=activities&resource=${id}`]}><Routes><Route path="/studio/week/:moduleId/:weekId/point/:pointId" element={<StudioPointPage />} /></Routes><Navigation /></MemoryRouter>);
+    expect(screen.getByRole('complementary', { name: 'Point activities' })).toBeVisible();
+    expect(screen.getByTestId('engine')).toHaveTextContent(id);
+    expect(mocks.mounts).toEqual([id]);
+    expect(mocks.unmounts).toEqual([]);
+  });
+  it('keeps the grouped sidebar when switching from video to an audio deep link and another recording', () => {
+    view(`${base}/activity/VIDEO1`);
+    fireEvent.click(screen.getByRole('link', { name: /AUDIO1/ }));
+    expect(screen.getByTestId('engine')).toHaveTextContent('AUDIO1');
+    expect(screen.getByRole('link', { name: /AUDIO1/ })).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByRole('link', { name: /AUDIO2/ }));
+    expect(screen.getByTestId('engine')).toHaveTextContent('AUDIO2');
+    expect(mocks.mounts).toEqual(['VIDEO1', 'AUDIO1', 'AUDIO2']);
+    expect(mocks.unmounts).toEqual(['VIDEO1', 'AUDIO1']);
+    expect(screen.getAllByTestId('engine')).toHaveLength(1);
   });
 });

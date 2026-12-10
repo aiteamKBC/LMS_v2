@@ -1,3 +1,4 @@
+import { StudioRequiredBadge } from '../shared/StudioRequiredBadge';
 import { StudioActivityNavigation } from '../shared/StudioActivityNavigation';
 import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, Layers3 } from 'lucide-react';
 import { useRef, type ReactElement, type ReactNode, type KeyboardEvent } from 'react';
@@ -16,6 +17,7 @@ import { StudioQuizRoom } from '../assessment/StudioQuizRoom';
 import { StudioReflectionRoom } from '../assessment/StudioReflectionRoom';
 import { PointOrientation } from './PointOrientation';
 import { PointActivityCard } from './PointActivityCard';
+import { PointActivitySidebar } from './PointActivitySidebar';
 import { pointResourceTitle } from './presentation';
 import { pointResources, pointTabHref, readingCompanions, type PointActivity, type PointTab } from './workspace';
 
@@ -67,10 +69,11 @@ function PointWorkspace() {
   const key = `${identity.kind}:${identity.id}:${group.point.id}`;
   const navigation: StudioReadingNavigation = { weekHref: studioWeekHref(week), pointHref: pointTabHref(base, 'overview'), pointLabel: title, eyebrow: `Point ${String(index + 1).padStart(2, '0')} · ${tab === 'reading' ? 'Reading Room' : 'Activities'}`, completionHref: active ? studioActivityHref(identity.kind, identity.id, active, week.title) : null, embedded: true };
   const videoUrls = group.activities.filter(item => item.contentAvailable && componentContentKind(item.type) === 'video' && !item.isQuiz).flatMap(item => item.videoUrl ? [item.videoUrl] : []);
-  const element = <div className="mx-auto max-w-[86rem] space-y-4" key={key}>
+  const showActivitySidebar = active && !active.isQuiz && ['video', 'audio'].includes(componentContentKind(active.type));
+  const element = <div data-studio-tone="learning" className="mx-auto max-w-[86rem] space-y-4" key={key}>
     {active && validResource && tab !== 'overview' && <StudioActivityNavigation navigation={navigation} />}
     {(!active || !validResource || tab === 'overview') && <Link className="inline-flex min-h-10 items-center gap-2 text-sm font-semibold" to={studioWeekHref(week)}><ArrowLeft size={16} aria-hidden="true" />Back to Week Overview</Link>}
-    <header className="flex flex-wrap items-center gap-4 rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-accent-surface)] p-5 sm:p-6">
+    <header className="flex flex-wrap items-center gap-4 rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-blue-surface)] p-5 sm:p-6">
       <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-[var(--studio-surface)] text-lg font-semibold" aria-label={`Point ${index + 1}`}>{String(index + 1).padStart(2, '0')}</span>
       <div className="min-w-0 flex-1"><p className="mb-1 text-xs text-[var(--studio-text-muted)]">{plan.modules.find(module => module.id === moduleId)?.title} · {week.title}</p><h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{title}</h1></div>
       <div className="w-full text-xs sm:w-44"><p className="flex justify-between gap-3"><span>{complete} of {group.activities.length} activities complete</span><strong>{Math.round(complete / (group.activities.length || 1) * 100)}%</strong></p><div role="progressbar" aria-label="Point completion" aria-valuemin={0} aria-valuemax={group.activities.length || 1} aria-valuenow={complete} className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--studio-surface)]"><div className="h-full rounded-full bg-[var(--studio-accent-strong)]" style={{ width: `${complete / (group.activities.length || 1) * 100}%` }} /></div></div>
@@ -83,18 +86,21 @@ function PointWorkspace() {
     <section id="point-workspace-panel" role="tabpanel" aria-labelledby={`point-tab-${tab}`}>
       {!validResource || activityId && !direct ? <StudioLearningEmpty title="This resource is not assigned to the selected Point" />
         : tab === 'overview' ? <div className="grid gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(16rem,1fr)]">
-          <article className={card}><div className="mb-4 flex items-center gap-3"><BookOpen className="h-9 w-9 rounded-xl bg-[var(--studio-accent-surface)] p-2" aria-hidden="true" /><h2 className="text-lg font-semibold">Introduction and learning guidance</h2></div>
-            {resources.guides.map(guide => <div key={`${key}:${guide.id}`}><PointOrientation identity={identity} guide={guide} moduleId={week.moduleId} weekId={week.weekId} videoUrls={videoUrls} /><Link className="mt-4 !inline-flex min-h-10 items-center gap-2 text-sm font-semibold underline underline-offset-4" to={pointTabHref(base, 'reading', guide.id)}>Read the original Section Guide<ArrowRight size={14} aria-hidden="true" /></Link></div>)}
+          <article className={card}><div className="mb-4 flex items-center gap-3"><BookOpen className="h-9 w-9 rounded-xl bg-[var(--studio-content-surface)] text-[var(--studio-content-ink)] p-2" aria-hidden="true" /><h2 className="text-lg font-semibold">Introduction and learning guidance</h2></div>
+            {resources.guides.map(guide => <div key={`${key}:${guide.id}`}><StudioRequiredBadge hours={guide.expectedHours} /><PointOrientation identity={identity} guide={guide} moduleId={week.moduleId} weekId={week.weekId} videoUrls={videoUrls} /><Link className="mt-4 !inline-flex min-h-10 items-center gap-2 text-sm font-semibold underline underline-offset-4" to={pointTabHref(base, 'reading', guide.id)}>Read the original Section Guide<ArrowRight size={14} aria-hidden="true" /></Link></div>)}
           </article>
           <div className="space-y-3"><EntryCard href={pointTabHref(base, 'reading')} title="Reading Room" text={`${resources.readings.length} readings · Your notebook and reading tools`} Icon={BookOpen} /><EntryCard href={pointTabHref(base, 'activities')} title="Activities" text={`${group.activities.length - resources.readings.length} activities · Watch, listen and check your understanding`} Icon={Layers3} /></div>
         </div>
         : tab === 'reading' ? <div className="space-y-5">
-          {resources.readings.length ? active && <PointRoom key={`${key}:${active.id}`} activity={active} identity={identity} title={title} navigation={navigation} companions={readingCompanions(group.activities, active.id).map(item => ({ id: item.id, title: pointResourceTitle(item, title) }))} resourceNavigation={<nav aria-label="Point reading resources" className="mb-5">
-            <ul className="flex list-none flex-wrap gap-2 p-0">{resources.readings.map(item => <li key={item.id} data-component-id={item.id}><Link title={item.title} className={`inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--studio-border)] px-3 py-2 text-sm ${active?.id === item.id ? 'bg-[var(--studio-accent-surface)]' : 'bg-[var(--studio-surface)]'}`} aria-current={active?.id === item.id ? 'page' : undefined} to={pointTabHref(base, 'reading', item.id)}>{pointResourceTitle(item, title)}{item.status === 'completed' && <CheckCircle2 size={15} aria-label="Completed" />}</Link></li>)}</ul></nav>
+          {resources.readings.length ? active && <PointRoom key={`${key}:${active.id}`} activity={active} identity={identity} title={title} navigation={navigation} companions={readingCompanions(group.activities, active.id).map(item => ({ id: item.id, title: pointResourceTitle(item, title), expectedHours: item.expectedHours }))} resourceNavigation={<nav aria-label="Point reading resources" className="mb-5">
+            <ul className="flex list-none flex-wrap gap-2 p-0">{resources.readings.map(item => <li key={item.id} data-component-id={item.id}><Link title={item.title} className={`inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--studio-border)] px-3 py-2 text-sm ${active?.id === item.id ? 'bg-[var(--studio-accent-surface)]' : 'bg-[var(--studio-surface)]'}`} aria-current={active?.id === item.id ? 'page' : undefined} to={pointTabHref(base, 'reading', item.id)}>{pointResourceTitle(item, title)}<StudioRequiredBadge hours={item.expectedHours} />{item.status === 'completed' && <CheckCircle2 size={15} aria-label="Completed" />}</Link></li>)}</ul></nav>
             } />
             : <StudioLearningEmpty title="No reading resources are assigned to this Point" />}
         </div>
-        : active ? <div className="space-y-4"><PointRoom key={`${key}:${active.id}`} activity={active} identity={identity} title={title} navigation={navigation} /></div>
+        : active ? <div className={showActivitySidebar ? 'grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_19rem]' : 'space-y-4'}>
+          <div className="min-w-0"><PointRoom key={`${key}:${active.id}`} activity={active} identity={identity} title={title} navigation={navigation} /></div>
+          {showActivitySidebar && <PointActivitySidebar resources={resources} activeId={active.id} base={base} topic={title} />}
+        </div>
         : <div className="space-y-6">{resources.groups.map(section => <section key={section.title} aria-label={section.title}><h2 className="mb-3 text-base font-semibold">{section.title}</h2><div className={`grid gap-3 ${section.items.every(item => !item.isQuiz && componentContentKind(item.type) === 'video') ? 'lg:grid-cols-2' : ''}`}>{section.items.map(item => <PointActivityCard key={item.id} activity={item} topic={title} href={pointTabHref(base, 'activities', item.id)} />)}</div></section>)}
           {!resources.groups.length && <StudioLearningEmpty title="No other activities are assigned to this Point" />}</div>}
     </section>
@@ -123,13 +129,17 @@ function tabKeys(event: KeyboardEvent<HTMLDivElement>) {
 }
 
 function EntryCard({ href, title, text, Icon }: { href: string; title: string; text: string; Icon: typeof BookOpen }) {
-  return <Link to={href} className={`${card} !flex !items-start !gap-3 hover:border-[var(--studio-border-strong)]`}><Icon className="h-10 w-10 shrink-0 rounded-xl bg-[var(--studio-accent-surface)] p-2" aria-hidden="true" /><div className="min-w-0"><h2 className="text-base font-semibold">{title}</h2><p className="mt-1 text-sm leading-6 text-[var(--studio-text-muted)]">{text}</p><span className="mt-2 inline-flex items-center gap-2 text-sm font-semibold">Open {title}<ArrowRight size={16} aria-hidden="true" /></span></div></Link>;
+  return <Link data-studio-tone={title === 'Reading Room' ? 'reading' : 'learning'} to={href} className={`${card} !flex !items-start !gap-3 hover:border-[var(--studio-border-strong)]`}><Icon className="h-10 w-10 shrink-0 rounded-xl bg-[var(--studio-content-surface)] text-[var(--studio-content-ink)] p-2" aria-hidden="true" /><div className="min-w-0"><h2 className="text-base font-semibold">{title}</h2><p className="mt-1 text-sm leading-6 text-[var(--studio-text-muted)]">{text}</p><span className="mt-2 inline-flex items-center gap-2 text-sm font-semibold">Open {title}<ArrowRight size={16} aria-hidden="true" /></span></div></Link>;
 }
 
-function PointRoom({ activity, identity, title, navigation: workspaceNavigation, resourceNavigation, companions }: {
+function PointRoom(props: Parameters<typeof PointRoomContent>[0]) {
+  return <><StudioRequiredBadge hours={props.activity.expectedHours} /><PointRoomContent {...props} /></>;
+}
+
+function PointRoomContent({ activity, identity, title, navigation: workspaceNavigation, resourceNavigation, companions }: {
   activity: PointActivity; identity: StudioLearnerIdentity; title: string; navigation: StudioReadingNavigation;
   resourceNavigation?: ReactNode;
-  companions?: { id: string; title: string }[];
+  companions?: { id: string; title: string; expectedHours?: number | null }[];
 }) {
   const navigation = { ...workspaceNavigation, navigationProvidedByParent: true };
   if (!activity.contentAvailable) return <><StudioActivityNavigation navigation={navigation} />{resourceNavigation}<StudioLearningEmpty title="This assigned resource is not available" /></>;

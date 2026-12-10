@@ -1,29 +1,76 @@
-.theme {
-  /* Source: kentbusinesscollege.com/assets/point-reader/reader.css */
-  --studio-accent-surface: #e7efeb;
-  --studio-accent-strong: #075e63;
-  --studio-accent-ink: #174c40;
+.theme,
+:global(:root:has([data-studio-shell])) {
+  /* Studio only. The root scope supplies tokens to body-portalled dialogs
+     while Studio is mounted; it disappears when returning to Tab View. */
+  --studio-sage-surface: #E9F3ED;
+  --studio-sage-ink: #245C46;
+  --studio-sage-border: #C4DCCA;
+  --studio-blue-surface: #E7F0F8;
+  --studio-blue-ink: #244F70;
+  --studio-blue-border: #BDD1E2;
+  --studio-sand-surface: #F5EFE4;
+  --studio-sand-ink: #6C5436;
+  --studio-sand-border: #DFCFB4;
+  --studio-teal-surface: #E5F2F0;
+  --studio-teal-ink: #1E625D;
+  --studio-teal-border: #BBDAD4;
+  --studio-amber-surface: #FBF1DD;
+  --studio-amber-ink: #795719;
+  --studio-amber-border: #DEC58E;
+  --studio-terracotta-surface: #F8EAE7;
+  --studio-terracotta-ink: #854A3F;
+  --studio-terracotta-border: #DEBDB5;
+  --studio-accent-surface: var(--studio-sage-surface);
+  --studio-accent-strong: var(--studio-sage-ink);
+  --studio-accent-ink: var(--studio-sage-ink);
   --studio-canvas: #ffffff;
   --studio-surface: #fffefb;
-  --studio-surface-muted: #e4eeea;
-  --studio-text: #21353d;
-  --studio-text-muted: #50656c;
-  --studio-heading: #102d39;
+  --studio-surface-muted: #F2F5F3;
+  --studio-text: #26332E;
+  --studio-text-muted: #52635B;
+  --studio-heading: #1D3027;
   --studio-border: #d7e0df;
   --studio-border-strong: #c8d4d1;
-  --studio-sage-surface: #e4eee8;
-  --studio-sage-ink: #38665c;
-  --studio-gold: #ad8847;
-  --studio-gold-surface: #f6f2e7;
-  --studio-gold-ink: #203b3f;
-  --studio-brand-surface: #e9f3ed;
-  --studio-brand-border: #ccdfd2;
+  --studio-gold: var(--studio-amber-border);
+  --studio-gold-surface: var(--studio-amber-surface);
+  --studio-gold-ink: var(--studio-amber-ink);
+  --studio-brand-surface: var(--studio-sage-surface);
+  --studio-brand-border: var(--studio-sage-border);
   --studio-input-surface: #ffffff;
   --studio-on-accent: #ffffff;
   --studio-progress-track: #e2e9e5;
-  --studio-wave-muted: #8cac9b;
+  --studio-wave-muted: #79A6A0;
   --studio-danger: #a52c3b;
+  --studio-danger-surface: #FBECEF;
+  --studio-danger-border: #E7BCC4;
+  --studio-info-surface: var(--studio-blue-surface);
+  --studio-info-ink: var(--studio-blue-ink);
+  --studio-warning-surface: var(--studio-amber-surface);
+  --studio-warning-ink: var(--studio-amber-ink);
+  --studio-success-surface: var(--studio-sage-surface);
+  --studio-success-ink: var(--studio-sage-ink);
+  --studio-content-surface: var(--studio-blue-surface);
+  --studio-content-ink: var(--studio-blue-ink);
+  --studio-content-border: var(--studio-blue-border);
+  --studio-overlay: #1D30275C;
+  --studio-on-accent-soft: #FFFFFF30;
+  /* Optional bridge consumed by shared booking CSS; absent in Tab View. */
+  --studio-booking-ink: var(--studio-teal-ink);
+  --studio-booking-muted: var(--studio-text-muted);
+  --studio-booking-border: var(--studio-teal-border);
+  --studio-booking-soft: var(--studio-teal-surface);
+  --studio-booking-surface: var(--studio-surface);
+  --studio-booking-text: var(--studio-text);
+  --studio-booking-warning: var(--studio-warning-ink);
+  --studio-booking-warning-border: var(--studio-amber-border);
+  --studio-booking-warning-soft: var(--studio-warning-surface);
+  --studio-booking-error: var(--studio-danger);
+  --studio-booking-error-border: var(--studio-danger-border);
+  --studio-booking-error-soft: var(--studio-danger-surface);
+  --studio-booking-overlay: var(--studio-overlay);
+  --studio-booking-shadow: #17393B30;
   --studio-shadow: 0 6px 20px #28443708;
+  --studio-popover-shadow: 0 18px 55px -20px #17393B40;
   --studio-audio-shadow: 0 8px 24px -18px #17393b40;
   --studio-audio-disc-shadow: inset 0 2px 8px #fffefb, 0 5px 12px -8px #17393b;
   --studio-audio-button-shadow: 0 4px 10px #17393b40, inset 0 2px 3px #ffffff30;
@@ -34,7 +81,153 @@
   --studio-radius-lg: 1.35rem;
   --studio-content-width: 92rem;
   --studio-sidebar-width: 15.5rem;
-  --studio-focus: #dcae4c;
+  --studio-focus: var(--studio-blue-ink);
 }
 
 .theme :global(:where(h1, h2, h3, h4)) { color: var(--studio-heading); }
+
+/* Content roles, not page decoration. Nested resources override their parent. */
+.theme :global([data-studio-tone='reading']), .theme:global([data-studio-tone='reading']) {
+  --studio-content-surface: var(--studio-sand-surface);
+  --studio-content-ink: var(--studio-sand-ink);
+  --studio-content-border: var(--studio-sand-border);
+}
+.theme :global(:is([data-studio-tone='audio'], [data-studio-tone='coaching'])),
+.theme:global(:is([data-studio-tone='audio'], [data-studio-tone='coaching'])) {
+  --studio-content-surface: var(--studio-teal-surface);
+  --studio-content-ink: var(--studio-teal-ink);
+  --studio-content-border: var(--studio-teal-border);
+}
+.theme :global(:is([data-studio-tone='assessment'], [data-studio-tone='attention'])),
+.theme:global(:is([data-studio-tone='assessment'], [data-studio-tone='attention'])) {
+  --studio-content-surface: var(--studio-amber-surface);
+  --studio-content-ink: var(--studio-amber-ink);
+  --studio-content-border: var(--studio-amber-border);
+}
+.theme :global(:is([data-studio-tone='reflection'], [data-studio-tone='community'])),
+.theme:global(:is([data-studio-tone='reflection'], [data-studio-tone='community'])) {
+  --studio-content-surface: var(--studio-terracotta-surface);
+  --studio-content-ink: var(--studio-terracotta-ink);
+  --studio-content-border: var(--studio-terracotta-border);
+}
+.theme :global(:is([data-studio-tone='learning'], [data-studio-tone='navigation'])),
+.theme:global(:is([data-studio-tone='learning'], [data-studio-tone='navigation'])) {
+  --studio-content-surface: var(--studio-blue-surface);
+  --studio-content-ink: var(--studio-blue-ink);
+  --studio-content-border: var(--studio-blue-border);
+}
+.theme :global([data-studio-tone='progress']),
+.theme:global([data-studio-tone='progress']) {
+  --studio-content-surface: var(--studio-sage-surface);
+  --studio-content-ink: var(--studio-sage-ink);
+  --studio-content-border: var(--studio-sage-border);
+}
+
+.theme :global(:is(a, button, input, select, textarea, summary):focus-visible) {
+  outline-color: var(--studio-focus);
+}
+.theme :global([data-studio-status='completed']) { color: var(--studio-success-ink); }
+.theme :global([data-studio-status='attention']) { color: var(--studio-warning-ink); }
+
+/* Navigation remains blue even inside another content category. */
+.theme :global(nav[aria-label='Learning Record sections'] [aria-current='page']) {
+  background-color: var(--studio-blue-surface);
+  border-color: var(--studio-blue-border);
+  color: var(--studio-blue-ink);
+}
+.theme :global(nav[aria-label='Point reading resources'] [aria-current='page']) {
+  background-color: var(--studio-sand-surface);
+  border-color: var(--studio-sand-border);
+  color: var(--studio-sand-ink);
+}
+
+/* Community retains the owner-confirmed green identity. Other content tones
+   remain independent; these compatibility utilities only target Community. */
+.theme:global([data-studio-page='community']) {
+  --studio-content-surface: var(--studio-sage-surface);
+  --studio-content-ink: var(--studio-sage-ink);
+  --studio-content-border: var(--studio-sage-border);
+}
+.theme:global([data-studio-page='community']) :global(:is([class~='bg-[#E9F3ED]'], [class~='bg-[#dcece2]'])) { background-color: var(--studio-sage-surface); }
+.theme:global([data-studio-page='community']) :global([class~='bg-[#f4f8f5]']) { background-color: var(--studio-surface-muted); }
+.theme:global([data-studio-page='community']) :global(:is([class~='bg-[#145849]'], [class~='hover:bg-[#104738]']:hover)) { background-color: var(--studio-sage-ink); }
+.theme:global([data-studio-page='community']) :global(:is([class~='text-[#145849]'], [class~='text-[#426453]'])) { color: var(--studio-sage-ink); }
+.theme:global([data-studio-page='community']) :global([class~='text-[#253b32]']) { color: var(--studio-text); }
+.theme:global([data-studio-page='community']) :global([class~='text-[#53685c]']) { color: var(--studio-text-muted); }
+.theme:global([data-studio-page='community']) :global([class~='border-[#d4e2d9]']) { border-color: var(--studio-sage-border); }
+.theme:global([data-studio-page='community']) :global([class~='hover:bg-[#E9F3ED]']:hover) { background-color: var(--studio-sage-surface); }
+.theme:global([data-studio-page='community']) :global(nav[aria-label='Studio navigation'] a[aria-current='page']) {
+  background-color: var(--studio-sage-surface);
+  border-color: var(--studio-sage-border);
+  color: var(--studio-sage-ink);
+}
+
+/* Existing assessment engines inherit a semantic palette only in Studio. */
+.theme :global(:is([data-studio-tone='assessment'], [data-studio-tone='reflection'], section[aria-label='Saved reflection'])),
+:global(:root:has([data-studio-shell]) [role='dialog']) {
+  --primary-50: from var(--studio-content-surface) l c h;
+  --primary-100: var(--primary-50);
+  --primary-200: from var(--studio-content-border) l c h;
+  --primary-300: var(--primary-200);
+  --primary-400: from var(--studio-content-ink) l c h;
+  --primary-500: from var(--studio-content-ink) l c h;
+  --primary-600: var(--primary-500);
+  --primary-700: var(--primary-500);
+  --primary-800: var(--primary-500);
+  --primary-900: from var(--studio-heading) l c h;
+  --action-primary: var(--studio-content-ink);
+  --action-primary-hover: var(--studio-content-ink);
+  --action-primary-focus: var(--studio-focus);
+  --kbc-primary: var(--studio-content-ink);
+  --kbc-primary-secondary: var(--studio-content-ink);
+  --kbc-primary-deep: var(--studio-heading);
+}
+
+/* Shared learning information inherits blue only while Studio is mounted.
+   Feature-level assignment/calendar tokens and content roles take precedence. */
+.theme,
+:global(:root:has([data-studio-shell])) {
+  --primary-50: from var(--studio-blue-surface) l c h;
+  --primary-100: var(--primary-50);
+  --primary-200: from var(--studio-blue-border) l c h;
+  --primary-300: var(--primary-200);
+  --primary-400: from var(--studio-blue-ink) l c h;
+  --primary-500: var(--primary-400);
+  --primary-600: var(--primary-400);
+  --primary-700: var(--primary-400);
+  --primary-800: var(--primary-400);
+  --primary-900: from var(--studio-heading) l c h;
+  --primary-950: var(--primary-900);
+  --kbc-primary: var(--studio-blue-ink);
+  --kbc-primary-secondary: var(--studio-blue-ink);
+  --kbc-primary-deep: var(--studio-heading);
+}
+.theme :global(section[aria-label='Saved reflection']) {
+  --studio-content-surface: var(--studio-terracotta-surface);
+  --studio-content-ink: var(--studio-terracotta-ink);
+  --studio-content-border: var(--studio-terracotta-border);
+}
+.theme :global(section[aria-label='Mapped KSBs']) {
+  --primary-50: from var(--studio-blue-surface) l c h;
+  --primary-100: var(--primary-50);
+  --primary-200: from var(--studio-blue-border) l c h;
+  --primary-800: from var(--studio-blue-ink) l c h;
+}
+.theme :global([data-studio-tone='audio'] input[type='range']) {
+  accent-color: var(--studio-teal-ink);
+}
+:global(:root:has([data-studio-shell] [data-studio-tone='assessment']) [role='dialog']) {
+  --studio-content-surface: var(--studio-amber-surface);
+  --studio-content-ink: var(--studio-amber-ink);
+  --studio-content-border: var(--studio-amber-border);
+}
+:global(:root:has([data-studio-shell] [data-studio-tone='reflection']) [role='dialog']) {
+  --studio-content-surface: var(--studio-terracotta-surface);
+  --studio-content-ink: var(--studio-terracotta-ink);
+  --studio-content-border: var(--studio-terracotta-border);
+}
+
+/* Override the shared fixed-purple action shadow without touching Tab View. */
+:global(:root:root:has([data-studio-shell]) :is(button, a):is(.primary-action, .bg-primary-500, .bg-primary-600, .bg-primary-700)) {
+  box-shadow: var(--studio-shadow) !important;
+}

@@ -20,13 +20,13 @@ export default function StudioRemindersPage() {
   const filtered = data.items.filter(item => (category === 'all' || item.category === category) && (status === 'all' || (status === 'action-required' ? needsReminderAction(item) : item.status === status)));
   const actionCount = data.items.filter(needsReminderAction).length;
   const update = (key: string, value: string) => { const next = new URLSearchParams(params); if (value === 'all') next.delete(key); else next.set(key, value); setParams(next); };
-  return <div className="space-y-6">
+  return <div data-studio-tone="attention" className="space-y-6">
     <StudioPageHeader eyebrow="Your learning, at a glance" title="Smart Reminders" description="Your meetings, learning dates and next steps, together in Studio." compact
       action={<button type="button" className={actionClass} onClick={data.refresh}>Refresh reminders</button>} />
     {data.preview && <p className="rounded-xl bg-[var(--studio-accent-surface)] p-4 text-sm">Read-only learner preview. Joining, booking and notification changes are available only to the learner.</p>}
     <div className="grid gap-3 sm:grid-cols-3" aria-label="Reminder summary">
-      {[['upcoming', 'Upcoming', data.items.filter(item => item.status === 'upcoming').length], ['action-required', 'Action required', actionCount], ['completed', 'Completed', data.items.filter(item => item.status === 'completed').length]].map(([key, title, count]) => <button type="button" key={key} onClick={() => update('status', String(key))} aria-pressed={status === key} className={`${studioCard} !p-5 text-left ${status === key ? '!bg-[var(--studio-accent-surface)]' : ''}`}>
-        <span className="text-sm text-[var(--studio-text-muted)]">{title}</span><strong className="mt-2 block text-3xl font-semibold">{data.loading ? '…' : count}</strong>
+      {[['upcoming', 'Upcoming', data.items.filter(item => item.status === 'upcoming').length], ['action-required', 'Action required', actionCount], ['completed', 'Completed', data.items.filter(item => item.status === 'completed').length]].map(([key, title, count]) => <button type="button" key={key} data-studio-tone={key === 'completed' ? 'progress' : key === 'upcoming' ? 'learning' : 'attention'} onClick={() => update('status', String(key))} aria-pressed={status === key} className={`${studioCard} !p-5 text-left ${status === key ? '!bg-[var(--studio-content-surface)]' : ''}`}>
+        <span className="text-sm text-[var(--studio-text-muted)]">{title}</span><strong className="mt-2 block text-[var(--studio-content-ink)] text-3xl font-semibold">{data.loading ? '…' : count}</strong>
       </button>)}
     </div>
     {!!data.errors.length && <div role="alert" className="rounded-xl border border-[var(--studio-gold)] bg-[var(--studio-gold-surface)] p-4 text-sm"><p>Some reminders are unavailable. Loaded categories remain visible.</p><ul className="mt-2 list-disc pl-5">{data.errors.map(error => <li key={error}>{error}</li>)}</ul><button type="button" className="mt-3 underline" onClick={data.refresh}>Try again</button></div>}
@@ -48,19 +48,20 @@ export default function StudioRemindersPage() {
 
 function hours(value: number | null | undefined) { return value == null ? 'Unavailable' : `${value.toLocaleString('en-GB', { maximumFractionDigits: 2 })} h`; }
 
-function ReminderRow({ item, preview, basePath }: { item: StudioReminder; preview: boolean; basePath: string }) {
+export function ReminderRow({ item, preview, basePath, compact = false, onNavigate }: { item: StudioReminder; preview: boolean; basePath: string; compact?: boolean; onNavigate?: () => void }) {
   const coaching = useStudioCoaching();
   const meeting = coaching?.all.find(entry => entry.key === item.meetingKey);
   const Icon = icons[item.category];
+  const Heading = compact ? 'h3' : 'h2';
   const href = item.href.startsWith('/studio/') ? item.href.replace('/studio', basePath) : item.href;
-  return <li className="flex items-start gap-4 py-6">
-    <span className={`mt-1 grid h-11 w-11 shrink-0 place-items-center rounded-xl ${item.status === 'completed' ? 'bg-[var(--studio-sage-surface)] text-[var(--studio-sage-ink)]' : 'bg-[var(--studio-accent-surface)] text-[var(--studio-accent-ink)]'}`}><Icon size={21} aria-hidden="true" /></span>
+  return <li data-studio-tone={item.category === 'coaching' ? 'coaching' : item.category === 'deadlines' ? 'assessment' : item.category === 'otjh' ? 'progress' : 'learning'} className={compact ? 'flex items-start gap-3 rounded-xl border border-[var(--studio-content-border)] bg-[var(--studio-surface)] p-4' : 'flex items-start gap-4 py-6'}>
+    <span className={`mt-1 grid h-11 w-11 shrink-0 place-items-center rounded-xl ${item.status === 'completed' ? 'bg-[var(--studio-sage-surface)] text-[var(--studio-sage-ink)]' : 'bg-[var(--studio-content-surface)] text-[var(--studio-content-ink)]'}`}><Icon size={21} aria-hidden="true" /></span>
     <div className="min-w-0 flex-1">
       <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-medium text-[var(--studio-text-muted)]">{reminderCategories[item.category]}</p><span className={`text-xs ${needsReminderAction(item) ? 'text-[var(--studio-gold-ink)]' : 'text-[var(--studio-text-muted)]'}`}>{item.status === 'completed' && <Check className="mr-1 inline" size={14} aria-hidden="true" />}{item.statusLabel}</span></div>
-      <h2 className="mt-2 break-words text-lg font-semibold">{item.title}</h2>
+      <Heading className={`mt-2 break-words font-semibold ${compact ? 'text-sm' : 'text-lg'}`}>{item.title}</Heading>
       {item.date && <p className="mt-2 text-sm font-medium">{formatStudioUpcomingDate(item.date)}{item.time ? ` · ${item.time.slice(0, 5)} UK time` : ''}</p>}
       <p className="mt-2 max-w-3xl text-sm leading-6 text-[var(--studio-text-muted)]">{item.detail}</p>
-      {!preview && <div className="mt-4 flex flex-wrap gap-3">{meeting ? <StudioMeetingAction meeting={meeting} /> : <>{item.joinUrl && <a className={actionClass} href={item.joinUrl} target="_blank" rel="noopener noreferrer">Join {item.category === 'coaching' ? 'meeting' : 'session'}</a>}<Link className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold underline underline-offset-4" to={href}>{item.actionLabel}<ArrowRight size={15} aria-hidden="true" /></Link></>}{item.category === 'otjh' && <Link className="inline-flex min-h-11 items-center text-sm underline underline-offset-4" to={basePath}>Continue learning</Link>}</div>}
+      {!preview && <div className="mt-4 flex flex-wrap gap-3">{meeting ? <StudioMeetingAction meeting={meeting} onNavigate={onNavigate} /> : <>{item.joinUrl && <a className={actionClass} href={item.joinUrl} target="_blank" rel="noopener noreferrer" onClick={onNavigate}>Join {item.category === 'coaching' ? 'meeting' : 'session'}</a>}<Link className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold underline underline-offset-4" to={href} onClick={onNavigate}>{item.actionLabel}<ArrowRight size={15} aria-hidden="true" /></Link></>}{item.category === 'otjh' && <Link className="inline-flex min-h-11 items-center text-sm underline underline-offset-4" to={basePath} onClick={onNavigate}>Continue learning</Link>}</div>}
     </div>
   </li>;
 }

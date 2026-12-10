@@ -41,6 +41,9 @@ function AccountCoaching({ identity, preview, children }: { identity: StudioLear
   const isHome = ['', '/my-learning'].includes(relativePath) || /^\/week\/[^/]+\/[^/]+$/.test(relativePath);
   const isAssignment = /^\/assignments(?:\/|$)/.test(relativePath);
   const active = requested || (!isHome && !isAssignment);
+  // Once a Studio page needs these shared sources, keep their subscriptions
+  // alive until the account/learner changes or the shell is left.
+  useEffect(() => { if (active) requestLoad(); }, [active, requestLoad]);
   const calendar = useLiveLearnerRead(identity.kind, identity.id, true, readCalendar, noSnapshot, active);
   const reviews = useLiveLearnerRead(identity.kind, identity.id, true, readReviews, noSnapshot, active);
   const combined = combineMeetingSources(calendar.error ? null : calendar.data, reviews.error ? null : reviews.data);

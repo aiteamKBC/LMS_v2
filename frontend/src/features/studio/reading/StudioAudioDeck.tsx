@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Headphones, Pause, Play, Square } from 'lucide-react';
 
-const control = 'inline-flex h-12 w-12 items-center justify-center !rounded-full border border-[var(--studio-border-strong)] !bg-[var(--studio-surface)] text-[var(--studio-accent-ink)] shadow-sm transition hover:!bg-[var(--studio-accent-surface)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--studio-focus)] disabled:cursor-not-allowed disabled:opacity-40';
+const control = 'inline-flex h-12 w-12 items-center justify-center !rounded-full border border-[var(--studio-border-strong)] !bg-[var(--studio-surface)] text-[var(--studio-content-ink)] shadow-sm transition hover:!bg-[var(--studio-content-surface)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--studio-focus)] disabled:cursor-not-allowed disabled:opacity-40';
 
 /** Presentation only: speech and recordings keep their existing playback engines. */
 export function StudioAudioDeck({ title, status, playing, playLabel, onPlay, onStop, stopDisabled, disabled, error, children, timeline }: {
@@ -9,13 +9,13 @@ export function StudioAudioDeck({ title, status, playing, playLabel, onPlay, onS
   onPlay: () => void; onStop: () => void; stopDisabled?: boolean; disabled?: boolean;
   error?: string | null; children?: ReactNode; timeline?: ReactNode;
 }) {
-  return <div className="overflow-hidden rounded-[1.75rem] border border-[var(--studio-border-strong)] bg-gradient-to-br from-[var(--studio-surface)] via-[var(--studio-surface)] to-[var(--studio-accent-surface)] p-4 shadow-[var(--studio-audio-shadow)] sm:p-5">
-    {timeline && <div className="mb-5 rounded-2xl border border-[var(--studio-brand-border)] bg-[var(--studio-surface)] px-4 py-3">{timeline}</div>}
+  return <div data-studio-tone="audio" className="overflow-hidden rounded-[1.75rem] border border-[var(--studio-border-strong)] bg-[var(--studio-surface)] p-4 shadow-[var(--studio-audio-shadow)] sm:p-5">
+    {timeline && <div className="mb-5 rounded-2xl border border-[var(--studio-teal-border)] bg-[var(--studio-surface)] px-4 py-3">{timeline}</div>}
     <div className="grid items-center gap-5 min-[600px]:grid-cols-[minmax(0,1fr)_11rem]">
       <div className="min-w-0 space-y-4">
-        <div className="rounded-2xl border border-[var(--studio-surface)] bg-[var(--studio-accent-surface)] p-4 shadow-inner sm:p-5">
+        <div className="rounded-2xl border border-[var(--studio-surface)] bg-[var(--studio-content-surface)] p-4 shadow-inner sm:p-5">
           <div className="mb-3 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[.18em] text-[var(--studio-text-muted)]">
-            <span aria-hidden="true" className={`h-2 w-2 rounded-full ${playing ? 'bg-[var(--studio-accent-strong)]' : 'bg-[var(--studio-wave-muted)]'}`} />
+            <span aria-hidden="true" className={`h-2 w-2 rounded-full ${playing ? 'bg-[var(--studio-content-ink)]' : 'bg-[var(--studio-wave-muted)]'}`} />
             {playing ? 'Playing' : status === 'Paused' ? 'Paused' : 'Ready'}
             <Headphones size={14} aria-hidden="true" className="ml-auto" />
           </div>
@@ -25,9 +25,9 @@ export function StudioAudioDeck({ title, status, playing, playLabel, onPlay, onS
         {children}
       </div>
       <div className="flex items-center justify-center gap-4 min-[600px]:flex-col">
-        <div className="relative flex h-36 w-36 shrink-0 items-center justify-center rounded-full border border-[var(--studio-border-strong)] bg-[repeating-radial-gradient(circle_at_center,var(--studio-brand-border)_0px,var(--studio-brand-border)_3px,var(--studio-accent-surface)_4px,var(--studio-accent-surface)_7px)] shadow-[var(--studio-audio-disc-shadow)] sm:h-40 sm:w-40">
+        <div className="relative flex h-36 w-36 shrink-0 items-center justify-center rounded-full border border-[var(--studio-border-strong)] bg-[repeating-radial-gradient(circle_at_center,var(--studio-teal-border)_0px,var(--studio-teal-border)_3px,var(--studio-content-surface)_4px,var(--studio-content-surface)_7px)] shadow-[var(--studio-audio-disc-shadow)] sm:h-40 sm:w-40">
           <button type="button" aria-label={playLabel} disabled={disabled} onClick={onPlay}
-            className="flex h-20 w-20 items-center justify-center !rounded-full border-4 border-[var(--studio-brand-border)] !bg-[var(--studio-accent-strong)] !text-white shadow-[var(--studio-audio-button-shadow)] transition hover:!bg-[var(--studio-accent-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--studio-focus)] disabled:cursor-not-allowed disabled:opacity-40">
+            className="flex h-20 w-20 items-center justify-center !rounded-full border-4 border-[var(--studio-teal-border)] !bg-[var(--studio-content-ink)] !text-[var(--studio-on-accent)] shadow-[var(--studio-audio-button-shadow)] transition hover:!bg-[var(--studio-content-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--studio-focus)] disabled:cursor-not-allowed disabled:opacity-40">
             {playing ? <Pause size={28} fill="currentColor" aria-hidden="true" /> : <Play size={30} fill="currentColor" aria-hidden="true" className="ml-1" />}
           </button>
         </div>
