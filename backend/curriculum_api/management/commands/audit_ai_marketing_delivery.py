@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from django.core.management.base import BaseCommand
 from django.db import connection
 
-from curriculum_api.ai_marketing_curriculum import _legacy_attachment_id
+from curriculum_api.catalogue.infrastructure.ai_marketing_curriculum import _legacy_attachment_id
 from learner_api.media_proxy import _open_google_drive_file, _open_legacy_attachment
 
 

@@ -39,7 +39,8 @@ from urllib.parse import unquote, urlparse
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 
-from curriculum_api import upload_storage, versioning, views
+from curriculum_api import versioning, views
+from curriculum_api.catalogue.infrastructure import upload_storage
 
 LEGACY_SCHEMA = 'MBA'
 LEGACY_TABLE = 'course_curriculum'

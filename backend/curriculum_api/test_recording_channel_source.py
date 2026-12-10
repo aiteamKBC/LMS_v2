@@ -20,7 +20,7 @@ class ChannelRecordingTests(unittest.TestCase):
         self.thread = THREAD
         self.provider = Mock(side_effect=self.get)
         self.index = Mock(return_value=[('other-team', '19:other@thread.tacv2'), ('correct-team', THREAD)])
-        edges = patch('curriculum_api.session_cloud_archive._edges', return_value=(200000, b'first', b'last'))
+        edges = patch('curriculum_api.meetings.infrastructure.session_cloud_archive._edges', return_value=(200000, b'first', b'last'))
         self.edges = edges.start(); self.addCleanup(edges.stop)
 
     def get(self, method, path):

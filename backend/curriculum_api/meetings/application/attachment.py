@@ -125,7 +125,7 @@ def attach_teams_meeting_to_module_weeks(
         create_missing = False
     closed_week_identifiers = set()
     if create_missing:
-        from curriculum_api.live_holiday_policy import module_closure_plan, closed_week_ids
+        from curriculum_api.catalogue.application.live_holiday_policy import module_closure_plan, closed_week_ids
         closed_week_identifiers = closed_week_ids(module_row, structure_rows, module_closure_plan(module_row, structure_rows))
     session_start_time, _session_end_time, session_duration = module_session_clock(module_row, group_row)
     default_points = live_session_component_points() if create_missing else 0

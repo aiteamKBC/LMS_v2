@@ -3,7 +3,7 @@
 Existing algorithms and call contracts are preserved; dependencies have explicit owners.
 No import of the legacy views module.
 """
-from curriculum_api import group_coaches
+from curriculum_api.catalogue.infrastructure import group_coaches
 from curriculum_api.catalogue.domain.archive_policy import active_week_rows
 from curriculum_api.catalogue.domain.archive_policy import programme_deleted_row
 from curriculum_api.catalogue.domain.archive_values import archive_stamp_fields

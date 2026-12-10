@@ -17,7 +17,7 @@ from django.test import RequestFactory, override_settings
 
 from curriculum_api import video_imports as imports
 from curriculum_api.models import CurriculumVideoChange, CurriculumVideoImport
-from curriculum_api.video_changes import capture_pending
+from curriculum_api.catalogue.infrastructure.video_changes import capture_pending
 from curriculum_api import video_uploads
 from curriculum_api.bunny_stream import VideoImportError
 

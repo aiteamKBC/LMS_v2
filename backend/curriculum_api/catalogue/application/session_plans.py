@@ -100,7 +100,7 @@ def module_delivery_session_plan(
         return apply_session_overrides(result, module)
 
     if calendar_weeks:
-        from curriculum_api.study_weeks import build_study_week_plan
+        from curriculum_api.catalogue.domain.study_weeks import build_study_week_plan
         if not start or week_count <= 0:
             return {'sessions': [], 'slots': [], 'weeks': [], 'skippedHolidays': [], 'finalEndDate': '', 'warnings': ['Set the module start date and study weeks.']}
         plan = build_study_week_plan(start, week_count, parse_delivery_days(delivery_days),

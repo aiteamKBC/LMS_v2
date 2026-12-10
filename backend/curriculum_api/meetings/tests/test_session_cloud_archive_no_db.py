@@ -4,7 +4,7 @@ import unittest
 from contextlib import nullcontext
 from unittest.mock import Mock, patch
 
-from curriculum_api.session_cloud_archive import EDGE_BYTES, copy_matched_recording, verify_existing_recording
+from curriculum_api.meetings.infrastructure.session_cloud_archive import EDGE_BYTES, copy_matched_recording, verify_existing_recording
 
 
 class CloudArchiveTests(unittest.TestCase):
@@ -29,7 +29,7 @@ class CloudArchiveTests(unittest.TestCase):
             response.iter_bytes.return_value = [data]
             return nullcontext(response)
         self.transport.stream.side_effect = response_for
-        self.client_patch = patch('curriculum_api.session_cloud_archive.httpx.Client',
+        self.client_patch = patch('curriculum_api.meetings.infrastructure.session_cloud_archive.httpx.Client',
                                   return_value=nullcontext(self.transport))
         self.client_patch.start(); self.addCleanup(self.client_patch.stop)
         def source_response(request, *, timeout):
@@ -42,7 +42,7 @@ class CloudArchiveTests(unittest.TestCase):
             response.geturl.return_value = self.source
             response.read.return_value = data
             return nullcontext(response)
-        self.source_patch = patch('curriculum_api.session_cloud_archive.urlopen',
+        self.source_patch = patch('curriculum_api.meetings.infrastructure.session_cloud_archive.urlopen',
                                   side_effect=source_response)
         self.source_patch.start(); self.addCleanup(self.source_patch.stop)
         self.blob = Mock()

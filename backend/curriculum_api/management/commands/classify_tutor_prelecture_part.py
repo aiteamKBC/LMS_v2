@@ -12,7 +12,7 @@ from curriculum_api.models import CurriculumVideoImport
 from curriculum_api.tutor_video_evidence import (PART_KIND, current_recording, evidence,
     prelecture_exclusion, prelecture_review_id)
 from curriculum_api.tutor_video_policy import binding, instant, lecturer_plan, speaker_evidence
-from curriculum_api.tutor_video_rebuild import processed_source
+from curriculum_api.meetings.infrastructure.tutor_video_rebuild import processed_source
 
 
 class Command(BaseCommand):

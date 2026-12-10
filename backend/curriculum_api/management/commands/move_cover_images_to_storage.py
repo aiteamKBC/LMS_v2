@@ -38,7 +38,7 @@ from urllib.parse import unquote, urlsplit
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 
-from ... import upload_storage
+from ...catalogue.infrastructure import upload_storage
 from ...catalogue.infrastructure import image_assets
 
 TABLES = (

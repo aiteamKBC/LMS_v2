@@ -150,7 +150,7 @@ def curriculum_programme_restore(request, identifier):
 def curriculum_programme_detail(request, identifier):
     from curriculum_api.catalogue.api.programme_commands import curriculum_programme_detail as implementation
     def propagate_programme_name_to_learners(*args, **kwargs):
-        from curriculum_api.placement_rename import propagate_programme_name_to_learners as operation
+        from curriculum_api.catalogue.infrastructure.placement_rename import propagate_programme_name_to_learners as operation
         return operation(*args, **kwargs)
     return implementation(
         request, identifier,
@@ -230,7 +230,7 @@ def curriculum_programme_collection(request):
 def upsert_programme_for_tree(payload):
     from curriculum_api.catalogue.application.hierarchy_commands import upsert_programme_for_tree as implementation
     def propagate_programme_name_to_learners(*args, **kwargs):
-        from curriculum_api.placement_rename import propagate_programme_name_to_learners as operation
+        from curriculum_api.catalogue.infrastructure.placement_rename import propagate_programme_name_to_learners as operation
         return operation(*args, **kwargs)
     return implementation(
         payload,

@@ -8,8 +8,8 @@ whether any MP4 is safe to hand to Bunny.
 import re
 from urllib.parse import quote, unquote, urlsplit
 
-from .session_graph import collection
-from .session_cloud_archive import matched_recording_download
+from .meetings.domain.session_graph import collection
+from .meetings.infrastructure.session_cloud_archive import matched_recording_download
 
 
 def channel_index(owner, *, graph_get, graph_base):

@@ -172,21 +172,14 @@ class FreeCourseConversionDateTests(unittest.TestCase):
     def test_same_day_is_allowed(self):
         self.assertEqual(self.call(endDate='2026-10-01').status_code, 201)
 
-    def test_existing_soft_start_boundary_is_preserved(self):
-        self.assertEqual(self.call(startDate='2026-08-01').status_code, 201)
-        self.write.reset_mock()
-        response = self.call(startDate='2026-07-31')
-        self.assertEqual(response.status_code, 400)
-        self.assertIn('more than one month', response.data['error'])
-        self.write.assert_not_called()
+    def test_a_start_before_the_soft_start_is_saved(self):
+        # Dates are no longer bound to the cohort (owner, 2026-12-07).
+        self.assertEqual(self.call(startDate='2026-07-31').status_code, 201)
+        self.write.assert_called()
 
-    def test_practical_end_boundary_is_preserved(self):
-        self.assertEqual(self.call(endDate='2027-05-31').status_code, 201)
-        self.write.reset_mock()
-        response = self.call(endDate='2027-06-01')
-        self.assertEqual(response.status_code, 400)
-        self.assertIn('cohort end date', response.data['error'])
-        self.write.assert_not_called()
+    def test_a_finish_after_the_practical_end_is_saved(self):
+        self.assertEqual(self.call(endDate='2027-06-01').status_code, 201)
+        self.write.assert_called()
 
     def test_destination_errors_still_reject_without_writes(self):
         self.ns['resolve_group_row'].return_value = None

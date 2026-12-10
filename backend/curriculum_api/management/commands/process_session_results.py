@@ -9,8 +9,8 @@ from django.db import connections, transaction
 from django.test import RequestFactory
 
 from curriculum_api.session_archive import archive_series, provision_container
-from curriculum_api.session_component_identity import reconcile_component_links
-from curriculum_api.session_worker_preflight import archive_runtime_preflight
+from curriculum_api.meetings.infrastructure.session_component_identity import reconcile_component_links
+from curriculum_api.meetings.infrastructure.session_worker_preflight import archive_runtime_preflight
 
 
 def sync_post_lecture_feedback(series_id):
@@ -109,13 +109,13 @@ class Command(BaseCommand):
                 except Exception as coach_failure:
                     logger.warning('Coaching recording transfers need retry (%s).', type(coach_failure).__name__)
                 try:
-                    from curriculum_api.bunny_module_collections import run_pending_collections
+                    from curriculum_api.meetings.infrastructure.bunny_module_collections import run_pending_collections
                     run_pending_collections(limit=options['limit'])
                 except Exception as collection_failure:
                     logging.getLogger(__name__).warning('Module live collections need retry (%s).',
                                                         type(collection_failure).__name__)
                 try:
-                    from curriculum_api.live_recording_migration import run_pending_migrations
+                    from curriculum_api.meetings.infrastructure.live_recording_migration import run_pending_migrations
                     migrated = run_pending_migrations(limit=options['limit'])
                     if migrated:
                         self.stdout.write(f'Checked {migrated} live recording migrations.')
@@ -217,7 +217,7 @@ class Command(BaseCommand):
                 # Attachment failures retain their own retry without suppressing
                 # recording publication or the existing attendance feedback.
                 phase = 'attachments'
-                from curriculum_api.session_attachment_import import sync_series_attachments
+                from curriculum_api.meetings.infrastructure.session_attachment_import import sync_series_attachments
                 attachment_errors = sync_series_attachments(series_id)
                 if attachment_errors:
                     error = '; '.join([value for value in [error, *attachment_errors] if value])

@@ -66,7 +66,7 @@ class VideoImportTests(TestCase):
         self.client.create.assert_not_called()
 
     def test_large_youtube_video_reaches_bunny_for_programme_and_free_course(self):
-        from curriculum_api.video_sources import MAX_VIDEO_BYTES, download_video
+        from curriculum_api.catalogue.infrastructure.video_sources import MAX_VIDEO_BYTES, download_video
 
         free_scope = {'free_course_module_id': 'MOD1', 'free_course_name': 'Independent study',
                       'course_type': 'free_course', 'collection_name': 'Free course'}
@@ -93,7 +93,7 @@ class VideoImportTests(TestCase):
                 self.client.reset_mock()
 
     def test_large_non_youtube_video_remains_subject_to_upload_limit(self):
-        from curriculum_api.video_sources import MAX_VIDEO_BYTES
+        from curriculum_api.catalogue.infrastructure.video_sources import MAX_VIDEO_BYTES
 
         stream = Mock(wraps=io.BytesIO(MP4))
         stream.tell.return_value = MAX_VIDEO_BYTES + 1
@@ -106,7 +106,7 @@ class VideoImportTests(TestCase):
         self.client.upload.assert_not_called()
 
     def test_empty_or_non_video_youtube_download_never_reaches_bunny(self):
-        from curriculum_api.video_sources import download_video
+        from curriculum_api.catalogue.infrastructure.video_sources import download_video
 
         self.component['settings_json']['videoUrl'] = 'https://www.youtube.com/watch?v=abcdefghijk'
         for content in (b'', b'<html>sign in</html>'):
@@ -620,7 +620,7 @@ class UnassignedCourseVideoTests(TestCase):
         self.bunny.free_course_collection.assert_not_called()
 
     def test_database_source_event_can_queue_unassigned_course_without_waiting_for_programme(self):
-        from curriculum_api import video_changes
+        from curriculum_api.catalogue.infrastructure import video_changes
         from curriculum_api.models import CurriculumVideoChange
         event = CurriculumVideoChange.objects.create(
             target_kind='module', target_id='MOD1', component_id='COMP1',

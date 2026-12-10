@@ -41,7 +41,7 @@ from django.views.decorators.http import require_GET
 def curriculum_holidays(request):
     from curriculum_api.catalogue.api.holiday_commands import curriculum_holidays as implementation
     def load_england_holidays():
-        from curriculum_api import england_holidays as operation
+        from curriculum_api.catalogue.application import england_holidays as operation
         return operation
     return implementation(
         request, cached_curriculum_value=cached_curriculum_value,
@@ -93,7 +93,7 @@ def curriculum_holiday_detail(request, identifier):
 def curriculum_england_holidays(request):
     from curriculum_api.catalogue.api.holiday_commands import curriculum_england_holidays as implementation
     def load_england_holidays():
-        from curriculum_api import england_holidays as operation
+        from curriculum_api.catalogue.application import england_holidays as operation
         return operation
     return implementation(
         request, CURRICULUM_SCHEMA=CURRICULUM_SCHEMA, ENGLAND_HOLIDAYS_TABLE=ENGLAND_HOLIDAYS_TABLE,
@@ -108,7 +108,7 @@ def curriculum_england_holidays(request):
 def curriculum_england_holiday_syncs(request):
     from curriculum_api.catalogue.api.holiday_commands import curriculum_england_holiday_syncs as implementation
     def load_england_holidays():
-        from curriculum_api import england_holidays as operation
+        from curriculum_api.catalogue.application import england_holidays as operation
         return operation
     return implementation(
         request, CURRICULUM_SCHEMA=CURRICULUM_SCHEMA, JsonResponse=JsonResponse,
@@ -120,7 +120,7 @@ def curriculum_england_holiday_syncs(request):
 def curriculum_england_holidays_refresh(request):
     from curriculum_api.catalogue.api.holiday_commands import curriculum_england_holidays_refresh as implementation
     def load_england_holidays():
-        from curriculum_api import england_holidays as operation
+        from curriculum_api.catalogue.application import england_holidays as operation
         return operation
     return implementation(
         request, JsonResponse=JsonResponse, json_body=json_body, json_error=json_error,

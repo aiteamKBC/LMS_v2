@@ -14,9 +14,9 @@ ROOT = Path(__file__).parents[2]
 package = types.ModuleType('curriculum_api')
 package.__path__ = [str(ROOT)]
 sys.modules.setdefault('curriculum_api', package)
-from curriculum_api.session_media_policy import artifact_metadata, prelecture_artifact
+from curriculum_api.meetings.domain.session_media_policy import artifact_metadata, prelecture_artifact
 from curriculum_api.session_results_policy import instant
-from curriculum_api.session_component_identity import TIMEZONE_ALIASES
+from curriculum_api.meetings.infrastructure.session_component_identity import TIMEZONE_ALIASES
 
 
 def functions(path, names, namespace):
@@ -64,7 +64,7 @@ def library_namespace():
           'TIMEZONE_ALIASES': TIMEZONE_ALIASES,
           'RECORDING_PROCESSING': timedelta(hours=2), 'DEFAULT_SESSION_LENGTH': timedelta(hours=2),
           'RUN_DATE_TOLERANCE': timedelta(hours=12)}
-    functions(ROOT / 'recordings_library.py', LIBRARY_FUNCTIONS, ns)
+    functions(ROOT / 'meetings/api/recordings_library.py', LIBRARY_FUNCTIONS, ns)
     return ns
 
 
@@ -255,7 +255,7 @@ class RecordingsLibraryTests(unittest.TestCase):
         self.assertEqual(self.ns['placement_review_ids'](rows, runs), set())
 
     def test_endpoint_reads_only_and_is_staff_gated(self):
-        tree = ast.parse((ROOT / 'recordings_library.py').read_text(encoding='utf-8'))
+        tree = ast.parse((ROOT / 'meetings/api/recordings_library.py').read_text(encoding='utf-8'))
         view = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'recordings_library')
         self.assertIn("require_role('admin', 'staff')", [ast.unparse(d) for d in view.decorator_list])
         sql = ' '.join(node.value for statement in tree.body if isinstance(statement, ast.Assign)
@@ -401,7 +401,7 @@ class RecordingsLibraryTests(unittest.TestCase):
         self.assertEqual(sessions[0]['title'], 'Real lecture title')
 
     def test_processing_constants_match_the_module(self):
-        source = (ROOT / 'recordings_library.py').read_text(encoding='utf-8')
+        source = (ROOT / 'meetings/api/recordings_library.py').read_text(encoding='utf-8')
         for line in ('RECORDING_PROCESSING = timedelta(hours=2)', 'DEFAULT_SESSION_LENGTH = timedelta(hours=2)',
                      'RUN_DATE_TOLERANCE = timedelta(hours=12)'):
             self.assertIn(line, source)

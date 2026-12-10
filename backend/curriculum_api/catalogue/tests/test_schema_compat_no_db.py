@@ -1,0 +1,209 @@
+"""No-database tests for the normalised-schema bridge and the curriculum OpenAPI.
+
+Column sets below mirror the two real shapes: LEGACY (deleted_at, programme_name,
+...) and NORMALISED (status, tutor_id, coach_id, standard_ksb_id). Nothing here
+opens a connection: the PostgreSQL vendor and column lookups are patched.
+"""
+from unittest import mock
+
+from django.test import SimpleTestCase
+
+from curriculum_api import schema_compat as sc
+
+LEGACY_MODULES = {'module_catalogue_id', 'programme_id', 'cohort_id', 'group_id', 'title', 'status',
+                  'deleted_at', 'deleted_by', 'deleted_via_parent', 'is_programme_deleted',
+                  'programme_name', 'cohort_name', 'group_name', 'tutor_name', 'tutor_email', 'coach_name',
+                  'updated_at', 'created_at'}
+NORMALISED_MODULES = {'module_catalogue_id', 'programme_id', 'cohort_id', 'group_id', 'title', 'status',
+                      'tutor_id', 'updated_at', 'created_at'}
+NORMALISED_KSB = {'id', 'component_id', 'ksb_id', 'standard_ksb_id', 'status', 'weight', 'updated_at'}
+NORMALISED = {
+    'modules': NORMALISED_MODULES,
+    'groups': {'group_id', 'group_name', 'cohort_id', 'programme_id', 'coach_id', 'status', 'updated_at'},
+    'weeks': {'id', 'module_catalogue_id', 'status', 'updated_at'},
+    'components': {'id', 'week_id', 'module_catalogue_id', 'status', 'updated_at'},
+    'ksb_mappings': NORMALISED_KSB,
+}
+
+
+class PostgresVendor:
+    """Patch the module's connection to look like PostgreSQL without connecting."""
+
+    def __enter__(self):
+        self._patch = mock.patch.object(sc, 'connection', mock.Mock(vendor='postgresql'))
+        self._patch.start()
+        self._columns = mock.patch.object(sc, 'columns_of', side_effect=lambda schema, table: NORMALISED.get(table, set()))
+        self._columns.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._columns.stop()
+        self._patch.stop()
+
+
+class LifecycleShapeTests(SimpleTestCase):
+    def test_legacy_shape_is_not_status_lifecycle(self):
+        self.assertFalse(sc.uses_status_lifecycle('modules', LEGACY_MODULES))
+        self.assertFalse(sc.is_normalised('modules', LEGACY_MODULES))
+
+    def test_normalised_shape_is_status_lifecycle(self):
+        self.assertTrue(sc.uses_status_lifecycle('modules', NORMALISED_MODULES))
+        self.assertTrue(sc.is_normalised('modules', NORMALISED_MODULES))
+
+    def test_non_curriculum_table_is_never_translated(self):
+        self.assertFalse(sc.uses_status_lifecycle('live_sessions', {'status'}))
+
+    def test_inactive_and_archived_both_read_as_withdrawn(self):
+        self.assertTrue(sc.status_is_inactive('inactive'))
+        self.assertTrue(sc.status_is_inactive(' Archived '))
+        self.assertFalse(sc.status_is_inactive('planned'))
+        self.assertFalse(sc.status_is_inactive('active'))
+
+
+class ReadRelationTests(SimpleTestCase):
+    def test_normal_weeks_never_infer_free_course_ownership(self):
+        with PostgresVendor():
+            relation = sc.read_relation('weeks', NORMALISED['weeks'])
+        self.assertIn("''::varchar as \"library_state\"", relation)
+        self.assertNotIn('free_course_id', relation)
+
+    def test_free_course_weeks_have_no_legacy_join_relation(self):
+        with PostgresVendor():
+            self.assertIsNone(sc.read_relation('free_course_weeks', {
+                'id', 'course_id', 'title', 'legacy_copied_from_week_id',
+            }))
+
+    def test_modules_relation_exposes_legacy_columns(self):
+        with PostgresVendor():
+            relation = sc.read_relation('modules', NORMALISED_MODULES)
+        for column in ('is_programme_deleted', 'deleted_at'):
+            self.assertIn(f'as "{column}"', relation)
+        self.assertTrue(relation.endswith(') as "modules"'))
+
+    def test_placement_names_are_derived_for_sql_filters(self):
+        with PostgresVendor():
+            relation = sc.read_relation('modules', NORMALISED_MODULES)
+        for column in ('programme_name', 'cohort_name', 'group_name'):
+            self.assertIn(f'as "{column}"', relation)
+        for column in ('tutor_name', 'tutor_email', 'coach_name'):
+            self.assertNotIn(f'"{column}"', relation)
+        for key in ('programme_id', 'cohort_id', 'group_id'):
+            self.assertIn(f't.{key}', relation)
+
+    def test_legacy_shape_has_no_relation(self):
+        with PostgresVendor():
+            self.assertIsNone(sc.read_relation('modules', LEGACY_MODULES))
+
+    def test_ksb_mapping_placement_comes_from_its_component(self):
+        with PostgresVendor():
+            relation = sc.read_relation('ksb_mappings', NORMALISED_KSB)
+        self.assertIn('cc.id = t.component_id', relation)
+        self.assertIn('as "module_catalogue_id"', relation)
+        self.assertIn('as "ksb_code"', relation)
+
+    def test_self_contained_free_week_reads_its_own_text_and_status(self):
+        # New database: free_course_weeks has title/summary/status and no
+        # week_id, so a join through curriculum.weeks fails every free-course read.
+        columns = {'id', 'course_id', 'week_number', 'title', 'summary', 'status', 'display_order', 'updated_at'}
+        with PostgresVendor():
+            relation = sc.read_relation('free_course_weeks', columns)
+        # Canonical reads use stored fields, never synthetic regular-week ownership.
+        self.assertIsNone(relation)
+
+    def test_linked_free_week_still_reads_through_curriculum_weeks(self):
+        columns = {'id', 'course_id', 'week_id', 'display_order', 'updated_at'}
+        with PostgresVendor():
+            relation = sc.read_relation('free_course_weeks', columns)
+        self.assertIn('fw.id = t.week_id', relation)
+        self.assertNotIn('as "is_programme_deleted"', relation)
+
+    def test_weeks_without_free_course_id_have_no_library_rows(self):
+        columns = {'id', 'module_catalogue_id', 'status', 'updated_at'}
+        with PostgresVendor():
+            relation = sc.read_relation('weeks', columns)
+        self.assertNotIn('free_course_id', relation)
+        self.assertIn('\'\'::varchar as "library_state"', relation)
+
+
+class ProjectionTests(SimpleTestCase):
+    def test_lifecycle_keys_are_derived_from_status(self):
+        rows = [{'module_catalogue_id': 'A', 'status': 'inactive', 'updated_at': 'then'},
+                {'module_catalogue_id': 'B', 'status': 'active', 'updated_at': 'now'}]
+        sc.project_rows('modules', rows, NORMALISED_MODULES)
+        self.assertTrue(rows[0]['is_programme_deleted'])
+        self.assertEqual(rows[0]['deleted_at'], 'then')
+        self.assertFalse(rows[1]['is_programme_deleted'])
+        self.assertIsNone(rows[1]['deleted_at'])
+
+    def test_keys_already_supplied_by_the_relation_are_kept(self):
+        rows = [{'module_catalogue_id': 'A', 'status': 'active', 'deleted_at': None, 'is_programme_deleted': False,
+                 'deleted_by': None, 'deleted_via_parent': None, 'programme_name': 'From SQL', 'cohort_name': '',
+                 'group_name': '', 'tutor_name': '', 'tutor_email': '', 'coach_name': ''}]
+        # Nothing is read: a module row's derived keys are all lifecycle ones,
+        # and names are curriculum_names' (not this projection's).
+        with mock.patch.object(sc, 'connection') as db:
+            db.vendor = 'postgresql'
+            sc.project_rows('modules', rows, NORMALISED_MODULES)
+        db.cursor.assert_not_called()
+        self.assertEqual(rows[0]['programme_name'], 'From SQL')
+
+    def test_legacy_rows_are_untouched(self):
+        rows = [{'module_catalogue_id': 'A', 'deleted_at': None}]
+        sc.project_rows('modules', rows, LEGACY_MODULES)
+        self.assertEqual(rows, [{'module_catalogue_id': 'A', 'deleted_at': None}])
+
+
+class OpenApiTests(SimpleTestCase):
+    def test_document_is_valid_openapi_and_marks_writes(self):
+        from drf_spectacular.validation import validate_schema
+        import json
+
+        from curriculum_api.openapi_docs import build_curriculum_openapi
+
+        spec = build_curriculum_openapi()
+        validate_schema(json.loads(json.dumps(spec)))
+        operations = [(method, op) for item in spec['paths'].values() for method, op in item.items()]
+        self.assertGreater(len(operations), 200)
+        for method, op in operations:
+            self.assertIn(op['x-contract-completeness'], {'complete', 'partial'})
+            self.assertEqual(op['x-state-changing'], method in {'post', 'put', 'patch', 'delete'})
+            if op['x-state-changing']:
+                self.assertTrue(op['summary'].startswith('⚠️'))
+                self.assertIn('requestBody', op)
+        self.assertNotIn('/curriculum_api/docs/', spec['paths'])
+
+    def test_learner_free_course_routes_are_documented_with_their_gate(self):
+        from curriculum_api.openapi_docs import build_curriculum_openapi
+
+        with mock.patch('django.conf.settings.DEBUG', True):
+            spec = build_curriculum_openapi()
+        learner = {path: ops for path, ops in spec['paths'].items() if path.startswith('/learner_api/')}
+        self.assertIn('/learner_api/free-courses/{kind}/{pk}/', learner)
+        self.assertIn('/learner_api/learning-plan/{pk}/free-courses/', learner)
+        self.assertFalse([path for path in learner if 'free-courses' not in path])
+        detail = learner['/learner_api/free-courses/{kind}/{pk}/']['get']
+        self.assertEqual(detail['tags'], ['learner-free-courses'])
+        self.assertIn('learner_self_or_staff', detail['description'])
+        self.assertIn('503', detail['responses'])
+
+    def test_observed_shape_never_publishes_data_keys(self):
+        from curriculum_api.catalogue.api.openapi_contracts import shape_to_schema
+
+        schema = shape_to_schema({'results': [{'id': 'str', 'name': 'str'}],
+                                  'byLearner': {'someone@example.invalid': {'count': 'int'}},
+                                  'PROG-20260827123438706373': {'x': 'int'}})
+        self.assertNotIn('PROG-20260827123438706373', str(schema))
+        self.assertNotIn('someone@example.invalid', str(schema))
+        self.assertEqual(schema['type'], 'object')
+
+    def test_docs_endpoints_are_404_without_debug(self):
+        from django.http import Http404
+        from django.test import RequestFactory, override_settings
+
+        from curriculum_api.openapi_docs import curriculum_openapi_json, curriculum_swagger_ui
+
+        request = RequestFactory().get('/curriculum_api/docs/')
+        with override_settings(DEBUG=False):
+            for view in (curriculum_swagger_ui, curriculum_openapi_json):
+                with self.assertRaises(Http404):
+                    view(request)

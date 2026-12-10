@@ -113,23 +113,20 @@ describe('Programme conversion dates', () => {
     expect(api.injectFreeCourseIntoGroup).not.toHaveBeenCalled();
   });
 
-  it('retains dates when changing cohorts and refuses dates outside the new delivery window', async () => {
+  it('retains dates when changing cohorts and only warns about dates outside the new delivery window', async () => {
     await open();
     date('Start date', '01/10/2026'); date('End date', '15/12/2026');
     fireEvent.change(screen.getByLabelText('Cohort'), { target: { value: 'C2' } });
     fireEvent.change(screen.getByLabelText('Group'), { target: { value: 'G2' } });
     expect(screen.getByRole('combobox', { name: 'Start date' })).toHaveValue('01/10/2026');
-    expect(screen.getByText(/cannot start more than one month before/)).toBeVisible();
-    expect(screen.getAllByRole('button', { name: 'Move to module' }).at(-1)!).toBeDisabled();
-    date('Start date', '01/12/2026');
+    expect(screen.getByText(/starts more than one month before the cohort start date/)).toBeVisible();
     expect(screen.getAllByRole('button', { name: 'Move to module' }).at(-1)!).toBeEnabled();
   });
 
-  it('uses the practical end as the date-picker limit', async () => {
+  it('allows a finish past the practical end and warns about it', async () => {
     await open(); date('Start date', '01/10/2026'); date('End date', '01/06/2027');
-    expect(screen.getByText('Cannot be after 31/05/2027')).toBeVisible();
-    expect(screen.getAllByRole('button', { name: 'Move to module' }).at(-1)!).toBeDisabled();
-    date('End date', '31/05/2027');
+    expect(screen.queryByText('Cannot be after 31/05/2027')).not.toBeInTheDocument();
+    expect(screen.getByText(/after the cohort end date/)).toBeVisible();
     expect(screen.getAllByRole('button', { name: 'Move to module' }).at(-1)!).toBeEnabled();
   });
 

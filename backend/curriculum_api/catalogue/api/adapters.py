@@ -4,7 +4,7 @@ Existing algorithms and call contracts are preserved; dependencies have explicit
 No import of the legacy views module.
 """
 from curriculum_api import pptx_slides
-from curriculum_api import upload_storage
+from curriculum_api.catalogue.infrastructure import upload_storage
 from curriculum_api.catalogue.api.responses import json_body
 from curriculum_api.catalogue.api.responses import json_error
 from curriculum_api.catalogue.application.tutor_availability import tutor_conflict_message

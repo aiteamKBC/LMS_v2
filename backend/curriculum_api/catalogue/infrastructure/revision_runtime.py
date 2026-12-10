@@ -22,7 +22,6 @@ from curriculum_api.catalogue.infrastructure.placement_runtime import cohort_rec
 from curriculum_api.catalogue.infrastructure.placement_runtime import group_record_revision
 from curriculum_api.catalogue.infrastructure.runtime_config import STRUCTURE_REVISION_SOURCES
 from curriculum_api.catalogue.infrastructure.runtime_config import logger
-from curriculum_api.catalogue.infrastructure.storage_context import native_only
 from curriculum_api.catalogue.infrastructure.template_composition import week_template_revision
 from django.db import connection
 
@@ -75,16 +74,12 @@ def stamp_revision_after_write(payload, module_catalogue_id):
 
 def lock_module_structure_row(module_catalogue_id):
     from curriculum_api.catalogue.infrastructure.content_source_writes import lock_module_structure_row as implementation
-    def course(*args, **kwargs):
-        from curriculum_api.catalogue.infrastructure.course_storage_reads import course as operation
-        return operation(*args, **kwargs)
     return implementation(
         module_catalogue_id,
         AUTHORING_MODULES_TABLE=AUTHORING_MODULES_TABLE,
         authoring_table_name=authoring_table_name,
         clean_str=clean_str,
         connection=connection,
-        course=course,
         quote_ident=quote_ident,
     )
 
@@ -104,13 +99,6 @@ def lock_record_row(table, where_sql, params):
     """
     if connection.vendor != 'postgresql':
         return
-    if native_only():
-        from curriculum_api.catalogue.infrastructure.course_storage_reads import course, free_rows
-        from curriculum_api.catalogue.infrastructure.free_course_contract import COLUMNS
-        if table in COLUMNS:
-            for row in free_rows(table, where_sql, params):
-                course(row['module_catalogue_id'], lock=True)
-            return
     with connection.cursor() as cursor:
         cursor.execute(
             'select 1 from %s where %s for update' % (table_name(table), where_sql),

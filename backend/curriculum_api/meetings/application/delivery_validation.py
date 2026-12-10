@@ -19,7 +19,7 @@ def teams_non_delivery_reason(
         module_policy, policy_holidays = load_module_policy()
         module = authoring_module_exists(module_catalogue_id) or {}
         if module:
-            from curriculum_api.live_holiday_policy import module_closure_plan
+            from curriculum_api.catalogue.application.live_holiday_policy import module_closure_plan
             closure_plan = module_closure_plan(module)
         policy = module_policy(module)
         if module.get('cohort_id'):
@@ -42,7 +42,7 @@ def teams_non_delivery_reason(
         else:
             non_delivery_reason, = load_non_delivery_reason()
             reason = non_delivery_reason(local.date(), policy, holidays)
-        from curriculum_api.live_holiday_policy import closed_date_reason
+        from curriculum_api.catalogue.application.live_holiday_policy import closed_date_reason
         reason = closed_date_reason(closure_plan, local.date()) or reason
         if reason:
             session_number = parse_int(

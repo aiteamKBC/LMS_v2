@@ -35,7 +35,7 @@ import re
 from django.conf import settings
 from django.core.files.base import ContentFile
 
-from curriculum_api import upload_storage
+from curriculum_api.catalogue.infrastructure import upload_storage
 from curriculum_api.catalogue.infrastructure.upload_paths import COMPONENT_UPLOAD_ROOT
 
 #: Widths written for every cover; the column points at DEFAULT_WIDTH.

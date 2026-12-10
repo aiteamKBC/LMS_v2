@@ -29,7 +29,7 @@ def reviewer_namespace():
         'datetime': datetime, 'timedelta': timedelta, 'timezone': timezone,
         'REVIEW_SECONDS': 300, 'REVIEW_BUCKETS': 12, 'log': Mock(),
     }
-    tree = ast.parse((ROOT / 'session_recording_review.py').read_text(encoding='utf-8'))
+    tree = ast.parse((ROOT / 'meetings' / 'infrastructure' / 'session_recording_review.py').read_text(encoding='utf-8'))
     nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef)
              and node.name in {'queue_missing_recording', 'review_ready_recordings'}]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), 'reviewer', 'exec'), namespace)

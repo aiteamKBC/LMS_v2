@@ -40,21 +40,11 @@ class RegistryCompositionRuntime(SimpleTestCase):
         cursor = Mock()
         db.cursor.return_value.__enter__ = Mock(return_value=cursor)
         db.cursor.return_value.__exit__ = Mock(return_value=False)
-        with patch.object(revision_runtime, 'connection', db), patch.object(revision_runtime, 'native_only', return_value=False), \
+        with patch.object(revision_runtime, 'connection', db), \
              patch.object(revision_runtime, 'table_name', return_value='curriculum.modules'):
             revision_runtime.lock_record_row('modules', 'id=%s', ('M',))
         cursor.execute.assert_called_once_with('select 1 from curriculum.modules where id=%s for update', ['M'])
         cursor.fetchall.assert_called_once_with()
-
-    def test_native_row_locks_use_course_owner_without_ordinary_table_query(self):
-        db = Mock(vendor='postgresql')
-        with patch.object(revision_runtime, 'connection', db), patch.object(revision_runtime, 'native_only', return_value=True), \
-             patch.object(reads, 'free_rows', return_value=[{'module_catalogue_id': 'FC'}]) as rows, \
-             patch.object(reads, 'course') as course:
-            revision_runtime.lock_record_row('modules', 'id=%s', ['M'])
-        rows.assert_called_once_with('modules', 'id=%s', ['M'])
-        course.assert_called_once_with('FC', lock=True)
-        db.cursor.assert_not_called()
 
     def test_sqlite_lock_path_remains_noop(self):
         db = Mock(vendor='sqlite')
@@ -62,20 +52,18 @@ class RegistryCompositionRuntime(SimpleTestCase):
             revision_runtime.lock_record_row('modules', 'id=%s', ['M'])
         db.cursor.assert_not_called()
 
-    def test_course_scope_resets_after_exception(self):
+    def test_course_storage_routing_is_a_passthrough(self):
         from curriculum_api.catalogue.infrastructure.storage_context import native_only
-        def fail(module_catalogue_id):
-            self.assertTrue(native_only())
-            raise ValueError('synthetic save refusal')
-        with patch.object(reads, 'enabled', return_value=True), patch.object(reads, 'course', return_value={'id': 'FC'}):
-            with self.assertRaisesRegex(ValueError, 'synthetic save refusal'):
-                reads.with_course_storage(fail)('M')
-        self.assertFalse(native_only())
+        def save(module_catalogue_id):
+            self.assertFalse(native_only())
+            return module_catalogue_id
+        self.assertIs(reads.with_course_storage(save), save)
+        self.assertIsNone(reads.course('M', lock=True))
+        self.assertEqual(reads.free_rows('modules', 'id=%s', ['M']), [])
+        self.assertIsNone(writes.upsert('modules', {'module_catalogue_id': 'M'}))
 
     def test_fixture_injection_reaches_read_write_owners_and_restores_identity(self):
         original = learning_storage.course
         with composition_fixture(learning_storage, 'course', return_value=None) as fake:
             self.assertIs(reads.course, fake)
-            self.assertIs(writes.course, fake)
         self.assertIs(reads.course, original)
-        self.assertIs(writes.course, original)

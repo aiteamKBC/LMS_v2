@@ -105,7 +105,7 @@ class ModuleCalendarConsumers(ModuleCalendarPostgreSQL):
             invalidate.assert_called_once_with()
 
     def test_actual_owner_guard_refuses_another_editor_and_nonstaff(self):
-        from curriculum_api import module_collaboration as owner
+        from curriculum_api.catalogue.api import module_collaboration as owner
         from login import sessions
         request=RequestFactory().patch('/module/')
         store=Mock()

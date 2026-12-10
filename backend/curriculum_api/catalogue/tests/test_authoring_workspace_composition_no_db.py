@@ -29,7 +29,7 @@ class AuthoringWorkspaceComposition(SimpleTestCase):
         self.assertIs(authoring_read_transport.compact_authoring_rows, runtime.compact_authoring_rows)
         self.assertIs(programme_workspace_reads.programme_structure_child_rows,
                       programme_reads.programme_structure_child_rows)
-        for name in ('enabled', 'reset', 'native_read_table', 'read_table', '_ready', '_not_ready_until'):
+        for name in ('reset', 'read_table'):
             self.assertIs(getattr(learning_storage, name), getattr(routes, name))
 
     def test_memo_keys_match_original_including_defaults_columns_and_native_scope(self):
@@ -43,9 +43,10 @@ class AuthoringWorkspaceComposition(SimpleTestCase):
                     self.assertEqual(runtime.authoring_fetch_all.memo_key('modules', **kwargs),
                                      old.memo_key('modules', **kwargs))
 
-    def test_schema_gate_native_warm_cold_and_bootstrap_order_matches_original(self):
-        for native, ready, bootstrap in ((True, False, False), (True, True, True),
-                                         (False, True, True), (False, False, False), (False, False, True)):
+    def test_schema_gate_warm_cold_and_bootstrap_order_matches_original(self):
+        # The original also took a native free-course branch; native_only() is
+        # always False on the new database, so only the ordinary rows remain.
+        for ready, bootstrap in ((True, True), (False, False), (False, True)):
             results = []
             for old in (True, False):
                 events = []
@@ -54,7 +55,7 @@ class AuthoringWorkspaceComposition(SimpleTestCase):
                     runtime_bootstrap_allowed=lambda: events.append(('bootstrap',)) or bootstrap,
                 )
                 values = dict(_AUTHORING_TABLES_READY=ready, schema_gate=gate,
-                              native_only=lambda: native, AUTHORING_REQUIRED_TABLES=schema.AUTHORING_REQUIRED_TABLES,
+                              native_only=lambda: False, AUTHORING_REQUIRED_TABLES=schema.AUTHORING_REQUIRED_TABLES,
                               provision_module_authoring_tables=lambda: events.append(('provision',)))
                 if old:
                     ns = original('views.py', ('ensure_module_authoring_tables',), values)
@@ -69,7 +70,6 @@ class AuthoringWorkspaceComposition(SimpleTestCase):
 
     def test_schema_failure_never_marks_ready_and_propagates(self):
         with patch.object(schema, '_AUTHORING_TABLES_READY', False), \
-             patch.object(schema, 'native_only', return_value=False), \
              patch.object(schema.schema_gate, 'runtime_bootstrap_allowed', return_value=False), \
              patch.object(schema.schema_gate, 'require_tables', side_effect=RuntimeError('missing synthetic table')):
             with self.assertRaisesRegex(RuntimeError, 'missing synthetic table'):
@@ -85,57 +85,15 @@ class AuthoringWorkspaceComposition(SimpleTestCase):
         self.assertIn("globals().update", source)
         self.assertNotIn('_SCHEMA_READY_FLAGS', vars(views))
 
-    def test_read_route_preserves_native_union_physical_and_non_postgres_sources(self):
-        for vendor, native, enabled in (('postgresql', False, True), ('postgresql', False, False),
-                                        ('postgresql', True, False), ('sqlite', False, False)):
-            for table in ('modules', 'ksb_mappings', 'live_sessions', 'unrelated'):
-                db = SimpleNamespace(vendor=vendor, ops=SimpleNamespace(quote_name=lambda value: '[' + value + ']'))
-                for old in (True, False):
-                    values = dict(connection=db, native_only=lambda: native, enabled=Mock(return_value=enabled),
-                                  READ_VIEWS=routes.READ_VIEWS, NATIVE_VIEWS=routes.NATIVE_VIEWS)
-                    if old:
-                        ns = original('learning_storage.py', ('native_read_table', 'read_table'), values)
-                        expected = ns['read_table'](table, db)
-                        # The logical collection key survived the normalized KSB
-                        # rename. Only its physical route changed; views did not.
-                        if table == 'ksb_mappings' and not native and not enabled:
-                            expected = expected.replace('ksb_mappings', 'ksb_component_mappings')
-                        expected_calls = values['enabled'].call_args_list
-                    else:
-                        with patch.dict(vars(routes), values):
-                            self.assertEqual(routes.read_table(table, db), expected)
-                            self.assertEqual(values['enabled'].call_args_list, expected_calls)
-
-    def test_storage_readiness_cache_and_refresh_use_identical_sql_and_ttl(self):
-        outcomes = []
-        for old in (True, False):
-            clock = [100.0]
-            cursor = Mock()
-            cursor.__enter__ = Mock(return_value=cursor)
-            cursor.__exit__ = Mock(return_value=False)
-            cursor.fetchone.side_effect = [(False,), (True,), (True,)]
-            db = SimpleNamespace(vendor='postgresql', alias='synthetic',
-                                 settings_dict={'HOST': 'fixture', 'PORT': '5432', 'NAME': 'fixture'},
-                                 cursor=Mock(return_value=cursor))
-            ns = dict(connection=db, _ready={}, _not_ready_until={}, monotonic=lambda: clock[0],
-                      NATIVE_REQUIRED_COLUMNS=routes.NATIVE_REQUIRED_COLUMNS, NATIVE_VIEWS=routes.NATIVE_VIEWS)
-            with ExitStack() as stack:
-                if old:
-                    ns = original('learning_storage.py', ('enabled', 'reset'), ns)
-                else:
-                    stack.enter_context(patch.dict(vars(routes), ns))
-                    ns = vars(routes)
-                results = [ns['enabled'](db), ns['enabled'](db)]
-                clock[0] += 6
-                results += [ns['enabled'](db), ns['enabled'](db), ns['enabled'](db, refresh=True)]
-                outcomes.append((results, deepcopy(ns['_ready']), deepcopy(ns['_not_ready_until']),
-                                 cursor.execute.call_args_list, db.cursor.call_count))
-                ns['reset']()
-                self.assertEqual(ns['_ready'], {})
-                self.assertEqual(ns['_not_ready_until'], {})
-        self.assertEqual(*outcomes)
-        self.assertEqual(outcomes[0][0], [False, False, True, True, True])
-        self.assertEqual(outcomes[0][-1], 3)
+    def test_read_route_is_always_the_physical_table(self):
+        # The new database has no native free-course views: every logical
+        # table reads its physical table, with the normalized KSB rename.
+        for vendor in ('postgresql', 'sqlite'):
+            db = SimpleNamespace(vendor=vendor, ops=SimpleNamespace(quote_name=lambda value: '[' + value + ']'))
+            for table, physical in (('modules', 'modules'), ('ksb_mappings', 'ksb_component_mappings'),
+                                    ('live_sessions', 'live_sessions'), ('unrelated', 'unrelated')):
+                expected = f'"curriculum"."{physical}"' if vendor == 'postgresql' else '[' + physical + ']'
+                self.assertEqual(routes.read_table(table, db), expected)
 
     def test_workspace_default_composition_preserves_calls_projection_and_empty_ids(self):
         for text in (False, True):

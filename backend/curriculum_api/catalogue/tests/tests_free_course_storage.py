@@ -24,7 +24,7 @@ from django.utils import timezone
 from curriculum_api import views as v
 from curriculum_api.catalogue.api.free_course_import import import_content
 from curriculum_api.catalogue.api.free_course_import import import_plan
-from curriculum_api.legacy_free_course_adoption import adopted_courses
+from curriculum_api.catalogue.application.legacy_free_course_adoption import adopted_courses
 from curriculum_api.legacy_free_course_migration import adopted_id
 from curriculum_api.tests import CurriculumPersistenceHarness, CurriculumPersistenceTransactionHarness
 from curriculum_api.catalogue.tests import tests_standalone_courses as standalone

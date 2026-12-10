@@ -13,7 +13,7 @@ from django.test import SimpleTestCase
 
 from curriculum_api import schema_compat as sc
 from curriculum_api import views
-from curriculum_api.test_schema_compat_no_db import NORMALISED_KSB, PostgresVendor
+from curriculum_api.catalogue.tests.test_schema_compat_no_db import NORMALISED_KSB, PostgresVendor
 
 
 class FakeCursor:

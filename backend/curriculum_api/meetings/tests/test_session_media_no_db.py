@@ -8,7 +8,7 @@ from datetime import datetime
 from unittest.mock import Mock, patch
 
 from curriculum_api.meetings.tests.test_session_results_no_db import ROOT, functions
-from curriculum_api.session_media_policy import hidden_artifact_ids, recordings_for_transcript, recording_transcript_links
+from curriculum_api.meetings.domain.session_media_policy import hidden_artifact_ids, recordings_for_transcript, recording_transcript_links
 from curriculum_api.session_transcripts import parse_vtt_cues
 from curriculum_api.session_results_policy import instant
 

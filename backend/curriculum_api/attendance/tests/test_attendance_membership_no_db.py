@@ -11,7 +11,7 @@ from django.test import SimpleTestCase
 
 from curriculum_api.attendance.infrastructure import membership_reads as attendance_membership
 from curriculum_api import learner_status_counts
-from curriculum_api import qr_attendance
+from curriculum_api.attendance.api import qr_attendance
 
 
 def lineage(module_id, *, programme='P1', cohort='C1', group='G1', roster='inherited'):

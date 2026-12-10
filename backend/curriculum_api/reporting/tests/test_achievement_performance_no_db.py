@@ -7,7 +7,7 @@ from curriculum_api import views
 from curriculum_api.catalogue.tests.parity.composition_test_support import (
     composition_fixture,
 )
-from curriculum_api.ksb_achievement import achievement_definitions
+from curriculum_api.catalogue.domain.ksb_achievement import achievement_definitions
 from curriculum_api.ksb_coverage import build_coverage, normalise_required_definition
 
 

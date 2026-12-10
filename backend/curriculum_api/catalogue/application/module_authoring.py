@@ -338,7 +338,7 @@ def save_module_authoring_structure(
     if week_boundary_mode and authored_week_count > 104:
         raise ModuleAuthoringValidationError([{'path': 'weeksNumber', 'message': 'Choose between 1 and 104 study weeks.'}])
     if week_boundary_mode and authored_week_count:
-        from curriculum_api.study_weeks import build_study_week_plan
+        from curriculum_api.catalogue.domain.study_weeks import build_study_week_plan
         study_start = parse_date(payload.get('startDate', payload.get('start_date', existing_module_row.get('start_date'))))
         study_end = parse_date(payload.get('endDate', payload.get('end_date', existing_module_row.get('end_date'))))
         if study_start:

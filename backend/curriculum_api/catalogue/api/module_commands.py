@@ -559,7 +559,7 @@ def curriculum_module_detail(
         if not rename_only and module_week_boundary_mode(candidate) == 'calendar':
             study_start = parse_date(candidate.get('start_date'))
             if study_start and resolved_weeks_number:
-                from curriculum_api.study_weeks import build_study_week_plan
+                from curriculum_api.catalogue.domain.study_weeks import build_study_week_plan
                 try:
                     build_study_week_plan(study_start, resolved_weeks_number, set(), {},
                                           module_week_starts_on(candidate), parse_date(candidate.get('end_date')))

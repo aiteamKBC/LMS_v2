@@ -75,17 +75,12 @@ def insert_row(
 
 def update_rows(
     table, where_sql, where_params, payload, allow_null_columns=None, *, execute_returning,
-    filtered_payload, load_free_course_columns, native_only, note_live_rows,
-    note_previous_content_modules, quote_ident, table_name, update_authoring_rows, versioning,
-    written_rows,
+    filtered_payload, note_live_rows, note_previous_content_modules, quote_ident, table_name,
+    versioning, written_rows,
 ):
     values = filtered_payload(table, payload, allow_null_columns=allow_null_columns)
     if not values:
         raise ValueError(f'No writable columns found for {table}.')
-    if native_only():
-        COLUMNS = load_free_course_columns()
-        if table in COLUMNS:
-            return update_authoring_rows(table, where_sql, where_params, values)
     assignments = ', '.join(f'{quote_ident(column)} = %s' for column in values)
     query = f'update {table_name(table)} set {assignments} where {where_sql} returning *'
     note_previous_content_modules(table, where_sql=where_sql, where_params=where_params, payloads=[values])

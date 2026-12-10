@@ -47,7 +47,7 @@ class ModuleProgressDialogSummaryTests(SimpleTestCase):
         }
         request = RequestFactory().get('/x', {'moduleProgress': '1', 'view': 'summary'})
         with composition_fixture(views, 'scope_learner_ksb_impact_payload', return_value=(payload, None)), \
-             mock.patch('curriculum_api.learner_activity_status.enrich') as enrich:
+             mock.patch('curriculum_api.reporting.api.learner_activity_status.enrich') as enrich:
             response = views.curriculum_module_learner_ksb_impact(request, 'MOD-1')
 
         body = json.loads(response.content)

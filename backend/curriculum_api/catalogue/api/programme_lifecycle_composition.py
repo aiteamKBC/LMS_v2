@@ -5,7 +5,7 @@ domain policies, SQL and transaction behavior remain in their existing owners.
 Public signatures and response contracts are unchanged."""
 from curriculum_api import archive_state
 from curriculum_api import calendar_holidays
-from curriculum_api import group_coaches
+from curriculum_api.catalogue.infrastructure import group_coaches
 from curriculum_api.catalogue.api.adapters import permanent_delete_reference_refusal
 from curriculum_api.catalogue.api.cache_lifecycle import invalidate_curriculum_cache
 from curriculum_api.catalogue.api.responses import json_error

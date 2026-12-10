@@ -1,5 +1,5 @@
 """Native MCM targets and prior-occurrence outcomes scoped to learner and coach."""
-from curriculum_api import mcm_planning
+from curriculum_api.review_management.domain import mcm_planning
 from curriculum_api.catalogue.domain.values import as_json_value
 from curriculum_api.review_management.domain.classification import REVIEW_TYPE_CODE_MCM
 from curriculum_api.review_management.domain.instance_rules import STATUS_NOT_SCHEDULED, STATUS_SCHEDULED

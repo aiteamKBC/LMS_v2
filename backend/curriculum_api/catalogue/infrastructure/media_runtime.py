@@ -3,7 +3,7 @@
 Existing algorithms and call contracts are preserved; dependencies have explicit owners.
 No import of the legacy views module.
 """
-from curriculum_api import upload_storage
+from curriculum_api.catalogue.infrastructure import upload_storage
 from curriculum_api.catalogue.domain.read_contracts import COMPONENT_UPLOAD_EXTENSIONS
 from curriculum_api.catalogue.domain.read_contracts import COMPONENT_UPLOAD_MAX_BYTES
 from curriculum_api.catalogue.infrastructure.authoring_runtime import authoring_fetch_all

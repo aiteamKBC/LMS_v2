@@ -96,7 +96,7 @@ npm exec -- vitest run src/pages/coaching-recordings src/api/coachingRecordings.
 ```
 
 These are isolated, mocked regressions. The separate
-`curriculum_api.test_recording_direct_postgres` suite exercises actual PostgreSQL
+`curriculum_api.meetings.tests.test_recording_direct_postgres` suite exercises actual PostgreSQL
 locks, simultaneous aliases and collection provisioning. Run it only through a
 runner that verifies the actual local host, port and data directory and creates
 a fresh disposable `lms_gate_coaches_*` database; a database name alone does not

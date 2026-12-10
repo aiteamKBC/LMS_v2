@@ -7,7 +7,7 @@ import uuid
 from django.core.management.base import BaseCommand, CommandError
 
 from curriculum_api.bunny_stream import BunnyStream, VideoImportError, live_library_id, library_secret
-from curriculum_api.live_recording_migration import plan_migrations, plan_fingerprint, apply_migration_plan
+from curriculum_api.meetings.infrastructure.live_recording_migration import plan_migrations, plan_fingerprint, apply_migration_plan
 from curriculum_api.models import CurriculumVideoImport
 
 

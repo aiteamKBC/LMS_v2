@@ -125,7 +125,7 @@ class SchemaNotProvisionedMiddleware:
             code = exception.code if isinstance(exception, CatalogueReadUnavailable) else 'staff_directory_unavailable'
             logger.warning('Required curriculum read unavailable: %s', code)
             return JsonResponse({'error': str(exception), 'code': code}, status=503)
-        from .progress_errors import LearnerProgressUnavailable
+        from .reporting.domain.progress_errors import LearnerProgressUnavailable
         from .schema_compat import UnsupportedOnNormalisedSchema
         if isinstance(exception, LearnerProgressUnavailable):
             # Never a 200 with empty totals: that read as "no learner has

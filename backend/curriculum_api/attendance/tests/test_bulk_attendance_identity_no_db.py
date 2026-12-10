@@ -9,10 +9,10 @@ from django.test import RequestFactory, SimpleTestCase
 from learner_api.models import EnrolmentUser, LearnerProfile
 
 from curriculum_api.attendance.infrastructure import profile_identity as identity
-from curriculum_api import bulk_attendance_live_day as manual
+from curriculum_api.attendance.api import bulk_attendance_live_day as manual
 from curriculum_api.attendance.api import live_register as daily
 from curriculum_api.attendance.infrastructure import live_register_reads as daily_reader
-from curriculum_api import bulk_attendance_live_register as register
+from curriculum_api.attendance.infrastructure import bulk_attendance_live_register as register
 
 
 class Rows(list):
@@ -69,7 +69,7 @@ class LearnerOwnedIdentityTests(SimpleTestCase):
         self.enterContext(patch.object(LearnerProfile, 'objects', self.profiles))
         self.enterContext(patch.object(EnrolmentUser.all_learners, 'get_queryset',
                                       side_effect=AssertionError('Created_users must not be read')))
-        self.enterContext(patch('curriculum_api.parallel_attendance_register.saved_parallel_links', return_value=({}, {})))
+        self.enterContext(patch('curriculum_api.attendance.application.parallel_attendance_register.saved_parallel_links', return_value=({}, {})))
         self.enterContext(patch.object(daily_reader, 'saved_parallel_links', return_value=({}, {})))
         self.enterContext(patch.object(daily_reader, 'apply_recorded_outcomes', side_effect=lambda rows: rows))
 
@@ -139,7 +139,7 @@ class LearnerOwnedIdentityTests(SimpleTestCase):
              patch.object(manual, 'connections', {'default': MagicMock()}), \
              patch.object(manual.router, 'db_for_write', return_value='default'), \
              patch.object(manual, 'upsert_live_session_register') as save, \
-             patch('curriculum_api.parallel_attendance_register.reconcile_parallel_attendance'), \
+             patch('curriculum_api.attendance.application.parallel_attendance_register.reconcile_parallel_attendance'), \
              patch('engagement_api.feedback_delivery.reconcile_feedback_after_attendance_commit') as feedback:
             response = manual.bulk_attendance_live_day(RequestFactory().post('/synthetic/', {
                 'learnerIds': ['301'], 'moduleCatalogueId': 'M1', 'date': '2026-10-17',

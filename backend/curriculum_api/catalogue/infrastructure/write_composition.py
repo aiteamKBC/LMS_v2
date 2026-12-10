@@ -5,7 +5,7 @@ No import of the legacy views module.
 """
 from curriculum_api import calendar_holidays
 from curriculum_api import curriculum_names
-from curriculum_api import group_coaches
+from curriculum_api.catalogue.infrastructure import group_coaches
 from curriculum_api import versioning
 from curriculum_api.catalogue.infrastructure.authoring_runtime import authoring_fetch_all
 from curriculum_api.catalogue.infrastructure.authoring_schema_runtime import COHORT_AUTHORING_DETAILS_TABLE
@@ -26,7 +26,7 @@ from django.db import connection
 def note_live_rows(table, rows):
     from curriculum_api.catalogue.infrastructure.write_notifications import note_live_rows as implementation
     def load_content_cache():
-        from curriculum_api import content_cache as operation
+        from curriculum_api.catalogue.infrastructure import content_cache as operation
         return operation
     def note_rows(*args, **kwargs):
         from curriculum_api.catalogue.infrastructure.module_epochs import note_rows as operation

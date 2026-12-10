@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 import requests
 
 from curriculum_api.bunny_stream import BunnyStream, MissingProgrammeCollection, VideoImportError, is_bunny_url, playback_url, video_title
-from curriculum_api.video_sources import _drive_confirmation, _public_target, download_url, download_video, source_url, validate_video, youtube_url
+from curriculum_api.catalogue.infrastructure.video_sources import _drive_confirmation, _public_target, download_url, download_video, source_url, validate_video, youtube_url
 
 VIDEO_ID = 'c1c2c3c4-1234-5678-abcd-123456789abc'
 MP4 = b'\x00\x00\x00\x20ftypisom' + b'\x00' * 64
@@ -269,7 +269,7 @@ class VideoSourceTests(unittest.TestCase):
     def test_youtube_download_yields_verified_bytes_without_fetching_the_watch_page(self):
         from contextlib import nullcontext
         with patch('curriculum_api.youtube_download.download_youtube', return_value=nullcontext(io.BytesIO(MP4))) as downloader, \
-             patch('curriculum_api.video_sources.public_response') as public:
+             patch('curriculum_api.catalogue.infrastructure.video_sources.public_response') as public:
             with download_video('https://youtu.be/abcdefghijk') as stream:
                 self.assertEqual(stream.read(), MP4)
         self.assertEqual(downloader.call_args.args[0], 'https://www.youtube.com/watch?v=abcdefghijk')
@@ -281,13 +281,13 @@ class VideoSourceTests(unittest.TestCase):
                 download_url(url)
 
     def test_all_resolved_addresses_must_be_public(self):
-        with patch('curriculum_api.video_sources.socket.getaddrinfo', return_value=[
+        with patch('curriculum_api.catalogue.infrastructure.video_sources.socket.getaddrinfo', return_value=[
             (2, 1, 6, '', ('8.8.8.8', 443)), (2, 1, 6, '', ('127.0.0.1', 443))]):
             with self.assertRaises(VideoImportError):
                 _public_target('https://example.com/video')
 
     def test_private_ipv6_is_rejected(self):
-        with patch('curriculum_api.video_sources.socket.getaddrinfo', return_value=[(10, 1, 6, '', ('::1', 443, 0, 0))]):
+        with patch('curriculum_api.catalogue.infrastructure.video_sources.socket.getaddrinfo', return_value=[(10, 1, 6, '', ('::1', 443, 0, 0))]):
             with self.assertRaises(VideoImportError):
                 _public_target('https://example.com/video')
 
@@ -307,7 +307,7 @@ class VideoSourceTests(unittest.TestCase):
     def test_empty_and_oversized_uploads_are_rejected(self):
         with self.assertRaises(VideoImportError):
             validate_video(io.BytesIO())
-        with patch('curriculum_api.video_sources.MAX_VIDEO_BYTES', 10), self.assertRaises(VideoImportError):
+        with patch('curriculum_api.catalogue.infrastructure.video_sources.MAX_VIDEO_BYTES', 10), self.assertRaises(VideoImportError):
             validate_video(io.BytesIO(MP4))
 
     def test_stream_download_is_bounded_and_not_returned_on_failure(self):
@@ -315,7 +315,7 @@ class VideoSourceTests(unittest.TestCase):
         @contextmanager
         def upstream(_):
             yield Mock(headers={'Content-Type': 'video/mp4'}, read=Mock(side_effect=[MP4, b'']))
-        with patch('curriculum_api.video_sources.public_response', upstream), patch('curriculum_api.video_sources.MAX_VIDEO_BYTES', 10):
+        with patch('curriculum_api.catalogue.infrastructure.video_sources.public_response', upstream), patch('curriculum_api.catalogue.infrastructure.video_sources.MAX_VIDEO_BYTES', 10):
             with self.assertRaisesRegex(VideoImportError, '300 MB'):
                 with download_video('https://example.com/a.mp4'):
                     self.fail('Oversized source must not be yielded')
@@ -352,7 +352,7 @@ class SeparateLibraryCredentialsTests(unittest.TestCase):
         self.assertEqual(BunnyStream('999999', api_key='explicit-synthetic').api_key, 'explicit-synthetic')
 
     def test_saved_playback_uses_the_security_key_for_its_library(self):
-        from curriculum_api.session_bunny_policy import signed_embed
+        from curriculum_api.meetings.infrastructure.session_bunny_policy import signed_embed
         for library, key in (('798153', 'synthetic-materials-token'), ('796471', 'synthetic-live-token')):
             url = signed_embed(library, VIDEO_ID, now=100)
             query = parse_qs(urlsplit(url).query)
@@ -361,7 +361,7 @@ class SeparateLibraryCredentialsTests(unittest.TestCase):
             self.assertIn('/embed/' + library + '/', url)
 
     def test_missing_live_security_key_leaves_old_playback_working(self):
-        from curriculum_api.session_bunny_policy import signed_embed
+        from curriculum_api.meetings.infrastructure.session_bunny_policy import signed_embed
         with patch.dict(os.environ, BUNNY_LIVE_STREAM_TOKEN_KEY=''):
             with self.assertRaises(VideoImportError):
                 signed_embed('796471', VIDEO_ID)

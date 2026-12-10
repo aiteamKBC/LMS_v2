@@ -6,7 +6,7 @@ from contextlib import closing
 from datetime import date, timedelta
 from types import SimpleNamespace
 
-from curriculum_api.study_weeks import build_study_week_plan, study_week_end_date
+from curriculum_api.catalogue.domain.study_weeks import build_study_week_plan, study_week_end_date
 from curriculum_api.weekly_schedule import WEEKDAYS, merged_week_boundary_mode, module_week_boundary_mode
 
 

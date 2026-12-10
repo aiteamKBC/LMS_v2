@@ -443,7 +443,7 @@ with `kbc_bunny_test_` are accepted. It refuses a nonempty database and blocks
 external network connections.
 
 ```powershell
-.\.venv\Scripts\python.exe -m curriculum_api.run_video_postgres_tests --connection-file <private-test-connection.json> --data-directory <verified-local-cluster-directory>
+.\.venv\Scripts\python.exe -m curriculum_api.catalogue.tests.run_video_postgres_tests --connection-file <private-test-connection.json> --data-directory <verified-local-cluster-directory>
 ```
 
 From the repository root:
@@ -469,7 +469,7 @@ are needed to validate this change.
 - PostgreSQL backend command above: PASS, 89 tests on a newly initialized,
   isolated local PostgreSQL 18.6 cluster with synthetic data. The exact local
   invocation from `backend` was
-  `.\.venv\Scripts\python.exe -m curriculum_api.run_video_postgres_tests --connection-file ../.qa-tmp/bunny-postgres-test.json --data-directory $bunnyTestConfig.data_directory`,
+  `.\.venv\Scripts\python.exe -m curriculum_api.catalogue.tests.run_video_postgres_tests --connection-file ../.qa-tmp/bunny-postgres-test.json --data-directory $bunnyTestConfig.data_directory`,
   where `$bunnyTestConfig` was loaded from that ignored private connection file.
   Both real migrations ran. Cases cover direct SQL inserts/source updates,
   module/template scoping, unchanged historical videos, transactional rollback
@@ -600,7 +600,7 @@ Final checks on the changed code:
 - `python -m curriculum_api.run_video_import_tests` using the backend virtualenv:
   PASS, 104 tests on in-memory SQLite, including existing local/Azure storage and
   range-serving regressions; all external network access blocked.
-- `python -m curriculum_api.run_video_postgres_tests --connection-file ../.qa-tmp/bunny-postgres-test.json --data-directory $bunnyTestConfig.data_directory`
+- `python -m curriculum_api.catalogue.tests.run_video_postgres_tests --connection-file ../.qa-tmp/bunny-postgres-test.json --data-directory $bunnyTestConfig.data_directory`
   using the backend virtualenv: PASS, 123 tests on a verified fresh empty local
   PostgreSQL database with synthetic tables. Includes MP4 bytes/range responses,
   module/template source persistence, queue deduplication, retry after Bunny
@@ -640,7 +640,7 @@ Validation used synthetic fixtures and mocked remote services only:
 
 - `python -m curriculum_api.run_video_import_tests` from `backend` with its
   virtualenv: PASS, 111 tests, in-memory SQLite with external network blocked.
-- `python -m curriculum_api.run_video_postgres_tests --connection-file ../.qa-tmp/bunny-postgres-test.json --data-directory $bunnyTestConfig.data_directory`:
+- `python -m curriculum_api.catalogue.tests.run_video_postgres_tests --connection-file ../.qa-tmp/bunny-postgres-test.json --data-directory $bunnyTestConfig.data_directory`:
   PASS, 132 tests on a verified fresh empty local PostgreSQL database. Includes
   Save/trigger deduplication, commit visibility, and rollback of both the source
   update and trigger event when queue creation fails. The owned cluster was

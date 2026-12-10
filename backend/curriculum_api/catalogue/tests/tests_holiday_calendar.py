@@ -27,7 +27,8 @@ from django.db import connection
 from django.test import SimpleTestCase, TestCase
 from coach_api.tests_support.transaction_cases import CoachTransactionTestCase
 
-from curriculum_api import england_holidays, views
+from curriculum_api import views
+from curriculum_api.catalogue.application import england_holidays
 
 
 # --------------------------------------------------------------------------

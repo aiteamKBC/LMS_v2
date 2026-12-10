@@ -11,7 +11,7 @@ from django.test import SimpleTestCase
 
 from curriculum_api.catalogue.infrastructure import placement_reads as cn
 from curriculum_api import curriculum_names as staff_names
-from curriculum_api import group_coaches
+from curriculum_api.catalogue.infrastructure import group_coaches
 
 
 def lookup_cursor(rows):

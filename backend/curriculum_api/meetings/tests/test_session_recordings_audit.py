@@ -10,7 +10,7 @@ from django.core.management.base import CommandError
 from django.test import SimpleTestCase
 from azure.core.exceptions import ResourceNotFoundError
 
-from curriculum_api import session_recordings_audit as audit
+from curriculum_api.meetings.application import session_recordings_audit as audit
 
 
 class SessionRecordingsAuditTests(SimpleTestCase):

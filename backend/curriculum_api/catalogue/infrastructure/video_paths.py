@@ -1,6 +1,6 @@
 """Resolve existing generated LMS video paths without upload orchestration."""
 import re
-from curriculum_api import upload_storage
+from curriculum_api.catalogue.infrastructure import upload_storage
 
 
 UPLOAD_ROOT = 'curriculum_component_uploads'
