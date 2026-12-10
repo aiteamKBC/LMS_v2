@@ -79,6 +79,7 @@ describe('quiz requirements loading', () => {
     ] });
     renderPage(kind, '?module=Marketing&week=Week%202');
     const panel = await screen.findByRole('region', { name: 'Mapped KSBs' });
+    expect(screen.getByRole('button', { name: 'Back' })).toBeVisible();
     expect(panel).toHaveTextContent('K1 description');
     expect(panel).not.toHaveTextContent(/K99|S99/);
     expect(mocks.start).not.toHaveBeenCalled();
@@ -152,9 +153,24 @@ describe('quiz requirements loading', () => {
     }
   });
 
+  it.each(['commercial', 'apprenticeship'])('does not infer a saved reflection from a passed low-score %s attempt', async kind => {
+    mocks.detail.mockResolvedValue({ ...detail, quizAttempts: [{ quizId: 1, attempt: 1, passed: true,
+      grade: .1, achievedScore: 1, totalScore: 10, submittedAt: '2026-10-01T09:00:00Z' }] });
+    mocks.quiz.mockResolvedValue({ ...(await mocks.quiz()), passingGrade: 0 });
+    renderPage(kind);
+    await waitFor(() => expect(mocks.loadReflection).toHaveBeenCalledWith({ learnerKind: kind,
+      learnerId: '501', activityType: 'quiz', activityId: 'quiz-1' }, { revalidate: true }));
+    await waitFor(() => expect(screen.queryByText('Checking saved reflection…')).not.toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'View saved reflection' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /View Result Details/i }));
+    expect(await screen.findByText('Quiz Passed!')).toBeVisible();
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it.each(['commercial', 'apprenticeship'])('reopens the %s quiz reflection using the original quiz submission identity', async kind => {
     mocks.detail.mockResolvedValue({ ...detail, quizAttempts: [{ quizId: 1, attempt: 1, submittedAt: '2026-10-01T09:00:00Z', passed: true }] });
-    mocks.loadReflection.mockResolvedValue({ status: 'accepted', learningReflection: 'Saved quiz learning.', coachFeedback: 'Quiz reflection accepted.' });
+    mocks.loadReflection.mockResolvedValue({ id: 'saved-quiz-reflection', status: 'accepted', learningReflection: 'Saved quiz learning.', coachFeedback: 'Quiz reflection accepted.' });
     renderPage(kind);
     fireEvent.click(await screen.findByRole('button', { name: 'View saved reflection' }));
     expect(await screen.findByText('Saved quiz learning.')).toBeVisible();

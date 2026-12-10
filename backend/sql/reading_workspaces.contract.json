@@ -1,0 +1,206 @@
+{
+  "verifiedAt": "2026-12-08",
+  "project": "green-term-97168878",
+  "branch": "br-raspy-sky-abvs8lq9",
+  "branchName": "lms-ideal-architecture",
+  "database": "neondb",
+  "schema": "Learner",
+  "table": "reading_workspaces",
+  "owner": "neondb_owner",
+  "relrowsecurity": false,
+  "relforcerowsecurity": false,
+  "relacl": null,
+  "objects": [
+    {
+      "kind": "column",
+      "definition": {
+        "name": "account_id",
+        "type": "bigint",
+        "default": null,
+        "not_null": true
+      }
+    },
+    {
+      "kind": "column",
+      "definition": {
+        "name": "component_ref",
+        "type": "character varying(100)",
+        "default": null,
+        "not_null": true
+      }
+    },
+    {
+      "kind": "column",
+      "definition": {
+        "name": "document_version",
+        "type": "character varying(64)",
+        "default": null,
+        "not_null": true
+      }
+    },
+    {
+      "kind": "column",
+      "definition": {
+        "name": "preferences",
+        "type": "jsonb",
+        "default": "'{}'::jsonb",
+        "not_null": true
+      }
+    },
+    {
+      "kind": "column",
+      "definition": {
+        "name": "notes",
+        "type": "jsonb",
+        "default": "'[]'::jsonb",
+        "not_null": true
+      }
+    },
+    {
+      "kind": "column",
+      "definition": {
+        "name": "revision",
+        "type": "bigint",
+        "default": "1",
+        "not_null": true
+      }
+    },
+    {
+      "kind": "column",
+      "definition": {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "default": "now()",
+        "not_null": true
+      }
+    },
+    {
+      "kind": "column",
+      "definition": {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "default": "now()",
+        "not_null": true
+      }
+    },
+    {
+      "kind": "constraint",
+      "definition": {
+        "name": "reading_workspaces_account_id_fkey",
+        "validated": true,
+        "definition": "FOREIGN KEY (account_id) REFERENCES login.\"Login_accounts\"(id) ON DELETE CASCADE"
+      }
+    },
+    {
+      "kind": "constraint",
+      "definition": {
+        "name": "reading_workspaces_account_id_not_null",
+        "validated": true,
+        "definition": "NOT NULL account_id"
+      }
+    },
+    {
+      "kind": "constraint",
+      "definition": {
+        "name": "reading_workspaces_component_ref_not_null",
+        "validated": true,
+        "definition": "NOT NULL component_ref"
+      }
+    },
+    {
+      "kind": "constraint",
+      "definition": {
+        "name": "reading_workspaces_created_at_not_null",
+        "validated": true,
+        "definition": "NOT NULL created_at"
+      }
+    },
+    {
+      "kind": "constraint",
+      "definition": {
+        "name": "reading_workspaces_document_version_check",
+        "validated": true,
+        "definition": "CHECK (((document_version)::text ~ '^[a-f0-9]{64}$'::text))"
+      }
+    },
+    {
+      "kind": "constraint",
+      "definition": {
+        "name": "reading_workspaces_document_version_not_null",
+        "validated": true,
+        "definition": "NOT NULL document_version"
+      }
+    },
+    {
+      "kind": "constraint",
+      "definition": {
+        "name": "reading_workspaces_notes_check",
+        "validated": true,
+        "definition": "CHECK ((jsonb_typeof(notes) = 'array'::text))"
+      }
+    },
+    {
+      "kind": "constraint",
+      "definition": {
+        "name": "reading_workspaces_notes_not_null",
+        "validated": true,
+        "definition": "NOT NULL notes"
+      }
+    },
+    {
+      "kind": "constraint",
+      "definition": {
+        "name": "reading_workspaces_pkey",
+        "validated": true,
+        "definition": "PRIMARY KEY (account_id, component_ref, document_version)"
+      }
+    },
+    {
+      "kind": "constraint",
+      "definition": {
+        "name": "reading_workspaces_preferences_check",
+        "validated": true,
+        "definition": "CHECK ((jsonb_typeof(preferences) = 'object'::text))"
+      }
+    },
+    {
+      "kind": "constraint",
+      "definition": {
+        "name": "reading_workspaces_preferences_not_null",
+        "validated": true,
+        "definition": "NOT NULL preferences"
+      }
+    },
+    {
+      "kind": "constraint",
+      "definition": {
+        "name": "reading_workspaces_revision_check",
+        "validated": true,
+        "definition": "CHECK ((revision > 0))"
+      }
+    },
+    {
+      "kind": "constraint",
+      "definition": {
+        "name": "reading_workspaces_revision_not_null",
+        "validated": true,
+        "definition": "NOT NULL revision"
+      }
+    },
+    {
+      "kind": "constraint",
+      "definition": {
+        "name": "reading_workspaces_updated_at_not_null",
+        "validated": true,
+        "definition": "NOT NULL updated_at"
+      }
+    },
+    {
+      "kind": "index",
+      "definition": {
+        "name": "reading_workspaces_pkey",
+        "definition": "CREATE UNIQUE INDEX reading_workspaces_pkey ON \"Learner\".reading_workspaces USING btree (account_id, component_ref, document_version)"
+      }
+    }
+  ]
+}

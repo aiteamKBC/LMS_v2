@@ -229,6 +229,7 @@ class GenericQuizCompatibilityTests(SimpleTestCase):
             objects=SimpleNamespace(get=lambda **_kwargs: source_row),
             DoesNotExist=missing,
         )
+        model.objects.defer = lambda *_fields: model.objects
 
         def programme_projection(*_args, activity_component_id=None, **_kwargs):
             learner_detail._activity_module_components([], activity_component_id)
@@ -250,6 +251,7 @@ class GenericQuizCompatibilityTests(SimpleTestCase):
             objects=SimpleNamespace(get=lambda **_kwargs: source_row),
             DoesNotExist=missing,
         )
+        model.objects.defer = lambda *_fields: model.objects
         unexpected = learner_detail.ServiceError(
             "Synthetic unrelated service failure.", code="unavailable", status=503,
         )
@@ -332,6 +334,25 @@ class GenericQuizCompatibilityTests(SimpleTestCase):
         self.assertIsNone(error)
         all_learners.get.assert_called_once_with(pk="19")
         default_manager.get.assert_not_called()
+
+    def test_only_quiz_get_opts_into_the_read_optimization(self):
+        source_row = source()
+        manager = Mock()
+        manager.get.return_value = source_row
+        manager.defer.return_value = manager
+        model = SimpleNamespace(objects=manager, all_learners=manager,
+                                DoesNotExist=type('Missing', (Exception,), {}))
+        assigned = {'componentId': 'PROGRAMME-Q1', 'isQuiz': True, 'quizMeta': {'quizId': 7}}
+        with patch.dict(quizzes.SOURCE_MODELS, {'commercial': model}), patch(
+            'learner_api.learner_detail.build_learner_detail', return_value={'components': [assigned]}
+        ) as projection:
+            for read in (False, True):
+                _, component, error = quizzes._programme_quiz_context(
+                    'commercial', '19', 7, 'PROGRAMME-Q1', include_retired=read)
+                self.assertIsNone(error)
+                self.assertIs(component, assigned)
+                self.assertEqual(projection.call_args.kwargs.get('optimize_quiz_read', False), read)
+        manager.defer.assert_called_once_with('learning_plan', 'training_plan', 'free_courses')
 
     def test_standalone_programme_quiz_requires_the_exact_assigned_identity(self):
         from .quiz_component_identity import standalone_quiz_component_id

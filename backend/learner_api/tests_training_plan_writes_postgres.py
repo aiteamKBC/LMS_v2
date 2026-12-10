@@ -90,18 +90,45 @@ def _payload_for(learner_id: int):
 
 
 class CanonicalTrainingPlanWriterPostgresTests(TestCase):
-    databases = {DB}
+    databases = {'default', DB}
 
     @classmethod
     def setUpClass(cls):
-        super().setUpClass()
-        if not settings.USE_SECURITY_TEST_BRANCH:
-            raise AssertionError("Refusing writer tests outside guarded security-branch mode.")
+        if not (settings.USE_SECURITY_TEST_BRANCH or settings.USE_DISPOSABLE_POSTGRES_TEST):
+            raise AssertionError("Refusing writer tests outside a guarded PostgreSQL test database.")
         if connections[DB].vendor != "postgresql":
             raise AssertionError("Phase-1 writer integration tests require PostgreSQL.")
+        super().setUpClass()
 
     @classmethod
     def setUpTestData(cls):
+        if settings.USE_DISPOSABLE_POSTGRES_TEST:
+            suffix = uuid.uuid4().hex
+            module_ids = [f"PLAN-MODULE-{suffix}-A", f"PLAN-MODULE-{suffix}-B"]
+            programme_ids = [f"PLAN-PROGRAMME-{suffix}-A", f"PLAN-PROGRAMME-{suffix}-B"]
+            with connections[DB].cursor() as cursor:
+                for module_id, programme_id in zip(module_ids, programme_ids):
+                    cursor.execute(
+                        "INSERT INTO curriculum.modules (module_catalogue_id, programme_id, title, status) "
+                        "VALUES (%s, %s, %s, 'active')",
+                        [module_id, programme_id, module_id],
+                    )
+                week_ids = [f"PLAN-WEEK-{suffix}-1", f"PLAN-WEEK-{suffix}-2"]
+                for position, week_id in enumerate(week_ids):
+                    cursor.execute(
+                        "INSERT INTO curriculum.weeks "
+                        "(id, module_catalogue_id, week_number, display_order, title, status) "
+                        "VALUES (%s, %s, %s, %s, %s, 'active')",
+                        [week_id, module_ids[0], position + 1, position, week_id],
+                    )
+                for position in range(2):
+                    cursor.execute(
+                        "INSERT INTO curriculum.components "
+                        "(id, module_catalogue_id, week_id, type, title, display_order, status) "
+                        "VALUES (%s, %s, %s, 'reading', %s, %s, 'active')",
+                        [f"PLAN-COMPONENT-{suffix}-{position}", module_ids[0], week_ids[0],
+                         f"Component {position}", position],
+                    )
         components = list(
             ModuleAuthoringComponent.objects.using(DB)
             .order_by("module_catalogue_id", "week_id", "display_order", "id")
@@ -533,15 +560,15 @@ class CanonicalTrainingPlanWriterPostgresTests(TestCase):
 
 
 class CanonicalTrainingPlanHistoryProtectionPostgresTests(TestCase):
-    databases = {DB}
+    databases = {'default', DB}
 
     @classmethod
     def setUpClass(cls):
-        super().setUpClass()
         if not settings.USE_SECURITY_TEST_BRANCH:
             raise AssertionError("Refusing history tests outside guarded security-branch mode.")
         if connections[DB].vendor != "postgresql":
             raise AssertionError("History-protection integration tests require PostgreSQL.")
+        super().setUpClass()
 
     def test_progress_dependency_blocks_cascade_and_keeps_link(self):
         # Choose the smallest linked plan so this safety proof remains focused

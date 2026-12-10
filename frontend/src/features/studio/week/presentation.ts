@@ -1,0 +1,58 @@
+import type { CanonicalSelectedWeek, CanonicalWeek } from '@/api/weeklyLearning';
+import type { WebPointPlan } from '@/api/webWeekPoints';
+import type { StudioPointGroup } from '../learning/model';
+import reviewed from './reviewedWeeklyResources.json';
+
+type Activity = CanonicalSelectedWeek['activities'][number];
+export type WeeklyResourceRole = 'song' | 'podcast' | 'chapter_reading';
+const weeklyRole = (value: unknown): value is WeeklyResourceRole =>
+  value === 'song' || value === 'podcast' || value === 'chapter_reading';
+
+// Optional metadata is emitted only by the Studio projection. Legacy Tab
+// payloads/types and canonical sourceContentType are not changed by this map.
+export function studioMetadata(activity: Activity) {
+  const value = 'studio' in activity ? activity.studio : null;
+  if (!value || typeof value !== 'object') return {};
+  return {
+    navigationOnly: 'navigationOnly' in value && value.navigationOnly === true,
+    guideTitle: 'guideTitle' in value && typeof value.guideTitle === 'string' ? value.guideTitle : undefined,
+    sourceSectionTitle: 'sourceSectionTitle' in value && typeof value.sourceSectionTitle === 'string' ? value.sourceSectionTitle : undefined,
+    sourceMaterialId: 'sourceMaterialId' in value && typeof value.sourceMaterialId === 'number' ? value.sourceMaterialId : undefined,
+  };
+}
+
+export function weeklyResourceRole(week: CanonicalWeek, activity: Activity, points: WebPointPlan | null): WeeklyResourceRole | null {
+  // An authored role always wins, including a non-weekly role.
+  if (activity.sourceContentType) return weeklyRole(activity.sourceContentType) ? activity.sourceContentType : null;
+  const row = reviewed.find(entry => entry.moduleId === week.moduleId && entry.weekId === week.weekId && entry.componentId === activity.id);
+  if (!row || !weeklyRole(row.role)) return null;
+  const metadata = studioMetadata(activity);
+  if (row.sourceMaterialId !== null && metadata.sourceMaterialId !== row.sourceMaterialId) return null;
+  if (row.sourceSectionTitle !== null && metadata.sourceSectionTitle !== row.sourceSectionTitle) return null;
+  if (row.overviewGroupId) {
+    const configured = week.weekId ? points?.weeks[week.weekId] : null;
+    if (configured?.moduleId !== week.moduleId || !configured.points.some(point =>
+      point.id === row.overviewGroupId && point.componentIds.includes(activity.id))) return null;
+  }
+  return row.role;
+}
+
+export function weeklyContainer(title: string): 'overview' | 'case-study' | 'other' | null {
+  switch (title.trim().toLowerCase().replaceAll('’', "'")) {
+    case 'live & overview': return 'overview';
+    case "week's case study": case 'weekly case study': return 'case-study';
+    case 'other assigned activities': return 'other';
+    default: return null;
+  }
+}
+
+export function pointTopicTitle(group: StudioPointGroup): string {
+  // A Section Guide is authoritative only inside this actual Point membership.
+  // Strip its structural prefix for display, never to classify a resource.
+  const guides = group.activities.filter(activity => studioMetadata(activity).navigationOnly && (activity.pointNumber ?? 0) > 0);
+  const topics = [...new Set(guides.map(activity => {
+    const title = studioMetadata(activity).guideTitle;
+    return title?.replace(/^Week\s+\d+\s*[|:–—-]\s*\d+\s*[-–—]\s*/i, '').trim();
+  }).filter((title): title is string => !!title))];
+  return topics.length === 1 ? topics[0] : group.point?.title ?? '';
+}

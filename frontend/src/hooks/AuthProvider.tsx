@@ -16,6 +16,7 @@ import { installSessionExpiryHandler, resetSessionExpiryNotice } from '@/lib/ses
 import { useToastOptional } from '@/hooks/useToast';
 import { clearAllCachedResources } from '@/api/cachedRequest';
 import { clearUnmatchedReview, unmatchedReviewLoginPath } from '@/lib/unmatchedReviewIntent';
+import { clearLearningViewSelection } from '@/features/learning-view/session';
 
 // ============================================================
 // Helpers
@@ -96,6 +97,7 @@ const SIGNED_OUT: AuthState = {
 function signedOutState(): AuthState {
   syncPersonalLearningAccount(null);
   rememberSignedInLearner(undefined, undefined);
+  clearLearningViewSelection();
   return SIGNED_OUT;
 }
 
@@ -291,6 +293,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (email: string, password: string, remember = false) => {
     // Throws AuthError on failure; the caller renders err.message.
     const account = await apiLogin(email, password, remember);
+    clearLearningViewSelection();
     // Re-arm the expiry notice: this browser has a live session again.
     resetSessionExpiryNotice();
     setAuth(stateFromAccount(account));

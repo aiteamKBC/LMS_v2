@@ -1,0 +1,372 @@
+[
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-2026091613254453379YG9U",
+    "componentId": "COMP-20260927123412087890F3F28F5E6DFD",
+    "role": "song",
+    "overviewGroupId": "0650018e-7e61-4498-b2a2-bcd2e365a4b9",
+    "sourceMaterialId": null,
+    "sourceSectionTitle": null,
+    "evidence": "previously-reviewed-crosswalk"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-2026091613254453379YG9U",
+    "componentId": "COMP-20260927123412087984D600C9A95612",
+    "role": "podcast",
+    "overviewGroupId": "0650018e-7e61-4498-b2a2-bcd2e365a4b9",
+    "sourceMaterialId": null,
+    "sourceSectionTitle": null,
+    "evidence": "previously-reviewed-crosswalk"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-2026091613254453379YG9U",
+    "componentId": "COMP-20260927123412087612CBEF0F931B99",
+    "role": "chapter_reading",
+    "overviewGroupId": "0650018e-7e61-4498-b2a2-bcd2e365a4b9",
+    "sourceMaterialId": 34765,
+    "sourceSectionTitle": "Week 01 | 00 - Week overview",
+    "evidence": "previously-reviewed-crosswalk"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534ZLCW5T",
+    "componentId": "COMP-20260927123412094942DA940DB92E38",
+    "role": "song",
+    "overviewGroupId": "ca538d54-d814-440f-9810-42f80ed86f94",
+    "sourceMaterialId": null,
+    "sourceSectionTitle": null,
+    "evidence": "previously-reviewed-crosswalk"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534ZLCW5T",
+    "componentId": "COMP-2026092712341209512158BF56A4BB3C",
+    "role": "podcast",
+    "overviewGroupId": "ca538d54-d814-440f-9810-42f80ed86f94",
+    "sourceMaterialId": null,
+    "sourceSectionTitle": null,
+    "evidence": "previously-reviewed-crosswalk"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534ZLCW5T",
+    "componentId": "COMP-20260927123412094328A8365C24C476",
+    "role": "chapter_reading",
+    "overviewGroupId": "ca538d54-d814-440f-9810-42f80ed86f94",
+    "sourceMaterialId": 34800,
+    "sourceSectionTitle": "Week 02 | 00 - Week overview",
+    "evidence": "previously-reviewed-crosswalk"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-202609161325445340XI7AQ",
+    "componentId": "COMP-20260927123412107250E836407A04C4",
+    "role": "song",
+    "overviewGroupId": "a04c40ac-f714-4376-81d6-182efbe80a2b",
+    "sourceMaterialId": null,
+    "sourceSectionTitle": null,
+    "evidence": "previously-reviewed-crosswalk"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-202609161325445340XI7AQ",
+    "componentId": "COMP-20260927123412107608AD86C9DEE59D",
+    "role": "podcast",
+    "overviewGroupId": "a04c40ac-f714-4376-81d6-182efbe80a2b",
+    "sourceMaterialId": null,
+    "sourceSectionTitle": null,
+    "evidence": "previously-reviewed-crosswalk"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-202609161325445340XI7AQ",
+    "componentId": "COMP-20260927123412102807AE5DD32F4D5B",
+    "role": "chapter_reading",
+    "overviewGroupId": "a04c40ac-f714-4376-81d6-182efbe80a2b",
+    "sourceMaterialId": 34838,
+    "sourceSectionTitle": "Week 03 | 00 - Week overview",
+    "evidence": "previously-reviewed-crosswalk"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534C67Z53",
+    "componentId": "COMP-20260927123412114065C6BFB7515525",
+    "role": "song",
+    "overviewGroupId": "56fa1a9a-196f-4d6f-83d5-be9f2c21d7bd",
+    "sourceMaterialId": null,
+    "sourceSectionTitle": null,
+    "evidence": "previously-reviewed-crosswalk"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534C67Z53",
+    "componentId": "COMP-20260927123412114366418412EA03CE",
+    "role": "podcast",
+    "overviewGroupId": "56fa1a9a-196f-4d6f-83d5-be9f2c21d7bd",
+    "sourceMaterialId": null,
+    "sourceSectionTitle": null,
+    "evidence": "previously-reviewed-crosswalk"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534C67Z53",
+    "componentId": "COMP-20260927123412113251A8D11F5C91DA",
+    "role": "chapter_reading",
+    "overviewGroupId": "56fa1a9a-196f-4d6f-83d5-be9f2c21d7bd",
+    "sourceMaterialId": 34876,
+    "sourceSectionTitle": "Week 04 | 00 - Week overview",
+    "evidence": "previously-reviewed-crosswalk"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-2026091613254453494OQ6M",
+    "componentId": "COMP-20260927123412128635D3C52AD6E395",
+    "role": "song",
+    "overviewGroupId": "81e897b5-261c-4740-ae03-9c537e409b1e",
+    "sourceMaterialId": null,
+    "sourceSectionTitle": null,
+    "evidence": "previously-reviewed-crosswalk"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-2026091613254453494OQ6M",
+    "componentId": "COMP-20260927123412128754A986EBE658BD",
+    "role": "podcast",
+    "overviewGroupId": "81e897b5-261c-4740-ae03-9c537e409b1e",
+    "sourceMaterialId": null,
+    "sourceSectionTitle": null,
+    "evidence": "previously-reviewed-crosswalk"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-2026091613254453494OQ6M",
+    "componentId": "COMP-202609271234121281147CD2D04F4FBF",
+    "role": "chapter_reading",
+    "overviewGroupId": "81e897b5-261c-4740-ae03-9c537e409b1e",
+    "sourceMaterialId": 34957,
+    "sourceSectionTitle": "Week 06 | 00 - Week overview",
+    "evidence": "previously-reviewed-crosswalk"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534V42C4B",
+    "componentId": "COMP-20260927123412120711ADB9E725B86B",
+    "role": "chapter_reading",
+    "overviewGroupId": "74185bc3-5487-47fa-93a7-6bcaedfb7461",
+    "sourceMaterialId": 34919,
+    "sourceSectionTitle": "Week 05 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-202609161325445343XYXP0",
+    "componentId": "COMP-202610010825092453732FC853BFA400",
+    "role": "chapter_reading",
+    "overviewGroupId": "ea7fddd4-e3cc-431f-81f4-78f1a161c4ba",
+    "sourceMaterialId": 34995,
+    "sourceSectionTitle": "Week 07 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534OM9HPP",
+    "componentId": "COMP-20261001082509248018840E48BC7C0A",
+    "role": "chapter_reading",
+    "overviewGroupId": "5e05c6ad-59d5-4f93-b5c4-baccd1d6402d",
+    "sourceMaterialId": 35047,
+    "sourceSectionTitle": "Week 08 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-202609161325445340QU9EY",
+    "componentId": "COMP-202610010825092500403773407C1AB7",
+    "role": "chapter_reading",
+    "overviewGroupId": "7ff23117-a4be-47f2-84c7-d1d2b9b0cc05",
+    "sourceMaterialId": 35090,
+    "sourceSectionTitle": "Week 09 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-2026091613254453415U7M6",
+    "componentId": "COMP-2026100108250925185814DEC5DDF435",
+    "role": "chapter_reading",
+    "overviewGroupId": "cdc55bfa-c8bf-42fa-9dc8-e36815385835",
+    "sourceMaterialId": 35135,
+    "sourceSectionTitle": "Week 10 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534611EDW",
+    "componentId": "COMP-20261001082509253533CE6568B85D3B",
+    "role": "chapter_reading",
+    "overviewGroupId": "d3a2e956-bf2f-4913-adda-4aedd3a676fc",
+    "sourceMaterialId": 35174,
+    "sourceSectionTitle": "Week 11 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534YV4SZ5",
+    "componentId": "COMP-20261001082509255940815586438E41",
+    "role": "chapter_reading",
+    "overviewGroupId": null,
+    "sourceMaterialId": 35222,
+    "sourceSectionTitle": "Week 12 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-202609161325445349J7F26",
+    "componentId": "COMP-20261001082509258362946F0AD4F810",
+    "role": "chapter_reading",
+    "overviewGroupId": null,
+    "sourceMaterialId": 35264,
+    "sourceSectionTitle": "Week 13 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534DYHFMQ",
+    "componentId": "COMP-2026100108250926035606E3CFD76D8A",
+    "role": "chapter_reading",
+    "overviewGroupId": null,
+    "sourceMaterialId": 35307,
+    "sourceSectionTitle": "Week 14 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534ZLCW5T",
+    "componentId": "COMP-202609271234120890734F0A86B5A501",
+    "role": "podcast",
+    "overviewGroupId": "ca538d54-d814-440f-9810-42f80ed86f94",
+    "sourceMaterialId": 34802,
+    "sourceSectionTitle": "Week 02 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-202609161325445340XI7AQ",
+    "componentId": "COMP-20260927123412096768A0C5B2BDCE18",
+    "role": "podcast",
+    "overviewGroupId": "a04c40ac-f714-4376-81d6-182efbe80a2b",
+    "sourceMaterialId": 34840,
+    "sourceSectionTitle": "Week 03 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534C67Z53",
+    "componentId": "COMP-20260927123412108794455CDA8FDAD9",
+    "role": "podcast",
+    "overviewGroupId": "56fa1a9a-196f-4d6f-83d5-be9f2c21d7bd",
+    "sourceMaterialId": 34878,
+    "sourceSectionTitle": "Week 04 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534V42C4B",
+    "componentId": "COMP-202609271234121161570B5B33B32766",
+    "role": "podcast",
+    "overviewGroupId": "74185bc3-5487-47fa-93a7-6bcaedfb7461",
+    "sourceMaterialId": 34921,
+    "sourceSectionTitle": "Week 05 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-2026091613254453494OQ6M",
+    "componentId": "COMP-202609271234121225202134A7EEAC66",
+    "role": "podcast",
+    "overviewGroupId": "81e897b5-261c-4740-ae03-9c537e409b1e",
+    "sourceMaterialId": 34959,
+    "sourceSectionTitle": "Week 06 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-202609161325445343XYXP0",
+    "componentId": "COMP-20261001082509245440ACA6B74ADAE4",
+    "role": "podcast",
+    "overviewGroupId": "ea7fddd4-e3cc-431f-81f4-78f1a161c4ba",
+    "sourceMaterialId": 34997,
+    "sourceSectionTitle": "Week 07 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534OM9HPP",
+    "componentId": "COMP-20261001082509248086515C457E9E68",
+    "role": "podcast",
+    "overviewGroupId": "5e05c6ad-59d5-4f93-b5c4-baccd1d6402d",
+    "sourceMaterialId": 35049,
+    "sourceSectionTitle": "Week 08 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-202609161325445340QU9EY",
+    "componentId": "COMP-20261001082509250087D9F25112DBC0",
+    "role": "podcast",
+    "overviewGroupId": "7ff23117-a4be-47f2-84c7-d1d2b9b0cc05",
+    "sourceMaterialId": 35092,
+    "sourceSectionTitle": "Week 09 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534611EDW",
+    "componentId": "COMP-2026100108250925361477D0B4318D64",
+    "role": "podcast",
+    "overviewGroupId": "d3a2e956-bf2f-4913-adda-4aedd3a676fc",
+    "sourceMaterialId": 35176,
+    "sourceSectionTitle": "Week 11 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534YV4SZ5",
+    "componentId": "COMP-2026100108250925599046E25122F746",
+    "role": "podcast",
+    "overviewGroupId": null,
+    "sourceMaterialId": 35224,
+    "sourceSectionTitle": "Week 12 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-202609161325445349J7F26",
+    "componentId": "COMP-20261001082509258411748D48A20063",
+    "role": "podcast",
+    "overviewGroupId": null,
+    "sourceMaterialId": 35266,
+    "sourceSectionTitle": "Week 13 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534DYHFMQ",
+    "componentId": "COMP-20261001082509260401E18BBD537D0D",
+    "role": "podcast",
+    "overviewGroupId": null,
+    "sourceMaterialId": 35309,
+    "sourceSectionTitle": "Week 14 | 00 - Week overview",
+    "evidence": "reviewed-source-file-and-section"
+  },
+  {
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "weekId": "WEEK-20260916132544534611EDW",
+    "componentId": "COMP-20261001082509253441719D19C980AE",
+    "role": "song",
+    "overviewGroupId": "d3a2e956-bf2f-4913-adda-4aedd3a676fc",
+    "sourceMaterialId": 35172,
+    "sourceSectionTitle": "Week 11 | 00 - Week overview",
+    "evidence": "owner-confirmed-week-11-song"
+  }
+]

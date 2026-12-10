@@ -7,12 +7,22 @@ import { fetchWeeklyLearning, peekWeeklyLearning, primeWeeklyLearningWeek, fetch
 /** How long a revisit may show the previous plan while it revalidates. */
 const SHOW_WHILE_REFRESHING_MS = 5 * 60_000;
 
+export type WeeklyLearningResource = {
+  fetch: typeof fetchWeeklyLearning;
+  peek: typeof peekWeeklyLearning;
+  primeWeek: typeof primeWeeklyLearningWeek;
+};
+const defaultResource: WeeklyLearningResource = {
+  fetch: fetchWeeklyLearning, peek: peekWeeklyLearning, primeWeek: primeWeeklyLearningWeek,
+};
+
 /**
  * The Dashboard Weekly Learning read, with useLearnerDetailParam's `'expired'`
  * rules: a return to the tab re-reads only when the cached plan has expired,
  * a save removed it, or the last read failed.
  */
-export function useWeeklyLearning(kind: LearnerKind | null, learnerId: string | undefined, enabled = true, initialModuleId?: string | null, active = true, moduleNavigation = false, preferCurrent = true) {
+export function useWeeklyLearning(kind: LearnerKind | null, learnerId: string | undefined, enabled = true, initialModuleId?: string | null, active = true, moduleNavigation = false, preferCurrent = true, resource = defaultResource) {
+  const { fetch: fetchWeeklyLearning, peek: peekWeeklyLearning, primeWeek: primeWeeklyLearningWeek } = resource;
   const identity = kind && learnerId && enabled ? `${kind}:${learnerId}:${initialModuleId || ''}${moduleNavigation ? `:module:${preferCurrent}` : ''}` : null;
   const traceKey = moduleNavigation
     ? `${kind}:${learnerId}|${initialModuleId ? encodeURIComponent(initialModuleId) : ''}|module|${preferCurrent ? '1' : '0'}`
@@ -54,7 +64,7 @@ export function useWeeklyLearning(kind: LearnerKind | null, learnerId: string | 
       window.removeEventListener('online', onReturn);
       document.removeEventListener('visibilitychange', onReturn);
     };
-  }, [identity, kind, learnerId, requestRefresh, initialModuleId, traceKey, active, moduleNavigation, preferCurrent]);
+  }, [identity, kind, learnerId, requestRefresh, initialModuleId, traceKey, active, moduleNavigation, preferCurrent, peekWeeklyLearning]);
 
   useEffect(() => {
     if (!active || !identity || !kind || !learnerId) return;
@@ -77,7 +87,7 @@ export function useWeeklyLearning(kind: LearnerKind | null, learnerId: string | 
         }));
       });
     return () => { traceWeeklyLearning('effect-cleanup', traceKey); cancelled = true; };
-  }, [identity, kind, learnerId, refreshTick, initialModuleId, hasSnapshot, traceKey, active, moduleNavigation, preferCurrent]);
+  }, [identity, kind, learnerId, refreshTick, initialModuleId, hasSnapshot, traceKey, active, moduleNavigation, preferCurrent, fetchWeeklyLearning, peekWeeklyLearning, primeWeeklyLearningWeek]);
 
   // Hide the previous learner on the first render of a new identity.
   const current = identity && state?.identity === identity ? state : null;

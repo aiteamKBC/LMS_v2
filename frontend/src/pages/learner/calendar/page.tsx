@@ -1,5 +1,5 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
-import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { AppIcon } from '@/components/feature/AppIcon';
@@ -34,6 +34,7 @@ import { BookingOnlyNotice } from '@/components/feature/BookingOnlyNotice';
 import { CoachMeetingArtifactsPanel } from '@/pages/coach/shared/CoachMeetingArtifactsPanel';
 import { CalendarColorPreferencesDrawer } from '@/pages/coach/timetable/components/CalendarColorPreferencesDrawer';
 import {
+  DEFAULT_CALENDAR_COLORS,
   getMeetingTypeKey,
   loadCalendarColors,
   saveCalendarColors,
@@ -560,14 +561,20 @@ export default function LearnerCalendarPage() {
 }
 
 /** Calendar body without the page shell — reusable as an embedded section (e.g. on the learner overview page). */
-export function LearnerCalendarContent() {
+export interface LearnerCalendarContentProps {
+  /** Optional host presentation; the default learner calendar remains unchanged. */
+  renderMeetingActions?: (event: Pick<CalendarEvent, 'id' | 'eventKey' | 'source'>, close: () => void) => ReactNode | undefined;
+  meetingRecordsReadOnly?: boolean;
+}
+
+export function LearnerCalendarContent(props: LearnerCalendarContentProps = {}) {
   const learner = useLinkedLearner();
   // A staff View link can switch learners without unmounting the route.
   // Bookings, coach details and open dialogs must belong to the new identity.
-  return <LearnerCalendarBody key={`${learner.kind}:${learner.id}`} />;
+  return <LearnerCalendarBody key={`${learner.kind}:${learner.id}`} {...props} />;
 }
 
-function LearnerCalendarBody() {
+function LearnerCalendarBody({ renderMeetingActions, meetingRecordsReadOnly }: LearnerCalendarContentProps) {
   const location = useLocation();
   const myLearner = useLinkedLearner();
   const calendarColorOwner = `learner:${myLearner.kind}:${myLearner.id}`;
@@ -868,6 +875,9 @@ function LearnerCalendarBody() {
       : (b.isoDate || '').localeCompare(a.isoDate || ''));
   }), [myEvents, bookType, bookingToday]);
   const openBookSession = useCallback((date?: string, sourceEvent?: CalendarEvent | null) => {
+    if (renderMeetingActions && sourceEvent && ['mcr', 'progress-review'].includes(sourceEvent.source || '')) {
+      setShowBookModal(false); setShowEventDetails(sourceEvent); return;
+    }
     setRescheduleEvent(null);
     setBookingSourceEvent(sourceEvent || null);
     setBookType(sourceEvent?.bookingSessionType || 'catch-up');
@@ -880,8 +890,11 @@ function LearnerCalendarBody() {
     setShowDayDrawer(false);
     setShowEventDetails(null);
     setShowBookModal(true);
-  }, [bookingToday, bookingCalendar]);
+  }, [bookingToday, bookingCalendar, renderMeetingActions]);
   const openRescheduleSession = useCallback((event: CalendarEvent) => {
+    if (renderMeetingActions && ['mcr', 'progress-review'].includes(event.source || '')) {
+      setShowBookModal(false); setShowEventDetails(event); return;
+    }
     if (event.needsInitialReviewBooking) {
       openBookSession(event.isoDate, event);
       return;
@@ -903,7 +916,7 @@ function LearnerCalendarBody() {
     setShowDayDrawer(false);
     setShowEventDetails(null);
     setShowBookModal(true);
-  }, [openBookSession]);
+  }, [openBookSession, renderMeetingActions]);
   const handledScheduleRef = useRef('');
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -946,7 +959,9 @@ function LearnerCalendarBody() {
     }
     handledScheduleRef.current = requestKey;
     setSchedulingError('');
-    if (event.needsInitialReviewBooking) {
+    if (renderMeetingActions && ['mcr', 'progress-review'].includes(event.source || '')) {
+      setShowEventDetails(event);
+    } else if (event.needsInitialReviewBooking) {
       openBookSession(event.isoDate, event);
     } else if (action === 'reschedule' && event.bookingStatus === 'scheduled' && !event.timeToBeConfirmed) {
       openRescheduleSession(event);
@@ -955,7 +970,7 @@ function LearnerCalendarBody() {
     } else {
       setShowEventDetails(event);
     }
-  }, [location.search, myEvents, calendarLoading, calendarError, importedBooking.target, openBookSession, openRescheduleSession]);
+  }, [location.search, myEvents, calendarLoading, calendarError, importedBooking.target, openBookSession, openRescheduleSession, renderMeetingActions]);
   useEffect(() => {
     if ('Notification' in window) restoreNotifications();
   }, []);
@@ -1651,7 +1666,7 @@ function LearnerCalendarBody() {
             {showEventDetails.watchedRecording && <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-800 ring-1 ring-inset ring-emerald-200">
               <AppIcon className="ri-play-circle-line" />Watched the full recording</span>}
           </>}
-          actions={<>
+          actions={renderMeetingActions?.(showEventDetails, () => setShowEventDetails(null)) ?? <>
 
               {(showEventDetails.timeToBeConfirmed || showEventDetails.needsInitialReviewBooking
                 || (showEventDetails.bookingStatus === 'not-scheduled' && ['student-support', 'gateway', 'other'].includes(showEventDetails.source || '')))
@@ -1701,7 +1716,7 @@ function LearnerCalendarBody() {
           </dl>
           {showEventDetails.description && <div className="mb-5 border-t border-foreground-100 pt-4"><h3 className="mb-2 text-xs font-semibold text-foreground-500">About this event</h3><p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground-700">{showEventDetails.description}</p></div>}
             {showEventDetails.syncWarning && <p role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-800">{showEventDetails.syncWarning}</p>}
-            {selectedReview.loading ? <RowsSkeleton rows={3} /> : selectedReview.error ? <p role="alert" className="mb-4 text-sm text-red-600">{selectedReview.error}</p> : selectedReview.definition ? <LearnerReviewInstanceForm definition={selectedReview.definition} onSaveAnswers={answers => saveLearnerEventReviewAnswers(myLearner.kind, myLearner.id, showEventDetails.eventKey || showEventDetails.id, answers)} /> : null}
+            {selectedReview.loading ? <RowsSkeleton rows={3} /> : selectedReview.error ? <p role="alert" className="mb-4 text-sm text-red-600">{selectedReview.error}</p> : selectedReview.definition ? <LearnerReviewInstanceForm definition={selectedReview.definition} onSaveAnswers={meetingRecordsReadOnly ? undefined : answers => saveLearnerEventReviewAnswers(myLearner.kind, myLearner.id, showEventDetails.eventKey || showEventDetails.id, answers)} /> : null}
             {shouldShowMeetingArtifacts(showEventDetails) ? (
               <CoachMeetingArtifactsPanel event={{ id: showEventDetails.id, eventKey: showEventDetails.eventKey, source: showEventDetails.source, meetingLink: showEventDetails.meetingLink }} storedOnly={Boolean(showEventDetails.importedReview)} fetchArtifacts={loadArtifacts} contentUrl={artifactContentUrl} showAttendance={false} visibleArtifactTypes={['recording']} className="mb-5 border-primary-100 bg-primary-50/30" />
             ) : null}
@@ -2086,6 +2101,9 @@ function LearnerCalendarBody() {
                           key={ev.id}
                           type="button"
                           onClick={() => setShowEventDetails(ev)}
+                          data-calendar-default-live-colour={eventSource === 'live-session'
+                            && meetingColor?.accent.toUpperCase() === DEFAULT_CALENDAR_COLORS.meetingTypes['live-session'].accent
+                            && meetingColor?.background.toUpperCase() === DEFAULT_CALENDAR_COLORS.meetingTypes['live-session'].background || undefined}
                           className={`group flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm cursor-pointer ${getEventColorClass(ev.type, ev.color).replace('border-l-', 'border-')}`}
                           style={meetingColor ? { backgroundColor: meetingColor.background, borderColor: `${meetingColor.accent}55`, color: meetingColor.accent } : undefined}
                         >
@@ -2094,7 +2112,7 @@ function LearnerCalendarBody() {
                           </span>
                           <div className="min-w-0 flex-1">
                             <div className="mb-1 flex min-w-0 items-center gap-1.5">
-                              <span className={`h-2 w-2 shrink-0 rounded-full ${meetingColor ? '' : sourceMeta.dot}`} style={meetingColor ? { backgroundColor: meetingColor.accent } : undefined}></span>
+                              <span data-calendar-meeting-dot className={`h-2 w-2 shrink-0 rounded-full ${meetingColor ? '' : sourceMeta.dot}`} style={meetingColor ? { backgroundColor: meetingColor.accent } : undefined}></span>
                               <p className="truncate text-sm font-heading font-bold text-foreground-950">{ev.title}</p>
                             </div>
                             <p className="truncate text-xs font-medium text-foreground-500">

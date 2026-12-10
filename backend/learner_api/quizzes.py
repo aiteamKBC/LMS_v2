@@ -47,6 +47,8 @@ from .working_rules import (
 from login.permissions import learner_self_or_admin, learner_self_or_staff
 from quiz_api.answer_keys import choice_label, quiz_submission_error
 from quiz_api.policy import QuizPolicyConflict, attempt_stats, learner_policy
+from old_otjh.repository import request_read_scope
+from .weekly_read_cache import weekly_read_scope
 
 logger = logging.getLogger(__name__)
 
@@ -280,6 +282,9 @@ def _programme_quiz_context(kind, learner_id, quiz_id, component_id=None, *, inc
         # Created_users.objects is apprenticeship-scoped; quiz ownership must
         # resolve both learner kinds from the shared enrolment table.
         manager = getattr(model, "all_learners", model.objects)
+        if include_retired:
+            # Only the GET projection opts in; submission loading is unchanged.
+            manager = manager.defer('learning_plan', 'training_plan', 'free_courses')
         source = manager.get(pk=learner_id)
     except model.DoesNotExist:
         return None, None, _error("Learner not found.", 404)
@@ -289,6 +294,7 @@ def _programme_quiz_context(kind, learner_id, quiz_id, component_id=None, *, inc
         detail = build_learner_detail(
             source, learner_id, compact=True, read_only=True, quiz_view=True,
             activity_component_id=requested_component,
+            **({'optimize_quiz_read': True} if include_retired else {}),
         )
     except ActivityComponentNotFound:
         # Free Course components are deliberately absent from the Programme
@@ -321,6 +327,8 @@ def _programme_quiz_context(kind, learner_id, quiz_id, component_id=None, *, inc
 
 @csrf_exempt
 @learner_self_or_staff(query_param="learnerId")
+@weekly_read_scope()
+@request_read_scope()
 def quiz_detail(request, quiz_id):
     if request.method != "GET":
         return _error("Method not allowed.", 405)
